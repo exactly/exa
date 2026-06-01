@@ -18,7 +18,7 @@ jobs:
     after: [approval]
     if: ${{ after.approval.status != 'failure' }}
     environment: development
-    env: { APP_DOMAIN: localhost }
+    env: { APP_DOMAIN: localhost, EXPO_PUBLIC_ENV: e2e }
     outputs:
       android_fingerprint_hash: ${{ steps.fingerprint.outputs.android }}
       ios_fingerprint_hash: ${{ steps.fingerprint.outputs.ios }}
