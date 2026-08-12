@@ -42,4 +42,8 @@ export default defineConfig([
       ],
     },
   },
+  {
+    files: ["test/**"],
+    rules: { "@nx/enforce-module-boundaries": ["error", { allow: ["@exactly/infra/utils/modules"] }] },
+  },
 ]);

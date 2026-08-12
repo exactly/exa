@@ -37,6 +37,7 @@ const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
 const project = new Config("gcp").require("project");
 const location = config.get("location") ?? "us-west1";
+const appOrigins = config.get("appOrigins");
 const run = new projects.Service("run", { service: "run.googleapis.com" });
 const engine = new projects.Service("compute", { service: "compute.googleapis.com" });
 const registry = new projects.Service("artifactregistry", { service: "artifactregistry.googleapis.com" });
@@ -117,6 +118,7 @@ function module(
           envs: [
             { name: "APP_DOMAIN", value: config.get("domain") ?? `${stack}.exactly.app` },
             { name: "DEBUG", value: "exa:*" },
+            ...(kind === "api" && appOrigins ? [{ name: "APP_ORIGINS", value: appOrigins }] : []),
             ...(features.length > 0 ? [{ name: "DISABLED_MODULES", value: features.join(",") }] : []),
             { name: "NODE_ENV", value: "production" },
             { name: "SENTRY_DSN", valueSource: { secretKeyRef: { secret: `${stack}-sentry-dsn`, version: "latest" } } },
@@ -162,9 +164,13 @@ export const services = Object.fromEntries(
     const target = new cloudrunv2.Service(
       name,
       {
+        deletionProtection: false,
         location,
         name: `${stack}-${name}`,
-        scaling: { minInstanceCount: config.getNumber(`${name}Minimum`), maxInstanceCount: 1 },
+        scaling: {
+          minInstanceCount: config.getNumber(`${name}Minimum`),
+          maxInstanceCount: config.getNumber(`${name}Maximum`) ?? 1,
+        },
         template: {
           ...service.template,
           containers: service.template.containers.map((container) => ({

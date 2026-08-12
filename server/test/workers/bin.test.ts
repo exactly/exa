@@ -2,12 +2,15 @@ import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import modules from "@exactly/infra/utils/modules";
+
 import type * as Supervise from "../../supervise";
 
 const alchemy = {};
 const allower = privateKeyToAccount(padHex("0xa11"));
 const refunder = privateKeyToAccount(padHex("0xfee"));
 const database = { $client: { end: vi.fn<() => Promise<void>>() } };
+const manteca = {};
 const onesignal = {};
 const panda = {};
 const poker = privateKeyToAccount(padHex("0xb0b"));
@@ -19,11 +22,15 @@ const mocks = {
   allow: vi.fn<(config: { allower: typeof allower; bullmq: object; database: typeof database }) => Handle>(),
   chat: vi.fn<(config: { anthropicKey: string; bullmq: object; whatsapp: object }) => Handle>(),
   close: vi.fn<() => Promise<void>>(),
+  closeSecrets: vi.fn<() => Promise<void>>(),
   credit: vi.fn<(config: { bullmq: object; database: typeof database; onesignal: object }) => Handle>(),
   drizzle: vi.fn<() => typeof database>(),
   hook: vi.fn<(config: { bullmq: object; database: typeof database; panda: object }) => Handle>(),
+  manteca: vi.fn<(key: string, url: string) => object>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
+  pay: vi.fn<(config: { bullmq: object; manteca: object }) => Handle>(),
+  quit: vi.fn<() => Promise<void>>(),
   poke: vi.fn<
     (config: { bullmq: object; onesignal: object; poker: typeof poker; segment: typeof segment }) => Handle
   >(),
@@ -57,11 +64,15 @@ beforeEach(() => {
   mocks.alchemy.mockReset().mockReturnValue(alchemy);
   mocks.allow.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.close.mockReset().mockResolvedValue();
+  mocks.closeSecrets.mockReset().mockResolvedValue();
   mocks.credit.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.hook.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
+  mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.onesignal.mockReset().mockReturnValue(onesignal);
   mocks.panda.mockReset().mockReturnValue(panda);
+  mocks.pay.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
+  mocks.quit.mockReset().mockResolvedValue();
   mocks.poke.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.chat.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.refund.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
@@ -74,6 +85,11 @@ beforeEach(() => {
   mocks.subscribe.mockReset().mockReturnValue({ close: mocks.close, ready: Promise.resolve() });
   mocks.supervise.mockReset();
   mocks.whatsapp.mockReset().mockReturnValue(whatsapp);
+  vi.doMock("@google-cloud/secret-manager", () => ({
+    SecretManagerServiceClient: class {
+      close = mocks.closeSecrets;
+    },
+  }));
   vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("ioredis", () => ({
     Redis: class {
@@ -81,6 +97,7 @@ beforeEach(() => {
         readonly redisUrl: string,
         readonly options: { maxRetriesPerRequest: null },
       ) {}
+      quit = mocks.quit;
     },
   }));
   vi.doMock("../../supervise", async (importOriginal) => ({
@@ -99,6 +116,8 @@ beforeEach(() => {
   vi.doMock("../../workers/chat/worker", () => ({ default: mocks.chat }));
   vi.doMock("../../workers/credit/worker", () => ({ default: mocks.credit }));
   vi.doMock("../../workers/hook/worker", () => ({ default: mocks.hook }));
+  vi.doMock("../../utils/ramps/manteca", () => ({ default: mocks.manteca }));
+  vi.doMock("../../workers/pay/worker", () => ({ default: mocks.pay }));
   vi.doMock("../../workers/poke/worker", () => ({ default: mocks.poke }));
   vi.doMock("../../workers/refund/worker", () => ({ default: mocks.refund }));
   vi.doMock("../../workers/subscribe/worker", () => ({ default: mocks.subscribe }));
@@ -305,6 +324,34 @@ describe("bin", () => {
 
     await expect(created).rejects.toBe(error);
     expect(mocks.hook).not.toHaveBeenCalled();
+  });
+
+  it("resolves pay private config before constructing and supervising its worker", async () => {
+    await import("../../workers/pay/bin");
+
+    const created = mocks.supervise.mock.calls[0]?.[1];
+    if (!created) throw new Error("missing worker");
+    expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith("pay", created);
+    const handle = await created;
+    expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
+      "redis-url",
+      "pay-manteca-api-key",
+      "manteca-api-url",
+    ]);
+    expect(new Set(mocks.secret.mock.calls.map(([secret]) => secret))).toStrictEqual(
+      new Set(modules.workers.pay.secrets.filter((secret) => secret !== "sentry-dsn")),
+    );
+    expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
+    expect(mocks.manteca).toHaveBeenCalledExactlyOnceWith("pay-manteca-api-key", "manteca-api-url");
+    expect(mocks.pay).toHaveBeenCalledExactlyOnceWith({
+      bullmq: expect.objectContaining({ redisUrl: "redis-url", options: { maxRetriesPerRequest: null } }) as object,
+      manteca,
+    });
+
+    await handle.close();
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(mocks.quit).toHaveBeenCalledOnce();
+    expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 
   it("resolves subscribe private config before constructing and supervising its worker", async () => {
