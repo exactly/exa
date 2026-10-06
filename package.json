@@ -53,6 +53,8 @@
     "@react-native-async-storage/async-storage": "~2.2.1",
     "@scure/base": "^2.4.0",
     "@segment/analytics-next": "^1.84.1",
+    "@segment/analytics-react-native": "^2.24.2",
+    "@segment/sovran-react-native": "^1.1.5",
     "@sentry/browser": "^10.78.2",
     "@sentry/core": "^10.78.2",
     "@sentry/react-native": "~8.40.1",
