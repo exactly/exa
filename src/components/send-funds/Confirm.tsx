@@ -1,10 +1,12 @@
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Platform, StyleSheet } from "react-native";
+import { AccessibilityInfo, Alert, Platform, StyleSheet } from "react-native";
 import {
   cancelAnimation,
   Easing,
+  ReduceMotion,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSequence,
   withTiming,
@@ -637,6 +639,7 @@ export default function Confirm() {
       }
     },
     onSuccess() {
+      if (Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
       if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
     },
     async mutationFn(resume: boolean) {
@@ -696,7 +699,14 @@ export default function Confirm() {
   const submittedAt = submission?.at ?? mutatedAt;
 
   const web = Platform.OS === "web";
+  const reduced = useReducedMotion();
   const hold = useSharedValue(0);
+  const shake = useSharedValue(0);
+  const size = useSharedValue(0);
+  const pressRef = useRef<{ id: number; phase?: "armed" | "holding"; released?: boolean }>({ id: 0 });
+  const [holding, setHolding] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [hint, setHint] = useState<string>();
 
   function retry() {
     hold.value = 0;
@@ -711,7 +721,33 @@ export default function Confirm() {
     reset();
   }
 
-  const fillStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ width: `${hold.value * 100}%` }));
+  function arm(id: number) {
+    if (pressRef.current.id !== id || pressRef.current.phase !== "holding") return;
+    pressRef.current.phase = "armed";
+    setArmed(true);
+    impactAsync(ImpactFeedbackStyle.Heavy).catch(reportError);
+  }
+
+  function cancel(message?: string) {
+    setArmed(false);
+    setHolding(false);
+    if (!pressRef.current.phase) return;
+    pressRef.current.phase = undefined;
+    cancelAnimation(hold);
+    hold.value = withTiming(0, { duration: 200 });
+    if (!message) return;
+    setHint(message);
+    AccessibilityInfo.announceForAccessibility(message);
+    notificationAsync(NotificationFeedbackType.Error).catch(reportError);
+    shake.value = withSequence(...[8, -8, 6, -6, 0].map((x) => withTiming(x, { duration: 50 })));
+  }
+
+  const fillStyle = useAnimatedStyle(
+    /* istanbul ignore next */ () => ({
+      width: (reduced ? Math.floor(hold.value) : hold.value) * size.value,
+    }),
+  );
+  const shakeStyle = useAnimatedStyle(/* istanbul ignore next */ () => ({ transform: [{ translateX: shake.value }] }));
 
   const sendReady = useMemo(() => {
     if (
@@ -1024,21 +1060,29 @@ export default function Confirm() {
     : undefined;
   const sendable = sendReady && !failure && !shortfall;
   const sendableRef = useRef(sendable);
+  const changed = t("Details changed. Review and hold again.");
+  const interrupt = useEffectEvent(() => cancel(changed));
+  function confirm() {
+    if (!sendable) return;
+    Alert.alert(
+      t("Send {{symbol}}?", { symbol: destination?.symbol ?? "" }),
+      t("This transaction can't be reversed."),
+      [
+        { text: t("Cancel"), style: "cancel" },
+        {
+          text: t("Send"),
+          onPress: () => {
+            if (sendableRef.current) send(false);
+          },
+        },
+      ],
+    );
+  }
   useEffect(() => {
     sendableRef.current = sendable;
     if (sendable || submitted || pending) return;
-    cancelAnimation(hold);
-    hold.value = 0;
-  }, [hold, pending, sendable, submitted]);
-
-  function held() {
-    if (!sendableRef.current) {
-      hold.value = 0;
-      return;
-    }
-    notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    send(false);
-  }
+    interrupt();
+  }, [pending, sendable, submitted]);
 
   const focused = useIsFocused();
   useCover(focused && (pending || success || sendError));
@@ -1358,65 +1402,109 @@ export default function Confirm() {
                 </Text>
               </XStack>
             ) : null}
-            <Button
-              primary
-              disabled={!sendable}
-              loading={
-                isGateLoading ||
-                isResolving ||
-                (routed
-                  ? route
-                    ? !market && !transferEstimate && isTransferEstimating
-                    : isRouteFetching || (!destination && isTokensFetching)
-                  : market
-                    ? !proposeSimulation && !proposeError && isProposePending
-                    : isErc20TransferSimulating || isWrapFetching || isTransferEstimating)
-              }
-              overflow="hidden"
-              {...(web
-                ? {
-                    onPress: () => {
-                      send(false);
-                    },
-                  }
-                : {
-                    onPressIn: () => {
-                      impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
-                      hold.value = withSequence(
-                        withTiming(1, { duration: 1500, easing: Easing.linear }),
-                        withTiming(
-                          1,
-                          { duration: 120 },
-                          /* istanbul ignore next */ (finished) => {
-                            if (finished) scheduleOnRN(held);
-                          },
-                        ),
-                      );
-                    },
-                    onPressOut: () => {
-                      if (hold.value < 1) hold.value = withTiming(0, { duration: 200 });
-                    },
-                  })}
-            >
-              {!web && (
-                <AnimatedView
-                  style={[StyleSheet.absoluteFill, fillStyle]}
-                  backgroundColor="interactiveOnBaseBrandDefault"
-                  opacity={0.2}
-                  borderTopRightRadius="r3"
-                  borderBottomRightRadius="r3"
-                  pointerEvents="none"
-                />
+            <AnimatePresence>
+              {hint && (
+                <YStack
+                  key={hint}
+                  transition={{ preset: "quick", properties: "opacity, transform" }}
+                  opacity="1 enter:0 exit:0"
+                  transform="translateY(0px) enter:translateY(8px) exit:translateY(8px)"
+                >
+                  <Text caption2 secondary centered>
+                    {hint}
+                  </Text>
+                </YStack>
               )}
-              <Button.Text>
-                {web
-                  ? t("Send {{symbol}}", { symbol: destination?.symbol ?? "" })
-                  : t("Hold to send {{symbol}}", { symbol: destination?.symbol ?? "" })}
-              </Button.Text>
-              <Button.Icon>
-                <ArrowRight size={20} />
-              </Button.Icon>
-            </Button>
+            </AnimatePresence>
+            <AnimatedView style={shakeStyle}>
+              <Button
+                primary
+                disabled={!holding && !sendable}
+                loading={
+                  !holding &&
+                  (isGateLoading ||
+                    isResolving ||
+                    (routed
+                      ? route
+                        ? !market && !transferEstimate && isTransferEstimating
+                        : isRouteFetching || (!destination && isTokensFetching)
+                      : market
+                        ? !proposeSimulation && !proposeError && isProposePending
+                        : isErc20TransferSimulating || isWrapFetching || isTransferEstimating))
+                }
+                overflow="hidden"
+                onLayout={({ nativeEvent }) => {
+                  size.value = nativeEvent.layout.width;
+                }}
+                {...(web
+                  ? {
+                      onPress: () => {
+                        send(false);
+                      },
+                    }
+                  : {
+                      accessibilityHint: t("Hold until the bar fills, then release."),
+                      ...(Platform.OS === "ios"
+                        ? { onAccessibilityTap: confirm }
+                        : {
+                            accessibilityActions: [{ name: "activate" }],
+                            onAccessibilityAction: confirm,
+                          }),
+                      pressRetentionOffset: slop,
+                      onPressIn: () => {
+                        const id = pressRef.current.id + 1;
+                        pressRef.current = { id, phase: "holding" };
+                        setHolding(true);
+                        setHint(undefined);
+                        impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
+                        hold.value = withTiming(
+                          1,
+                          { duration: 1200, easing: Easing.linear, reduceMotion: ReduceMotion.Never },
+                          /* istanbul ignore next */ (finished) => {
+                            if (finished) scheduleOnRN(arm, id);
+                          },
+                        );
+                      },
+                      onResponderRelease: () => {
+                        if (pressRef.current.phase === "holding") pressRef.current.released = true;
+                        if (pressRef.current.phase !== "armed") return;
+                        if (!sendableRef.current) {
+                          cancel(changed);
+                          return;
+                        }
+                        pressRef.current.phase = undefined;
+                        send(false);
+                      },
+                      onPressOut: () => {
+                        const { phase, released } = pressRef.current;
+                        cancel(phase === "holding" && released ? t("Hold until the bar fills.") : undefined);
+                      },
+                    })}
+              >
+                {!web && (
+                  <AnimatedView
+                    style={[StyleSheet.absoluteFill, fillStyle]}
+                    backgroundColor="interactiveOnBaseBrandDefault"
+                    opacity={0.2}
+                    borderTopRightRadius="r3"
+                    borderBottomRightRadius="r3"
+                    pointerEvents="none"
+                  />
+                )}
+                <Button.Text>
+                  {web
+                    ? t("Send {{symbol}}", { symbol: destination?.symbol ?? "" })
+                    : armed
+                      ? t("Release to send {{symbol}}", { symbol: destination?.symbol ?? "" })
+                      : holding && reduced
+                        ? t("Keep holding...")
+                        : t("Hold to send {{symbol}}", { symbol: destination?.symbol ?? "" })}
+                </Button.Text>
+                <Button.Icon>
+                  <ArrowRight size={20} />
+                </Button.Icon>
+              </Button>
+            </AnimatedView>
             <AnimatePresence>
               {failure && (
                 <YStack
@@ -1792,3 +1880,4 @@ function emitted(logs: readonly { address: Hex; data: Hex; topics: readonly Hex[
       : [],
   );
 }
+const slop = 24;
