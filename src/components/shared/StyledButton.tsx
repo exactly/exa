@@ -33,8 +33,18 @@ const ButtonContext = createStyledContext<ButtonContextValue>({
 const pressable = (base: string, hover: string, press: string) =>
   `${base} hover:${hover} press:${press} group-hover/column:${hover} group-press/column:${press}`;
 
+const focus = {
+  outlineStyle: "focus-visible:solid",
+  outlineWidth: "focus-visible:2px",
+  outlineColor: "focus-visible:borderBrandStrong",
+  outlineOffset: "focus-visible:2px",
+} as const;
+
 const ButtonFrame = styled(XStack, {
   name: "Button",
+  render: <button type="button" />,
+  role: "button",
+  accessible: true,
   context: ButtonContext,
   cursor: "pointer",
   flexDirection: "row",
@@ -45,7 +55,9 @@ const ButtonFrame = styled(XStack, {
   userSelect: "none",
   gap: "s3",
   paddingHorizontal: "s4",
+  paddingVertical: 0,
   minHeight: "s9",
+  ...focus,
   variants: {
     primary: {
       true: {
@@ -105,6 +117,7 @@ const ButtonFrame = styled(XStack, {
     loading: { true: {} }, // HACK satisfy prop type
     disabled: {
       true: {
+        "aria-disabled": true,
         backgroundColor: pressable("interactiveDisabled", "interactiveDisabled", "interactiveDisabled"),
         borderColor: "transparent",
         cursor: "not-allowed",
@@ -161,12 +174,19 @@ const ButtonIcon = (properties: { children: React.ReactElement<ComponentPropsWit
 
 const ButtonColumnFrame = styled(YStack, {
   name: "ButtonColumn",
+  render: <button type="button" />,
+  role: "button",
+  accessible: true,
   context: ButtonContext,
   alignItems: "center",
   gap: "s3_5",
   cursor: "pointer",
   group: "column",
   pointerEvents: "box-only",
+  backgroundColor: "transparent",
+  borderWidth: 0,
+  padding: 0,
+  ...focus,
   variants: {
     primary: { true: {} },
     secondary: { true: {} },
@@ -175,7 +195,7 @@ const ButtonColumnFrame = styled(YStack, {
     outlined: { true: {} },
     transparent: { true: {} },
     loading: { true: {} },
-    disabled: { true: { cursor: "not-allowed" } },
+    disabled: { true: { "aria-disabled": true, cursor: "not-allowed" } },
   } as const,
 });
 
