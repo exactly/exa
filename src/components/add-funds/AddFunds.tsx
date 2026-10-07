@@ -119,13 +119,10 @@ export default function AddFunds() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
-                if (type === "fiat") {
-                  back(() => {
-                    router.replace("/add-funds");
-                  });
-                } else {
-                  router.dismissTo(fundingExit("/(main)/(home)"));
-                }
+                back(() => {
+                  if (type === "fiat") router.replace("/add-funds");
+                  else router.dismissTo(fundingExit("/(main)/(home)"));
+                });
               }}
             />
             <Text emphasized subHeadline primary>
