@@ -155,7 +155,15 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
               setColumn(nativeEvent.layout.width);
             }}
           >
-            <Button width="100%" padding="s3_5" justifyContent="center" minHeight="auto" aria-hidden>
+            <Button
+              render="div"
+              accessible={false}
+              width="100%"
+              padding="s3_5"
+              justifyContent="center"
+              minHeight="auto"
+              aria-hidden
+            >
               <Button.Icon>
                 <Icon />
               </Button.Icon>
