@@ -3,7 +3,7 @@ import "../utils/subdivisions";
 
 import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useRef, useState } from "react";
 import { initReactI18next } from "react-i18next";
-import { AppState, BackHandler, Image, Platform } from "react-native";
+import { AppState, BackHandler, Image, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -52,6 +52,7 @@ import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider"
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
 import OfflineBanner from "../components/shared/OfflineBanner";
+import Splash from "../components/shared/Splash";
 import WalletSwitchSheet from "../components/shared/WalletSwitchSheet";
 import release from "../generated/release";
 import en from "../i18n/en.json";
@@ -354,11 +355,20 @@ export default wrap(function RootLayout() {
                   )}
                 >
                   {held ? (
-                    <Image
-                      source={screen().image}
-                      resizeMode="contain"
-                      style={{ flex: 1, width: "100%", backgroundColor: screen().backgroundColor }}
-                    />
+                    <View
+                      style={{
+                        flex: 1,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: screen().backgroundColor,
+                      }}
+                    >
+                      <Image
+                        source={screen().image}
+                        resizeMode="contain"
+                        style={{ width: screen().size, height: screen().size }}
+                      />
+                    </View>
                   ) : (
                     <Navigator />
                   )}
@@ -451,6 +461,7 @@ function Navigator() {
     track(href);
     page(href);
   }, [href]);
+  const [launched, setLaunched] = useState(false);
   useEffect(() => {
     if (!ready) return;
     launch()
@@ -472,8 +483,12 @@ function Navigator() {
             .catch(reportError);
         }
         SplashScreen.hideAsync().catch(reportError);
+        setLaunched(true);
       })
-      .catch(reportError);
+      .catch((error: unknown) => {
+        reportError(error);
+        setLaunched(true);
+      });
   }, [ready, isMiniApp]);
   return (
     <>
@@ -488,6 +503,7 @@ function Navigator() {
         </Stack>
       </OfflineBanner>
       <WalletSwitchSheet />
+      {Platform.OS !== "web" && <Splash isReady={launched} />}
     </>
   );
 }
