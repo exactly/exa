@@ -49,6 +49,7 @@ import AppIcon from "../assets/icon.png";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import OfflineBanner from "../components/shared/OfflineBanner";
+import Splash from "../components/shared/Splash";
 import WalletSwitchSheet from "../components/shared/WalletSwitchSheet";
 import release from "../generated/release";
 import en from "../i18n/en.json";
@@ -382,6 +383,7 @@ function Navigator() {
         </Stack>
       </OfflineBanner>
       <WalletSwitchSheet />
+      {Platform.OS !== "web" && <Splash isReady={ready} />}
     </>
   );
 }
