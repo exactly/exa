@@ -75,8 +75,12 @@ export default function worker({
               columns: {},
               with: {
                 cards: {
-                  columns: { id: true, mode: true },
-                  where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
+                  columns: { id: true },
+                  where: and(
+                    inArray(cards.status, ["ACTIVE", "FROZEN"]),
+                    eq(cards.mode, 0),
+                    eq(cards.tenant, isBase ? "BASE" : "OP"),
+                  ),
                 },
               },
             }),
@@ -85,13 +89,13 @@ export default function worker({
       auto &&= collateral - debt >= floor;
       span.setAttribute("exa.autoCredit", auto);
       if (auto) {
-        const card = credential?.cards[0];
-        span.setAttribute("exa.card", card?.id);
-        if (card?.mode === 0) {
+        const ids = credential?.cards.map(({ id }) => id) ?? [];
+        span.setAttribute("exa.cards", ids);
+        if (ids.length > 0) {
           const updated = await database
             .update(cards)
             .set({ mode: 1 })
-            .where(and(eq(cards.id, card.id), eq(cards.mode, 0)))
+            .where(and(inArray(cards.id, ids), eq(cards.mode, 0)))
             .returning({ id: cards.id });
           if (updated.length === 0) return;
           span.setAttribute("exa.mode", 1);
@@ -99,10 +103,10 @@ export default function worker({
             .sendPushNotification({
               userId: job.data.account,
               headings: t("Credit mode activated"),
-              contents: t("Your card is now in credit mode"),
+              contents: t("Your card is now in credit mode", { count: updated.length }),
               idempotencyKey: v5(`https://exact.ly/credit/${job.id}/${job.timestamp}`, v5.URL),
             })
-            .catch((error: unknown) => captureException(error));
+            .catch((error: unknown) => captureException(error, { level: "error" }));
         }
       }
     },
