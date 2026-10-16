@@ -14,6 +14,7 @@ export default async function issueCard({
   details,
   holder,
   idempotencyKey,
+  known = [],
   panda,
   productId,
   source,
@@ -23,13 +24,14 @@ export default async function issueCard({
   details: () => Details | Promise<Details>;
   holder: string;
   idempotencyKey?: string;
+  known?: readonly string[];
   panda: ReturnType<typeof createPanda>;
   productId: Parameters<ReturnType<typeof createPanda>["createCard"]>[1];
   source?: null | string;
 }) {
   const card = await panda
     .getCards(holder)
-    .then((pandaCards) => pandaCards.find(({ status }) => status === "active"))
+    .then((pandaCards) => pandaCards.find(({ id, status }) => status === "active" && !known.includes(id)))
     .then(async (orphan) => {
       if (orphan) {
         captureException(new Error("orphan card adopted"), {
