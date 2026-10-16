@@ -58,12 +58,10 @@ export default {
       },
     }),
     splashScreen({
-      backgroundColor: "#FCFCFC",
       image: "src/assets/splash.png",
-      resizeMode: "contain",
-      imageWidth: 200,
-      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
-      ios: { enableFullScreenImage_legacy: true },
+      imageWidth: 96,
+      backgroundColor: "#FBFDFC",
+      dark: { image: "src/assets/splash-dark.png", backgroundColor: "#171918" },
     }),
     "expo-camera",
     [
