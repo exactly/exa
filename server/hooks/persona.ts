@@ -32,7 +32,7 @@ import { bytesToHex } from "viem";
 
 import domain from "@exactly/common/domain";
 import { chains, isBase } from "@exactly/common/generated/chain";
-import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
+import { CLASSIC_PRODUCT_ID, PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
@@ -333,9 +333,9 @@ export default function hook({
           where: eq(credentials.id, referenceId),
           with: {
             cards: {
-              columns: { id: true },
+              columns: { id: true, productId: true },
               where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
-              limit: 2,
+              limit: 3,
             },
           },
         });
@@ -344,7 +344,10 @@ export default function hook({
           captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "ok" }, 200);
         }
-        if (credential.cards.length > 1) {
+        if (
+          new Set(credential.cards.map(({ productId }) => productId === PHYSICAL_SIGNATURE_PRODUCT_ID)).size <
+          credential.cards.length
+        ) {
           captureException(new Error("multiple cards"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "multiple cards" }, 200);
         }
@@ -362,26 +365,20 @@ export default function hook({
           });
           throw error;
         });
-        if (credential.pandaId && credential.cards[0]) {
-          await panda
-            .updateCard({
-              id: credential.cards[0].id,
-              limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" },
-            })
-            .catch((error: unknown) => {
-              captureException(error, {
-                level: "error",
-                contexts: {
-                  cardLimitDrift: {
-                    referenceId,
-                    limitUsd,
-                    pandaId: credential.pandaId,
-                    cardId: credential.cards[0]?.id ?? null,
-                  },
-                },
-              });
-              throw error;
-            });
+        if (credential.pandaId) {
+          await Promise.all(
+            credential.cards.map(({ id }) =>
+              panda
+                .updateCard({ id, limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" } })
+                .catch((error: unknown) => {
+                  captureException(error, {
+                    level: "error",
+                    contexts: { cardLimitDrift: { referenceId, limitUsd, pandaId: credential.pandaId, cardId: id } },
+                  });
+                  throw error;
+                }),
+            ),
+          );
         }
         return c.json({ code: "ok" }, 200);
       }
