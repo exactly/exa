@@ -7,7 +7,12 @@ import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { usdcAddress } from "@exactly/common/generated/chain";
-import { CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
+import {
+  CLASSIC_PRODUCT_ID,
+  PHYSICAL_SIGNATURE_PRODUCT_ID,
+  PLATINUM_PRODUCT_ID,
+  SIGNATURE_PRODUCT_ID,
+} from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import createPanda from "../../utils/panda";
@@ -145,6 +150,7 @@ describe("panda request", () => {
     const cards = [
       {
         id: "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+        type: "virtual",
         status: "active",
         last4: "4242",
         expirationMonth: "9",
@@ -223,6 +229,7 @@ describe("panda request", () => {
         last4: "4242",
         expirationMonth: "9",
         expirationYear: "2029",
+        type: "virtual",
       },
     ];
     const fetchSpy = vi
@@ -602,6 +609,8 @@ describe("create user", () => {
 });
 
 describe("create card", () => {
+  afterEach(() => vi.clearAllMocks());
+
   const card = {
     id: "card-id",
     userId: "user-id",
@@ -802,6 +811,142 @@ describe("create card", () => {
         }),
       }),
     );
+  });
+
+  it("ships a us physical card with standard method", async () => {
+    const physical = { ...card, type: "physical" };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(physical));
+
+    await expect(
+      panda.createCard("user-id", PHYSICAL_SIGNATURE_PRODUCT_ID, 2_000_000, undefined, undefined, undefined, {
+        displayName: "JOSE NUNEZ",
+        line1: "123 Main St",
+        line2: "Apt 4B",
+        city: "San Francisco",
+        region: "CA",
+        postalCode: "94105",
+        countryCode: "US",
+        phoneNumber: "+14155551234",
+      }),
+    ).resolves.toStrictEqual(physical);
+    expect(fetchSpy).toHaveBeenLastCalledWith(
+      expect.stringContaining("/issuing/users/user-id/cards"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "physical",
+          status: "notActivated",
+          limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+          configuration: { productId: PHYSICAL_SIGNATURE_PRODUCT_ID, displayName: "JOSE NUNEZ" },
+          shipping: {
+            line1: "123 Main St",
+            line2: "Apt 4B",
+            city: "San Francisco",
+            region: "CA",
+            postalCode: "94105",
+            countryCode: "US",
+            phoneNumber: "+14155551234",
+            country: "United States",
+            method: "standard",
+          },
+        }),
+      }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ships a non-us physical card with international method", async () => {
+    const physical = { ...card, type: "physical" };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(physical));
+
+    await expect(
+      panda.createCard("user-id", PHYSICAL_SIGNATURE_PRODUCT_ID, undefined, undefined, undefined, undefined, {
+        line1: "Av. Corrientes 1234",
+        city: "Buenos Aires",
+        region: "Buenos Aires",
+        postalCode: "C1043",
+        countryCode: "AR",
+        phoneNumber: "+541143211234",
+      }),
+    ).resolves.toStrictEqual(physical);
+    expect(fetchSpy).toHaveBeenLastCalledWith(
+      expect.stringContaining("/issuing/users/user-id/cards"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "physical",
+          status: "notActivated",
+          limit: { amount: 1_000_000, frequency: "per7DayPeriod" },
+          configuration: { productId: PHYSICAL_SIGNATURE_PRODUCT_ID },
+          shipping: {
+            line1: "Av. Corrientes 1234",
+            city: "Buenos Aires",
+            region: "Buenos Aires",
+            postalCode: "C1043",
+            countryCode: "AR",
+            phoneNumber: "+541143211234",
+            country: "Argentina",
+            method: "international",
+          },
+        }),
+      }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("embosses the card name when a physical card has no display name", async () => {
+    const physical = { ...card, type: "physical" };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(physical));
+
+    await expect(
+      panda.createCard(
+        "user-id",
+        PHYSICAL_SIGNATURE_PRODUCT_ID,
+        undefined,
+        undefined,
+        undefined,
+        "Anna Wójcik-O'Neil", // cspell:ignore Wójcik
+        {
+          line1: "Av. Corrientes 1234",
+          city: "Buenos Aires",
+          region: "Buenos Aires",
+          postalCode: "C1043",
+          countryCode: "AR",
+          phoneNumber: "+541143211234",
+        },
+      ),
+    ).resolves.toStrictEqual(physical);
+    expect(fetchSpy).toHaveBeenLastCalledWith(
+      expect.stringContaining("/issuing/users/user-id/cards"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "physical",
+          status: "notActivated",
+          limit: { amount: 1_000_000, frequency: "per7DayPeriod" },
+          configuration: { productId: PHYSICAL_SIGNATURE_PRODUCT_ID, displayName: "Anna Wojcik-ONeil" }, // cspell:ignore Wojcik
+          shipping: {
+            line1: "Av. Corrientes 1234",
+            city: "Buenos Aires",
+            region: "Buenos Aires",
+            postalCode: "C1043",
+            countryCode: "AR",
+            phoneNumber: "+541143211234",
+            country: "Argentina",
+            method: "international",
+          },
+        }),
+      }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("rejects a physical card without shipping", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockClear();
+
+    await expect(panda.createCard("user-id", PHYSICAL_SIGNATURE_PRODUCT_ID)).rejects.toThrow(ValiError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
   });
 });
 

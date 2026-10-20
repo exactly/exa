@@ -357,7 +357,7 @@ export default function hook({
                   status: "pending",
                   ...cardEntry(payload.body.spend),
                 },
-                card: { id: payload.body.spend.cardId },
+                card: { id: payload.body.spend.cardId, isVirtual: payload.body.spend.cardType === "virtual" },
                 ...(payload.body.spend.authorizationMethod && {
                   customString: { authorizationMethod: payload.body.spend.authorizationMethod },
                 }),

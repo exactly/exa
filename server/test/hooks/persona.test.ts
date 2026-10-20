@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { chains, exaAccountFactoryAddress } from "@exactly/common/generated/chain";
-import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
+import { CLASSIC_PRODUCT_ID, PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import database, { cards, credentials } from "../../database";
@@ -915,6 +915,41 @@ describe("card limit case", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("updates the limit of a virtual and a physical card", async () => {
+    await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
+    await database.insert(cards).values([
+      { id: "case-card", credentialId: referenceId, tenant: "OP", lastFour: "1234" },
+      {
+        id: "case-card-physical",
+        credentialId: referenceId,
+        tenant: "OP",
+        lastFour: "5678",
+        status: "FROZEN",
+        productId: PHYSICAL_SIGNATURE_PRODUCT_ID,
+      },
+    ]);
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "updateCardLimit").mockResolvedValueOnce(cardLimitUpdateResponse);
+    vi.spyOn(panda, "updateCard").mockResolvedValue(cardUpdateResponse);
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, 20_000);
+    expect(panda.updateCard).toHaveBeenCalledTimes(2);
+    expect(panda.updateCard).toHaveBeenCalledWith({
+      id: "case-card",
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(panda.updateCard).toHaveBeenCalledWith({
+      id: "case-card-physical",
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("captures and skips limit updates when credential has multiple cards", async () => {
     await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
     await database.insert(cards).values([
@@ -1216,7 +1251,7 @@ describe("business representative", () => {
     );
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(allow.enqueue.mock.calls).toStrictEqual(
       [...chains.keys()].map((chainId) => [
@@ -1300,7 +1335,7 @@ describe("business representative", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(captureException).not.toHaveBeenCalled();
     await expect(
@@ -1334,6 +1369,7 @@ describe("business representative", () => {
         "evt_representative_123",
         undefined,
         "Mohamed El-Masry", // cspell:ignore Masry
+        undefined,
       ],
     ]);
     expect(captureException).not.toHaveBeenCalled();
@@ -1369,7 +1405,15 @@ describe("business representative", () => {
     ]);
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, "Mohamed El-Masry"],
+      [
+        "authorized-user",
+        CLASSIC_PRODUCT_ID,
+        undefined,
+        "evt_representative_123",
+        undefined,
+        "Mohamed El-Masry",
+        undefined,
+      ],
     ]);
     expect(captureException).not.toHaveBeenCalled();
     await expect(
@@ -1393,7 +1437,7 @@ describe("business representative", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, 115, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, 115, "evt_representative_123", undefined, undefined, undefined],
     ]);
   });
 
@@ -1616,7 +1660,7 @@ describe("business representative", () => {
     );
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
     expect(captureException).not.toHaveBeenCalled();
@@ -1653,7 +1697,7 @@ describe("business representative", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "card limit reached" });
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError) as ServiceError, {
       level: "warning",
@@ -1683,7 +1727,7 @@ describe("business representative", () => {
     expect(response.status).toBe(500);
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined],
+      ["authorized-user", CLASSIC_PRODUCT_ID, undefined, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(errorConsole).toHaveBeenCalledWith(expect.any(ServiceError));
     expect(captureException).not.toHaveBeenCalled();
@@ -1822,7 +1866,7 @@ describe("business representative", () => {
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("business-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
-      ["business-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined],
+      ["business-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined, undefined],
     ]);
     expect(allow.enqueue).toHaveBeenCalledTimes(chains.size);
     expect(captureException).not.toHaveBeenCalled();
