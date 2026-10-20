@@ -1,6 +1,7 @@
 import { captureException } from "@sentry/node";
 
 import { isBase } from "@exactly/common/generated/chain";
+import { PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 
 import { cards } from "../database/schema";
 
@@ -17,6 +18,7 @@ export default async function issueCard({
   known = [],
   panda,
   productId,
+  shipping,
   source,
 }: {
   credentialId: string;
@@ -27,11 +29,19 @@ export default async function issueCard({
   known?: readonly string[];
   panda: ReturnType<typeof createPanda>;
   productId: Parameters<ReturnType<typeof createPanda>["createCard"]>[1];
+  shipping?: Parameters<ReturnType<typeof createPanda>["createCard"]>[6];
   source?: null | string;
 }) {
   const card = await panda
     .getCards(holder)
-    .then((pandaCards) => pandaCards.find(({ id, status }) => status === "active" && !known.includes(id)))
+    .then((pandaCards) =>
+      pandaCards.find(
+        ({ id, status, type }) =>
+          status === (productId === PHYSICAL_SIGNATURE_PRODUCT_ID ? "notActivated" : "active") &&
+          type === (productId === PHYSICAL_SIGNATURE_PRODUCT_ID ? "physical" : "virtual") &&
+          !known.includes(id),
+      ),
+    )
     .then(async (orphan) => {
       if (orphan) {
         captureException(new Error("orphan card adopted"), {
@@ -46,11 +56,18 @@ export default async function issueCard({
         return orphan;
       }
       const { limit, name } = await details();
-      return panda.createCard(holder, productId, limit, idempotencyKey, source, await name());
+      return panda.createCard(holder, productId, limit, idempotencyKey, source, await name(), shipping);
     });
-  await database
-    .insert(cards)
-    .values([{ id: card.id, credentialId, tenant: isBase ? "BASE" : "OP", lastFour: card.last4, productId }]);
+  await database.insert(cards).values([
+    {
+      id: card.id,
+      credentialId,
+      tenant: isBase ? "BASE" : "OP",
+      lastFour: card.last4,
+      status: productId === PHYSICAL_SIGNATURE_PRODUCT_ID ? "FROZEN" : "ACTIVE",
+      productId,
+    },
+  ]);
   return card;
 }
 
