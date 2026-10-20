@@ -542,6 +542,44 @@ describe("card operations", () => {
         expect(response.status).toBe(200);
       });
 
+      it("authorizes physical cards", async () => {
+        const span = spyRiskSpan();
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "card", cardType: "physical" },
+            },
+          },
+        });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(sardine.risk).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ customerId: "cred", card: { id: "card", isVirtual: false } }),
+        );
+        await expect(span).resolves.toStrictEqual([
+          "tx.risk.authorization",
+          { "exa.level": "low", "exa.score": undefined, "exa.status": "Success", "exa.aml": "low" },
+        ]);
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          event: "TransactionAuthorized",
+          properties: {
+            type: "panda",
+            cardId: "card",
+            cardMode: 0,
+            source: null,
+            usdAmount: 9,
+            merchant: { name: "99999", category: "food", city: "buenos aires", country: "AR" },
+          },
+        });
+        expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("authorizes debit", async () => {
         await database
           .insert(cards)
@@ -694,7 +732,7 @@ describe("card operations", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(sardine.risk).toHaveBeenCalledWith(
           expect.objectContaining({
-            card: { id: "risk-pending" },
+            card: { id: "risk-pending", isVirtual: true },
             customString: { authorizationMethod: "Normal presentment" },
           }),
         );
@@ -762,7 +800,7 @@ describe("card operations", () => {
                 entryInfo: { card: "card_not_present", cardHolder: "ecommerce", pan: "apple_pay" },
                 authentication: { method: "3ds" },
               },
-              card: { id: "risk-entry" },
+              card: { id: "risk-entry", isVirtual: true },
               customString: { authorizationMethod: "59" },
             },
           ],
@@ -1455,7 +1493,7 @@ describe("card operations", () => {
                 },
                 status: "pending",
               },
-              card: { id: "local-purchase" },
+              card: { id: "local-purchase", isVirtual: true },
             },
           ],
         ]);
@@ -1517,7 +1555,7 @@ describe("card operations", () => {
                 },
                 status: "pending",
               },
-              card: { id: "usd-refund" },
+              card: { id: "usd-refund", isVirtual: true },
             },
           ],
         ]);
@@ -1579,7 +1617,7 @@ describe("card operations", () => {
                 },
                 status: "pending",
               },
-              card: { id: "local-refund" },
+              card: { id: "local-refund", isVirtual: true },
             },
           ],
         ]);
@@ -1653,7 +1691,9 @@ describe("card operations", () => {
           await vi.waitFor(() =>
             expect(
               sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
-            ).toStrictEqual([[expect.objectContaining({ customerId: "cred", card: { id: "drain" } })]]),
+            ).toStrictEqual([
+              [expect.objectContaining({ customerId: "cred", card: { id: "drain", isVirtual: true } })],
+            ]),
           );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(557);
@@ -1729,7 +1769,9 @@ describe("card operations", () => {
           await vi.waitFor(() =>
             expect(
               sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
-            ).toStrictEqual([[expect.objectContaining({ customerId: "cred", card: { id: "drain" } })]]),
+            ).toStrictEqual([
+              [expect.objectContaining({ customerId: "cred", card: { id: "drain", isVirtual: true } })],
+            ]),
           );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(550);
@@ -2064,7 +2106,9 @@ describe("card operations", () => {
           await vi.waitFor(() =>
             expect(
               sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
-            ).toStrictEqual([[expect.objectContaining({ customerId: "outsider", card: { id: "outsider" } })]]),
+            ).toStrictEqual([
+              [expect.objectContaining({ customerId: "outsider", card: { id: "outsider", isVirtual: true } })],
+            ]),
           );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(550);
@@ -2245,7 +2289,7 @@ describe("card operations", () => {
         });
         await vi.waitFor(() =>
           expect(sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId)).toStrictEqual(
-            [[expect.objectContaining({ customerId: "mixed", card: { id: "mixed" } })]],
+            [[expect.objectContaining({ customerId: "mixed", card: { id: "mixed", isVirtual: true } })]],
           ),
         );
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
@@ -2371,7 +2415,7 @@ describe("card operations", () => {
         ]);
         await vi.waitFor(() =>
           expect(sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId)).toStrictEqual(
-            [[expect.objectContaining({ customerId: "borrower", card: { id: "borrower" } })]],
+            [[expect.objectContaining({ customerId: "borrower", card: { id: "borrower", isVirtual: true } })]],
           ),
         );
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
@@ -11790,6 +11834,23 @@ describe("webhooks", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "user not found" });
     expect(setUser).not.toHaveBeenCalled();
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("enqueues physical card updated webhooks", async () => {
+    const response = await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        body: { ...cardUpdated.json.body, type: "physical", tokenWallets: ["Apple"], userId: "cred" },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(segment.track).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
 
