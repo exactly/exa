@@ -471,7 +471,7 @@ export default function Review() {
             <Button
               primary
               onPress={() => {
-                router.dismissTo("/pending-proposals");
+                router.navigate("/pending-proposals");
               }}
             >
               <Button.Text>{t("Go to Requests")}</Button.Text>
