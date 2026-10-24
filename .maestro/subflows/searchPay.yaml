@@ -1,0 +1,10 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runFlow: { file: tapAria.yaml, env: { aria: Swap } }
+- tapOn: { id: Select token, index: 0 }
+- assertVisible: { text: USDC, below: Search by token name or address }
+- tapOn: Search by token name or address
+- inputText: weth
+- assertVisible: No tokens found
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
