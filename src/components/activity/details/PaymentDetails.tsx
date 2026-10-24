@@ -1,6 +1,5 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "react-native";
 
 import { Separator, XStack, YStack } from "tamagui";
 
@@ -9,6 +8,7 @@ import { CircleHelp } from "../../../generated/icons/CircleHelp";
 import { CreditCard } from "../../../generated/icons/CreditCard";
 import { presentArticle } from "../../../utils/intercom";
 import reportError from "../../../utils/reportError";
+import IconButton from "../../shared/IconButton";
 import Text from "../../shared/Text";
 
 import type { CreditActivity, DebitActivity, InstallmentsActivity } from "@exactly/server/api/activity";
@@ -25,13 +25,14 @@ export default function PaymentDetails({ item }: { item: CreditActivity | DebitA
           <Text emphasized headline>
             {t("Payment details")}
           </Text>
-          <Pressable
+          <IconButton
+            icon={CircleHelp}
+            size={18}
+            aria-label={t("Help")}
             onPress={() => {
               presentArticle("11498255").catch(reportError);
             }}
-          >
-            <CircleHelp size={18} color="uiNeutralPrimary" />
-          </Pressable>
+          />
         </XStack>
         <Separator height={1} borderColor="borderNeutralSoft" />
       </YStack>
