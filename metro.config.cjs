@@ -1,9 +1,14 @@
 const { getExpoTransformer, getReactNativeTransformer } = require("react-native-svg-transformer");
 const reactNativeSvgTransformer = require("react-native-svg-transformer/expo");
 
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 
+const fork = path.join(__dirname, "patches/expo-router/");
+const router = path.join(path.dirname(require.resolve("expo-router/package.json")), "build/");
+const { version: routerVersion } = require("expo-router/package.json");
+if (routerVersion !== "55.0.8")
+  throw new Error(`patches/expo-router is a copy of expo-router 55.0.8, not ${routerVersion}`);
 const rawTransformer = getExpoTransformer() ?? getReactNativeTransformer();
 const themeable = /\b(fill|stroke)="#([0-9a-f]{6})"/g;
 
@@ -45,6 +50,16 @@ module.exports = function config() {
           !/^(?:en|es|pt)(?:-|$)/.test(moduleName.slice("./locale/".length).replace(/\.js$/, ""))
         ) {
           return { type: "empty" };
+        }
+        if (platform === "web" && [fork, router].some((root) => context.originModulePath.startsWith(root))) {
+          const resolution = context.resolveRequest(
+            { ...context, originModulePath: context.originModulePath.replace(fork, router) },
+            moduleName,
+            platform,
+          );
+          if (resolution.type !== "sourceFile" || !resolution.filePath.startsWith(router)) return resolution;
+          const filePath = resolution.filePath.replace(router, fork);
+          return existsSync(filePath) ? { type: "sourceFile", filePath } : resolution;
         }
         if (platform !== "web" && moduleName === "node:worker_threads") return { type: "empty" };
         if (platform !== "web" && /^(?:viem|ox)\//.test(moduleName)) {
