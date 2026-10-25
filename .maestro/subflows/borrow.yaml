@@ -24,6 +24,12 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: sign.yaml
 - extendedWaitUntil: { visible: Funding request sent, timeout: 180000 }
 - runFlow: getAccount.yaml
+- runFlow:
+    when: { true: "${!!requests}" }
+    commands:
+      - tapOn: Go to Requests
+      - assertVisible: { text: Protocol borrow, index: "${installments - 1}" }
+      - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runScript:
     file: ../dist/hookProposals.js
     env:
@@ -31,7 +37,7 @@ appId: ${APP_ID ?? "app.exactly"}
       count: "${installments}"
       amount: "${amount}"
       receiver: "${receiver ?? output.account}"
-- tapOn: Close
+- tapOn: { text: Close, below: Funding request sent }
 - runFlow:
     file: ../subflows/tapWhileAria.yaml
     env: { aria: Pending proposals, tap: Home }
