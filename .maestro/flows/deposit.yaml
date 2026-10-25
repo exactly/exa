@@ -3,7 +3,12 @@ env:
   method: ${method ?? "webauthn"}
 ---
 - runFlow: ../subflows/launch.yaml
+- openLink: ${APP_ID}
+- assertVisible: Good (morning|afternoon|evening)!
 - runFlow: ../subflows/deposit.yaml
+- pressKey: Forward
+- assertVisible: USDC, ETH, stocks, and more
+- back
 - runScript: { file: ../dist/mint.js, env: { asset: ETH, to: "${output.credential}", amount: "2" } }
 - runScript: { file: ../dist/mint.js, env: { asset: ETH, to: "${output.credential}", amount: "1", network: Anvil2 } }
 - runScript:
