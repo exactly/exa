@@ -131,6 +131,7 @@ export default define({
       ],
       sources: { production: persona, sandbox: persona },
     },
+    sponsor: { secrets: ["postgres-url", "token"] },
   },
   workers: {
     allow: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["allower"], timeout: "300s" },
