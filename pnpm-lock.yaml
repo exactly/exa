@@ -1036,6 +1036,9 @@ importers:
       hono:
         specifier: 'catalog:'
         version: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
       ponder:
         specifier: ^0.18.10
         version: 0.18.10(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@6.0.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7)
@@ -1046,6 +1049,9 @@ importers:
       '@types/node':
         specifier: ^25.5.0
         version: 25.5.0
+      '@types/pg':
+        specifier: ^8.20.0
+        version: 8.20.0
       eslint:
         specifier: 'catalog:'
         version: 9.39.4
