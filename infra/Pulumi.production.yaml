@@ -8,4 +8,5 @@ config:
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
+  exa:sponsorMinimum: 1
   exa:whatsappPhoneNumberId: "1287864854409817"
