@@ -250,6 +250,8 @@ overrides:
   '@astrojs/starlight>satteri@0.10': ^0.11.7
   '@fastify/cors@8': ^11.3.1
   '@fastify/websocket@10': ^11.3.4
+  '@graphql-tools/utils@10': ^12.1.0
+  '@graphql-tools/utils@11': ^12.1.0
   '@hono/node-server': ^2.1.7
   '@humanfs/node@0.16.7': ^0.16.8
   '@modelcontextprotocol/server@2.0.0': ^2.3.1
@@ -272,6 +274,7 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   css-what@<8.1.0: ^8.1.0
   d3-color@1: ^3.1.0
+  drizzle-orm@0.41.0: ^0.45.2
   esbuild@0.18.20: ^0.25.0
   esbuild@0.27.7: ^0.28.1
   fast-uri@3.1.5: ^3.1.7
@@ -307,6 +310,7 @@ overrides:
   typescript@5: ^5.9.3
   unicorn-magic@0.3.0: ^0.2.0
   use-sync-external-store@1.4.0: ^1.6.0
+  vite@8.3.1: ^8.3.4
   ws@>=8 <8.23.0: ^8.23.0
   ws@>=7 <7.5.14: ^7.5.14
   yauzl: ^3.2.1
@@ -914,10 +918,10 @@ importers:
         version: 5.6.1
       modular-account:
         specifier: alchemyplatform/modular-account#c81e7122eb46e13447afa3f2e0d2537cf2792beb
-        version: https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb
+        version: git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb
       modular-account-libs:
         specifier: erc6900/modular-account-libs#v0.7.1
-        version: https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953
+        version: git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953
       solady:
         specifier: ^0.1.26
         version: 0.1.26
@@ -926,10 +930,10 @@ importers:
         version: solady@0.0.227
       webauthn-owner-plugin:
         specifier: exactly/webauthn-owner-plugin#9c0c38b
-        version: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda
+        version: git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda
       webauthn-sol:
         specifier: base/webauthn-sol#v1.0.0
-        version: https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2
+        version: git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2
     devDependencies:
       '@exactly/protocol':
         specifier: ^0.2.25
@@ -951,19 +955,19 @@ importers:
         version: accountabstraction@git+https://github.com/eth-infinitism/account-abstraction.git#abff2aca61a8f0934e533d0d352978055fddbd96
       forge-std:
         specifier: foundry-rs/forge-std#v1.15.0
-        version: https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398
+        version: git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398
       fresh-crypto-lib:
         specifier: rdubois-crypto/FreshCryptoLib#fd2a0e6e64609ade0b0c165e4d66de8106a70db6
-        version: https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6
+        version: git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6
       solhint:
         specifier: ^6.1.0
         version: 6.1.0(typescript@5.9.3)
       solmate:
         specifier: transmissions11/solmate#v7
-        version: '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc'
+        version: '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc'
       surl:
         specifier: memester-xyz/surl
-        version: https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a
+        version: git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -1329,7 +1333,7 @@ importers:
         version: 9.0.4(debug@4.4.3)
       webauthn-owner-plugin:
         specifier: exactly/webauthn-owner-plugin#9c0c38b
-        version: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda
+        version: git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda
 
 packages:
 
@@ -3927,18 +3931,6 @@ packages:
     peerDependencies:
       graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
-  '@graphql-tools/utils@10.11.0':
-    resolution: {integrity: sha512-iBFR9GXIs0gCD+yc3hoNswViL1O5josI33dUqiNStFI/MHLCEPduasceAcazRH77YONKNiviHBV8f7OgcT4o2Q==}
-    engines: {node: '>=16.0.0'}
-    peerDependencies:
-      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
-
-  '@graphql-tools/utils@11.2.2':
-    resolution: {integrity: sha512-Do2A/t6ayqOma8m7PvpYMsCBswL+NB35BQSng4GWSBqafL2/BnfAZy/NSENPwV721Rm2fG0BHETFC0+FJJZmLw==}
-    engines: {node: '>=16.0.0'}
-    peerDependencies:
-      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
-
   '@graphql-tools/utils@12.1.0':
     resolution: {integrity: sha512-+mOuIX7u83/BHG0L9JviMzKid1j35cxOWhLoox47TXHAJ6Tnn30RgrmEQPmk1FhmaQbhJEcwYBDVyieUvZopJw==}
     engines: {node: '>=16.0.0'}
@@ -5633,8 +5625,8 @@ packages:
       '@types/react':
         optional: true
 
-  '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc':
-    resolution: {gitHosted: true, integrity: sha512-IDkimq4MCCW59JG5wNc9rnNXYnoqPNeu+BI6d7TmQrn6b7w4Cyd17CF8Si8ch4ZTwboDGMpGmr4lo8PJ5pdNXA==, tarball: https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc}
+  '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc':
+    resolution: {commit: eaa7041378f9a6c12f943de08a6c41b31a9870fc, repo: https://github.com/transmissions11/solmate.git, type: git}
     version: 7.0.0-alpha.3
 
   '@react-native-async-storage/async-storage@2.2.0':
@@ -6391,11 +6383,13 @@ packages:
   '@sentry/cli@3.3.4':
     resolution: {integrity: sha512-r97H1GTdaRs1qhTvbzyomclPesrt4vpjY2W7KGtgSOa5ynQsXKajsM5oJOtNW99O1pNNMZFlR1mmGDMHOxYm4g==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/cli@3.6.2':
     resolution: {integrity: sha512-/OcDsuz005C1tuauNhTd8/XNBHCfHiy46Wru4hAKBaziywgSA52lMSEznh6mWmHjPe/FoaDLpYt3Zd9qk3G0RA==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/conventions@0.16.0':
@@ -7345,7 +7339,7 @@ packages:
   '@tamagui/vite-plugin@3.2.0':
     resolution: {integrity: sha512-SmYOhXREgSFkU2+QJC/bT34m1c+JyG7o7bi8Lpv3OSdeDNowqKhz3FvD+IW9JGSaE9ox264p0ib2Zu2iUCt+JA==}
     peerDependencies:
-      vite: ^8.0.3
+      vite: ^8.3.4
     peerDependenciesMeta:
       vite:
         optional: true
@@ -8114,7 +8108,7 @@ packages:
     resolution: {integrity: sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==}
     peerDependencies:
       msw: ^2.4.9 || ^3.0.0
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       msw:
         optional: true
@@ -9978,95 +9972,6 @@ packages:
     resolution: {integrity: sha512-7OZcmQUrdGI+DUNNsKBn1aW8qSoKuTH7d0mYgSP8bAzdFzKoovxEFnoGQp2dVs82EOJeYycqRtciopszwUf8bw==}
     hasBin: true
 
-  drizzle-orm@0.41.0:
-    resolution: {integrity: sha512-7A4ZxhHk9gdlXmTdPj/lREtP+3u8KvZ4yEN6MYVxBzZGex5Wtdc+CWSbu7btgF6TB0N+MNPrvW7RKBbxJchs/Q==}
-    peerDependencies:
-      '@aws-sdk/client-rds-data': '>=3'
-      '@cloudflare/workers-types': '>=4'
-      '@electric-sql/pglite': '>=0.2.0'
-      '@libsql/client': '>=0.10.0'
-      '@libsql/client-wasm': '>=0.10.0'
-      '@neondatabase/serverless': '>=0.10.0'
-      '@op-engineering/op-sqlite': '>=2'
-      '@opentelemetry/api': ^1.4.1
-      '@planetscale/database': '>=1'
-      '@prisma/client': '*'
-      '@tidbcloud/serverless': '*'
-      '@types/better-sqlite3': '*'
-      '@types/pg': '*'
-      '@types/sql.js': '*'
-      '@vercel/postgres': '>=0.8.0'
-      '@xata.io/client': '*'
-      better-sqlite3: '>=7'
-      bun-types: '*'
-      expo-sqlite: '>=14.0.0'
-      gel: '>=2'
-      knex: '*'
-      kysely: '*'
-      mysql2: '>=2'
-      pg: '>=8'
-      postgres: '>=3'
-      prisma: '*'
-      sql.js: '>=1'
-      sqlite3: '>=5'
-    peerDependenciesMeta:
-      '@aws-sdk/client-rds-data':
-        optional: true
-      '@cloudflare/workers-types':
-        optional: true
-      '@electric-sql/pglite':
-        optional: true
-      '@libsql/client':
-        optional: true
-      '@libsql/client-wasm':
-        optional: true
-      '@neondatabase/serverless':
-        optional: true
-      '@op-engineering/op-sqlite':
-        optional: true
-      '@opentelemetry/api':
-        optional: true
-      '@planetscale/database':
-        optional: true
-      '@prisma/client':
-        optional: true
-      '@tidbcloud/serverless':
-        optional: true
-      '@types/better-sqlite3':
-        optional: true
-      '@types/pg':
-        optional: true
-      '@types/sql.js':
-        optional: true
-      '@vercel/postgres':
-        optional: true
-      '@xata.io/client':
-        optional: true
-      better-sqlite3:
-        optional: true
-      bun-types:
-        optional: true
-      expo-sqlite:
-        optional: true
-      gel:
-        optional: true
-      knex:
-        optional: true
-      kysely:
-        optional: true
-      mysql2:
-        optional: true
-      pg:
-        optional: true
-      postgres:
-        optional: true
-      prisma:
-        optional: true
-      sql.js:
-        optional: true
-      sqlite3:
-        optional: true
-
   drizzle-orm@0.45.2:
     resolution: {integrity: sha512-kY0BSaTNYWnoDMVoyY8uxmyHjpJW1geOmBMdSSicKo9CIIWkSxMIj2rkeSR51b8KAPB7m+qysjuHme5nKP+E5Q==}
     peerDependencies:
@@ -11256,8 +11161,8 @@ packages:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
     engines: {node: '>= 0.4'}
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398:
-    resolution: {gitHosted: true, integrity: sha512-nm0eLdbGRP9DY/keWSyz6nGNGLQeXw5o++DsZK2bkOJWliJZiGptMtQ7utvA7JyO0mxbuGJZkNbtYswALq66qg==, tarball: https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398}
+  forge-std@git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398:
+    resolution: {commit: 0844d7e1fc5e60d77b68e469bff60265f236c398, repo: https://github.com/foundry-rs/forge-std.git, type: git}
     version: 1.15.0
 
   form-data-encoder@2.1.4:
@@ -11293,8 +11198,8 @@ packages:
   framesync@6.0.1:
     resolution: {integrity: sha512-fUY88kXvGiIItgNC7wcTOl0SNRCVXMKSWW2Yzfmn7EKNc+MpCzcz9DhdHcdjbrtN3c6R4H5dTY2jiCpPdysEjA==}
 
-  fresh-crypto-lib@https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6:
-    resolution: {gitHosted: true, integrity: sha512-9f3WvfKlrlLTfC4Z0TjfnCYz/ZexRumY/mGBx4QBRiNaVVx00aJrA+ersfpIpaadnl2zQRatlv480tjc9ShBbw==, tarball: https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6}
+  fresh-crypto-lib@git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6:
+    resolution: {commit: fd2a0e6e64609ade0b0c165e4d66de8106a70db6, repo: https://github.com/rdubois-crypto/FreshCryptoLib.git, type: git}
     version: 0.0.0
 
   fresh@0.5.2:
@@ -13328,12 +13233,12 @@ packages:
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
 
-  modular-account-libs@https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953:
-    resolution: {gitHosted: true, integrity: sha512-nvoIGwsRt7LfsuZ5B3TyLOHnNXNsVphE6sGOnrTuzmKa77pAQLMXClfz1fp/vIbmCzMs3zgxmLZEpB3fzqHLjA==, tarball: https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953}
+  modular-account-libs@git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953:
+    resolution: {commit: 5d9d0e403332251045eee2954c2a8b7ea0bae953, repo: https://github.com/erc6900/modular-account-libs.git, type: git}
     version: 0.7.0
 
-  modular-account@https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb:
-    resolution: {gitHosted: true, integrity: sha512-srHbFjSh7iy8d6vFYRxDtkXduu3gau730cKhi8uCB5nOouvZGEuwWMsvHfYWN0VP6oRid96S6V7LP4iM/bpaLA==, tarball: https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb}
+  modular-account@git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb:
+    resolution: {commit: c81e7122eb46e13447afa3f2e0d2537cf2792beb, repo: https://github.com/alchemyplatform/modular-account.git, type: git}
     version: v1.0.1
 
   module-details-from-path@1.0.4:
@@ -15456,8 +15361,8 @@ packages:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
 
-  surl@https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a:
-    resolution: {gitHosted: true, integrity: sha512-DKIsQPjjOnqlUi2/h7oapmNRfwWLNqn6V/tLMUbAiPb0mVnWD1rvLWekMCiEqvP52dn00nhE9vK4sTsrK1AZTQ==, tarball: https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a}
+  surl@git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a:
+    resolution: {commit: 5f92a5260c8e0198ca3ee6a16255d6cda4e0887a, repo: https://github.com/memester-xyz/surl.git, type: git}
     version: 0.0.0
 
   svg-arc-to-cubic-bezier@3.2.0:
@@ -16125,49 +16030,6 @@ packages:
     resolution: {integrity: sha512-t20zYkrSf868+j/p31cRIGN28Phrjm3nRSLR2fyc2tiWi4cZGVdv68yNlwnIINTkMTmPoMiSlc0OadaO7DXZaQ==}
     engines: {node: '>= 6'}
 
-  vite@8.3.1:
-    resolution: {integrity: sha512-/bvH9E9tmCXRGp2uXY3WbOldqpTwFkbha/8ANaEQ6VkxhH60KyqLwgZq6lG2y+4uT55x9+9eUHMpQ7uGnOCKjA==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      '@types/node': ^20.19.0 || >=22.12.0
-      '@vitejs/devtools': ^0.7.1
-      esbuild: ^0.28.1
-      jiti: '>=1.21.0'
-      less: ^4.0.0
-      sass: ^1.70.0
-      sass-embedded: ^1.70.0
-      stylus: '>=0.54.8'
-      sugarss: ^5.0.0
-      terser: ^5.51.3
-      tsx: ^4.8.1
-      yaml: ^2.4.2
-    peerDependenciesMeta:
-      '@types/node':
-        optional: true
-      '@vitejs/devtools':
-        optional: true
-      esbuild:
-        optional: true
-      jiti:
-        optional: true
-      less:
-        optional: true
-      sass:
-        optional: true
-      sass-embedded:
-        optional: true
-      stylus:
-        optional: true
-      sugarss:
-        optional: true
-      terser:
-        optional: true
-      tsx:
-        optional: true
-      yaml:
-        optional: true
-
   vite@8.3.4:
     resolution: {integrity: sha512-IftLE8phJhdNRIGNEV4JCCvfNScoZQVfcXaN8TQropWGJtOHcu+iAB9pHcuGvmEb/kddw0LBe/jS8ztdC6xdiQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -16257,7 +16119,7 @@ packages:
   vitefu@1.1.3:
     resolution: {integrity: sha512-ub4okH7Z5KLjb6hDyjqrGXqWtWvoYdU3IGm/NorpgHncKoLTCfRIbvlhBm7r0YstIaQRYlp4yEbFqDcKSzXSSg==}
     peerDependencies:
-      vite: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       vite:
         optional: true
@@ -16278,7 +16140,7 @@ packages:
       '@vitest/ui': 5.0.5
       happy-dom: '*'
       jsdom: '*'
-      vite: ^6.4.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -16359,15 +16221,15 @@ packages:
     resolution: {integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==}
     engines: {node: '>= 8'}
 
-  webauthn-owner-plugin@https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda:
-    resolution: {gitHosted: true, integrity: sha512-yibBPzOEH5biyThe7DG6cYJeP5z5bj4TTvU5F8A8zCq4uJHxABm9AxSbPjhpZmRX9CKgobrFoObcT1wFxqVesg==, tarball: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda}
+  webauthn-owner-plugin@git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda:
+    resolution: {commit: 9c0c38bd63c2aa70b60c03c815e9de108e264cda, repo: https://github.com/exactly/webauthn-owner-plugin.git, type: git}
     version: 0.0.0
 
   webauthn-p256@0.0.10:
     resolution: {integrity: sha512-EeYD+gmIT80YkSIDb2iWq0lq2zbHo1CxHlQTeJ+KkCILWpVy3zASH3ByD4bopzfk0uCwXxLqKGLqp2W4O28VFA==}
 
-  webauthn-sol@https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2:
-    resolution: {gitHosted: true, integrity: sha512-pTBB+/Emirl8CQgUGY2vXDWPNAt8+wO251JDofOIjoQ/9uGCwzuebMnSE5EvsgqAse9LsSB7EKdM8pBclLAovA==, tarball: https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2}
+  webauthn-sol@git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2:
+    resolution: {commit: 619f20ab0f074fef41066ee4ab24849a913263b2, repo: https://github.com/base/webauthn-sol.git, type: git}
     version: 0.0.0
 
   webcrypto-core@1.8.1:
@@ -16577,6 +16439,7 @@ packages:
 
   yuku-analyzer@0.6.1:
     resolution: {integrity: sha512-MDfksqhepu1Fneo9i3EL2tsqWBBUNVcdtLtyEwaGTeFdcMfQ+pya9UatnjeRRTZTmlkJpyIy9mOfWYbxtYwINg==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod-from-json-schema@0.5.6:
     resolution: {integrity: sha512-U33AJ7ZWS6y9XNSzMWcdy8hRAvZmWhTtpYJu0SXPT5AArbc9nq2ur7Magzmn5RF9KBV4b3FP0nCpmqqlfXlR9w==}
@@ -20144,7 +20007,7 @@ snapshots:
 
   '@graphql-tools/executor@1.5.7(graphql@16.8.2)':
     dependencies:
-      '@graphql-tools/utils': 11.2.2(graphql@16.8.2)
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
       '@graphql-typed-document-node/core': 3.2.0(graphql@16.8.2)
       '@repeaterjs/repeater': 3.1.0
       '@whatwg-node/disposablestack': 0.0.6
@@ -20162,22 +20025,6 @@ snapshots:
     dependencies:
       '@graphql-tools/merge': 9.2.8(graphql@16.8.2)
       '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
-      graphql: 16.8.2
-      tslib: 2.8.1
-
-  '@graphql-tools/utils@10.11.0(graphql@16.8.2)':
-    dependencies:
-      '@graphql-typed-document-node/core': 3.2.0(graphql@16.8.2)
-      '@whatwg-node/promise-helpers': 1.3.2
-      cross-inspect: 1.0.1
-      graphql: 16.8.2
-      tslib: 2.8.1
-
-  '@graphql-tools/utils@11.2.2(graphql@16.8.2)':
-    dependencies:
-      '@graphql-typed-document-node/core': 3.2.0(graphql@16.8.2)
-      '@whatwg-node/promise-helpers': 1.3.2
-      cross-inspect: 1.0.1
       graphql: 16.8.2
       tslib: 2.8.1
 
@@ -22212,7 +22059,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.14
 
-  '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc': {}
+  '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc': {}
 
   '@react-native-async-storage/async-storage@2.2.0(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))':
     dependencies:
@@ -28240,14 +28087,6 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.22.4
 
-  drizzle-orm@0.41.0(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0):
-    optionalDependencies:
-      '@electric-sql/pglite': 0.2.13
-      '@opentelemetry/api': 1.9.1
-      '@types/pg': 8.20.0
-      kysely: 0.28.17
-      pg: 8.20.0
-
   drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0):
     optionalDependencies:
       '@electric-sql/pglite': 0.2.13
@@ -29858,7 +29697,7 @@ snapshots:
     dependencies:
       is-callable: 1.2.7
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398: {}
+  forge-std@git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398: {}
 
   form-data-encoder@2.1.4: {}
 
@@ -29904,7 +29743,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  fresh-crypto-lib@https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6: {}
+  fresh-crypto-lib@git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6: {}
 
   fresh@0.5.2: {}
 
@@ -30151,7 +29990,7 @@ snapshots:
       '@envelop/instrumentation': 1.0.1
       '@graphql-tools/executor': 1.5.7(graphql@16.8.2)
       '@graphql-tools/schema': 10.1.5(graphql@16.8.2)
-      '@graphql-tools/utils': 10.11.0(graphql@16.8.2)
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
       '@graphql-yoga/logger': 2.0.2
       '@graphql-yoga/subscription': 5.1.1
       '@whatwg-node/fetch': 0.10.13
@@ -32466,9 +32305,9 @@ snapshots:
       pkg-types: 1.3.1
       ufo: 1.6.3
 
-  modular-account-libs@https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953: {}
+  modular-account-libs@git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953: {}
 
-  modular-account@https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb: {}
+  modular-account@git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb: {}
 
   module-details-from-path@1.0.4: {}
 
@@ -33472,7 +33311,7 @@ snapshots:
       commander: 12.1.0
       dataloader: 2.2.3
       dotenv: 16.6.1
-      drizzle-orm: 0.41.0(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
+      drizzle-orm: 0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
       glob: 14.0.7
       graphql: 16.8.2
       graphql-yoga: 5.17.1(graphql@16.8.2)
@@ -33489,7 +33328,7 @@ snapshots:
       superjson: 2.2.7
       terminal-size: 4.0.1
       viem: 2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
-      vite: 8.3.1(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      vite: 8.3.8(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
       ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
     optionalDependencies:
       typescript: 5.9.3
@@ -33508,6 +33347,7 @@ snapshots:
       - '@types/node'
       - '@types/pg'
       - '@types/sql.js'
+      - '@upstash/redis'
       - '@vercel/postgres'
       - '@vitejs/devtools'
       - '@xata.io/client'
@@ -35127,7 +34967,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  surl@https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a: {}
+  surl@git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a: {}
 
   svg-arc-to-cubic-bezier@3.2.0: {}
 
@@ -35859,21 +35699,6 @@ snapshots:
       string_decoder: 1.3.0
       util-deprecate: 1.0.2
 
-  vite@8.3.1(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1):
-    dependencies:
-      lightningcss: 1.33.0
-      picomatch: 4.0.4
-      postcss: 8.5.10
-      rolldown: 1.2.19
-      tinyglobby: 0.2.17
-    optionalDependencies:
-      '@types/node': 25.5.0
-      esbuild: 0.28.1
-      fsevents: 2.3.3
-      terser: 5.51.4
-      tsx: 4.22.4
-      yaml: 2.9.1
-
   vite@8.3.4(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
@@ -36010,14 +35835,14 @@ snapshots:
 
   web-streams-polyfill@3.3.3: {}
 
-  webauthn-owner-plugin@https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda: {}
+  webauthn-owner-plugin@git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda: {}
 
   webauthn-p256@0.0.10:
     dependencies:
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
 
-  webauthn-sol@https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2: {}
+  webauthn-sol@git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2: {}
 
   webcrypto-core@1.8.1:
     dependencies:
