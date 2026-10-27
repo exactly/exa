@@ -14,6 +14,7 @@ config:
   exa:pandaSources: [34.59.253.55, 34.67.3.60, 35.202.8.202]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
+  exa:sponsorMinimum: 1
   exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
   exa:valkeyStandby: true
   exa:whatsappPhoneNumberId: "1287864854409817"
