@@ -1213,6 +1213,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.0.36
         version: link:../common
+      '@exactly/indexer':
+        specifier: workspace:^0.0.0
+        version: link:../indexer
       '@exactly/infra':
         specifier: workspace:^0.6.3
         version: link:../infra
