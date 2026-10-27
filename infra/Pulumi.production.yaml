@@ -15,4 +15,5 @@ config:
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:rampMinimum: 1
+  exa:sponsorMinimum: 1
   exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
