@@ -106,6 +106,7 @@ export default define({
         "sardine-api-url",
       ],
     },
+    sponsor: { secrets: ["postgres-url", "token"] },
   },
   workers: {
     allow: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["allower"], timeout: "300s" },
