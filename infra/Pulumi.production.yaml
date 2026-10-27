@@ -1,6 +1,7 @@
 encryptionsalt: v1::v1:AAAAAAAAAAAAAAAb:rYjVO7/uF2+Qv1LhWq5c2S0ZR4rZaQ==
 config:
   gcp:project: eexxxaa
+  exa:alertChannel: "#monitoring"
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
   exa:disabled: [activity, api, business, chat, pay]
