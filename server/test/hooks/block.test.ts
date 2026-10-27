@@ -62,6 +62,7 @@ import chain, {
   exaPluginAddress,
   exaPreviewerAbi,
   exaPreviewerAddress,
+  factories,
   issuerCheckerAbi,
   marketAbi,
   marketUSDCAddress,
@@ -90,7 +91,6 @@ import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import revertFingerprint from "../../utils/revertFingerprint";
 import ServiceError from "../../utils/ServiceError";
-import validFactories from "../../utils/validFactories";
 import wallet from "../../utils/wallet";
 import anvilClient from "../anvilClient";
 
@@ -4192,7 +4192,7 @@ const legacyPlugins = [
 
 async function factoryEmitters() {
   const plugins = await Promise.all(
-    [...validFactories].map((address) =>
+    [...factories.versions, ...factories.legacy].map((address) =>
       publicClient.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }),
     ),
   );
