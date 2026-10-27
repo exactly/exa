@@ -63,7 +63,7 @@ const stacks = await Promise.all(
         optional(
           array(
             picklist(
-              [...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features],
+              [...Object.keys({ ...modules.services, ...modules.workers }), ...modules.features, "indexer"],
               `unknown module in ${name}`,
             ),
           ),
@@ -488,6 +488,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           const cremaSecrets: readonly string[] = modules.crema;
           for (const secret of new Set([
             ...cremaSecrets,
+            ...modules.indexer,
             ...Object.values(stack.services).flatMap((fields) => fields.secrets),
             ...Object.values(stack.workers).flatMap((worker) => worker.secrets),
           ])) {
@@ -539,6 +540,16 @@ const selected = await automation.LocalWorkspace.selectStack(
           new projects.IAMMember(
             `${stack.name}-crema-operations`,
             { member: cremaMember, project, role: operations.name },
+            { provider },
+          );
+          const indexer = new serviceaccount.Account(
+            `${stack.name}-indexer`,
+            { accountId: `${stack.name}-indexer` },
+            { dependsOn: service, provider },
+          );
+          new serviceaccount.IAMMember(
+            `${stack.name}-indexer`,
+            { member, role: "roles/iam.serviceAccountUser", serviceAccountId: indexer.name },
             { provider },
           );
           const users: { account: serviceaccount.Account; database?: string[]; id: string }[] = [];
@@ -899,6 +910,8 @@ const selected = await automation.LocalWorkspace.selectStack(
             ["artifact-registry", "roles/artifactregistry.editor"],
             ["certificate-manager", "roles/certificatemanager.editor"],
             ["compute-network", "roles/compute.networkAdmin"],
+            ["monitoring-alerts", "roles/monitoring.alertPolicyEditor"],
+            ["monitoring-channels", "roles/monitoring.notificationChannelViewer"],
             ["run", "roles/run.developer"],
             ["service-usage", "roles/serviceusage.serviceUsageAdmin"],
           ] as const) {
