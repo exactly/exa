@@ -38,7 +38,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
-import { useNetworkMarkets } from "../../utils/useDeposits";
+import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import usePortfolio from "../../utils/usePortfolio";
 import exaConfig from "../../utils/wagmi/exa";
@@ -70,7 +70,8 @@ export default function Asset() {
   const params = safeParse(Search, useLocalSearchParams());
   const { data: tokens } = useQuery(lifiTokensOptions);
   const allowlists = useAllowlists();
-  const { markets, externalAssets, crossChainAssets, isBalancesPending } = usePortfolio();
+  const { data: deposits } = useDeposits();
+  const { markets, externalAssets, crossChainAssets, isExternal, isBalancesPending } = usePortfolio({ deposits });
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
   const { address: account } = useAccount({ config: exaConfig });
@@ -98,17 +99,21 @@ export default function Asset() {
     (candidate) =>
       (candidate.chainId as number) === chainId && candidate.address.toLowerCase() === address.toLowerCase(),
   );
-  const protocol = networkMarkets
-    .get(chainId)
-    ?.find(
-      (candidate) =>
-        candidate.market === params.output.market && candidate.asset.toLowerCase() === address.toLowerCase(),
-    );
-  const external = protocol
-    ? undefined
-    : [...externalAssets, ...crossChainAssets].find(
-        (asset) => asset.chainId === chainId && asset.address.toLowerCase() === address.toLowerCase(),
-      );
+  const held = [...externalAssets, ...crossChainAssets].find(
+    (asset) => asset.chainId === chainId && asset.address.toLowerCase() === address.toLowerCase(),
+  );
+  const wanted = params.output.market;
+  const protocol =
+    wanted !== undefined || (!isBalancesPending && !held && !isExternal(chainId, address))
+      ? networkMarkets
+          .get(chainId)
+          ?.find(
+            (candidate) =>
+              (wanted === undefined || candidate.market === wanted) &&
+              candidate.asset.toLowerCase() === address.toLowerCase(),
+          )
+      : undefined;
+  const external = protocol ? undefined : held;
   if (
     tokens &&
     markets &&
