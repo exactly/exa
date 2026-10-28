@@ -123,7 +123,7 @@ export default function PriceChart({
         )}
         {data === null || (isError && !points) ? null : base !== undefined && point && !isPlaceholderData ? (
           <Text subHeadline emphasized color={tint(direction * change)}>
-            {`${sign(change)}${amount(Math.abs(point.value - base))} (${sign(change)}${percent(Math.abs(change), language)})`}
+            {`${sign(rounded(point.value - base))}${amount(Math.abs(point.value - base))} (${sign(change)}${percent(Math.abs(change), language)})`}
           </Text>
         ) : (
           <Skeleton width={180} height={21} />
@@ -190,7 +190,7 @@ export default function PriceChart({
           <Plot
             points={points}
             width={width}
-            color={theme[tint(direction * (last.value - first.value))].val}
+            color={theme[tint(direction * delta(first.value, last.value))].val}
             onSelect={setSelected}
           />
         ) : (
@@ -312,7 +312,7 @@ export function Trend({ chainId, address, symbol }: { address: string; chainId: 
   const first = data?.points[0];
   const last = data?.points.at(-1);
   if (!first || !last) return null;
-  const change = Number(delta(first.value, last.value).toFixed(precision + 2));
+  const change = delta(first.value, last.value);
   return (
     <XStack gap="s2" alignItems="center">
       {change > 0 ? <TrendingUp size={16} color={tint(change)} /> : null}
@@ -391,7 +391,7 @@ function Change({ from, to, label }: { from: number; label: string; to: number }
   return (
     <XStack gap="s2" alignItems="center">
       <Text caption emphasized color={tint(change)}>
-        {`${sign(change)}${usd(Math.abs(to - from), language)} (${sign(change)}${percent(Math.abs(change), language)})`}
+        {`${sign(rounded(to - from))}${usd(Math.abs(to - from), language)} (${sign(change)}${percent(Math.abs(change), language)})`}
       </Text>
       <Text caption color="uiNeutralSecondary" numberOfLines={1} flexShrink={1}>
         {label}
@@ -401,7 +401,7 @@ function Change({ from, to, label }: { from: number; label: string; to: number }
 }
 
 function delta(from: number, to: number) {
-  return to / from - 1;
+  return Number((to / from - 1).toFixed(precision + 2)) || 0;
 }
 
 function sign(change: number) {
@@ -419,6 +419,10 @@ function tint(change: number) {
 function usd(value: number, language: string) {
   const digits = decimals(value);
   return `$${value.toLocaleString(language, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+function rounded(value: number) {
+  return Number(value.toFixed(decimals(Math.abs(value)))) || 0;
 }
 
 function decimals(value: number) {
