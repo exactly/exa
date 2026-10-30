@@ -1,5 +1,33 @@
-import { ponder } from "ponder:registry";
-import { accounts, plugins } from "ponder:schema";
+import { ponder, type Context, type Event } from "ponder:registry";
+import {
+  accounts,
+  borrows,
+  deposits,
+  legacyProposals,
+  plugins,
+  proposalManagers,
+  proposals,
+  repays,
+  withdraws,
+} from "ponder:schema";
+import {
+  decodeEventLog,
+  decodeFunctionData,
+  getAbiItem,
+  isAddressEqual,
+  toEventSelector,
+  toFunctionSelector,
+  type Hex,
+} from "viem";
+
+import { exaPluginAbi, proposalManagerAbi } from "@exactly/common/generated/chain";
+
+const executeProposalAbi = [getAbiItem({ abi: exaPluginAbi, name: "executeProposal" })] as const;
+const executeProposal = toFunctionSelector(executeProposalAbi[0]);
+const executeProposals = toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "executeProposals" }));
+const proposalNonceSet = toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }));
+const collectCollateral = toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "collectCollateral" }));
+const legacyWithdraw = toFunctionSelector("withdraw()");
 
 ponder.on("ExaAccountFactory:ExaAccountInitialized", async ({ event, context }) => {
   await context.db.insert(accounts).values({
@@ -26,3 +54,194 @@ ponder.on("ExaAccount:PluginInstalled", async ({ event, context }) => {
     })
     .onConflictDoNothing();
 });
+
+ponder.on("ExaPlugin:ProposalManagerSet", async ({ event, context }) => {
+  await context.db
+    .insert(proposalManagers)
+    .values({ plugin: event.log.address, address: event.args.proposalManager })
+    .onConflictDoUpdate({ address: event.args.proposalManager });
+});
+
+ponder.on("Market:Deposit", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.owner }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.insert(deposits).values({
+    ...log(event),
+    account: event.args.owner,
+    caller: event.args.caller,
+    market: event.log.address,
+    assets: event.args.assets,
+  });
+});
+
+ponder.on("Market:Withdraw", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.owner }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  const manager = await context.db.find(proposalManagers, { plugin: event.args.receiver }); // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  const nonce =
+    manager || (await context.db.find(plugins, { account: event.args.owner, address: event.args.receiver })) // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+      ? await scope(event, context, manager?.address)
+      : frame(event.args.owner, event.transaction.to, event.transaction.input);
+  await context.db.insert(withdraws).values({
+    ...log(event),
+    account: event.args.owner,
+    caller: event.args.caller,
+    receiver: event.args.receiver,
+    market: event.log.address,
+    assets: event.args.assets,
+    proposalManager: nonce === null ? event.args.receiver : manager && nonce !== undefined ? manager.address : null,
+    nonce: manager ? (nonce ?? null) : null,
+  });
+});
+
+ponder.on("Market:BorrowAtMaturity", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.borrower }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.insert(borrows).values({
+    ...log(event),
+    account: event.args.borrower,
+    caller: event.args.caller,
+    receiver: event.args.receiver,
+    market: event.log.address,
+    maturity: event.args.maturity,
+    assets: event.args.assets,
+    fee: event.args.fee,
+  });
+});
+
+ponder.on("Market:RepayAtMaturity", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.borrower }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.insert(repays).values({
+    ...log(event),
+    account: event.args.borrower,
+    caller: event.args.caller,
+    market: event.log.address,
+    maturity: event.args.maturity,
+    assets: event.args.assets,
+    positionAssets: event.args.positionAssets,
+  });
+});
+
+ponder.on("ProposalManager:Proposed", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.account }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.insert(proposals).values({
+    ...log(event),
+    account: event.args.account,
+    proposalManager: event.log.address,
+    nonce: event.args.nonce,
+    market: event.args.market,
+    proposalType: event.args.proposalType,
+    amount: event.args.amount,
+    data: event.args.data,
+    unlock: event.args.unlock,
+  });
+});
+
+ponder.on("LegacyPlugin:Proposed", async ({ event, context }) => {
+  if (!(await context.db.find(accounts, { address: event.args.account }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.insert(legacyProposals).values({
+    ...log(event),
+    account: event.args.account,
+    plugin: event.log.address,
+    market: event.args.market,
+    receiver: event.args.receiver,
+    amount: event.args.amount,
+    unlock: event.args.unlock,
+  });
+});
+
+function log({
+  id,
+  block,
+  transaction,
+  log: { logIndex },
+}: {
+  block: { number: bigint; timestamp: bigint };
+  id: string;
+  log: { logIndex: number };
+  transaction: { hash: Hex; transactionIndex: number };
+}) {
+  return {
+    id,
+    hash: transaction.hash,
+    block: block.number,
+    timestamp: block.timestamp,
+    transactionIndex: transaction.transactionIndex,
+    logIndex,
+  };
+}
+
+async function scope(
+  {
+    args: { owner },
+    log: { address, data, logIndex, topics },
+    transaction: { hash, input, to },
+  }: Event<"Market:Withdraw">,
+  { client }: Context<"Market:Withdraw">,
+  manager?: Hex,
+) {
+  const direct = frame(owner, to, input);
+  if (direct !== undefined || (to && isAddressEqual(to, owner) && input.startsWith(collectCollateral))) return direct;
+  const target = fingerprint({ address, data, topics });
+  const [{ logs }, trace] = await Promise.all([
+    client.getTransactionReceipt({ hash }),
+    client.request<{ Parameters: [Hex, object]; ReturnType: CallFrame }>({
+      method: "debug_traceTransaction",
+      params: [hash, { tracer: "callTracer", tracerConfig: { withLog: true } }],
+    }),
+  ]);
+  const scopes = walk(owner, manager, target, trace);
+  const index = logs.filter((current) => current.logIndex < logIndex && fingerprint(current) === target).length;
+  if (index >= scopes.length) report("withdraw trace mismatch", { hash, logIndex, calls: scopes.length });
+  return scopes[index];
+}
+
+function walk(account: Hex, manager: Hex | undefined, target: string, trace: CallFrame) {
+  const scopes: (bigint | null | undefined)[] = [];
+  let executed: bigint | undefined;
+  visit(trace);
+  return scopes;
+
+  function visit({ to, input, error, logs = [], calls = [] }: CallFrame, context?: bigint | null, batched = false) {
+    if (error) return;
+    const current = frame(account, to, input, context);
+    const batch = batched || (!!to && isAddressEqual(to, account) && input.startsWith(executeProposals));
+    for (const event of logs) {
+      if (batch && manager && isAddressEqual(event.address, manager) && event.topics[0] === proposalNonceSet) {
+        const { args } = decodeEventLog({
+          abi: proposalManagerAbi,
+          eventName: "ProposalNonceSet",
+          data: event.data,
+          topics: event.topics as [Hex, ...Hex[]],
+        });
+        if (args.executed && isAddressEqual(args.account, account)) executed = args.nonce - 1n;
+      }
+      if (fingerprint(event) === target) scopes.push(batch && current === undefined ? executed : current);
+    }
+    for (const call of calls) visit(call, current, batch);
+  }
+}
+
+function frame(account: Hex, to: Hex | null | undefined, input: Hex, context?: bigint | null) {
+  if (!to || !isAddressEqual(to, account)) return context;
+  if (input.startsWith(legacyWithdraw)) return null;
+  if (!input.startsWith(executeProposal)) return context;
+  try {
+    return decodeFunctionData({ abi: executeProposalAbi, data: input }).args[0];
+  } catch {
+    return context;
+  }
+}
+
+function report(message: string, fields: Record<string, number | string>) {
+  console.error(JSON.stringify({ level: 50, time: Date.now(), msg: message, ...fields })); // eslint-disable-line no-console
+}
+
+function fingerprint({ address, data, topics }: { address: Hex; data: Hex; topics: readonly (Hex | null)[] }) {
+  return `${address}:${topics.join(",")}:${data}`.toLowerCase();
+}
+
+type CallFrame = {
+  calls?: CallFrame[];
+  error?: string;
+  input: Hex;
+  logs?: { address: Hex; data: Hex; topics: Hex[] }[];
+  to?: Hex;
+};
