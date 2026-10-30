@@ -15,7 +15,10 @@ import {
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
   createWalletClient,
+  custom,
   decodeEventLog,
   decodeFunctionData,
   encodeAbiParameters,
@@ -25,9 +28,11 @@ import {
   getAbiItem,
   hexToBigInt,
   http,
+  InternalRpcError,
   keccak256,
   padHex,
   toBytes,
+  toFunctionSelector,
   toHex,
   zeroAddress,
   zeroHash,
@@ -70,7 +75,7 @@ import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
-import traceClient from "../../utils/traceClient";
+import traceClient, { type CallFrame } from "../../utils/traceClient";
 import wallet from "../../utils/wallet";
 import createHookQueue from "../../workers/hook/queue";
 import createRefund from "../../workers/refund/queue";
@@ -3779,6 +3784,7 @@ describe("plugin 1.0.0", () => {
       ],
     ),
   );
+  const authorizedAt = new Date().toISOString();
   let release: Address;
 
   beforeAll(async () => {
@@ -3818,6 +3824,572 @@ describe("plugin 1.0.0", () => {
   });
 
   afterEach(() => Panda.getMutex(account100)?.release());
+
+  it("collects debit", async () => {
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const feedback = vi.spyOn(sardine, "feedback");
+    sendPushNotificationMock.mockClear();
+
+    await expect(collectSpend(`${account100}-debit`, 900, authorizedAt)).resolves.toStrictEqual([200, 9_000_000n]);
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+    expect(feedback).toHaveBeenCalledOnce();
+    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+      [keeper.account.address, account100],
+    ]);
+  });
+
+  it("collects credit", async () => {
+    const feedback = vi.spyOn(sardine, "feedback");
+    sendPushNotificationMock.mockClear();
+
+    await expect(collectSpend(`${account100}-credit`, 10)).resolves.toStrictEqual([200, 100_000n]);
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+    expect(feedback).toHaveBeenCalledOnce();
+  });
+
+  it("fails collection when the trace has no issuer check", async () => {
+    async function setRole(functionName: "grantRole" | "revokeRole") {
+      await anvilClient.waitForTransactionReceipt({
+        hash: await anvilClient.writeContract({
+          address: release,
+          abi: exaPluginAbi,
+          functionName,
+          args: [keccak256(toHex("KEEPER_ROLE")), keeper.account.address],
+          account: null,
+        }),
+      });
+    }
+    onTestFinished(() => setRole("grantRole"));
+    const { traceCall: trace } = traceClient;
+    const traceCall = vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
+      await setRole("revokeRole");
+      return trace(parameters);
+    });
+    const feedback = vi.spyOn(sardine, "feedback");
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+    sendPushNotificationMock.mockClear();
+
+    const { status } = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: `${account100}-revoked`,
+          spend: { ...authorization.json.body.spend, amount: 902, cardId: `${account100}-debit` },
+        },
+      },
+    });
+
+    expect(status).toBe(569);
+    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+      [keeper.account.address, account100],
+    ]);
+    const merchant = {
+      name: authorization.json.body.spend.merchantName,
+      category: authorization.json.body.spend.merchantCategory,
+      city: authorization.json.body.spend.merchantCity,
+      country: authorization.json.body.spend.merchantCountry,
+    };
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "TransactionRejected",
+      properties: {
+        cardMode: 0,
+        declinedReason: "collection:created:collectDebit:RuntimeValidationFunctionReverted",
+        id: `${account100}-revoked`,
+        reasonName: "RuntimeValidationFunctionReverted",
+        source: null,
+        updated: false,
+        usdAmount: 9.02,
+        merchant,
+      },
+    });
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "PandaCollectionFailed",
+      properties: {
+        action: "created",
+        amount: 902,
+        authorizedAmount: authorization.json.body.spend.authorizedAmount,
+        cardMode: 0,
+        functionName: "collectDebit",
+        id: `${account100}-revoked`,
+        knownTransaction: false,
+        merchant,
+        reason: "RuntimeValidationFunctionReverted",
+        reasonName: "RuntimeValidationFunctionReverted",
+        settlement: false,
+        source: null,
+        usdAmount: 9.02,
+        webhookId: authorization.json.id,
+      },
+    });
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      { level: "error", fingerprint: ["{{ default }}", "RuntimeValidationFunctionReverted"] },
+    );
+    expect(captureException).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      {
+        level: "fatal",
+        fingerprint: [
+          "{{ default }}",
+          "panda.collection",
+          "created",
+          "collectDebit",
+          "RuntimeValidationFunctionReverted",
+        ],
+        tags: {
+          unhandled: true,
+          "panda.failure": "collection",
+          "panda.function": "collectDebit",
+          "panda.reason": "RuntimeValidationFunctionReverted",
+          "panda.reasonName": "RuntimeValidationFunctionReverted",
+          "panda.settlement": "false",
+        },
+        contexts: {
+          tx: { call: { functionName: "collectDebit", args: [9_020_000n, expect.any(BigInt), expect.any(String)] } },
+          pandaCollection: {
+            action: "created",
+            cardId: `${account100}-debit`,
+            transactionId: `${account100}-revoked`,
+            amount: 902,
+            authorizedAmount: authorization.json.body.spend.authorizedAmount,
+            authorizationMethod: null,
+            knownTransaction: false,
+            reason: "RuntimeValidationFunctionReverted",
+            reasonName: "RuntimeValidationFunctionReverted",
+            webhookId: authorization.json.id,
+          },
+        },
+      },
+    );
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(feedback).not.toHaveBeenCalled();
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, `${account100}-revoked`) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("collects debit when the traced checker trusts the issuer within its rotation window", async () => {
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const signer = vi.spyOn(Panda, "signIssuerOp");
+    const feedback = vi.spyOn(sardine, "feedback");
+    sendPushNotificationMock.mockClear();
+
+    const checker = await withIssuers(
+      {
+        issuer: padHex(privateKeyToAccount(generatePrivateKey()).address, { size: 32 }),
+        prevIssuer: padHex(issuer.address, { size: 32 }),
+        prevIssuerTimestamp: await anvilClient.getBlock().then(({ timestamp }) => toHex(timestamp, { size: 32 })),
+        prevIssuerWindow: toHex(86_400n, { size: 32 }),
+      },
+      async () => {
+        const { status } = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: `${account100}-previous-issuer`,
+              spend: { ...authorization.json.body.spend, amount: 904, cardId: `${account100}-debit`, authorizedAt },
+            },
+          },
+        });
+        expect(status).toBe(200);
+      },
+    );
+
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, `${account100}-previous-issuer`) })
+        .then((transaction) =>
+          publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+        )
+        .then(usdcToCollector),
+    ).resolves.toBe(9_040_000n);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+    expect(feedback).toHaveBeenCalledOnce();
+    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+      [keeper.account.address, account100],
+    ]);
+    expect(
+      signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      trust: "another issuer",
+      id: "other-issuer",
+      amount: 905,
+      previous: () => privateKeyToAccount(generatePrivateKey()).address,
+    },
+    {
+      trust: "the issuer after its rotation window",
+      id: "expired-issuer",
+      amount: 906,
+      previous: () => issuer.address,
+    },
+  ])("fails collection when the traced checker trusts $trust", async ({ id, amount, previous }) => {
+    const read = vi.spyOn(publicClient, "readContract");
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const signer = vi.spyOn(Panda, "signIssuerOp");
+
+    const checker = await withIssuers(
+      {
+        issuer: padHex(privateKeyToAccount(generatePrivateKey()).address, { size: 32 }),
+        prevIssuer: padHex(previous(), { size: 32 }),
+        prevIssuerTimestamp: zeroHash,
+        prevIssuerWindow: zeroHash,
+      },
+      () => expect(declineUnauthorized(`${account100}-${id}`, amount)).resolves.toBe(2),
+    );
+
+    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+      [keeper.account.address, account100],
+    ]);
+    expect(
+      read.mock.calls.filter(([{ address }]) => address === checker).map(([{ functionName }]) => functionName),
+    ).toStrictEqual(["collections", "issuer", "prevIssuer", "prevIssuerTimestamp", "prevIssuerWindow"]);
+    expect(
+      signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toStrictEqual([]);
+    expect(captureException).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
+    );
+  });
+
+  it("fails collection when the traced checker is not a known checker", async () => {
+    const unknown = privateKeyToAccount(generatePrivateKey()).address;
+    const selector = toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)");
+    const { traceCall: trace } = traceClient;
+    const traceCall = vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
+      function replace(frame: CallFrame): CallFrame {
+        return {
+          ...frame,
+          ...(frame.input.startsWith(selector) && { to: unknown }),
+          ...(frame.calls && { calls: frame.calls.map((call) => replace(call)) }),
+        };
+      }
+      return replace(await trace(parameters));
+    });
+    const read = vi.spyOn(publicClient, "readContract");
+    const signer = vi.spyOn(Panda, "signIssuerOp");
+
+    await expect(declineUnauthorized(`${account100}-unknown-checker`, 912)).resolves.toBe(2);
+
+    expect(traceCall).toHaveBeenCalledOnce();
+    expect(read.mock.calls.filter(([{ address }]) => address === unknown)).toStrictEqual([]);
+    expect(signer.mock.calls.filter((parameters) => parameters[2] === unknown)).toStrictEqual([]);
+    expect(captureException).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
+    );
+  });
+
+  it("fails collection when the traced checker can't read its collections", async () => {
+    const checker = await publicClient.readContract({
+      address: release,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
+    });
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "collections" &&
+      parameters.args?.[0] === account100 &&
+      parameters.address?.toLowerCase() === checker.toLowerCase()
+        ? Promise.reject(
+            new ContractFunctionExecutionError(
+              new ContractFunctionRevertedError({ abi: [], functionName: "collections" }),
+              { abi: [], functionName: "collections" },
+            ),
+          )
+        : readContract(parameters),
+    );
+    const signer = vi.spyOn(Panda, "signIssuerOp");
+
+    await expect(declineUnauthorized(`${account100}-unreadable-checker`, 917)).resolves.toBe(2);
+
+    expect(
+      signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toStrictEqual([]);
+    expect(captureException).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
+    );
+  });
+
+  it("collects debit when another known checker can't read its collections", async () => {
+    const unreadable = privateKeyToAccount(generatePrivateKey()).address;
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementationOnce(async (parameters) => {
+      const discovery = (await readContract(parameters)) as { issuerCheckers: readonly Hex[] };
+      return { ...discovery, issuerCheckers: [...discovery.issuerCheckers, unreadable] };
+    });
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const read = vi.spyOn(publicClient, "readContract");
+    const signer = vi.spyOn(Panda, "signIssuerOp");
+    const feedback = vi.spyOn(sardine, "feedback");
+    sendPushNotificationMock.mockClear();
+    const checker = await publicClient.readContract({
+      address: release,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
+    });
+
+    const { status } = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: `${account100}-unreadable-neighbor`,
+          spend: { ...authorization.json.body.spend, amount: 913, cardId: `${account100}-debit`, authorizedAt },
+        },
+      },
+    });
+
+    expect(status).toBe(200);
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, `${account100}-unreadable-neighbor`) })
+        .then((transaction) =>
+          publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+        )
+        .then(usdcToCollector),
+    ).resolves.toBe(9_130_000n);
+    expect(
+      read.mock.calls.filter(([{ functionName }]) => functionName === "collections").map(([{ address }]) => address),
+    ).toStrictEqual([checker, unreadable, issuerCheckerAddress]);
+    expect(
+      signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toHaveLength(1);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+    expect(feedback).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["trace", () => vi.spyOn(traceClient, "traceCall").mockRejectedValueOnce(new Error("lookup failed"))],
+    [
+      "issuer",
+      async () => {
+        const checker = await publicClient.readContract({
+          address: release,
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        });
+        const { readContract } = publicClient;
+        vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+          parameters.functionName === "issuer" && parameters.address?.toLowerCase() === checker.toLowerCase()
+            ? Promise.reject(new Error("lookup failed"))
+            : readContract(parameters),
+        );
+      },
+    ],
+  ] as const)("keeps the unauthorized decline when the %s lookup fails", async (lookup, mock) => {
+    await mock();
+
+    await expect(declineUnauthorized(`${account100}-${lookup}-lookup`, 911)).resolves.toBe(3);
+    expect(captureException).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: "lookup failed" }), {
+      level: "error",
+    });
+  });
+
+  async function declineUnauthorized(id: string, amount: number, client = appClient) {
+    const feedback = vi.spyOn(sardine, "feedback");
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+    sendPushNotificationMock.mockClear();
+
+    const { status } = await client.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id,
+          spend: { ...authorization.json.body.spend, amount, cardId: `${account100}-debit` },
+        },
+      },
+    });
+
+    expect(status).toBe(569);
+    const merchant = {
+      name: authorization.json.body.spend.merchantName,
+      category: authorization.json.body.spend.merchantCategory,
+      city: authorization.json.body.spend.merchantCity,
+      country: authorization.json.body.spend.merchantCountry,
+    };
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "TransactionRejected",
+      properties: {
+        cardMode: 0,
+        declinedReason: "collection:created:collectDebit:Unauthorized",
+        id,
+        reasonName: "Unauthorized",
+        source: null,
+        updated: false,
+        usdAmount: amount / 100,
+        merchant,
+      },
+    });
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "PandaCollectionFailed",
+      properties: {
+        action: "created",
+        amount,
+        authorizedAmount: authorization.json.body.spend.authorizedAmount,
+        cardMode: 0,
+        functionName: "collectDebit",
+        id,
+        knownTransaction: false,
+        merchant,
+        reason: "Unauthorized",
+        reasonName: "Unauthorized",
+        settlement: false,
+        source: null,
+        usdAmount: amount / 100,
+        webhookId: authorization.json.id,
+      },
+    });
+    expect(captureException).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
+        tags: {
+          unhandled: true,
+          "panda.failure": "collection",
+          "panda.function": "collectDebit",
+          "panda.reason": "Unauthorized",
+          "panda.reasonName": "Unauthorized",
+          "panda.settlement": "false",
+        },
+        contexts: {
+          tx: {
+            call: {
+              functionName: "collectDebit",
+              args: [BigInt(amount) * 10_000n, expect.any(BigInt), expect.any(String)],
+            },
+          },
+          pandaCollection: {
+            action: "created",
+            cardId: `${account100}-debit`,
+            transactionId: id,
+            amount,
+            authorizedAmount: authorization.json.body.spend.authorizedAmount,
+            authorizationMethod: null,
+            knownTransaction: false,
+            reason: "Unauthorized",
+            reasonName: "Unauthorized",
+            webhookId: authorization.json.id,
+          },
+        },
+      },
+    );
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(feedback).not.toHaveBeenCalled();
+    await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
+    return vi.mocked(captureException).mock.calls.length;
+  }
+
+  async function withIssuers(
+    values: { issuer: Hex; prevIssuer: Hex; prevIssuerTimestamp: Hex; prevIssuerWindow: Hex },
+    run: () => Promise<unknown>,
+  ) {
+    const checker = await publicClient.readContract({
+      address: release,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
+    });
+    const slots = (
+      [
+        [1n, values.issuer],
+        [3n, values.prevIssuer],
+        [4n, values.prevIssuerTimestamp],
+        [5n, values.prevIssuerWindow],
+      ] as const
+    ).map(([index, value]) => ({ index: padHex(toHex(index), { size: 32 }), value }));
+    const stored = await Promise.all(
+      slots.map(({ index }) =>
+        anvilClient.getStorageAt({ address: checker, slot: index }).then((value) => value ?? zeroHash),
+      ),
+    );
+    await Promise.all(slots.map(({ index, value }) => anvilClient.setStorageAt({ address: checker, index, value })));
+    try {
+      await run();
+      return checker;
+    } finally {
+      await Promise.all(
+        slots.map(({ index }, position) =>
+          anvilClient.setStorageAt({ address: checker, index, value: stored[position] ?? zeroHash }),
+        ),
+      );
+    }
+  }
+
+  it("verifies the panda signature once when another checker collects", async () => {
+    const verify = vi.spyOn(panda, "verifyPandaSignature").mockResolvedValue(false);
+    const feedback = vi.spyOn(sardine, "feedback");
+    sendPushNotificationMock.mockClear();
+
+    const { status } = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: `${account100}-signed`,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 912,
+            cardId: `${account100}-debit`,
+            signature: "0x",
+            timestamp: 1_700_000_100,
+          },
+        },
+      },
+    });
+
+    expect(status).toBe(200);
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, `${account100}-signed`) })
+        .then((transaction) =>
+          publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+        )
+        .then(usdcToCollector),
+    ).resolves.toBe(9_120_000n);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "invalid panda signature" }),
+      expect.objectContaining({ level: "error" }),
+    );
+    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+    expect(feedback).toHaveBeenCalledOnce();
+  });
 
   it.each([
     ["debit", 901, 0],
@@ -3940,66 +4512,143 @@ describe("plugin 1.0.0", () => {
     });
   });
 
-  describe("after upgrade", () => {
-    beforeAll(async () => {
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner100.writeContract({
-          address: account100,
-          abi: upgradeableModularAccountAbi,
-          functionName: "executeBatch",
-          args: [
-            [
-              {
-                target: account100,
-                value: 0n,
-                data: encodeFunctionData({
-                  abi: upgradeableModularAccountAbi,
-                  functionName: "uninstallPlugin",
-                  args: [
-                    release,
-                    encodeAbiParameters(
-                      [
-                        {
-                          type: "tuple",
-                          components: [
-                            { name: "serializedManifest", type: "bytes" },
-                            { name: "forceUninstall", type: "bool" },
-                            { name: "callbackGasLimit", type: "uint256" },
-                          ],
-                        },
-                      ],
-                      [{ serializedManifest: "0x", forceUninstall: false, callbackGasLimit: 0n }],
-                    ),
-                    "0x",
-                  ],
-                }),
-              },
-              {
-                target: account100,
-                value: 0n,
-                data: encodeFunctionData({
-                  abi: upgradeableModularAccountAbi,
-                  functionName: "installPlugin",
-                  args: [
-                    exaPluginAddress,
-                    keccak256(
-                      encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [
-                        await publicClient.readContract({
-                          address: exaPluginAddress,
-                          abi: exaPluginAbi,
-                          functionName: "pluginManifest",
-                        }),
-                      ]),
-                    ),
-                    "0x",
-                    [],
-                  ],
-                }),
-              },
-            ],
+  async function swap(from: Hex, to: Hex) {
+    await anvilClient.waitForTransactionReceipt({
+      hash: await owner100.writeContract({
+        address: account100,
+        abi: upgradeableModularAccountAbi,
+        functionName: "executeBatch",
+        args: [
+          [
+            {
+              target: account100,
+              value: 0n,
+              data: encodeFunctionData({
+                abi: upgradeableModularAccountAbi,
+                functionName: "uninstallPlugin",
+                args: [
+                  from,
+                  encodeAbiParameters(
+                    [
+                      {
+                        type: "tuple",
+                        components: [
+                          { name: "serializedManifest", type: "bytes" },
+                          { name: "forceUninstall", type: "bool" },
+                          { name: "callbackGasLimit", type: "uint256" },
+                        ],
+                      },
+                    ],
+                    [{ serializedManifest: "0x", forceUninstall: false, callbackGasLimit: 0n }],
+                  ),
+                  "0x",
+                ],
+              }),
+            },
+            {
+              target: account100,
+              value: 0n,
+              data: encodeFunctionData({
+                abi: upgradeableModularAccountAbi,
+                functionName: "installPlugin",
+                args: [
+                  to,
+                  keccak256(
+                    encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [
+                      await publicClient.readContract({
+                        address: to,
+                        abi: exaPluginAbi,
+                        functionName: "pluginManifest",
+                      }),
+                    ]),
+                  ),
+                  "0x",
+                  [],
+                ],
+              }),
+            },
           ],
-        }),
+        ],
+      }),
+    });
+  }
+
+  describe("after upgrade", () => {
+    beforeAll(() => swap(release, exaPluginAddress));
+
+    it("skips spends collected before the upgrade", async () => {
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      const feedback = vi.spyOn(sardine, "feedback");
+      sendPushNotificationMock.mockClear();
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+
+      const { status } = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: `${account100}-debit`,
+            spend: { ...authorization.json.body.spend, amount: 900, cardId: `${account100}-debit`, authorizedAt },
+          },
+        },
       });
+
+      expect(status).toBe(200);
+      expect(exaSend).not.toHaveBeenCalled();
+      expect(spans.find(({ description }) => description === "panda.tx.created")?.data).toHaveProperty(
+        ["panda.replay"],
+        true,
+      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(feedback).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(
+        database.query.transactions
+          .findFirst({ where: eq(transactions.id, `${account100}-debit`) })
+          .then((transaction) => transaction?.hashes),
+      ).resolves.toHaveLength(1);
+    });
+
+    it("collects debit", async () => {
+      const traceCall = vi.spyOn(traceClient, "traceCall");
+      const feedback = vi.spyOn(sardine, "feedback");
+      sendPushNotificationMock.mockClear();
+
+      await expect(collectSpend(`${account100}-upgraded`, 904)).resolves.toStrictEqual([200, 9_040_000n]);
+
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(feedback).toHaveBeenCalledOnce();
+      expect(traceCall).not.toHaveBeenCalled();
+    });
+
+    it("fails collection when the current checker distrusts the issuer", async () => {
+      const hook = createPandaHook({ ...dependencies, issuer: privateKeyToAccount(generatePrivateKey()) });
+      await hook.ready;
+      const read = vi.spyOn(publicClient, "readContract");
+      const traceCall = vi.spyOn(traceClient, "traceCall");
+      const signer = vi.spyOn(Panda, "signIssuerOp");
+
+      await expect(declineUnauthorized(`${account100}-current-checker`, 907, testClient(hook.app))).resolves.toBe(2);
+
+      expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+        [keeper.account.address, account100],
+      ]);
+      expect(
+        read.mock.calls
+          .filter(([{ address }]) => address === issuerCheckerAddress)
+          .map(([{ functionName }]) => functionName),
+      ).toStrictEqual(["collections"]);
+      expect(signer.mock.calls.filter((parameters) => parameters[2] !== undefined)).toStrictEqual([]);
+      expect(captureException).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+        { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
+      );
     });
 
     it("authorizes with one trace", async () => {
@@ -4017,6 +4666,7 @@ describe("plugin 1.0.0", () => {
         readContract({ ...parameters, args: [[]] }),
       );
       const traceCall = vi.spyOn(traceClient, "traceCall");
+      const span = spyRiskSpan();
       const hook = createPandaHook(dependencies);
       await hook.ready;
 
@@ -4040,6 +4690,352 @@ describe("plugin 1.0.0", () => {
           { address: issuerCheckerAddress, code: issuerCheckerPreviewerCode },
         ],
       ]);
+      await expect(span).resolves.toStrictEqual([
+        "tx.risk.authorization",
+        { "exa.level": "low", "exa.score": undefined, "exa.status": "Success", "exa.aml": "low" },
+      ]);
+      expect(
+        vi
+          .mocked(sardine.risk)
+          .mock.calls.map(([{ customerId, transaction }]) => [customerId, transaction.id, transaction.amount]),
+      ).toContainEqual([account100, `${account100}-undeployed-authorization`, 9.06]);
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+        userId: account100,
+        event: "TransactionAuthorized",
+        properties: {
+          type: "panda",
+          cardMode: 0,
+          source: null,
+          usdAmount: 9.06,
+          merchant: {
+            name: authorization.json.body.spend.merchantName,
+            category: authorization.json.body.spend.merchantCategory,
+            city: authorization.json.body.spend.merchantCity,
+            country: authorization.json.body.spend.merchantCountry,
+          },
+        },
+      });
+    });
+
+    it.each([
+      ["reverts its collection read", new ContractFunctionRevertedError({ abi: [], functionName: "collections" }), 908],
+      ["returns no collection data", new ContractFunctionZeroDataError({ functionName: "collections" }), 909],
+    ])("collects when a previous checker %s", async (_, cause, amount) => {
+      const { readContract } = publicClient;
+      const read = vi
+        .spyOn(publicClient, "readContract")
+        .mockImplementation((parameters) =>
+          parameters.functionName === "collections" &&
+          parameters.args?.[0] === account100 &&
+          parameters.address !== issuerCheckerAddress
+            ? Promise.reject(new ContractFunctionExecutionError(cause, { abi: [], functionName: "collections" }))
+            : readContract(parameters),
+        );
+      onTestFinished(() => read.mockRestore());
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      const feedback = vi.spyOn(sardine, "feedback");
+      sendPushNotificationMock.mockClear();
+
+      const { status } = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: `${account100}-${amount}`,
+            spend: { ...authorization.json.body.spend, amount, cardId: `${account100}-upgraded` },
+          },
+        },
+      });
+
+      expect(status).toBe(200);
+      await expect(
+        database.query.transactions
+          .findFirst({ where: eq(transactions.id, `${account100}-${amount}`) })
+          .then((transaction) =>
+            publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+          )
+          .then(usdcToCollector),
+      ).resolves.toBe(BigInt(amount) * 10_000n);
+      expect(exaSend).toHaveBeenCalledOnce();
+      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(feedback).toHaveBeenCalledOnce();
+      expect(
+        read.mock.calls.filter(
+          ([{ address, functionName }]) => functionName === "collections" && address !== issuerCheckerAddress,
+        ),
+      ).not.toHaveLength(0);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails collection when a previous checker answers a malformed revert", async () => {
+      const node = createPublicClient({
+        chain,
+        transport: custom(
+          {
+            request: () =>
+              Promise.reject(Object.assign(new Error("internal error"), { code: -32_603, data: "0x08c379a0" })),
+          },
+          { retryCount: 0 },
+        ),
+      });
+      const { readContract } = publicClient;
+      const read = vi
+        .spyOn(publicClient, "readContract")
+        .mockImplementation((parameters) =>
+          parameters.functionName === "collections" &&
+          parameters.args?.[0] === account100 &&
+          parameters.address !== issuerCheckerAddress
+            ? node.readContract(parameters)
+            : readContract(parameters),
+        );
+      onTestFinished(() => read.mockRestore());
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      sendPushNotificationMock.mockClear();
+      const id = `${account100}-malformed`;
+
+      const { status } = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id,
+            spend: { ...authorization.json.body.spend, amount: 911, cardId: `${account100}-upgraded` },
+          },
+        },
+      });
+
+      expect(status).toBe(569);
+      expect(exaSend).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(
+        expect.any(ContractFunctionExecutionError),
+        expect.objectContaining({ level: "fatal" }),
+      );
+      await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
+    });
+
+    it("fails collection when a previous collection read fails inside the node", async () => {
+      const node = createPublicClient({
+        chain,
+        transport: custom(
+          { request: () => Promise.reject(Object.assign(new Error("internal error"), { code: -32_603 })) },
+          { retryCount: 0 },
+        ),
+      });
+      const { readContract } = publicClient;
+      const read = vi
+        .spyOn(publicClient, "readContract")
+        .mockImplementation((parameters) =>
+          parameters.functionName === "collections" && parameters.args?.[0] === account100
+            ? node.readContract(parameters)
+            : readContract(parameters),
+        );
+      onTestFinished(() => read.mockRestore());
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      const feedback = vi.spyOn(sardine, "feedback");
+      sendPushNotificationMock.mockClear();
+      const track = vi.spyOn(segment, "track").mockReturnValue();
+      const id = `${account100}-internal`;
+
+      const { status } = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id,
+            spend: { ...authorization.json.body.spend, amount: 910, cardId: `${account100}-upgraded` },
+          },
+        },
+      });
+
+      expect(status).toBe(569);
+      expect(exaSend).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ContractFunctionExecutionError), {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "internal error"],
+        tags: {
+          unhandled: true,
+          "panda.failure": "collection",
+          "panda.function": "collectDebit",
+          "panda.reason": "internal error",
+          "panda.reasonName": "internal error",
+          "panda.settlement": "false",
+        },
+        contexts: {
+          tx: { call: { functionName: "collectDebit", args: [9_100_000n, expect.any(BigInt), expect.any(String)] } },
+          pandaCollection: {
+            action: "created",
+            cardId: `${account100}-upgraded`,
+            transactionId: id,
+            amount: 910,
+            authorizedAmount: authorization.json.body.spend.authorizedAmount,
+            authorizationMethod: null,
+            knownTransaction: false,
+            reason: "internal error",
+            reasonName: "internal error",
+            webhookId: authorization.json.id,
+          },
+        },
+      });
+      expect(
+        vi
+          .mocked(captureException)
+          .mock.calls.map(
+            ([error]) => error instanceof BaseError && error.walk((cause) => cause instanceof InternalRpcError),
+          ),
+      ).toStrictEqual([expect.any(InternalRpcError)]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(feedback).not.toHaveBeenCalled();
+      const merchant = {
+        name: authorization.json.body.spend.merchantName,
+        category: authorization.json.body.spend.merchantCategory,
+        city: authorization.json.body.spend.merchantCity,
+        country: authorization.json.body.spend.merchantCountry,
+      };
+      expect(track).toHaveBeenCalledWith({
+        userId: account100,
+        event: "TransactionRejected",
+        properties: {
+          cardMode: 0,
+          declinedReason: "collection:created:collectDebit:internal error",
+          id,
+          reasonName: "internal error",
+          source: null,
+          updated: false,
+          usdAmount: 9.1,
+          merchant,
+        },
+      });
+      expect(track).toHaveBeenCalledWith({
+        userId: account100,
+        event: "PandaCollectionFailed",
+        properties: {
+          action: "created",
+          amount: 910,
+          authorizedAmount: authorization.json.body.spend.authorizedAmount,
+          cardMode: 0,
+          functionName: "collectDebit",
+          id,
+          knownTransaction: false,
+          merchant,
+          reason: "internal error",
+          reasonName: "internal error",
+          settlement: false,
+          source: null,
+          usdAmount: 9.1,
+          webhookId: authorization.json.id,
+        },
+      });
+      await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
+    });
+
+    it("fails collection when a previous collection read fails", async () => {
+      const error = new Error("read failed");
+      const { readContract } = publicClient;
+      const read = vi
+        .spyOn(publicClient, "readContract")
+        .mockImplementation((parameters) =>
+          parameters.functionName === "collections" && parameters.args?.[0] === account100
+            ? Promise.reject(error)
+            : readContract(parameters),
+        );
+      onTestFinished(() => read.mockRestore());
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      const feedback = vi.spyOn(sardine, "feedback");
+      sendPushNotificationMock.mockClear();
+      const track = vi.spyOn(segment, "track").mockReturnValue();
+      const id = `${account100}-unread`;
+
+      const { status } = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id,
+            spend: { ...authorization.json.body.spend, amount: 905, cardId: `${account100}-upgraded` },
+          },
+        },
+      });
+
+      expect(status).toBe(569);
+      expect(exaSend).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "unknown"],
+        tags: {
+          unhandled: true,
+          "panda.failure": "collection",
+          "panda.function": "collectDebit",
+          "panda.reason": "read failed",
+          "panda.reasonName": "Error",
+          "panda.settlement": "false",
+        },
+        contexts: {
+          tx: { call: { functionName: "collectDebit", args: [9_050_000n, expect.any(BigInt), expect.any(String)] } },
+          pandaCollection: {
+            action: "created",
+            cardId: `${account100}-upgraded`,
+            transactionId: id,
+            amount: 905,
+            authorizedAmount: authorization.json.body.spend.authorizedAmount,
+            authorizationMethod: null,
+            knownTransaction: false,
+            reason: "read failed",
+            reasonName: "Error",
+            webhookId: authorization.json.id,
+          },
+        },
+      });
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(feedback).not.toHaveBeenCalled();
+      const merchant = {
+        name: authorization.json.body.spend.merchantName,
+        category: authorization.json.body.spend.merchantCategory,
+        city: authorization.json.body.spend.merchantCity,
+        country: authorization.json.body.spend.merchantCountry,
+      };
+      expect(track).toHaveBeenCalledWith({
+        userId: account100,
+        event: "TransactionRejected",
+        properties: {
+          cardMode: 0,
+          declinedReason: "collection:created:collectDebit:read failed",
+          id,
+          reasonName: "Error",
+          source: null,
+          updated: false,
+          usdAmount: 9.05,
+          merchant,
+        },
+      });
+      expect(track).toHaveBeenCalledWith({
+        userId: account100,
+        event: "PandaCollectionFailed",
+        properties: {
+          action: "created",
+          amount: 905,
+          authorizedAmount: authorization.json.body.spend.authorizedAmount,
+          cardMode: 0,
+          functionName: "collectDebit",
+          id,
+          knownTransaction: false,
+          merchant,
+          reason: "read failed",
+          reasonName: "Error",
+          settlement: false,
+          source: null,
+          usdAmount: 9.05,
+          webhookId: authorization.json.id,
+        },
+      });
     });
 
     it("declines replayed authorization", async () => {
@@ -4092,6 +5088,77 @@ describe("plugin 1.0.0", () => {
         },
       });
       expect(segment.track).not.toHaveBeenCalledWith(expect.objectContaining({ event: "TransactionAuthorized" }));
+    });
+
+    it("skips spends collected before a rollback", async () => {
+      const id = `${account100}-rollback`;
+      const json = {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 905,
+            cardId: `${account100}-upgraded`,
+            authorizedAt: new Date().toISOString(),
+          },
+        },
+      } as const;
+      await expect(appClient.index.$post({ ...authorization, json }).then(({ status }) => status)).resolves.toBe(200);
+      await publicClient.waitForTransactionReceipt({
+        hash: await database.query.transactions
+          .findFirst({ where: eq(transactions.id, id) })
+          .then((transaction) => transaction?.hashes[0] as Hex),
+        confirmations: 0,
+      });
+      async function allow(allowed: boolean) {
+        await anvilClient.waitForTransactionReceipt({
+          hash: await anvilClient.writeContract({
+            address: exaPluginAddress,
+            abi: exaPluginAbi,
+            functionName: "allowPlugin",
+            args: [release, allowed],
+            account: null,
+          }),
+        });
+      }
+      onTestFinished(() => allow(false));
+      await allow(true);
+      await swap(exaPluginAddress, release);
+      function shares() {
+        return publicClient.readContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "balanceOf",
+          args: [account100],
+        });
+      }
+      const before = await shares();
+      const feedback = vi.spyOn(sardine, "feedback");
+      feedback.mockClear();
+      sendPushNotificationMock.mockClear();
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+
+      const { status } = await appClient.index.$post({ ...authorization, json });
+
+      expect(status).toBe(200);
+      await expect(shares()).resolves.toBe(before);
+      expect(spans.find(({ description }) => description === "panda.tx.created")?.data).toHaveProperty(
+        ["panda.replay"],
+        true,
+      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(feedback).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(
+        database.query.transactions
+          .findFirst({ where: eq(transactions.id, id) })
+          .then((transaction) => transaction?.hashes),
+      ).resolves.toHaveLength(1);
     });
   });
 });
@@ -8399,6 +9466,32 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
 
 function usdcToCollector(purchaseReceipt: TransactionReceipt) {
   return usdcToAddress(purchaseReceipt, parse(Address, "0xDb90CDB64CfF03f254e4015C4F705C3F3C834400"));
+}
+
+async function collectSpend(cardId: string, amount: number, authorizedAt?: string) {
+  return [
+    await appClient.index
+      .$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: cardId,
+            spend: { ...authorization.json.body.spend, amount, cardId, authorizedAt },
+          },
+        },
+      })
+      .then(({ status }) => status),
+    usdcToCollector(
+      await database.query.transactions
+        .findFirst({ where: eq(transactions.id, cardId) })
+        .then((transaction) =>
+          publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+        ),
+    ),
+  ];
 }
 
 async function authorize(cardId: string, amount: number) {
