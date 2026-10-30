@@ -25,10 +25,11 @@ env:
 - assertVisible: Credit limit
 - tapOn: Later in 1
 - tapOn: { text: "3", below: Set installments }
+- assertVisible: 3 installments selected
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runScript:
     file: ../dist/purchase.js
-    env: { merchant: Coffee Shop, amount: "90", installments: "3", credentialId: "${output.credential}" }
+    env: { merchant: Coffee Shop, amount: "90", mode: "3", credentialId: "${output.credential}" }
 - runFlow: { file: ../subflows/assertStatement.yaml, env: { merchant: Coffee Shop } }
 - runFlow: ../subflows/dustInstallments.yaml
 - runFlow: ../subflows/credit.yaml
