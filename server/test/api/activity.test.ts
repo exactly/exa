@@ -2,28 +2,35 @@ import "../expect";
 
 import "../mocks/auth";
 import "../mocks/sentry";
-import { enableTracing } from "../mocks/traceClient";
 import { walletClient } from "../mocks/wallet";
 
 import { captureException } from "@sentry/node";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse, safeParse, type InferOutput } from "valibot";
 import {
   concatHex,
+  createPublicClient,
   createTestClient,
   createWalletClient,
+  custom,
+  decodeAbiParameters,
+  deploylessCallViaBytecodeBytecode,
   encodeAbiParameters,
   encodeFunctionData,
   encodePacked,
   erc20Abi,
   hexToBigInt,
   http,
+  keccak256,
+  multicall3Abi,
   padHex,
   parseAbi,
+  parseAbiParameters,
   parseEther,
   parseEventLogs,
   publicActions,
@@ -1605,6 +1612,183 @@ describe.concurrent("authenticated", () => {
       }
     });
 
+    it("fails when the indexer has no checkpoint", async () => {
+      const scope = new AsyncLocalStorage<true>();
+      const select = database.select.bind(database);
+      const checkpoint = vi.spyOn(database, "select").mockImplementation(((fields?: Parameters<typeof select>[0]) => {
+        if (!fields) return select();
+        if (
+          !scope.getStore() ||
+          (fields.latest as undefined | { name: string })?.name !== indexer.checkpoints.latest.name
+        ) {
+          return select(fields);
+        }
+        return { from: () => Object.assign(Promise.resolve([]), { where: () => Promise.resolve([]) }) };
+      }) as unknown as typeof select);
+
+      const response = await scope
+        .run(true, () =>
+          appClient.index.$get({ query: { include: "card" } }, { headers: { "test-credential-id": "bob" } }),
+        )
+        .finally(() => checkpoint.mockRestore());
+
+      expect(response.status).toBe(500);
+    });
+
+    it("returns the borrows of the checkpoint block once whatever the node head", async () => {
+      const { timestamp } = await anvilClient.getBlock();
+      const statement = timestamp - (timestamp % 2_419_200n) + 2_419_200n;
+      const receipt = await wallet(privateKeyToAccount(padHex("0x69"))).exaSend(
+        { name: "collect credit", op: "exa.collect" },
+        {
+          address: account,
+          abi: exaPluginAbi,
+          functionName: "collectCredit",
+          args: [
+            statement,
+            1_000_003n,
+            timestamp,
+            await signIssuerOp(
+              { account, amount: 1_000_003n, timestamp: Number(timestamp) },
+              privateKeyToAccount(padHex("0x420")),
+            ),
+          ],
+        },
+      );
+      assert.ok(receipt);
+      await indexed(receipt.blockNumber);
+      const events = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs }).map(
+        ({ args }) => args,
+      );
+      const { timestamp: collected } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
+      const [checkpoint] = await database
+        .select({ latest: indexer.checkpoints.latest })
+        .from(indexer.checkpoints)
+        .where(eq(indexer.checkpoints.chainId, chain.id));
+      assert.ok(checkpoint, "expected a checkpoint");
+      const latest = `${checkpoint.latest.slice(0, 26)}${String(receipt.blockNumber).padStart(16, "0")}${checkpoint.latest.slice(42)}`;
+      const scope = new AsyncLocalStorage<bigint>();
+      const select = database.select.bind(database);
+      vi.spyOn(database, "select").mockImplementation(((fields?: Parameters<typeof select>[0]) => {
+        if (!fields) return select();
+        if (
+          scope.getStore() === undefined ||
+          (fields.latest as undefined | { name: string })?.name !== indexer.checkpoints.latest.name
+        ) {
+          return select(fields);
+        }
+        return { from: () => ({ where: () => Promise.resolve([{ latest }]) }) };
+      }) as unknown as typeof select);
+      const request = publicClient.request as (parameters: { method: string }, options?: unknown) => Promise<unknown>;
+      vi.spyOn(publicClient, "request").mockImplementation(((parameters: { method: string }, options?: unknown) => {
+        const head = scope.getStore();
+        return head === undefined || parameters.method !== "eth_blockNumber"
+          ? request(parameters, options)
+          : Promise.resolve(toHex(head));
+      }) as typeof publicClient.request);
+      const bodies = [{ ...retried(0), body: { ...retried(0).body, id: "boundary" } }];
+      await database.insert(transactions).values([
+        {
+          id: "boundary",
+          cardId: "second-activity-card",
+          hashes: [receipt.transactionHash],
+          payload: { type: "panda", bodies },
+        },
+      ]);
+      try {
+        await anvilClient.mine({ blocks: 1 });
+        const past = await anvilClient.getBlockNumber({ cacheTime: 0 });
+        for (const head of [receipt.blockNumber - 1n, receipt.blockNumber, past]) {
+          const response = await scope.run(head, () =>
+            appClient.index.$get(
+              { query: { include: "card", maturity: String(statement) } },
+              { headers: { "test-credential-id": "bob" } },
+            ),
+          );
+
+          expect(response.status).toBe(200);
+          const json = (await response.json()) as { id: string }[];
+          expect(json.find(({ id }) => id === "boundary")).toStrictEqual(
+            httpSerialize({
+              ...parse(PandaActivity, {
+                type: "panda",
+                hashes: [receipt.transactionHash],
+                borrows: [{ timestamp: collected, events }],
+                bodies,
+              }),
+              cardId: "second-activity-card",
+              lastFour: "6789",
+            }),
+          );
+        }
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        await database.delete(transactions).where(eq(transactions.id, "boundary"));
+      }
+    });
+
+    it("returns a statement purchase collected past the indexer checkpoint", async () => {
+      await database.transaction(async (tx) => {
+        await tx.execute(sql`lock table test._ponder_checkpoint in exclusive mode`);
+        const { timestamp } = await anvilClient.getBlock();
+        const statement = timestamp - (timestamp % 2_419_200n) + 2_419_200n;
+        const receipt = await wallet(privateKeyToAccount(padHex("0x69"))).exaSend(
+          { name: "collect credit", op: "exa.collect" },
+          {
+            address: account,
+            abi: exaPluginAbi,
+            functionName: "collectCredit",
+            args: [
+              statement,
+              1_000_000n,
+              timestamp,
+              await signIssuerOp(
+                { account, amount: 1_000_000n, timestamp: Number(timestamp) },
+                privateKeyToAccount(padHex("0x420")),
+              ),
+            ],
+          },
+        );
+        assert.ok(receipt);
+        const events = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs }).map(
+          ({ args }) => args,
+        );
+        const { timestamp: collected } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
+        const bodies = [{ ...retried(0), body: { ...retried(0).body, id: "lagged" } }];
+        await database.insert(transactions).values([
+          {
+            id: "lagged",
+            cardId: "second-activity-card",
+            hashes: [receipt.transactionHash],
+            payload: { type: "panda", bodies },
+          },
+        ]);
+        try {
+          const response = await appClient.index.$get(
+            { query: { include: "card", maturity: String(statement) } },
+            { headers: { "test-credential-id": "bob" } },
+          );
+
+          expect(response.status).toBe(200);
+          const json = (await response.json()) as { id: string }[];
+          expect(json.find(({ id }) => id === "lagged")).toStrictEqual(
+            httpSerialize({
+              ...parse(PandaActivity, {
+                type: "panda",
+                hashes: [receipt.transactionHash],
+                borrows: [{ timestamp: collected, events }],
+                bodies,
+              }),
+              cardId: "second-activity-card",
+              lastFour: "6789",
+            }),
+          );
+        } finally {
+          await database.delete(transactions).where(eq(transactions.id, "lagged"));
+        }
+      });
+    });
+
     it.each([
       { isBase: false, tenant: "BASE" },
       { isBase: true, tenant: "OP" },
@@ -1701,7 +1885,11 @@ describe.concurrent("authenticated", () => {
         }),
       });
       const fees = await anvilClient.estimateFeesPerGas();
-      const { logs, status } = await anvilClient.waitForTransactionReceipt({
+      const {
+        blockNumber: block,
+        logs,
+        status: outcome,
+      } = await anvilClient.waitForTransactionReceipt({
         hash: await owner.writeContract({
           address: depositor,
           abi: upgradeableModularAccountAbi,
@@ -1752,8 +1940,19 @@ describe.concurrent("authenticated", () => {
       });
       const deposits = parseEventLogs({ abi: marketAbi, eventName: "Deposit", logs });
 
-      expect(status).toBe("success");
+      expect(outcome).toBe("success");
       expect(new Set(deposits.map(({ logIndex }) => String(logIndex).length))).toStrictEqual(new Set([1, 2]));
+
+      await vi.waitFor(
+        async () => {
+          const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+            string,
+            { block: { number: number } }
+          >;
+          expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+        },
+        { timeout: 30_000 },
+      );
 
       const response = await appClient.index.$get(
         { query: { include: "received" } },
@@ -1981,6 +2180,16 @@ describe.concurrent("authenticated", () => {
 
       expect(withdraw.args.shares).toBe(shares);
       expect(withdraw.args.assets).toBeGreaterThan(shares);
+      await vi.waitFor(
+        async () => {
+          const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+            string,
+            { block: { number: number } }
+          >;
+          expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(withdraw.blockNumber));
+        },
+        { timeout: 30_000 },
+      );
 
       const response = await appClient.index.$get(
         { query: { include: "sent" } },
@@ -2003,194 +2212,209 @@ describe.concurrent("authenticated", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("returns weth withdraws executed by the account in one batch", async () => {
-      const owner = createWalletClient({
-        chain,
-        transport: http(),
-        account: privateKeyToAccount(generatePrivateKey()),
-      });
-      const withdrawer = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
-      const receivers = [padHex("0x420", { size: 20 }), padHex("0x421", { size: 20 })] as const;
-      await Promise.all([
-        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
-        database.insert(credentials).values({
-          id: owner.account.address,
-          publicKey: new Uint8Array(),
-          account: withdrawer,
-          factory: exaAccountFactoryAddress,
-        }),
-      ]);
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: exaAccountFactoryAddress,
-          abi: exaAccountFactoryAbi,
-          functionName: "createAccount",
-          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.sendTransaction({ to: wethAddress, value: parseEther("0.106") }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: wethAddress,
-          abi: erc20Abi,
-          functionName: "transfer",
-          args: [
-            await anvilClient.readContract({
-              address: exaPluginAddress,
-              abi: exaPluginAbi,
-              functionName: "flashLoaner",
-            }),
-            parseEther("0.006"),
-          ],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: wethAddress,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [marketWETHAddress, parseEther("0.1")],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: marketWETHAddress,
-          abi: marketAbi,
-          functionName: "deposit",
-          gas: 6_666_666n,
-          args: [parseEther("0.1"), withdrawer],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: withdrawer,
-          abi: upgradeableModularAccountAbi,
-          functionName: "execute",
-          gas: 6_666_666n,
-          args: [
-            auditorAddress,
-            0n,
-            encodeFunctionData({ abi: auditorAbi, functionName: "enterMarket", args: [marketWETHAddress] }),
-          ],
-        }),
-      });
-      const { timestamp: now } = await anvilClient.getBlock();
-      const maturity = now - (now % 2_419_200n) + 2_419_200n;
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: withdrawer,
-          abi: upgradeableModularAccountAbi,
-          functionName: "executeBatch",
-          gas: 6_666_666n,
-          args: [
-            (
-              [
+    it.for(["executeProposal", "executeProposals"] as const)(
+      "returns weth withdraws executed by the account through %s",
+      async (method) => {
+        const owner = createWalletClient({
+          chain,
+          transport: http(),
+          account: privateKeyToAccount(generatePrivateKey()),
+        });
+        const withdrawer = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+        const receivers = [padHex("0x420", { size: 20 }), padHex("0x421", { size: 20 })] as const;
+        await Promise.all([
+          anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+          database.insert(credentials).values({
+            id: owner.account.address,
+            publicKey: new Uint8Array(),
+            account: withdrawer,
+            factory: exaAccountFactoryAddress,
+          }),
+        ]);
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.sendTransaction({ to: wethAddress, value: parseEther("0.106") }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: wethAddress,
+            abi: erc20Abi,
+            functionName: "transfer",
+            args: [
+              await anvilClient.readContract({
+                address: exaPluginAddress,
+                abi: exaPluginAbi,
+                functionName: "flashLoaner",
+              }),
+              parseEther("0.006"),
+            ],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: wethAddress,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [marketWETHAddress, parseEther("0.1")],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: marketWETHAddress,
+            abi: marketAbi,
+            functionName: "deposit",
+            gas: 6_666_666n,
+            args: [parseEther("0.1"), withdrawer],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: withdrawer,
+            abi: upgradeableModularAccountAbi,
+            functionName: "execute",
+            gas: 6_666_666n,
+            args: [
+              auditorAddress,
+              0n,
+              encodeFunctionData({ abi: auditorAbi, functionName: "enterMarket", args: [marketWETHAddress] }),
+            ],
+          }),
+        });
+        const { timestamp: now } = await anvilClient.getBlock();
+        const maturity = now - (now % 2_419_200n) + 2_419_200n;
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: withdrawer,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 6_666_666n,
+            args: [
+              (
                 [
-                  marketWETHAddress,
-                  parseEther("0.01"),
-                  ProposalType.Withdraw,
-                  encodeAbiParameters([{ type: "address" }], [receivers[0]]),
+                  [
+                    marketWETHAddress,
+                    parseEther("0.01"),
+                    ProposalType.Withdraw,
+                    encodeAbiParameters([{ type: "address" }], [receivers[0]]),
+                  ],
+                  [
+                    marketWETHAddress,
+                    parseEther("0.005"),
+                    ProposalType.BorrowAtMaturity,
+                    encodeAbiParameters(
+                      [
+                        {
+                          type: "tuple",
+                          components: [
+                            { name: "maturity", type: "uint256" },
+                            { name: "maxAssets", type: "uint256" },
+                            { name: "receiver", type: "address" },
+                          ],
+                        },
+                      ],
+                      [{ maturity, maxAssets: parseEther("0.006"), receiver: withdrawer }],
+                    ),
+                  ],
+                  [
+                    marketWETHAddress,
+                    parseEther("0.006"),
+                    ProposalType.RepayAtMaturity,
+                    encodeAbiParameters(
+                      [
+                        {
+                          type: "tuple",
+                          components: [
+                            { name: "maturity", type: "uint256" },
+                            { name: "positionAssets", type: "uint256" },
+                          ],
+                        },
+                      ],
+                      [{ maturity, positionAssets: parseEther("0.006") }],
+                    ),
+                  ],
+                  [
+                    marketWETHAddress,
+                    parseEther("0.02"),
+                    ProposalType.Withdraw,
+                    encodeAbiParameters([{ type: "address" }], [receivers[1]]),
+                  ],
+                ] as const
+              ).map((args) => ({
+                target: withdrawer,
+                value: 0n,
+                data: encodeFunctionData({ abi: exaPluginAbi, functionName: "propose", args }),
+              })),
+            ],
+          }),
+        });
+        await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+        const receipt = await anvilClient.waitForTransactionReceipt({
+          hash: await (method === "executeProposal"
+            ? owner.writeContract({
+                address: withdrawer,
+                abi: upgradeableModularAccountAbi,
+                functionName: "executeBatch",
+                gas: 6_666_666n,
+                args: [
+                  [0n, 1n, 2n, 3n].map((nonce) => ({
+                    target: withdrawer,
+                    value: 0n,
+                    data: encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] }),
+                  })),
                 ],
-                [
-                  marketWETHAddress,
-                  parseEther("0.005"),
-                  ProposalType.BorrowAtMaturity,
-                  encodeAbiParameters(
-                    [
-                      {
-                        type: "tuple",
-                        components: [
-                          { name: "maturity", type: "uint256" },
-                          { name: "maxAssets", type: "uint256" },
-                          { name: "receiver", type: "address" },
-                        ],
-                      },
-                    ],
-                    [{ maturity, maxAssets: parseEther("0.006"), receiver: withdrawer }],
-                  ),
+              })
+            : owner.writeContract({
+                address: withdrawer,
+                abi: upgradeableModularAccountAbi,
+                functionName: "execute",
+                gas: 6_666_666n,
+                args: [
+                  withdrawer,
+                  0n,
+                  encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposals", args: [0n, 4n] }),
                 ],
-                [
-                  marketWETHAddress,
-                  parseEther("0.006"),
-                  ProposalType.RepayAtMaturity,
-                  encodeAbiParameters(
-                    [
-                      {
-                        type: "tuple",
-                        components: [
-                          { name: "maturity", type: "uint256" },
-                          { name: "positionAssets", type: "uint256" },
-                        ],
-                      },
-                    ],
-                    [{ maturity, positionAssets: parseEther("0.006") }],
-                  ),
-                ],
-                [
-                  marketWETHAddress,
-                  parseEther("0.02"),
-                  ProposalType.Withdraw,
-                  encodeAbiParameters([{ type: "address" }], [receivers[1]]),
-                ],
-              ] as const
-            ).map((args) => ({
-              target: withdrawer,
-              value: 0n,
-              data: encodeFunctionData({ abi: exaPluginAbi, functionName: "propose", args }),
-            })),
-          ],
-        }),
-      });
-      await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
-      const receipt = await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: withdrawer,
-          abi: upgradeableModularAccountAbi,
-          functionName: "executeBatch",
-          gas: 6_666_666n,
-          args: [
-            [0n, 1n, 2n, 3n].map((nonce) => ({
-              target: withdrawer,
-              value: 0n,
-              data: encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] }),
-            })),
-          ],
-        }),
-      });
-      enableTracing(receipt.transactionHash);
-      const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
-      const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
+              })),
+        });
+        const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
+        const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
+        await indexed(receipt.blockNumber);
 
-      const response = await appClient.index.$get(
-        { query: { include: "sent" } },
-        { headers: { "test-credential-id": owner.account.address } },
-      );
+        const response = await appClient.index.$get(
+          { query: { include: "sent" } },
+          { headers: { "test-credential-id": owner.account.address } },
+        );
 
-      expect(response.status).toBe(200);
-      expect(withdraws.map(({ args: { receiver, assets } }) => ({ receiver, assets }))).toStrictEqual([
-        { receiver: exaPluginAddress, assets: parseEther("0.01") },
-        { receiver: exaPluginAddress, assets: expect.any(BigInt) as bigint },
-        { receiver: exaPluginAddress, assets: parseEther("0.02") },
-      ]);
-      await expect(response.json()).resolves.toStrictEqual(
-        withdraws
-          .filter((_, index) => index !== 1)
-          .map(({ logIndex }, index) => ({
-            id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${logIndex}`,
-            type: "sent",
-            currency: "WETH",
-            amount: 0.01 * (index + 1),
-            usdAmount: 25 * (index + 1),
-            receiver: receivers[index],
-            transactionHash: receipt.transactionHash,
-            timestamp: new Date(Number(timestamp) * 1000).toISOString(),
-          }))
-          .toReversed(),
-      );
-      expect(captureException).not.toHaveBeenCalled();
-    });
+        expect(response.status).toBe(200);
+        expect(withdraws.map(({ args: { receiver, assets } }) => ({ receiver, assets }))).toStrictEqual([
+          { receiver: exaPluginAddress, assets: parseEther("0.01") },
+          { receiver: exaPluginAddress, assets: expect.any(BigInt) as bigint },
+          { receiver: exaPluginAddress, assets: parseEther("0.02") },
+        ]);
+        await expect(response.json()).resolves.toStrictEqual(
+          withdraws
+            .filter((_, index) => index !== 1)
+            .map(({ logIndex }, index) => ({
+              id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${logIndex}`,
+              type: "sent",
+              currency: "WETH",
+              amount: 0.01 * (index + 1),
+              usdAmount: 25 * (index + 1),
+              receiver: receivers[index],
+              transactionHash: receipt.transactionHash,
+              timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+            }))
+            .toReversed(),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
 
     it("returns weth withdraws executed by the keeper without execution event", async () => {
       const { returns } = JSON.parse(
@@ -2285,6 +2509,8 @@ describe.concurrent("authenticated", () => {
           args: [withdrawer],
         }),
       ]);
+
+      await indexed(receipt.blockNumber);
 
       const response = await appClient.index.$get(
         { query: { include: "sent" } },
@@ -2502,7 +2728,7 @@ describe.concurrent("authenticated", () => {
         nonce + 1n,
       );
       const receipts = [batch, upgrade, pair, failed];
-      enableTracing(...receipts.map(({ transactionHash }) => transactionHash));
+      await indexed(failed.blockNumber);
       const withdraws = receipts.flatMap(({ logs }) =>
         parseEventLogs({ abi: marketAbi, eventName: "Withdraw", args: { receiver: plugin }, logs }),
       );
@@ -2646,7 +2872,48 @@ describe.concurrent("authenticated", () => {
       }
       const first = await withdraw();
       await propose(padHex("0x421", { size: 20 }));
-      const receipts = [first, await withdraw()];
+      const second = await withdraw();
+      await propose(padHex("0x422", { size: 20 }));
+      await anvilClient.mine({ blocks: 1, interval: 1 });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await anvilClient.writeContract({
+          address: plugin,
+          abi: exaPluginAbi,
+          functionName: "grantRole",
+          args: [keccak256(toHex("KEEPER_ROLE")), owner.account.address],
+          account: null,
+        }),
+      });
+      const nonce = await anvilClient.getTransactionCount({ address: owner.account.address, blockTag: "pending" });
+      const proposal = await owner.writeContract({
+        address: withdrawer,
+        abi: upgradeableModularAccountAbi,
+        functionName: "execute",
+        gas: 6_666_666n,
+        nonce: nonce + 1,
+        args: [
+          withdrawer,
+          0n,
+          encodeFunctionData({
+            abi: legacyAbi,
+            functionName: "propose",
+            args: [marketWETHAddress, parseEther("0.01"), padHex("0x423", { size: 20 })],
+          }),
+        ],
+      });
+      const withdrawal = await owner.sendTransaction({
+        to: withdrawer,
+        gas: 6_666_666n,
+        nonce,
+        data: encodeFunctionData({ abi: legacyAbi, functionName: "withdraw" }),
+      });
+      const [third, proposed] = await Promise.all(
+        [withdrawal, proposal].map((hash) => anvilClient.waitForTransactionReceipt({ hash })),
+      );
+      assert.ok(third && proposed, "expected both receipts");
+      expect(proposed.blockNumber).toBe(third.blockNumber);
+      expect(proposed.transactionIndex).toBeGreaterThan(third.transactionIndex);
+      const receipts = [first, second, third];
       const withdraws = receipts.flatMap(({ logs }) => parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }));
       const timestamps = await Promise.all(
         receipts.map(({ blockNumber }) =>
@@ -2654,12 +2921,14 @@ describe.concurrent("authenticated", () => {
         ),
       );
 
+      await indexed(third.blockNumber);
+
       const response = await appClient.index.$get(
         { query: { include: "sent" } },
         { headers: { "test-credential-id": owner.account.address } },
       );
 
-      expect(withdraws.map(({ args }) => args.receiver)).toStrictEqual([plugin, plugin]);
+      expect(withdraws.map(({ args }) => args.receiver)).toStrictEqual([plugin, plugin, plugin]);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(
         withdraws
@@ -2669,7 +2938,7 @@ describe.concurrent("authenticated", () => {
             currency: "WETH",
             amount: 0.01,
             usdAmount: 25,
-            receiver: padHex(index === 0 ? "0x420" : "0x421", { size: 20 }),
+            receiver: padHex((["0x420", "0x421", "0x422"] as const)[index] ?? "0x", { size: 20 }),
             transactionHash,
             timestamp: timestamps[index]?.toISOString(),
           }))
@@ -2677,6 +2946,120 @@ describe.concurrent("authenticated", () => {
       );
       expect(captureException).not.toHaveBeenCalled();
     });
+
+    it.for(["keeper", "keeper contract"] as const)(
+      "returns legacy weth withdraws to the proposed receiver when executed by the %s",
+      async (executor) => {
+        const { returns } = JSON.parse(
+          await readFile("node_modules/@exactly/plugin/broadcast/Legacy.s.sol/31337/run-latest.json", "utf8"),
+        ) as { returns: { v0Factory: { value: string }; v0Plugin: { value: string } } };
+        const plugin = parse(Address, returns.v0Plugin.value);
+        const factory = parse(Address, returns.v0Factory.value);
+        const legacyAbi = parseAbi([
+          "function propose(address market, uint256 amount, address receiver)",
+          "function withdraw()",
+        ]);
+        const owner = createWalletClient({
+          chain,
+          transport: http(),
+          account: privateKeyToAccount(generatePrivateKey()),
+        });
+        const withdrawer = deriveAddress(factory, { x: padHex(owner.account.address), y: zeroHash });
+        await Promise.all([
+          anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+          database.insert(credentials).values({
+            id: owner.account.address,
+            publicKey: new Uint8Array(),
+            account: withdrawer,
+            factory,
+          }),
+        ]);
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: factory,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.sendTransaction({ to: wethAddress, value: parseEther("0.05") }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: wethAddress,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [marketWETHAddress, parseEther("0.05")],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: marketWETHAddress,
+            abi: marketAbi,
+            functionName: "deposit",
+            gas: 6_666_666n,
+            args: [parseEther("0.05"), withdrawer],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: withdrawer,
+            abi: upgradeableModularAccountAbi,
+            functionName: "execute",
+            gas: 6_666_666n,
+            args: [
+              withdrawer,
+              0n,
+              encodeFunctionData({
+                abi: legacyAbi,
+                functionName: "propose",
+                args: [marketWETHAddress, parseEther("0.01"), padHex("0x420", { size: 20 })],
+              }),
+            ],
+          }),
+        });
+        await anvilClient.mine({ blocks: 1, interval: 1 });
+        const data = encodeFunctionData({ abi: legacyAbi, functionName: "withdraw" });
+        const receipt = await anvilClient.waitForTransactionReceipt({
+          hash:
+            executor === "keeper"
+              ? await walletClient.sendTransaction({ to: withdrawer, gas: 6_666_666n, data })
+              : await walletClient.writeContract({
+                  address: await keeperContract(plugin),
+                  abi: multicall3Abi,
+                  functionName: "aggregate3",
+                  gas: 6_666_666n,
+                  args: [[{ target: withdrawer, allowFailure: false, callData: data }]],
+                }),
+        });
+        const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
+        const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
+
+        await indexed(receipt.blockNumber);
+
+        const response = await appClient.index.$get(
+          { query: { include: "sent" } },
+          { headers: { "test-credential-id": owner.account.address } },
+        );
+
+        expect(withdraws.map(({ args }) => args.receiver)).toStrictEqual([plugin]);
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual(
+          withdraws.map(({ blockNumber, transactionIndex, logIndex, transactionHash }) => ({
+            id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
+            type: "sent",
+            currency: "WETH",
+            amount: 0.01,
+            usdAmount: 25,
+            receiver: padHex("0x420", { size: 20 }),
+            transactionHash,
+            timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+          })),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
 
     it("omits weth collected by the plugin", async () => {
       const owner = createWalletClient({
@@ -2775,6 +3158,8 @@ describe.concurrent("authenticated", () => {
           ],
         },
       );
+      assert.ok(receipt);
+      await indexed(receipt.blockNumber);
 
       const response = await appClient.index.$get(
         { query: { include: "sent" } },
@@ -2782,7 +3167,7 @@ describe.concurrent("authenticated", () => {
       );
 
       expect(
-        parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] }).map(({ args }) => args),
+        parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs }).map(({ args }) => args),
       ).toStrictEqual([
         {
           caller: collected,
@@ -2793,7 +3178,7 @@ describe.concurrent("authenticated", () => {
         },
       ]);
       expect(
-        parseEventLogs({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", logs: receipt?.logs ?? [] }),
+        parseEventLogs({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", logs: receipt.logs }),
       ).toStrictEqual([]);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual([]);
@@ -2926,7 +3311,7 @@ describe.concurrent("authenticated", () => {
           ],
         }),
       });
-      enableTracing(receipt.transactionHash);
+      await indexed(receipt.blockNumber);
       const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
       const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
 
@@ -2961,124 +3346,8 @@ describe.concurrent("authenticated", () => {
     });
   });
 
-  describe("untraced", { concurrent: false }, () => {
-    it("keeps legacy weth withdraws when proposals are unavailable", async () => {
-      const { returns } = JSON.parse(
-        await readFile("node_modules/@exactly/plugin/broadcast/Legacy.s.sol/31337/run-latest.json", "utf8"),
-      ) as { returns: { v0Factory: { value: string }; v0Plugin: { value: string } } };
-      const plugin = parse(Address, returns.v0Plugin.value);
-      const factory = parse(Address, returns.v0Factory.value);
-      const legacyAbi = parseAbi([
-        "function propose(address market, uint256 amount, address receiver)",
-        "function withdraw()",
-      ]);
-      const owner = createWalletClient({
-        chain,
-        transport: http(),
-        account: privateKeyToAccount(generatePrivateKey()),
-      });
-      const withdrawer = deriveAddress(factory, { x: padHex(owner.account.address), y: zeroHash });
-      await Promise.all([
-        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
-        database.insert(credentials).values({
-          id: owner.account.address,
-          publicKey: new Uint8Array(),
-          account: withdrawer,
-          factory,
-        }),
-      ]);
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: factory,
-          abi: exaAccountFactoryAbi,
-          functionName: "createAccount",
-          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.sendTransaction({ to: wethAddress, value: parseEther("0.05") }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: wethAddress,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [marketWETHAddress, parseEther("0.05")],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: marketWETHAddress,
-          abi: marketAbi,
-          functionName: "deposit",
-          gas: 6_666_666n,
-          args: [parseEther("0.05"), withdrawer],
-        }),
-      });
-      await anvilClient.waitForTransactionReceipt({
-        hash: await owner.writeContract({
-          address: withdrawer,
-          abi: upgradeableModularAccountAbi,
-          functionName: "execute",
-          gas: 6_666_666n,
-          args: [
-            withdrawer,
-            0n,
-            encodeFunctionData({
-              abi: legacyAbi,
-              functionName: "propose",
-              args: [marketWETHAddress, parseEther("0.01"), padHex("0x420", { size: 20 })],
-            }),
-          ],
-        }),
-      });
-      await anvilClient.mine({ blocks: 1, interval: 1 });
-      const receipt = await anvilClient.waitForTransactionReceipt({
-        hash: await walletClient.sendTransaction({
-          to: withdrawer,
-          gas: 6_666_666n,
-          data: encodeFunctionData({ abi: legacyAbi, functionName: "withdraw" }),
-        }),
-      });
-      const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
-      const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
-      const error = new Error("logs unavailable");
-      const { getContractEvents } = publicClient;
-      const events = vi
-        .spyOn(publicClient, "getContractEvents")
-        .mockImplementation((parameters) =>
-          Array.isArray(parameters.address) &&
-          parameters.address.some((address) => address.toLowerCase() === plugin.toLowerCase()) &&
-          parameters.args !== undefined &&
-          "account" in parameters.args &&
-          parameters.args.account === withdrawer
-            ? Promise.reject(error)
-            : getContractEvents(parameters),
-        );
-
-      const response = await appClient.index.$get(
-        { query: { include: "sent" } },
-        { headers: { "test-credential-id": owner.account.address } },
-      );
-      events.mockRestore();
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual(
-        withdraws.map(({ blockNumber, transactionIndex, logIndex, transactionHash }) => ({
-          id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
-          type: "sent",
-          currency: "WETH",
-          amount: 0.01,
-          usdAmount: 25,
-          receiver: plugin,
-          transactionHash,
-          timestamp: new Date(Number(timestamp) * 1000).toISOString(),
-        })),
-      );
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
-    });
-
-    it("drops weth withdraws it cannot resolve", async () => {
+  describe("executed", { concurrent: false }, () => {
+    it("returns weth withdraws executed directly and in account batches", async () => {
       const { returns } = JSON.parse(
         await readFile("node_modules/@exactly/plugin/broadcast/Legacy.s.sol/31337/run-latest.json", "utf8"),
       ) as { returns: { factory: { value: string } } };
@@ -3162,7 +3431,7 @@ describe.concurrent("authenticated", () => {
           args: [[call(encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [0n] }))]],
         }),
       });
-      const untraced = await anvilClient.waitForTransactionReceipt({
+      const batched = await anvilClient.waitForTransactionReceipt({
         hash: await owner.writeContract({
           address: withdrawer,
           abi: upgradeableModularAccountAbi,
@@ -3189,7 +3458,7 @@ describe.concurrent("authenticated", () => {
           ],
         }),
       });
-      const resolved = await anvilClient.waitForTransactionReceipt({
+      const direct = await anvilClient.waitForTransactionReceipt({
         hash: await walletClient.sendTransaction({
           to: withdrawer,
           gas: 6_666_666n,
@@ -3199,45 +3468,38 @@ describe.concurrent("authenticated", () => {
           ]),
         }),
       });
-      const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: resolved.logs });
-      const { timestamp } = await anvilClient.getBlock({ blockNumber: resolved.blockNumber });
-      const error = new Error("transaction unavailable");
-      const { getTransaction } = publicClient;
-      const transaction = vi
-        .spyOn(publicClient, "getTransaction")
-        .mockImplementation((parameters) =>
-          "hash" in parameters && parameters.hash === receipt.transactionHash
-            ? Promise.reject(error)
-            : getTransaction(parameters),
-        );
+      const withdraws = [receipt, batched, direct].flatMap(({ logs }) =>
+        parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }),
+      );
+      const timestamps = await Promise.all(
+        withdraws.map(({ blockNumber }) =>
+          anvilClient.getBlock({ blockNumber }).then(({ timestamp }) => new Date(Number(timestamp) * 1000)),
+        ),
+      );
+      await indexed(direct.blockNumber);
 
       const response = await appClient.index.$get(
         { query: { include: "sent" } },
         { headers: { "test-credential-id": owner.account.address } },
       );
-      transaction.mockRestore();
 
-      expect(
-        [receipt, untraced, resolved].map(
-          ({ logs }) => parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }).length,
-        ),
-      ).toStrictEqual([1, 1, 1]);
+      expect(withdraws).toHaveLength(3);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(
-        withdraws.map(({ blockNumber, transactionIndex, logIndex, transactionHash }) => ({
-          id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
-          type: "sent",
-          currency: "WETH",
-          amount: 0.01,
-          usdAmount: 25,
-          receiver,
-          transactionHash,
-          timestamp: new Date(Number(timestamp) * 1000).toISOString(),
-        })),
+        withdraws
+          .map(({ blockNumber, transactionIndex, logIndex, transactionHash }, index) => ({
+            id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
+            type: "sent",
+            currency: "WETH",
+            amount: 0.01,
+            usdAmount: 25,
+            receiver,
+            transactionHash,
+            timestamp: timestamps[index]?.toISOString(),
+          }))
+          .toReversed(),
       );
-      expect(captureException).toHaveBeenCalledTimes(2);
-      expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
-      expect(captureException).toHaveBeenCalledWith(new Error("withdraw trace mismatch"), { level: "error" });
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
@@ -3599,4 +3861,51 @@ function retried(createdAt: number) {
       spend: { ...spendTemplate, amount: 23_253, localAmount: 23_253, localCurrency: "usd" },
     },
   };
+}
+
+async function indexed(block: bigint) {
+  await vi.waitFor(
+    async () => {
+      const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+        string,
+        { block: { number: number } }
+      >;
+      expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+    },
+    { timeout: 30_000 },
+  );
+}
+
+async function keeperContract(plugin: Hex) {
+  let data: Hex | undefined;
+  await createPublicClient({
+    transport: custom({
+      request({ method, params }: { method: string; params: [{ data: Hex }] }) {
+        if (method === "eth_call") data = params[0].data;
+        throw new Error("captured");
+      },
+    }),
+  }).multicall({
+    contracts: [{ address: zeroAddress, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" }],
+    deployless: true,
+  });
+  if (!data) throw new Error("missing deployless call");
+  const [code] = decodeAbiParameters(
+    parseAbiParameters("bytes, bytes"),
+    `0x${data.slice(deploylessCallViaBytecodeBytecode.length)}`,
+  );
+  const { data: bytecode } = await anvilClient.call({ data: code });
+  if (!bytecode) throw new Error("missing multicall3 code");
+  const address = padHex("0xca11", { size: 20 });
+  await anvilClient.setCode({ address, bytecode });
+  await anvilClient.waitForTransactionReceipt({
+    hash: await anvilClient.writeContract({
+      address: plugin,
+      abi: exaPluginAbi,
+      functionName: "grantRole",
+      args: [keccak256(toHex("KEEPER_ROLE")), address],
+      account: null,
+    }),
+  });
+  return address;
 }
