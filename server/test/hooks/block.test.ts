@@ -10782,6 +10782,17 @@ type Bundled = { code: string; from?: Signer; receivers: readonly Receiver[] };
 
 const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
 async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
+  const block = await anvilClient.getBlockNumber({ cacheTime: 0 });
+  await vi.waitFor(
+    async () => {
+      const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+        string,
+        { block: { number: number } }
+      >;
+      expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+    },
+    { timeout: 30_000 },
+  );
   const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
     { query: { include } },
     { headers: { "test-credential-id": credentialId } },
