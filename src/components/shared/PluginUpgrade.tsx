@@ -33,6 +33,7 @@ import {
   useReadExaPluginPluginManifest,
   useReadUpgradeableModularAccountGetInstalledPlugins,
 } from "@exactly/common/generated/hooks";
+import ProposalType from "@exactly/common/ProposalType";
 
 import InfoAlert from "./InfoAlert";
 import reportError from "../../utils/reportError";
@@ -117,6 +118,7 @@ export default function PluginUpgrade() {
         args: [upgrade],
       });
       let calls = upgrade;
+      const skipped: { amount: string; market: Address; nonce: number; proposalType: string; unlock: number }[] = [];
       const simulation = await simulate(address, [batch]);
       if (simulation && pending(simulation.calls[0])) {
         const proposals = await readContract(exa, {
@@ -140,14 +142,22 @@ export default function PluginUpgrade() {
         const last = proposals.at(-1);
         if (last === undefined || last.unlock + 3600n > simulation.timestamp) return "pending";
         const resolutions: Hex[] = [];
-        for (const { nonce } of proposals) {
+        for (const { nonce, unlock, proposal } of proposals) {
           const execution = encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] });
-          const block = await simulate(address, [...resolutions, execution]);
-          resolutions.push(
-            block?.calls.at(-1)?.status === "success"
-              ? execution
-              : encodeFunctionData({ abi: exaPluginAbi, functionName: "setProposalNonce", args: [nonce + 1n] }),
-          );
+          const skip = encodeFunctionData({ abi: exaPluginAbi, functionName: "setProposalNonce", args: [nonce + 1n] });
+          const block = await simulate(address, [...resolutions, execution, skip]);
+          const executed = block?.calls.at(-2)?.status === "success";
+          const consumed = block?.calls.at(-1)?.status === "failure";
+          if (executed && !consumed) {
+            skipped.push({
+              nonce: Number(nonce),
+              unlock: Number(unlock),
+              market: proposal.market,
+              proposalType: ProposalType[proposal.proposalType] ?? String(proposal.proposalType),
+              amount: String(proposal.amount),
+            });
+          }
+          resolutions.push(executed && consumed ? execution : skip);
         }
         calls = [
           ...resolutions.map((data) => ({ target: address, value: 0n, data })),
@@ -164,6 +174,12 @@ export default function PluginUpgrade() {
       });
       const { status } = await waitForCalls(exa, id);
       if (status === "failure") throw new Error("failed to upgrade plugin");
+      if (skipped.length > 0) {
+        reportError(new Error("upgrade skipped executable proposal"), {
+          level: "warning",
+          contexts: Object.fromEntries(skipped.map((proposal) => [`proposal ${proposal.nonce}`, proposal])),
+        });
+      }
       if (credential) await refetchInstalledPlugins();
     },
     onSuccess(result) {
