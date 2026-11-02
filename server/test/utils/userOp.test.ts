@@ -30,9 +30,10 @@ import {
   auditorAddress,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
+  exaPluginAbi,
+  exaPluginAddress,
   marketAbi,
   marketUSDCAddress,
-  proposalManagerAddress,
   usdcAddress,
 } from "@exactly/common/generated/chain";
 import { LONGEST_ORIGIN, placeholderSignature, SPONSOR_SIGNATURE } from "@exactly/common/userOp";
@@ -389,7 +390,11 @@ describe("prepare user op", () => {
     await anvilClient.waitForTransactionReceipt({
       hash: await anvilClient.writeContract({
         account: null,
-        address: proposalManagerAddress,
+        address: await client.readContract({
+          address: exaPluginAddress,
+          abi: exaPluginAbi,
+          functionName: "proposalManager",
+        }),
         abi: parseAbi(["function grantRole(bytes32 role, address account)"]),
         functionName: "grantRole",
         args: [keccak256(toHex("COLLECTOR_ROLE")), settlement],
