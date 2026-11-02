@@ -2,17 +2,20 @@ import {
   encodeAbiParameters,
   encodeErrorResult,
   encodeFunctionData,
+  getContractAddress,
   multicall3Abi,
   parseAbi,
   slice,
   zeroAddress,
+  zeroHash,
   type Address,
   type Hex,
 } from "viem";
-import { useReadContracts, type UseWriteContractReturnType } from "wagmi";
+import { useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
 
-import chain, { exaPluginAddress, proposalManagerAddress } from "@exactly/common/generated/chain";
+import chain, { appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
 import {
+  appPreviewerAbi,
   auditorAbi,
   exaPluginAbi,
   proposalManagerAbi,
@@ -23,17 +26,12 @@ import ProposalType, {
   outdatedCrossRepayAtMaturityParameters,
 } from "@exactly/common/ProposalType";
 
-import useInstalledProposalManager from "./useInstalledProposalManager";
 import useSimulateBlocks from "./wagmi/useSimulateBlocks";
 
 export default function useSimulateProposal({
   account,
   amount,
-  chain: {
-    contracts: {
-      multicall3: { address: multicall3Address },
-    },
-  } = chain,
+  chain: previewChain,
   enabled = true,
   fresh,
   market,
@@ -83,105 +81,10 @@ export default function useSimulateProposal({
     }
   | { proposalType: typeof ProposalType.Withdraw; receiver: Address | undefined }
 )) {
-  const {
-    data: reads,
-    error: readsError,
-    isFetchedAfterMount,
-    refetch: refetchReads,
-  } = useReadContracts({
-    contracts: [
-      { address: proposalManagerAddress, abi: proposalManagerAbi, functionName: "delay" },
-      {
-        address: proposalManagerAddress,
-        abi: proposalManagerAbi,
-        functionName: "queueNonces",
-        args: account ? [account] : undefined,
-      },
-      {
-        address: proposalManagerAddress,
-        abi: proposalManagerAbi,
-        functionName: "nonces",
-        args: account ? [account] : undefined,
-      },
-      { address: multicall3Address, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" },
-      {
-        address: multicall3Address,
-        abi: [
-          {
-            type: "function",
-            name: "getBlockNumber",
-            inputs: [],
-            outputs: [{ type: "uint256" }],
-            stateMutability: "view",
-          },
-        ],
-        functionName: "getBlockNumber",
-      },
-      { address: account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" },
-    ] as const,
-    allowFailure: false,
-    query: {
-      enabled: enabled && !!account,
-      refetchInterval: ({ state: { data } }) => (poll && data && data[1] > data[2] ? 5000 : false),
-    },
-  });
-  const plugins = isFetchedAfterMount ? reads?.[5] : undefined;
-  const isLatestPlugin = plugins === undefined || plugins[0] === exaPluginAddress;
-  const {
-    proposalManager: installedProposalManager,
-    error: pluginError,
-    refetch: refetchPlugin,
-  } = useInstalledProposalManager(plugins?.[0], enabled && !isLatestPlugin);
-  const proposalManager = installedProposalManager ?? undefined;
-  const {
-    data: managerReads,
-    error: managerError,
-    isFetchedAfterMount: isManagerFetchedAfterMount,
-    refetch: refetchManager,
-  } = useReadContracts({
-    contracts: [
-      { address: proposalManager, abi: proposalManagerAbi, functionName: "delay" },
-      {
-        address: proposalManager,
-        abi: proposalManagerAbi,
-        functionName: "queueNonces",
-        args: account ? [account] : undefined,
-      },
-      {
-        address: proposalManager,
-        abi: proposalManagerAbi,
-        functionName: "nonces",
-        args: account ? [account] : undefined,
-      },
-      { address: multicall3Address, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" },
-      {
-        address: multicall3Address,
-        abi: [
-          {
-            type: "function",
-            name: "getBlockNumber",
-            inputs: [],
-            outputs: [{ type: "uint256" }],
-            stateMutability: "view",
-          },
-        ],
-        functionName: "getBlockNumber",
-      },
-    ] as const,
-    allowFailure: false,
-    query: {
-      enabled: enabled && !!account && !!proposalManager,
-      refetchInterval: ({ state: { data } }) => (poll && data && data[1] > data[2] ? 5000 : false),
-    },
-  });
-  const [delay, nonce, executed, timestamp, blockNumber] =
-    (isLatestPlugin || installedProposalManager === null
-      ? isFetchedAfterMount
-        ? reads
-        : undefined
-      : isManagerFetchedAfterMount
-        ? managerReads
-        : undefined) ?? [];
+  const proposalPreview = useProposalPreview({ account, chain: previewChain, enabled, poll, fresh: true });
+  const { preview, delay, timestamp, blockNumber } = proposalPreview;
+  const nonce = preview?.queueNonce;
+  const executed = preview?.nonce;
   const proposalData =
     proposal.proposalType === ProposalType.BorrowAtMaturity
       ? encodeBorrowAtMaturity(proposal)
@@ -206,7 +109,7 @@ export default function useSimulateProposal({
     query: {
       enabled: () =>
         enabled &&
-        plugins !== undefined &&
+        proposalPreview.plugins !== undefined &&
         calldata !== undefined &&
         execution !== undefined &&
         blockNumber !== undefined &&
@@ -272,9 +175,7 @@ export default function useSimulateProposal({
       : { simulation: retry, request: fallback.request, propose: retryPropose, execute: retryExecute };
   const queued = enabled && nonce !== undefined && executed !== undefined && nonce > executed;
   const error =
-    readsError ??
-    pluginError ??
-    managerError ??
+    proposalPreview.error ??
     settled.simulation.error ??
     (settled.propose?.status === "failure" ? settled.propose.error : null) ??
     (settled.execute?.status === "failure" ? settled.execute.error : null);
@@ -289,12 +190,87 @@ export default function useSimulateProposal({
     queued,
     refetch: () =>
       Promise.all([
-        refetchReads(),
-        pluginError && refetchPlugin(),
-        proposalManager && refetchManager(),
+        proposalPreview.refetch(),
         simulation.error && simulation.refetch(),
         retry.error && retry.refetch(),
       ]),
+  };
+}
+
+export function useProposalPreview({
+  account,
+  chain: {
+    contracts: {
+      multicall3: { address: multicall3Address },
+    },
+  } = chain,
+  enabled = true,
+  fresh = false,
+  poll = false,
+}: {
+  account: Address | undefined;
+  chain?: { contracts: { multicall3: { address: Address } } };
+  enabled?: boolean;
+  fresh?: boolean;
+  poll?: boolean;
+}) {
+  const reads = useReadContracts({
+    contracts: [
+      {
+        address: previewerAddress,
+        abi: appPreviewerAbi,
+        functionName: "preview",
+        args: account
+          ? [account, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }]
+          : undefined,
+      },
+      { address: multicall3Address, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" },
+      {
+        address: multicall3Address,
+        abi: [
+          {
+            type: "function",
+            name: "getBlockNumber",
+            inputs: [],
+            outputs: [{ type: "uint256" }],
+            stateMutability: "view",
+          },
+        ],
+        functionName: "getBlockNumber",
+      },
+      { address: account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" },
+    ] as const,
+    allowFailure: false,
+    stateOverride: [{ address: previewerAddress, code: appPreviewerDeployedCode }],
+    query: {
+      enabled: enabled && !!account,
+      refetchInterval: ({ state: { data, error } }) =>
+        error
+          ? 20_000
+          : poll && data && data[0].wallet.proposalManager.queueNonce > data[0].wallet.proposalManager.nonce
+            ? 5000
+            : false,
+    },
+  });
+  const data = !fresh || reads.isFetchedAfterMount ? reads.data : undefined;
+  const preview = data?.[0].wallet.proposalManager;
+  const outdated = preview?.proposalManager === zeroAddress;
+  const outdatedDelay = useReadContract({
+    address: data?.[3][0],
+    abi: outdatedAbi,
+    functionName: "PROPOSAL_DELAY",
+    chainId: chain.id,
+    query: { enabled: enabled && outdated && !!data?.[3][0], staleTime: Infinity },
+  });
+  return {
+    preview,
+    delay: outdated ? outdatedDelay.data : preview?.delay,
+    timestamp: data?.[1],
+    blockNumber: data?.[2],
+    plugins: data?.[3],
+    isLoading: reads.isLoading || outdatedDelay.isLoading,
+    error: reads.error ?? outdatedDelay.error,
+    refetch: () => Promise.all([reads.refetch(), outdatedDelay.error && outdatedDelay.refetch()]),
   };
 }
 
@@ -486,8 +462,15 @@ const proposeAbi = [...upgradeableModularAccountAbi, ...exaPluginAbi, ...proposa
 const outdatedAbi = [
   ...upgradeableModularAccountAbi,
   ...parseAbi([
+    "function PROPOSAL_DELAY() view returns (uint256)",
     "function executeProposal()",
     "function propose(address market, uint256 amount, address receiver)",
     "function withdraw()",
   ]),
 ];
+const previewerAddress = getContractAddress({
+  bytecode: appPreviewerCode,
+  from: zeroAddress,
+  opcode: "CREATE2",
+  salt: zeroHash,
+});
