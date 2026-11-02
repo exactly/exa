@@ -26,28 +26,28 @@ import {
   BaseError,
   CallExecutionError,
   ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   decodeEventLog,
-  DecodeLogDataMismatch,
-  DecodeLogTopicsMismatch,
   encodeErrorResult,
   ExecutionRevertedError,
   formatUnits,
   getAbiItem,
+  InternalRpcError,
   isAddressEqual,
   parseEventLogs,
   parseUnits,
   toEventSelector,
+  zeroAddress,
   type LocalAccount,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
-import { optimism, optimismSepolia } from "viem/chains";
+import { optimismSepolia } from "viem/chains";
 
 import chain, {
   auditorAbi,
   exaAccountFactoryAbi,
   exaPluginAbi,
-  exaPluginAddress,
   exaPreviewerAbi,
   exaPreviewerAddress,
   factories,
@@ -55,7 +55,6 @@ import chain, {
   marketUSDCAddress,
   marketWETHAddress,
   proposalManagerAbi,
-  proposalManagerAddress,
   upgradeableModularAccountAbi,
 } from "@exactly/common/generated/chain";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
@@ -103,7 +102,6 @@ Object.assign(debug, { inspectOpts: { depth: undefined } });
 export default function hook({
   alchemy,
   blockKey,
-  chainId = chain.id,
   database,
   executor,
   manteca,
@@ -115,7 +113,6 @@ export default function hook({
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   blockKey?: string;
-  chainId?: number;
   checks: ReturnType<typeof createPay>;
   database: NodePgDatabase<typeof schema>;
   executor: LocalAccount;
@@ -135,14 +132,7 @@ export default function hook({
 
   const initialized = new Set<string>();
   const foreign = new Map<string, number>();
-  let emitters: Promise<Set<Address>> | undefined;
-  function proposalEmitters() {
-    emitters ??= discoverEmitters(chainId).catch((error: unknown) => {
-      emitters = undefined;
-      throw error;
-    });
-    return emitters;
-  }
+  let previewer: Promise<Hex> | undefined;
 
   if (!blockKey) debug("missing alchemy block key");
   const signingKeys = new Set(blockKey && [blockKey]);
@@ -230,12 +220,8 @@ export default function hook({
       }
       setContext("alchemy", await c.req.json());
 
-      const trusted = payments ? new Set<Address>() : await proposalEmitters();
+      const height = number === undefined ? undefined : BigInt(number);
       const proposalsBySignature = logs.reduce((accumulator, event) => {
-        if (!trusted.has(event.account.address)) {
-          debug("ignored log from %s", event.account.address);
-          return accumulator;
-        }
         const signature = event.topics[0];
         if (!accumulator.has(signature)) {
           accumulator.set(signature, []);
@@ -243,13 +229,6 @@ export default function hook({
         accumulator.get(signature)?.push(event);
         return accumulator;
       }, new Map<string, typeof logs>());
-      for (const { topics, data } of proposalsBySignature.get(proposalNonceSetTopic) ?? []) {
-        for (const { args } of decoded(() =>
-          decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }),
-        )) {
-          emit(redis, v.parse(Address, args.account), "proposal", { block: number });
-        }
-      }
       if (proposalsBySignature.size === 0 && outflows.length === 0) {
         setExtra("exa.ignore", true);
         return c.json({}, 200);
@@ -259,12 +238,15 @@ export default function hook({
       const proposed =
         proposalsBySignature
           .get("0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7")
-          ?.flatMap(({ topics, data, account: { address } }) =>
-            decoded(() => ({
-              ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }),
-              address,
-            })),
-          )
+          ?.flatMap(({ topics, data, account: { address } }) => {
+            try {
+              return [{ ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }), address }];
+            } catch (error) {
+              if (!(error instanceof BaseError)) throw error;
+              debug("ignored malformed proposal from %s", address);
+              return [];
+            }
+          })
           .map((event) => {
             const p = v.safeParse(Proposal, { ...event.args, timestamp, manager: event.address });
             if (p.success) return p.output;
@@ -279,28 +261,52 @@ export default function hook({
             }
             accumulator.get(account)?.push(event);
             return accumulator;
-          }, new Map<string, v.InferOutput<typeof Proposal>[]>()) ??
-        new Map<string, v.InferOutput<typeof Proposal>[]>();
+          }, new Map<Address, v.InferOutput<typeof Proposal>[]>()) ??
+        new Map<Address, v.InferOutput<typeof Proposal>[]>();
 
-      const withdraws =
+      const legacyWithdraws =
         proposalsBySignature
           .get("0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0")
-          ?.flatMap(({ topics, data }) => decoded(() => decodeEventLog({ topics, data, abi: legacyExaPluginAbi }))) ??
-        [];
+          ?.flatMap(({ topics, data, account: { address: emitter } }) => {
+            try {
+              return [{ emitter, event: decodeEventLog({ topics, data, abi: legacyExaPluginAbi }) }];
+            } catch (error) {
+              if (!(error instanceof BaseError)) throw error;
+              debug("ignored malformed withdraw from %s", emitter);
+              return [];
+            }
+          }) ?? [];
 
-      const accounts = [...new Set([...proposed.keys(), ...withdraws.map(({ args }) => args.account)])];
+      const nonces = (proposalsBySignature.get(proposalNonceSetTopic) ?? []).flatMap(
+        ({ topics, data, account: { address } }) => {
+          try {
+            const { args } = decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data });
+            return [{ account: v.parse(Address, args.account), emitter: v.parse(Address, address) }];
+          } catch (error) {
+            if (!(error instanceof BaseError)) throw error;
+            debug("ignored malformed nonce from %s", address);
+            return [];
+          }
+        },
+      );
+      const accounts = [...new Set([...proposed.keys(), ...legacyWithdraws.map(({ event }) => event.args.account)])];
       const credentialed =
-        accounts.length > 0
+        accounts.length > 0 || nonces.length > 0
           ? await database.query.credentials
-              .findMany({ columns: { account: true }, where: inArray(credentials.account, accounts) })
+              .findMany({
+                columns: { account: true },
+                where: inArray(credentials.account, [...accounts, ...nonces.map(({ account }) => account)]),
+              })
               .then((rows) => new Set(rows.map(({ account }) => account)))
           : new Set<string>();
+      if (accounts.length > 0 && height !== undefined && (await publicClient.getBlockNumber({ cacheTime: 0 })) < height)
+        throw new Error("rpc behind block");
       const now = Date.now();
       for (const [account, expiry] of foreign) if (expiry <= now) foreign.delete(account);
       const uncached = accounts.filter(
         (account) => !credentialed.has(account) && !initialized.has(account) && !foreign.has(account),
       );
-      const lookups = await initializedAccounts(uncached, number);
+      const lookups = await initializedAccounts(uncached, height);
       for (const lookup of lookups) {
         if (lookup.status === "rejected") continue;
         for (const account of lookup.value.batch) {
@@ -314,46 +320,126 @@ export default function hook({
       const unknown = accounts.filter((account) => !known.has(account));
       if (unknown.length > 0) getActiveSpan()?.setAttribute("exa.unknown", unknown);
       const proposalsByAccount = new Map(proposed.entries().filter(([account]) => known.has(account)));
-      const oldWithdraws = withdraws.filter(({ args }) => known.has(args.account));
+      const oldWithdraws = legacyWithdraws.filter(({ event }) => known.has(event.args.account));
 
+      const [proposalManagers, plugins] = await Promise.all([
+        Promise.all(
+          [
+            ...new Set([
+              ...proposalsByAccount.keys(),
+              ...nonces.filter(({ account }) => credentialed.has(account)).map(({ account }) => account),
+            ]),
+          ].map(
+            async (account) =>
+              [
+                account,
+                await publicClient
+                  .readContract({
+                    address: exaPreviewerAddress,
+                    functionName: "proposalManager",
+                    abi: exaPreviewerAbi,
+                    args: [account],
+                    ...(height === undefined
+                      ? {}
+                      : {
+                          blockNumber: height,
+                          stateOverride: [
+                            {
+                              address: exaPreviewerAddress,
+                              code: await (previewer ??= publicClient
+                                .getCode({ address: exaPreviewerAddress })
+                                .then((code) => {
+                                  if (!code) throw new Error("missing previewer code");
+                                  return code;
+                                })
+                                .catch((error: unknown) => {
+                                  previewer = undefined;
+                                  throw error;
+                                })),
+                            },
+                          ],
+                        }),
+                  })
+                  .catch((error: unknown) => {
+                    if (reverted(error)) return zeroAddress;
+                    throw error;
+                  }),
+              ] as const,
+          ),
+        ).then((entries) => new Map(entries)),
+        Promise.all(
+          [...new Set(oldWithdraws.map(({ event }) => event.args.account))].map(
+            async (account) =>
+              [
+                account,
+                await publicClient
+                  .readContract({
+                    address: account,
+                    abi: upgradeableModularAccountAbi,
+                    functionName: "getInstalledPlugins",
+                  })
+                  .catch((error: unknown) => {
+                    if (reverted(error)) return [];
+                    throw error;
+                  }),
+              ] as const,
+          ),
+        ).then((entries) => new Map<string, readonly string[]>(entries)),
+      ]);
+
+      for (const { account, emitter } of nonces) {
+        if (proposalManagers.get(account) === emitter) emit(redis, account, "proposal", { block: number });
+        else debug("ignored nonce of %s from %s", account, emitter);
+      }
       const failures: unknown[] = [];
       const published: Promise<unknown>[] = [];
       await Promise.all([
-        ...proposalsByAccount.values().map(async (ps) => {
+        ...proposalsByAccount.entries().map(async ([account, ps]) => {
+          const manager = proposalManagers.get(account);
           for (const proposal of ps.toSorted((a, b) => Number(a.nonce - b.nonce))) {
+            if (manager !== proposal.manager) {
+              debug("ignored proposal %s of %s from %s", proposal.nonce, proposal.account, proposal.manager);
+              continue;
+            }
             await scheduleProposal(proposal, number);
           }
         }),
-        ...oldWithdraws.map(async (event) => {
-          const withdraw = v.parse(Withdraw, { ...event.args, timestamp });
-          return startSpan(
-            {
-              name: "schedule withdraw",
-              op: "queue.publish",
-              attributes: {
-                account: withdraw.account,
-                market: withdraw.market,
-                receiver: withdraw.receiver,
-                amount: String(withdraw.amount),
-                unlock: Number(withdraw.unlock),
-                "messaging.system": "redis",
-                "messaging.operation.type": "send",
-                "messaging.destination.name": "withdraw",
-                "messaging.message.id": withdraw.id,
+        ...oldWithdraws
+          .filter(({ emitter, event }) => {
+            if (plugins.get(event.args.account)?.includes(emitter)) return true;
+            debug("ignored withdraw of %s from %s", event.args.account, emitter);
+            return false;
+          })
+          .map(async ({ event }) => {
+            const withdraw = v.parse(Withdraw, { ...event.args, timestamp });
+            return startSpan(
+              {
+                name: "schedule withdraw",
+                op: "queue.publish",
+                attributes: {
+                  account: withdraw.account,
+                  market: withdraw.market,
+                  receiver: withdraw.receiver,
+                  amount: String(withdraw.amount),
+                  unlock: Number(withdraw.unlock),
+                  "messaging.system": "redis",
+                  "messaging.operation.type": "send",
+                  "messaging.destination.name": "withdraw",
+                  "messaging.message.id": withdraw.id,
+                },
               },
-            },
-            async () => {
-              const { "sentry-trace": sentryTrace, baggage: sentryBaggage } = getTraceData();
-              withdraw.sentryTrace = sentryTrace;
-              withdraw.sentryBaggage = sentryBaggage;
-              const message = serialize(withdraw);
-              getActiveSpan()?.setAttribute("messaging.message.body.size", Buffer.byteLength(message));
-              const added = await redis.zadd("withdraw", Number(event.args.unlock), message);
-              if (added) scheduleWithdraw(message);
-              return added;
-            },
-          );
-        }),
+              async () => {
+                const { "sentry-trace": sentryTrace, baggage: sentryBaggage } = getTraceData();
+                withdraw.sentryTrace = sentryTrace;
+                withdraw.sentryBaggage = sentryBaggage;
+                const message = serialize(withdraw);
+                getActiveSpan()?.setAttribute("messaging.message.body.size", Buffer.byteLength(message));
+                const added = await redis.zadd("withdraw", Number(event.args.unlock), message);
+                if (added) scheduleWithdraw(message);
+                return added;
+              },
+            );
+          }),
         Promise.resolve(payments ?? settle()).then(({ failure, settlements, settled }) =>
           Promise.all(
             new Set(settled.map(({ transaction }) => transaction?.hash)).values().map(async (hash) => {
@@ -686,7 +772,8 @@ export default function hook({
         ),
       ]);
       await Promise.all(published);
-      return c.json({}, failures.length > 0 ? 500 : 200);
+      if (failures.length > 0) return c.json({}, 500);
+      return c.json({}, 200);
     },
   );
 
@@ -734,7 +821,6 @@ export default function hook({
       data,
       held,
       id,
-      manager,
       market,
       nonce,
       proposalType,
@@ -755,6 +841,13 @@ export default function hook({
           proposalType: ProposalType[proposalType],
           retryCount,
         });
+        const readManager = () =>
+          publicClient.readContract({
+            address: exaPreviewerAddress,
+            functionName: "proposalManager",
+            abi: exaPreviewerAbi,
+            args: [account],
+          });
         const skipNonce = async () =>
           wallet.exaSend(
             { name: "exa.nonce", op: "exa.nonce", attributes: { account } },
@@ -766,12 +859,11 @@ export default function hook({
             },
             { ignore: ["NonceTooLow()"] },
           );
-        const holder = `${manager}:${nonce}`;
-        let bound: string | undefined;
+        let bound: undefined | { holder: string; synthetic: string };
         let rate: number | undefined;
         const release = async () => {
           if (bound === undefined) return;
-          const own = bound;
+          const { synthetic: own, holder } = bound;
           await database
             .update(transactions)
             .set({ payload: sql`${transactions.payload} - 'claim'` })
@@ -807,6 +899,40 @@ export default function hook({
               },
             },
             async () => {
+              const preflight = await Promise.all([
+                publicClient.readContract({
+                  address: exaPreviewerAddress,
+                  functionName: "pendingProposals",
+                  abi: exaPreviewerAbi,
+                  args: [account],
+                }),
+                proposal.manager ?? readManager(),
+              ]).catch((error: unknown) => {
+                captureException(error, { level: "error" });
+                return null;
+              });
+              if (!preflight) {
+                await scheduleProposal({
+                  ...proposal,
+                  retryCount: retryCount + 1,
+                  unlock: BigInt(Math.floor(Date.now() / 1000)),
+                });
+                parent.setStatus({ code: SPAN_STATUS_ERROR, message: "preflight_failed" });
+                return redis.zrem("proposals", message);
+              }
+              const [pending, manager] = preflight;
+              const holder = `${manager}:${nonce}`;
+              const queued = pending.find((p) => p.nonce === nonce)?.proposal;
+              if (
+                queued &&
+                (ProposalType[queued.proposalType] !== ProposalType[proposalType] ||
+                  queued.amount !== amount ||
+                  queued.data !== data ||
+                  !isAddressEqual(queued.market, market))
+              ) {
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "replaced" });
+                return redis.zrem("proposals", message);
+              }
               const check = await startSpan({ name: "offramp check", op: "offramp.check" }, async (span) => {
                 if (proposalType !== ProposalType.Withdraw && proposalType !== ProposalType.Redeem) return;
                 const deadline = (timestamp + 30 * 60) * 1000;
@@ -831,34 +957,7 @@ export default function hook({
                     .toSorted((a, b) => b.expireAt - a.expireAt || (b.synthetic > a.synthetic ? 1 : -1))
                     .at(0);
                   if (deposit) span.setAttribute("ramp.id", deposit.synthetic);
-                  const external = !isAddressEqual(manager, proposalManagerAddress);
-                  if (external) {
-                    const plugins = await publicClient.readContract({
-                      address: account,
-                      functionName: "getInstalledPlugins",
-                      abi: upgradeableModularAccountAbi,
-                    });
-                    const managers = await Promise.all(
-                      plugins.map((plugin) =>
-                        publicClient
-                          .readContract({ address: plugin, functionName: "proposalManager", abi: exaPluginAbi })
-                          .catch((error: unknown) => {
-                            if (
-                              error instanceof BaseError &&
-                              error.walk(
-                                (cause) =>
-                                  cause instanceof ExecutionRevertedError ||
-                                  (cause instanceof ContractFunctionZeroDataError && Date.now() >= deadline),
-                              )
-                            )
-                              return;
-                            throw error;
-                          }),
-                      ),
-                    );
-                    if (!managers.some((installed) => installed !== undefined && isAddressEqual(installed, manager)))
-                      return "unmanaged";
-                  }
+                  if (!isAddressEqual(await readManager(), manager)) return "unmanaged";
                   const next = await publicClient.readContract({
                     address: manager,
                     functionName: "nonces",
@@ -867,15 +966,8 @@ export default function hook({
                   });
                   if (next > nonce) return;
                   if (next < nonce) {
-                    if (external) return Date.now() < deadline ? "hold" : "stalled";
                     if (held && Date.now() < deadline) return "hold";
-                    const pending = await publicClient.readContract({
-                      address: exaPreviewerAddress,
-                      functionName: "pendingProposals",
-                      abi: exaPreviewerAbi,
-                      args: [account],
-                    });
-                    for (const idle of pending.filter((queued) => queued.nonce < nonce)) {
+                    for (const idle of pending.filter((entry) => entry.nonce < nonce)) {
                       await scheduleProposal(
                         v.parse(Proposal, {
                           ...idle.proposal,
@@ -894,7 +986,7 @@ export default function hook({
                   if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDCAddress))
                     return "asset";
                   if (!deposit) return "unbound";
-                  bound = deposit.synthetic;
+                  bound = { synthetic: deposit.synthetic, holder };
                   const read = async (
                     attempt: number,
                   ): Promise<"unavailable" | Awaited<ReturnType<typeof manteca.getOfframp>>> => {
@@ -956,7 +1048,7 @@ export default function hook({
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "retrying" });
                 return redis.zrem("proposals", message);
               }
-              if (check === "unmanaged" || check === "stalled") {
+              if (check === "unmanaged") {
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
                 return redis.zrem("proposals", message);
               }
@@ -1057,6 +1149,7 @@ export default function hook({
                 }
                 if (check === "ok") {
                   if (bound !== undefined && receipt) {
+                    const { synthetic } = bound;
                     const record = { provider: "manteca", currency: "ARS", ...(rate && { quote: rate }) };
                     await database
                       .update(transactions)
@@ -1064,13 +1157,13 @@ export default function hook({
                         hashes: [receipt.transactionHash],
                         payload: sql`'{"status":"ACTIVE"}'::jsonb || ${transactions.payload} || ${JSON.stringify(record)}::jsonb`,
                       })
-                      .where(eq(transactions.id, bound))
+                      .where(eq(transactions.id, synthetic))
                       .then(
                         () => emit(redis, account, "activity"),
                         (error: unknown) =>
                           captureException(error, {
                             level: "error",
-                            contexts: { offramp: { id: bound, hash: receipt.transactionHash } },
+                            contexts: { offramp: { id: synthetic, hash: receipt.transactionHash } },
                           }),
                       );
                   }
@@ -1099,7 +1192,7 @@ export default function hook({
                                 recipient: ensName ?? shortenHex(receiver),
                               }),
                         idempotencyKey: v5(
-                          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${account}/${nonce}`,
+                          `https://exact.ly/proposal/${chain.id}/${manager}/${account}/${nonce}`,
                           v5.URL,
                         ),
                       }),
@@ -1340,45 +1433,30 @@ export default function hook({
   return { app, ready };
 }
 
+function reverted(error: unknown) {
+  return (
+    error instanceof BaseError &&
+    error.walk(
+      (cause) =>
+        (cause instanceof ContractFunctionRevertedError &&
+          (cause.raw !== undefined || cause.walk((inner) => inner instanceof InternalRpcError) === null)) ||
+        cause instanceof ContractFunctionZeroDataError ||
+        cause instanceof ExecutionRevertedError,
+    ) !== null
+  );
+}
+
 const isTerminalWithdrawReason = (reason: string) =>
   reason === "InsufficientAccountLiquidity()" ||
   reason === "RuntimeValidationFunctionMissing(0x3ccfd60b)" ||
   (reason.startsWith("PreExecHookReverted(") &&
     reason.endsWith(`,${encodeErrorResult({ errorName: "NoProposal", abi: proposalManagerAbi })})`));
 
-function unlessReverted(error: unknown) {
-  if (
-    !(error instanceof BaseError) ||
-    error.walk((cause) => cause instanceof ContractFunctionZeroDataError || cause instanceof ExecutionRevertedError) ===
-      null
-  ) {
-    throw error;
-  }
-}
-
-const legacyEmitters: Partial<Record<number, { factories: Address[]; plugins: Address[] }>> = {
-  [optimism.id]: {
-    factories: [
-      "0x8D493AF799162Ac3f273e8918B2842447f702163",
-      "0x6E1b5A67adD32E8dC034c23b8022b54821ED297b",
-      "0x3427a595eD6E05Cc2D8115e28BAd151cB879616e",
-      "0xcbeaAF42Cc39c17e84cBeFe85160995B515A9668",
-    ].map((address) => v.parse(Address, address)),
-    plugins: ["0x87aF7e4892e47a7De34dF689bA5f3bCccED3e5DE", "0x2Bbaf52f13513CE325066D387c1dA1F260c26887"].map(
-      (address) => v.parse(Address, address),
-    ),
-  },
-};
-
 const LOOKUP_BATCH = 100;
 const FOREIGN_TTL = 5 * 60_000;
 
-async function initializedAccounts(accounts: string[], blockNumber?: number) {
+async function initializedAccounts(accounts: string[], toBlock?: bigint) {
   if (accounts.length === 0) return [];
-  const toBlock = blockNumber === undefined ? undefined : BigInt(blockNumber);
-  if (toBlock !== undefined && (await publicClient.getBlockNumber({ cacheTime: 0 })) < toBlock) {
-    throw new Error("rpc behind block");
-  }
   const batches = Array.from({ length: Math.ceil(accounts.length / LOOKUP_BATCH) }, (_, index) =>
     accounts.slice(index * LOOKUP_BATCH, (index + 1) * LOOKUP_BATCH),
   );
@@ -1397,46 +1475,7 @@ async function initializedAccounts(accounts: string[], blockNumber?: number) {
   );
 }
 
-function discoverEmitters(chainId: number) {
-  const legacy = legacyEmitters[chainId] ?? { factories: [], plugins: [] };
-  return Promise.all(
-    [...new Set([...factories.versions, ...factories.legacy, ...legacy.factories])].map((factory) =>
-      publicClient
-        .readContract({ address: factory, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" })
-        .catch(unlessReverted),
-    ),
-  )
-    .then((plugins) =>
-      Promise.all(
-        [...new Set([...plugins.filter((plugin) => plugin !== undefined), ...legacy.plugins])].map(async (plugin) => [
-          plugin,
-          await publicClient
-            .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
-            .catch(unlessReverted),
-        ]),
-      ),
-    )
-    .then(
-      (addresses) =>
-        new Set(
-          [exaPluginAddress, proposalManagerAddress, ...addresses.flat()]
-            .filter((address) => address !== undefined)
-            .map((address) => v.parse(Address, address))
-            .toSorted(),
-        ),
-    );
-}
-
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
-function decoded<T>(decode: () => T): T[] {
-  try {
-    return [decode()];
-  } catch (error) {
-    if (error instanceof DecodeLogTopicsMismatch || error instanceof DecodeLogDataMismatch) return [];
-    throw error;
-  }
-}
-
 const proposalNonceSetTopic = toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }));
 const proposalsQuery = logsQuery(
   [],
@@ -1536,7 +1575,7 @@ const Proposal = v.pipe(
     amount: v.bigint(),
     data: Hex,
     held: v.optional(v.boolean(), false),
-    manager: v.optional(Address, proposalManagerAddress),
+    manager: v.optional(Address),
     market: Address,
     nonce: v.bigint(),
     proposalType: v.enum(ProposalType),
