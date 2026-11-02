@@ -3,10 +3,10 @@
   "version": "0.0.33",
   "private": true,
   "scripts": {
-    "prepare:git": "git config blame.ignoreRevsFile .git-blame-ignore-revs || true",
+    "prepare:git": "nx prepare:git common",
     "generate:alchemy": "node alchemy.mts",
     "generate:wagmi": "wagmi generate",
-    "git:unshallow": "git fetch --unshallow --filter=blob:none || true",
+    "git:unshallow": "nx git:unshallow common",
     "test": "nx test common",
     "test:alchemy": "node alchemy.mts --check",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}"
@@ -72,10 +72,21 @@
         ],
         "executor": "nx:noop"
       },
+      "prepare:git": {
+        "command": "git config blame.ignoreRevsFile .git-blame-ignore-revs || true",
+        "options": {
+          "cwd": "{projectRoot}"
+        }
+      },
       "generate:alchemy": {
-        "cache": false
+        "command": "pnpm run generate:alchemy",
+        "cache": false,
+        "options": {
+          "cwd": "{projectRoot}"
+        }
       },
       "generate:wagmi": {
+        "command": "pnpm run generate:wagmi",
         "inputs": [
           "^production",
           "{projectRoot}/alchemy.json",
@@ -104,10 +115,17 @@
         ],
         "outputs": [
           "{projectRoot}/generated"
-        ]
+        ],
+        "options": {
+          "cwd": "{projectRoot}"
+        }
       },
       "git:unshallow": {
-        "cache": false
+        "command": "git fetch --unshallow --filter=blob:none || true",
+        "cache": false,
+        "options": {
+          "cwd": "{projectRoot}"
+        }
       },
       "test": {
         "dependsOn": [
