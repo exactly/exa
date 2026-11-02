@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { is } from "valibot";
 import { formatUnits, type Address } from "viem";
 
-import chain, { proposalManagerAddress } from "@exactly/common/generated/chain";
+import chain from "@exactly/common/generated/chain";
 import { useReadProposalManagerDelay } from "@exactly/common/generated/hooks";
 import { BrebKey, CbuKey, offrampReach, PixKey } from "@exactly/common/offramp";
 import { WAD } from "@exactly/lib";
@@ -12,6 +12,7 @@ import { WAD } from "@exactly/lib";
 import parseAmount from "./parseAmount";
 import reportError from "./reportError";
 import { APIError, getRampQuote, getRecipient } from "./server";
+import useProposalManager from "./useProposalManager";
 
 export const offrampCurrencies = ["ARS", "BRL", "COP"] as const;
 
@@ -73,10 +74,11 @@ export function destinationLabel(destination: string, currency: OfframpCurrency)
 }
 
 export function useReach() {
+  const manager = useProposalManager(chain.id);
   const { data: delay } = useReadProposalManagerDelay({
-    address: proposalManagerAddress,
+    address: manager ?? undefined,
     chainId: chain.id,
-    query: { staleTime: Infinity },
+    query: { enabled: !!manager, staleTime: Infinity },
   });
   return offrampReach(Number(delay ?? 60n));
 }
