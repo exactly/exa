@@ -65,7 +65,6 @@ import chain, {
   mockPluginAddress,
   mockSwapperAbi,
   proposalManagerAbi,
-  proposalManagerAddress,
   swapperAddress,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -2675,12 +2674,11 @@ describe.concurrent("authenticated", () => {
       const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
       const [{ timestamp }, nonce] = await Promise.all([
         anvilClient.getBlock({ blockNumber: receipt.blockNumber }),
-        publicClient.readContract({
-          address: proposalManagerAddress,
-          abi: proposalManagerAbi,
-          functionName: "nonces",
-          args: [withdrawer],
-        }),
+        publicClient
+          .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+          .then((address) =>
+            publicClient.readContract({ address, abi: proposalManagerAbi, functionName: "nonces", args: [withdrawer] }),
+          ),
       ]);
 
       await indexed(receipt.blockNumber);
@@ -3498,13 +3496,9 @@ describe.concurrent("authenticated", () => {
     const address = padHex("0x0ff", { size: 20 });
     const other = padHex("0x0fe", { size: 20 });
     const sends: { amount: number; id: string; receiver: Hex; timestamp: string; transactionHash: Hex }[] = [];
+    let manager: Hex;
     const binding = (nonce: number, synthetic: string) =>
-      redis.set(
-        `offramp:${proposalManagerAddress}:${cashier}:${nonce}`,
-        JSON.stringify({ address, synthetic, at: 1 }),
-        "EX",
-        60,
-      );
+      redis.set(`offramp:${manager}:${cashier}:${nonce}`, JSON.stringify({ address, synthetic, at: 1 }), "EX", 60);
     const synthetic = {
       externalId: "offramp-completed",
       userExternalId: cashier.slice(2).toLowerCase(),
@@ -3535,6 +3529,11 @@ describe.concurrent("authenticated", () => {
     }
 
     beforeAll(async () => {
+      manager = await publicClient.readContract({
+        address: exaPluginAddress,
+        abi: exaPluginAbi,
+        functionName: "proposalManager",
+      });
       const keeper = wallet(privateKeyToAccount(padHex("0x69")));
       const lender = createWalletClient({
         chain,
@@ -3635,10 +3634,7 @@ describe.concurrent("authenticated", () => {
     });
 
     afterEach(() =>
-      redis.del(
-        `deposits:${cashier}`,
-        ...[0, 1, 2].map((nonce) => `offramp:${proposalManagerAddress}:${cashier}:${nonce}`),
-      ),
+      redis.del(`deposits:${cashier}`, ...[0, 1, 2].map((nonce) => `offramp:${manager}:${cashier}:${nonce}`)),
     );
 
     it("returns the cash-out of each withdraw to a manteca deposit address", async () => {
