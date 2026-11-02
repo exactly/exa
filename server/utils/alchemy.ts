@@ -15,7 +15,6 @@ export default function alchemy(key: string) {
   return {
     addWebhookAddresses,
     createWebhook,
-    findWebhook,
     getWebhookAddresses,
     getWebhooks,
     headers,
@@ -31,11 +30,6 @@ export default function alchemy(key: string) {
       },
       { retryCount: 10 },
     );
-  }
-
-  async function findWebhook(predicate: (webhook: Webhook) => unknown) {
-    const webhooks = await getWebhooks();
-    return webhooks.find((hook) => hook.is_active && hook.network === chain.alchemyNetwork && predicate(hook));
   }
 
   async function createWebhook(
