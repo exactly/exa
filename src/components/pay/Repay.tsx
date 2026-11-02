@@ -15,11 +15,10 @@ import chain, {
   balancerVaultAddress,
   integrationPreviewerAddress,
   marketUSDCAddress,
-  proposalManagerAddress,
   swapperAddress,
   usdcAddress,
 } from "@exactly/common/generated/chain";
-import { integrationPreviewerAbi, marketAbi, useReadProposalManagerDelay } from "@exactly/common/generated/hooks";
+import { integrationPreviewerAbi, marketAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
 import { divWad, fixedRepayAssets, fixedRepayPosition, min, WAD } from "@exactly/lib";
@@ -41,8 +40,8 @@ import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useInsets from "../../utils/useInsets";
 import usePortfolio from "../../utils/usePortfolio";
-import { useProposalManagerQuery } from "../../utils/useProposalManager";
-import useSimulateProposal from "../../utils/useSimulateProposal";
+import useProposalManager from "../../utils/useProposalManager";
+import useSimulateProposal, { useProposalPreview } from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
@@ -125,29 +124,22 @@ export default function Repay() {
     query: { enabled: !!account && !!bytecode && !!maturity },
   });
 
-  const {
-    proposalManager,
-    failed: proposalManagerFailed,
-    isFetching: isProposalManagerFetching,
-    isLoading: isProposalManagerLoading,
-    refetch: refetchProposalManager,
-  } = useProposalManagerQuery();
-  const proposalManagerToastedRef = useRef(false);
-  const [retryingProposalManager, setRetryingProposalManager] = useState(false);
+  const proposalManager = useProposalManager();
+  const proposalPreview = useProposalPreview({ account });
+  const proposalPreviewFailed = !!proposalPreview.error && proposalPreview.delay === undefined;
+  const proposalPreviewToastedRef = useRef(false);
+  const [retryingProposalPreview, setRetryingProposalPreview] = useState(false);
   useEffect(() => {
-    if (!proposalManagerFailed) {
-      proposalManagerToastedRef.current = false;
+    if (!proposalPreviewFailed) {
+      proposalPreviewToastedRef.current = false;
       return;
     }
-    if (isProposalManagerFetching || retryingProposalManager || proposalManagerToastedRef.current) return;
-    proposalManagerToastedRef.current = true;
+    if (retryingProposalPreview || proposalPreviewToastedRef.current) return;
+    proposalPreviewToastedRef.current = true;
     toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
-  }, [isProposalManagerFetching, proposalManagerFailed, retryingProposalManager, t]);
-  const { data: proposalDelay, isLoading: isProposalDelayLoading } = useReadProposalManagerDelay({
-    address: proposalManager === null ? proposalManagerAddress : proposalManager,
-    chainId: chain.id,
-  });
-  const simulationTimestamp = proposalDelay === undefined ? undefined : Number(timestamp) + Number(proposalDelay);
+  }, [proposalPreviewFailed, retryingProposalPreview, t]);
+  const simulationTimestamp =
+    proposalPreview.delay === undefined ? undefined : Number(timestamp) + Number(proposalPreview.delay);
 
   const borrow = exaUSDC?.fixedBorrowPositions.find((b) => b.maturity === maturity);
   const previewValueUSD =
@@ -567,28 +559,22 @@ export default function Repay() {
                   </Text>
                 </XStack>
 
-                {(isProposalManagerLoading && !proposalManagerFailed) ||
-                isProposalDelayLoading ||
-                (proposalManagerFailed &&
-                  isProposalManagerFetching &&
-                  !retryingProposalManager &&
-                  !proposalManagerToastedRef.current) ? (
-                  <Skeleton height={180} width="100%" />
-                ) : proposalManagerFailed ? (
+                {proposalPreviewFailed ? (
                   <YStack alignItems="center" gap="s4" padding="s4">
                     <Text secondary footnote textAlign="center">
                       {t("An error occurred. Please try again later.")}
                     </Text>
                     <Button
                       primary
-                      loading={retryingProposalManager || isProposalManagerFetching}
-                      disabled={retryingProposalManager || isProposalManagerFetching}
+                      loading={retryingProposalPreview}
+                      disabled={retryingProposalPreview}
                       onPress={() => {
-                        proposalManagerToastedRef.current = false;
-                        setRetryingProposalManager(true);
-                        refetchProposalManager()
+                        proposalPreviewToastedRef.current = false;
+                        setRetryingProposalPreview(true);
+                        proposalPreview
+                          .refetch()
                           .catch(reportError)
-                          .finally(() => setRetryingProposalManager(false));
+                          .finally(() => setRetryingProposalPreview(false));
                       }}
                     >
                       <Button.Text>{t("Retry")}</Button.Text>
@@ -597,6 +583,8 @@ export default function Repay() {
                       </Button.Icon>
                     </Button>
                   </YStack>
+                ) : proposalPreview.delay === undefined ? (
+                  <Skeleton height={180} width="100%" />
                 ) : (
                   <RepayAmountSelector
                     value={repayAssets}
