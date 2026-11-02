@@ -23,8 +23,6 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
   const {
     data: config,
     errorUpdateCount: configErrors,
-    isFetching: isConfigFetching,
-    isLoading: isConfigLoading,
     refetch: refetchConfig,
   } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
     ...account,
@@ -38,8 +36,6 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
   const {
     data: legacy,
     errorUpdateCount: legacyErrors,
-    isFetching: isLegacyFetching,
-    isLoading: isLegacyLoading,
     refetch: refetchLegacy,
   } = useReadUpgradeableModularAccountGetExecutionFunctionConfig({
     ...account,
@@ -55,8 +51,6 @@ export default function useExaPlugin(chainId: number, staleTime?: number) {
     plugin,
     failed:
       plugin === undefined && (config === undefined ? configErrors > 0 : legacy !== undefined || legacyErrors > 0),
-    isFetching: isConfigFetching || isLegacyFetching,
-    isLoading: isConfigLoading || isLegacyLoading,
     refetch: async () => {
       const { data } = await refetchConfig();
       if (data?.plugin !== zeroAddress) return data?.plugin;
