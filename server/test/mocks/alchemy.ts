@@ -11,7 +11,6 @@ const {
   addWebhookAddresses,
   createAlchemy,
   createWebhook,
-  findWebhook,
   getWebhookAddresses,
   getWebhooks,
   headerValidator,
@@ -20,7 +19,6 @@ const {
   activityChain: vi.fn<typeof alchemy.activityChain>(),
   addWebhookAddresses: vi.fn<ReturnType<typeof alchemy.default>["addWebhookAddresses"]>().mockResolvedValue(),
   createAlchemy: vi.fn<(key: string) => void>(),
-  findWebhook: vi.fn<ReturnType<typeof alchemy.default>["findWebhook"]>().mockResolvedValue(undefined), // eslint-disable-line unicorn/no-useless-undefined -- no hooks
   createWebhook: vi.fn<ReturnType<typeof alchemy.default>["createWebhook"]>(),
   getWebhookAddresses: vi.fn<ReturnType<typeof alchemy.default>["getWebhookAddresses"]>().mockResolvedValue({
     data: [],
@@ -75,7 +73,6 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
         ...original.default(key),
         addWebhookAddresses,
         createWebhook,
-        findWebhook,
         getWebhookAddresses,
         getWebhooks,
         setWebhookActive,
@@ -95,7 +92,6 @@ export {
   addWebhookAddresses,
   createAlchemy,
   createWebhook,
-  findWebhook,
   getWebhookAddresses,
   getWebhooks,
   headerValidator,

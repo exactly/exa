@@ -100,7 +100,7 @@ describe("alchemy", () => {
     expect(fetch).toHaveBeenCalledTimes(7);
   });
 
-  it("lists and finds the active webhook for the compiled network", async () => {
+  it("lists webhooks", async () => {
     const hooks = [
       webhook("inactive", chain.alchemyNetwork, false),
       webhook("other", "ETH_MAINNET"),
@@ -113,11 +113,8 @@ describe("alchemy", () => {
     const alchemy = createAlchemy("key");
 
     await expect(alchemy.getWebhooks()).resolves.toStrictEqual(hooks);
-    await expect(alchemy.findWebhook(({ webhook_type }) => webhook_type === "ADDRESS_ACTIVITY")).resolves.toStrictEqual(
-      webhook("activity"),
-    );
 
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenNthCalledWith(1, "https://dashboard.alchemy.com/api/team-webhooks", {
       headers: { "Content-Type": "application/json", "X-Alchemy-Token": "key" },
     });
