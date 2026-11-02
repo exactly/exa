@@ -27,8 +27,7 @@ import {
 } from "viem";
 import { useReadContract, useSimulateContract } from "wagmi";
 
-import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
-import { proposalManagerAbi } from "@exactly/common/generated/hooks";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
 import { Address } from "@exactly/common/validation";
@@ -685,17 +684,10 @@ export default function Confirm() {
     const { logs } = receipt;
     if (market) {
       if (typeof withdrawn === "bigint") return withdrawn;
-      const [log] = parseEventLogs({
-        abi: proposalManagerAbi,
-        eventName: "Proposed",
-        args: { account: address },
-        logs: emitted(logs, proposal?.proposalManager ?? proposalManagerAddress),
-      });
-      if (!log) return;
-      const { proposalType, amount: proposed } = log.args;
-      return proposalType === (ProposalType.Redeem as number) && market.totalFloatingDepositShares > 0n
-        ? (proposed * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
-        : proposed;
+      if (!proposal) return;
+      return proposal.proposalType === (ProposalType.Redeem as number) && market.totalFloatingDepositShares > 0n
+        ? (proposal.amount * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
+        : proposal.amount;
     }
     if (isNativeTransfer) {
       const [log] = parseEventLogs({ abi: wrapAbi, args: { dst: address }, logs: emitted(logs, wrap?.token) });
@@ -714,7 +706,7 @@ export default function Confirm() {
     routed,
     market,
     withdrawn,
-    proposal?.proposalManager,
+    proposal,
     isNativeTransfer,
     wrap?.token,
     externalAddress,

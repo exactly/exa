@@ -57,7 +57,6 @@ import chain, {
   marketUSDCAddress,
   marketWETHAddress,
   proposalManagerAbi,
-  proposalManagerAddress,
   upgradeableModularAccountAbi,
 } from "@exactly/common/generated/chain";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
@@ -1205,18 +1204,21 @@ function discoverEmitters(chainId: number) {
   )
     .then((plugins) =>
       Promise.all(
-        [...new Set([...plugins.filter((plugin) => plugin !== undefined), ...legacy.plugins])].map(async (plugin) => [
-          plugin,
-          await publicClient
-            .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
-            .catch(unlessReverted),
-        ]),
+        [...new Set([exaPluginAddress, ...plugins.filter((plugin) => plugin !== undefined), ...legacy.plugins])].map(
+          async (plugin) => [
+            plugin,
+            await publicClient
+              .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+              .catch(unlessReverted),
+          ],
+        ),
       ),
     )
     .then(
       (addresses) =>
         new Set(
-          [exaPluginAddress, proposalManagerAddress, ...addresses.flat()]
+          addresses
+            .flat()
             .filter((address) => address !== undefined)
             .map((address) => v.parse(Address, address))
             .toSorted(),
