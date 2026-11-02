@@ -14,12 +14,14 @@ import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import { getTransactionReceipt, readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
 import {
+  decodeEventLog,
   encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
   erc4626Abi,
   formatUnits,
   getAddress,
+  isAddressEqual,
   maxUint256,
   parseAbi,
   parseEventLogs,
@@ -28,7 +30,7 @@ import {
 } from "viem";
 import { useReadContract, useSimulateContract } from "wagmi";
 
-import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
@@ -641,13 +643,26 @@ export default function Confirm() {
 
   const hash = receipt?.transactionHash;
   const proposal = useMemo(() => {
-    if (!receipt) return;
+    if (!receipt || !address) return;
     const [topic] = encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed" });
-    const log = receipt.logs.find(({ topics }) => topics[0] === topic);
-    return log?.topics[2]
-      ? { proposalManager: log.address, nonce: BigInt(log.topics[2]), since: receipt.blockNumber }
-      : undefined;
-  }, [receipt]);
+    return receipt.logs
+      .flatMap(({ address: proposalManager, data, topics: [signature, ...rest] }) => {
+        if (signature !== topic) return [];
+        try {
+          return [
+            {
+              ...decodeEventLog({ abi: proposalManagerAbi, eventName: "Proposed", data, topics: [signature, ...rest] })
+                .args,
+              proposalManager,
+              since: receipt.blockNumber,
+            },
+          ];
+        } catch {
+          return [];
+        }
+      })
+      .find(({ account }) => isAddressEqual(account, address));
+  }, [receipt, address]);
   const { data: execution } = useQuery(
     executionOptions(payChain, address, proposal?.proposalManager, proposal?.nonce, proposal?.since),
   );
@@ -674,17 +689,10 @@ export default function Confirm() {
     const { logs } = receipt;
     if (market) {
       if (typeof withdrawn === "bigint") return withdrawn;
-      const [log] = parseEventLogs({
-        abi: proposalManagerAbi,
-        eventName: "Proposed",
-        args: { account: address },
-        logs: emitted(logs, proposal?.proposalManager ?? proposalManagerAddress),
-      });
-      if (!log) return;
-      const { proposalType, amount: proposed } = log.args;
-      return proposalType === (ProposalType.Redeem as number) && market.totalFloatingDepositShares > 0n
-        ? (proposed * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
-        : proposed;
+      if (!proposal) return;
+      return proposal.proposalType === (ProposalType.Redeem as number) && market.totalFloatingDepositShares > 0n
+        ? (proposal.amount * market.totalFloatingDepositAssets) / market.totalFloatingDepositShares
+        : proposal.amount;
     }
     if (isNativeTransfer) {
       const [log] = parseEventLogs({ abi: wrapAbi, args: { dst: address }, logs: emitted(logs, wrap?.token) });
@@ -703,7 +711,7 @@ export default function Confirm() {
     routed,
     market,
     withdrawn,
-    proposal?.proposalManager,
+    proposal,
     isNativeTransfer,
     wrap?.token,
     externalAddress,
