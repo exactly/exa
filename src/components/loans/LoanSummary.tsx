@@ -54,7 +54,7 @@ export default function LoanSummary({
     marketAddress: market,
     maturity,
   });
-  const { data: borrow, isLoading: isBorrowPending } = useReadPreviewerPreviewBorrowAtMaturity({
+  const { data: borrow, isFetching: isBorrowPending } = useReadPreviewerPreviewBorrowAtMaturity({
     address: previewerAddress,
     chainId: chain.id,
     args: market && amount ? [market, maturity ?? BigInt(firstMaturity), amount] : undefined,
@@ -62,7 +62,7 @@ export default function LoanSummary({
       enabled: isBorrow && !!amount && !!market && !!address && !!bytecode,
     },
   });
-  const pending = isMarketFetching || isInstallmentsPending || isBorrowPending;
+  const pending = isMarketFetching || isInstallmentsPending || (isBorrow && isBorrowPending);
   const apr = useMemo(() => {
     const value =
       !isBorrow && split

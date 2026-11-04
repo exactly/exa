@@ -73,7 +73,7 @@ function Installment({
     isFetching: isInstallmentsPending,
   } = useInstallments({ totalAmount, installments: installment, marketAddress: market?.market });
 
-  const { data: borrow, isLoading: isBorrowPending } = useReadPreviewerPreviewBorrowAtMaturity({
+  const { data: borrow, isFetching: isBorrowPending } = useReadPreviewerPreviewBorrowAtMaturity({
     address: previewerAddress,
     chainId: chain.id,
     args: market ? [market.market, BigInt(firstMaturity), totalAmount] : undefined,
@@ -116,7 +116,7 @@ function Installment({
         <AssetLogo height={16} symbol={symbol} width={16} />
         <XStack>
           {hasInstallments &&
-            (isInstallmentsPending || isBorrowPending ? (
+            (isInstallmentsPending || (isBorrow && isBorrowPending) ? (
               <Skeleton height={18} />
             ) : (
               <Text headline numberOfLines={1}>
