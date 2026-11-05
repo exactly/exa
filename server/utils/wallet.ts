@@ -101,6 +101,7 @@ export function extender(
       call: Prettify<Pick<WriteContractParameters, "abi" | "address" | "args" | "functionName">>,
       options?: {
         fees?: "auto";
+        gas?: bigint;
         ignore?: ((reason: string) => MaybePromise<boolean | TransactionReceipt | undefined>) | string[];
         level?: "error" | "warning" | ((reason: string, error: unknown) => "error" | "warning" | false) | false;
         onHash?: (hash: Hash) => MaybePromise<unknown>;
@@ -142,7 +143,7 @@ export function extender(
           if (limit && gas > limit.gas) throw new Error("gas limit exceeded");
           const encoded = encodeFunctionData(call);
           const data = dataSuffix ? concatHex([encoded, dataSuffix]) : encoded;
-          const fees = estimated ? { gas: headroom(gas), ...estimated } : {};
+          const fees = estimated ? { gas: options?.gas ?? headroom(gas), ...estimated } : {};
           const prepared = await startSpan({ name: "prepare transaction", op: "tx.prepare" }, () =>
             keeper.prepareTransactionRequest({ to: call.address, data, ...txOptions, ...fees, nonceManager }),
           );

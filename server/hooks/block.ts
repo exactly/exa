@@ -51,6 +51,8 @@ import chain, {
   exaAccountFactoryAbi,
   exaPluginAbi,
   exaPreviewerAbi,
+  issuerCheckerAbi,
+  issuerCheckerAddress,
   marketAbi,
   proposalManagerAbi,
   proposalManagerAddress,
@@ -221,7 +223,6 @@ export default function hook({
       getActiveSpan()?.setAttribute(SENTRY_OP, "alchemy.block");
       const { id: chainId, client, marketUSDC } = networkOf(Number(c.req.valid("query").chain));
       const { number, timestamp, logs } = c.req.valid("json").event.data.block;
-
       const transfers = logs
         .filter(
           ({ topics, account }) =>
@@ -264,6 +265,16 @@ export default function hook({
       setContext("alchemy", await c.req.json());
 
       const trusted = payments ? new Set<Address>() : await proposalEmitters(chainId);
+      const issuers = logs.filter(({ topics }) => topics[0] === issuerSetTopic || topics[0] === issuerWindowTopic);
+      await Promise.all(
+        [...new Set(issuers.map(({ account }) => account.address))]
+          .filter(
+            (address) =>
+              trusted.has(address) || (chainId === chain.id && isAddressEqual(address, issuerCheckerAddress)),
+          )
+          .map((address) => redis.publish("issuer", JSON.stringify({ address, block: number, chainId }))),
+      );
+      if (issuers.length === logs.length) return c.json({}, 200);
       const proposalsBySignature = logs.reduce((accumulator, event) => {
         if (!trusted.has(event.account.address)) {
           debug("ignored log from %s", event.account.address);
@@ -1478,9 +1489,14 @@ function discoverEmitters(
         [...new Set([...plugins.filter((plugin) => plugin !== undefined), ...(legacy?.plugins ?? [])])].map(
           async (plugin) => [
             plugin,
-            await client
-              .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
-              .catch(unlessReverted),
+            ...(await Promise.all([
+              client
+                .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
+                .catch(unlessReverted),
+              client
+                .readContract({ address: plugin, abi: exaPluginAbi, functionName: "ISSUER_CHECKER" })
+                .catch(unlessReverted),
+            ])),
           ],
         ),
       ),
@@ -1508,11 +1524,15 @@ function decoded<T>(decode: () => T): T[] {
 }
 
 const proposalNonceSetTopic = toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }));
+const issuerSetTopic = toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "IssuerSet" }));
+const issuerWindowTopic = toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "PrevIssuerWindowSet" }));
 const proposalsQuery = logsQuery(
   [],
   `"0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7" # Proposed
             "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)
-            "${proposalNonceSetTopic}" # ProposalNonceSet`,
+            "${proposalNonceSetTopic}" # ProposalNonceSet
+            "${issuerSetTopic}" # IssuerSet
+            "${issuerWindowTopic}" # PrevIssuerWindowSet`,
 );
 const outflowTopics = `"${withdrawTopic}" # Withdraw
             "${borrowTopic}" # BorrowAtMaturity`;
