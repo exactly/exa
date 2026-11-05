@@ -1,9 +1,10 @@
 /// <reference types="vite/client" />
+import "../instrument.cjs";
+
 import "./mocks/alchemy";
 import "./mocks/onesignal";
 import "./mocks/pax";
 import "./mocks/sardine";
-import "./mocks/sentry";
 import "./mocks/wallet";
 
 import { serve } from "@hono/node-server";
@@ -13,6 +14,7 @@ import {
   SubjectAlternativeNameExtension,
   X509CertificateGenerator,
 } from "@peculiar/x509";
+import { addEventProcessor } from "@sentry/node";
 import { and, eq } from "drizzle-orm";
 import { cors } from "hono/cors";
 import { html } from "hono/html";
@@ -61,7 +63,6 @@ import type * as panda from "../utils/panda";
 import type * as persona from "../utils/persona";
 import type * as bridge from "../utils/ramps/bridge";
 import type * as manteca from "../utils/ramps/manteca";
-import type * as sentry from "@sentry/node";
 import type { CoverageMapData } from "istanbul-lib-coverage";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -675,15 +676,9 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
   };
 });
 
-vi.mock("@sentry/node", async (importOriginal) => {
-  const { captureException, ...original } = await importOriginal<typeof sentry>();
-  return {
-    ...original,
-    captureException(...args: Parameters<typeof sentry.captureException>) {
-      console.log(...args); // eslint-disable-line no-console
-      return captureException(...args);
-    },
-  };
+addEventProcessor((event, hint) => {
+  if (!event.type) console.log(hint.originalException ?? event, ...(hint.captureContext ? [hint.captureContext] : [])); // eslint-disable-line no-console
+  return event;
 });
 
 async function mockAccount(referenceId: string) {
