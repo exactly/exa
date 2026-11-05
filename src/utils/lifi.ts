@@ -117,6 +117,7 @@ export const lifiTokensOptions = queryOptions({
   retry: 3,
   queryFn: async () => {
     if (!lifiURL) {
+      if (!exaPreviewerCode) throw new Error("missing exa previewer code");
       const markets = await publicClient.readContract({
         abi: exaPreviewerAbi,
         functionName: "markets",

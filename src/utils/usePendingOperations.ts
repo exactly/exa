@@ -1,16 +1,10 @@
 import { useCallback, useMemo } from "react";
 
 import { useMutationState } from "@tanstack/react-query";
-import { encodeDeployData } from "viem";
+import { zeroAddress } from "viem";
 import { useBytecode, useReadContract } from "wagmi";
 
-import chain, {
-  auditorAddress,
-  exaPreviewerAbi,
-  exaPreviewerCode,
-  marketUSDCAddress,
-  proposalManagerAddress,
-} from "@exactly/common/generated/chain";
+import chain, { appPreviewerAbi, appPreviewerCode } from "@exactly/common/generated/chain";
 import ProposalType, {
   decodeCrossRepayAtMaturity,
   decodeRepayAtMaturity,
@@ -18,7 +12,6 @@ import ProposalType, {
 } from "@exactly/common/ProposalType";
 
 import useAccount from "./useAccount";
-import useProposalManager from "./useProposalManager";
 import exa from "./wagmi/exa";
 
 import type { RouteFrom } from "./lifi";
@@ -28,21 +21,19 @@ export default function usePendingOperations() {
   const { address: exaAccount } = useAccount({ config: exa });
   const { data: bytecode } = useBytecode({ address: exaAccount, chainId: chain.id, query: { enabled: !!exaAccount } });
 
-  const proposalManager = useProposalManager();
   const proposals = useReadContract({
-    abi: exaPreviewerAbi,
-    functionName: "pendingProposals",
-    code: encodeDeployData({
-      abi: exaPreviewerAbi,
-      bytecode: exaPreviewerCode,
-      args: [auditorAddress, marketUSDCAddress, proposalManager ?? proposalManagerAddress],
-    }),
+    abi: appPreviewerAbi,
+    functionName: "preview",
+    code: appPreviewerCode,
     chainId: chain.id,
-    args: exaAccount ? [exaAccount] : undefined,
+    args: exaAccount
+      ? [exaAccount, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }]
+      : undefined,
     query: {
-      enabled: !!exaAccount && !!bytecode && proposalManager !== undefined,
+      enabled: !!exaAccount && !!bytecode,
       gcTime: 0,
       refetchInterval: 30_000,
+      select: ({ wallet }) => wallet.proposals,
     },
   });
 
