@@ -317,6 +317,7 @@ function useLinking(ref, { enabled = true, config, getStateFromPath = native_1.g
                     // END FORK
                 }
                 history.replace({ path, state: rootState ?? state });
+                previousIndexRef.current = history.index;
             }
         }
         const onStateChange = async () => {
@@ -382,6 +383,7 @@ function useLinking(ref, { enabled = true, config, getStateFromPath = native_1.g
                             entry = { index, push: aHistory.length < bHistory.length };
                             break;
                         }
+                        entry = { index, push: false };
                     }
                     try {
                         if (entry.index + (entry.push ? 1 : 0) === currentIndex) {
@@ -409,6 +411,7 @@ function useLinking(ref, { enabled = true, config, getStateFromPath = native_1.g
                 // If no common navigation state was found, assume it's a replace
                 // This would happen if the user did a reset/conditionally changed navigators
                 history.replace({ path, state });
+                previousIndexRef.current = history.index;
             }
         };
         // We debounce onStateChange coz we don't want multiple state changes to be handled at one time

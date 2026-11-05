@@ -54,6 +54,8 @@ function createMemoryHistory() {
             // - browsers have limits on how big it can be, and we don't control the size
             // - while not recommended, there could be non-serializable data in state
             window.history.pushState({ id }, '', path);
+            items[index].key = window.navigation?.currentEntry?.key;
+            window.navigation?.updateCurrentEntry({ state: { id } });
         },
         replace({ path, state }) {
             interrupt();
@@ -70,8 +72,15 @@ function createMemoryHistory() {
                 // - This is the first time any state modifications are done
                 //   So we need to push the entry as there's nothing to replace
                 pathWithHash = pathWithHash + hash;
-                items = [{ path: pathWithHash, state, id }];
-                index = 0;
+                items = [
+                    ...(window.navigation
+                        ?.entries()
+                        .slice(0, window.navigation.currentEntry.index)
+                        .filter((entry) => entry.sameDocument)
+                        .map((entry) => ({ path: entry.url?.slice(location.origin.length), id: entry.getState()?.id, key: entry.key })) ?? []),
+                    { path: pathWithHash, state, id },
+                ];
+                index = items.length - 1;
             }
             else {
                 if (items[index].path === path) {
@@ -80,6 +89,8 @@ function createMemoryHistory() {
                 items[index] = { path, state, id };
             }
             window.history.replaceState({ id }, '', pathWithHash);
+            items[index].key = window.navigation?.currentEntry?.key;
+            window.navigation?.updateCurrentEntry({ state: { id } });
         },
         // `history.go(n)` is asynchronous, there are couple of things to keep in mind:
         // - it won't do anything if we can't go `n` steps, the `popstate` event won't fire.
@@ -108,15 +119,21 @@ function createMemoryHistory() {
             if (n === 0) {
                 return;
             }
+            const target = items[index];
+            const sourceId = window.history.state?.id;
             // When we call `history.go`, `popstate` will fire when there's history to go back to
             // So we need to somehow handle following cases:
             // - There's history to go back, `history.go` is called, and `popstate` fires
             // - `history.go` is called multiple times, we need to resolve on respective `popstate`
             // - No history to go back, but `history.go` was called, browser has no API to detect it
             return new Promise((resolve, reject) => {
-                const done = (interrupted) => {
+                const done = (interrupted, stayed) => {
                     clearTimeout(timer);
-                    if (interrupted) {
+                    // The current entry may not be the one we intended to land on:
+                    // - The traversal didn't happen yet, e.g. it took longer than the timeout
+                    // - The user navigated in the browser while our traversal was in-flight
+                    // So we treat it the same as the operation being interrupted
+                    if (interrupted || (!stayed && window.history.state?.id !== target?.id)) {
                         reject(new Error('History was changed during navigation.'));
                         return;
                     }
@@ -133,20 +150,33 @@ function createMemoryHistory() {
                     window.document.title = title;
                     resolve();
                 };
-                pending.push({ ref: done, cb: done });
-                // If navigation didn't happen within 100ms, assume that it won't happen
+                const traversal = target?.key ? window.navigation?.traverseTo(target.key) : undefined;
+                if (!traversal && -n > window.history.length - items.length + this.index) {
+                    index = this.index;
+                    resolve();
+                    return;
+                }
+                pending.push({ ref: done, cb: done, id: traversal && target.id });
+                const settle = (stayed) => {
+                    window.removeEventListener('popstate', onPopState);
+                    const foundIndex = pending.findIndex((it) => it.ref === done);
+                    if (foundIndex > -1) {
+                        pending[foundIndex].cb(false, stayed);
+                        pending.splice(foundIndex, 1);
+                    }
+                    index = this.index;
+                };
+                // If navigation didn't happen within 1000ms, assume that it won't happen
                 // This may not be accurate, but hopefully it won't take so much time
                 // In Chrome, navigation seems to happen instantly in next microtask
-                // But on Firefox, it seems to take much longer, around 50ms from our testing
+                // But on Firefox, the traversal can take much longer when the main thread
+                // is busy, e.g. it was measured to take up to ~900ms while rendering a new screen
                 // We're using a hacky timeout since there doesn't seem to be way to know for sure
-                const timer = setTimeout(() => {
-                    const index = pending.findIndex((it) => it.ref === done);
-                    if (index > -1) {
-                        pending[index].cb();
-                        pending.splice(index, 1);
-                    }
-                }, 100);
+                const timer = traversal ? undefined : setTimeout(() => settle(false), 1000);
                 const onPopState = () => {
+                    if (traversal && window.navigation.currentEntry?.key === target.key) {
+                        target.id = window.history.state?.id;
+                    }
                     const id = window.history.state?.id;
                     const currentIndex = items.findIndex((item) => item.id === id);
                     // Fix createMemoryHistory.index variable's value
@@ -157,7 +187,13 @@ function createMemoryHistory() {
                     last?.cb();
                 };
                 window.addEventListener('popstate', onPopState);
-                window.history.go(n);
+                if (traversal) {
+                    traversal.finished.catch(() => undefined);
+                    traversal.committed.catch(() => settle(window.history.state?.id === sourceId));
+                }
+                else {
+                    window.history.go(n);
+                }
             });
         },
         // The `popstate` event is triggered when history changes, except `pushState` and `replaceState`
@@ -168,7 +204,7 @@ function createMemoryHistory() {
                 // Fix createMemoryHistory.index variable's value
                 // as it may go out of sync when navigating in the browser.
                 index = this.index;
-                if (pending.length) {
+                if (pending.some((it) => it.id === undefined || it.id === window.history.state?.id)) {
                     // This was triggered by `history.go(n)`, we shouldn't call the listener
                     return;
                 }
