@@ -99,6 +99,7 @@ import chain, {
   factories,
   firewallAbi,
   issuerCheckerAbi,
+  issuerCheckerAddress,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -361,6 +362,12 @@ describe("initialization", () => {
       expect(proposals).toContain(
         '"0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)',
       );
+      expect(proposals).toContain(
+        `"${toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "IssuerSet" }))}" # IssuerSet`,
+      );
+      expect(proposals).toContain(
+        `"${toEventSelector(getAbiItem({ abi: issuerCheckerAbi, name: "PrevIssuerWindowSet" }))}" # PrevIssuerWindowSet`,
+      );
       expect(proposals).not.toContain(withdrawTopic);
       expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDC])}`);
       expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
@@ -622,6 +629,62 @@ describe("validation", () => {
     expect(response.status).toBe(200);
     expect(findMany).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal", "1"));
+  });
+
+  it("tells the card service when an issuer checker changes", async () => {
+    const publish = vi.spyOn(redis, "publish").mockResolvedValue(0);
+    const findMany = vi.spyOn(database.query.credentials, "findMany");
+
+    const response = await appClient.index.$post({
+      query: { chain: String(chain.id) },
+      header: {},
+      json: {
+        type: "GRAPHQL",
+        event: {
+          data: {
+            block: {
+              number: 7,
+              timestamp: 1,
+              logs: [
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "IssuerSet",
+                    args: { issuer: bobAccount, account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x",
+                  account: { address: issuerCheckerAddress },
+                },
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "IssuerSet",
+                    args: { issuer: bobAccount, account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x",
+                  account: { address: marketUSDCAddress },
+                },
+                {
+                  topics: encodeEventTopics({
+                    abi: issuerCheckerAbi,
+                    eventName: "PrevIssuerWindowSet",
+                    args: { account: bobAccount },
+                  }) as [Hash, ...Hash[]],
+                  data: encodeAbiParameters([{ type: "uint256" }], [60n]),
+                  account: { address: issuerCheckerAddress },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(publish.mock.calls).toStrictEqual([
+      ["issuer", JSON.stringify({ address: issuerCheckerAddress, block: 7, chainId: chain.id })],
+    ]);
   });
 });
 
