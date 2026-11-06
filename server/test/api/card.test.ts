@@ -54,8 +54,8 @@ import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import wallet, { signer } from "../../utils/wallet";
 import createWalletExtension from "../../utils/walletExtension";
+import createCredit from "../../workers/credit/queue";
 
-import type createCredit from "../../workers/credit/queue";
 import type * as C from "@exactly/common/generated/chain";
 import type * as sentry from "@sentry/node";
 import type { UnofficialStatusCode } from "hono/utils/http-status";
@@ -67,11 +67,8 @@ const { WALLET_EXTENSION_SECRET } = env;
 if (!WALLET_EXTENSION_SECRET) throw new Error("missing wallet extension secret");
 const walletExtensionKey = createSecretKey(Buffer.from(WALLET_EXTENSION_SECRET, "utf8"));
 const auth = createAuth(database, authSecret);
-const credit = {
-  close: vi.fn<ReturnType<typeof createCredit>["close"]>().mockResolvedValue(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createCredit>["enqueue"]>(),
-};
+const queue = createCredit(redis);
+const credit = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 const panda = createPanda({
   key: parse(pipe(string(), nonEmpty()), env.PANDA_API_KEY),
   url: parse(pipe(string(), nonEmpty()), env.PANDA_API_URL),
@@ -106,7 +103,7 @@ beforeAll(async () => {
   keeper = wallet(await signer("keeper", kms));
 });
 
-afterAll(() => kms.close());
+afterAll(() => Promise.all([kms.close(), credit.close()]));
 
 const tenants = [
   { isBase: false, own: "OP", other: "BASE" },
@@ -243,7 +240,6 @@ describe("authenticated", () => {
     vi.resetAllMocks();
   });
   beforeEach(() => {
-    vi.mocked(credit.enqueue).mockResolvedValue();
     vi.spyOn(persona, "getAccount").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
     vi.spyOn(panda, "getCards").mockResolvedValue([]);
   });
@@ -1756,25 +1752,29 @@ describe("authenticated", () => {
   });
 
   it("queues credit after creating a panda card", async () => {
+    const credentialId = privateKeyToAddress(generatePrivateKey());
+    const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(credentialId), y: zeroHash });
+    await database.insert(credentials).values({
+      id: credentialId,
+      publicKey: new Uint8Array(hexToBytes(credentialId)),
+      account,
+      factory: exaAccountFactoryAddress,
+      pandaId: credentialId,
+    });
     vi.spyOn(panda, "createCard").mockResolvedValueOnce({
       ...cardTemplate,
       id: "123e4567-e89b-12d3-a456-426655440001",
       last4: "1224",
     });
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
-    const response = await appClient.index.$post({ header: { "test-credential-id": "eth" } });
+    const response = await appClient.index.$post({ header: { "test-credential-id": credentialId } });
     expect(response.status).toBe(200);
     const created = await database.query.cards.findFirst({
       columns: { mode: true },
-      where: eq(cards.credentialId, "eth"),
+      where: eq(cards.credentialId, credentialId),
     });
     expect(created?.mode).toBe(0);
-    expect(credit.enqueue).toHaveBeenCalledExactlyOnceWith(
-      deriveAddress(exaAccountFactoryAddress, {
-        x: padHex(privateKeyToAddress(padHex("0xbeef"))),
-        y: zeroHash,
-      }),
-    );
+    expect(credit.enqueue).toHaveBeenCalledExactlyOnceWith(account);
     expect(captureException).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toStrictEqual({
       status: "ACTIVE",

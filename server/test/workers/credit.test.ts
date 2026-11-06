@@ -2,7 +2,7 @@ import sendPushNotificationMock from "../mocks/onesignal";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
-import { captureException, continueTrace, startSpan, withScope } from "@sentry/node";
+import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents } from "bullmq";
 import { eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
@@ -48,6 +48,8 @@ const queue = new Queue<Credit, void, "credit">("credit", { connection: bullmq }
 const events = new QueueEvents("credit", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 const readContract = publicClient.readContract;
 let worker: ReturnType<typeof creditWorker>;
+const traces = new Set<string>();
+let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
 const tenants = [
   { isBase: false, own: "OP", other: "BASE" },
   { isBase: true, own: "BASE", other: "OP" },
@@ -88,6 +90,14 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
+  traces.clear();
+  recorded = [];
+  const { captureException: capture, getActiveSpan, spanToJSON } = await vi.importActual<typeof sentry>("@sentry/node");
+  vi.mocked(captureException).mockImplementation((...parameters) => {
+    const span = getActiveSpan();
+    recorded.push({ parameters, trace: span && spanToJSON(span).trace_id });
+    return capture(...parameters);
+  });
   mocks.isBase.mockReset().mockImplementation((base) => base);
   sendPushNotificationMock.mockResolvedValue({});
   await database
@@ -159,12 +169,16 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: account,
-      headings: t("Credit mode activated"),
-      contents: t("Your card is now in credit mode"),
-      idempotencyKey: v5(`https://exact.ly/credit/${account}/${job.timestamp}`, v5.URL),
-    });
+    expect(pushes(account)).toStrictEqual([
+      [
+        {
+          userId: account,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode"),
+          idempotencyKey: v5(`https://exact.ly/credit/${account}/${job.timestamp}`, v5.URL),
+        },
+      ],
+    ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
       ["exa.autoCredit", true],
       ["exa.card", "credit-card"],
@@ -178,7 +192,7 @@ describe("credit worker", () => {
       expect.objectContaining({ name: "credit", op: "queue.process" }),
       expect.any(Function),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("keeps debit mode without deposits", async () => {
@@ -187,7 +201,7 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-empty-card") }),
     ).resolves.toStrictEqual({ mode: 0 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(empty)).toStrictEqual([]);
   });
 
   it("keeps debit mode with usdc deposits", async () => {
@@ -196,7 +210,7 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-debit-card") }),
     ).resolves.toStrictEqual({ mode: 0 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(debit)).toStrictEqual([]);
   });
 
   it("does not change an existing credit mode", async () => {
@@ -207,7 +221,7 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(account)).toStrictEqual([]);
   });
 
   it("does not change deleted cards", async () => {
@@ -218,7 +232,7 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 0 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(account)).toStrictEqual([]);
   });
 
   it.each(tenants)("activates credit mode on cards of $own tenant", async ({ isBase, own }) => {
@@ -230,12 +244,16 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: account,
-      headings: t("Credit mode activated"),
-      contents: t("Your card is now in credit mode"),
-      idempotencyKey: v5(`https://exact.ly/credit/${account}/${job.timestamp}`, v5.URL),
-    });
+    expect(pushes(account)).toStrictEqual([
+      [
+        {
+          userId: account,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode"),
+          idempotencyKey: v5(`https://exact.ly/credit/${account}/${job.timestamp}`, v5.URL),
+        },
+      ],
+    ]);
   });
 
   it.each(tenants)("does not change cards from $other tenant", async ({ isBase, other }) => {
@@ -247,7 +265,7 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 0 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(account)).toStrictEqual([]);
   });
 
   it("does not change cards for unknown accounts", async () => {
@@ -256,17 +274,19 @@ describe("credit worker", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 0 });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(pushes(unknown)).toStrictEqual([]);
   });
 
   it("captures notification errors without retrying", async () => {
     const error = new Error("push failed");
     const spy = vi.spyOn(publicClient, "readContract");
-    sendPushNotificationMock.mockRejectedValueOnce(error);
+    sendPushNotificationMock.mockImplementation(({ userId }) =>
+      userId === account ? Promise.reject(error) : Promise.resolve({}),
+    );
 
     await jobFinished(account);
 
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error);
+    expect(captures()).toStrictEqual([[error]]);
     expect(reads(spy)).toHaveLength(1);
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
@@ -279,7 +299,7 @@ describe("credit worker", () => {
     await jobFinished(account, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
     expect(reads(spy)).toHaveLength(2);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures persisted terminal failures", async () => {
@@ -296,12 +316,13 @@ describe("credit worker", () => {
     expect(job.failedReason).toBe("credit failed");
     expect(job.attemptsMade).toBe(1);
     expect(job.stacktrace).toHaveLength(1);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account, attempts: 1, id: account },
-      level: "error",
-      tags: { queue: "credit", job: "credit" },
-    });
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        { extra: { account, attempts: 1, id: account }, level: "error", tags: { queue: "credit", job: "credit" } },
+      ],
+    ]);
     await job.remove();
   });
 
@@ -315,12 +336,13 @@ describe("credit worker", () => {
     );
 
     expect(reads(spy)).toHaveLength(2);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account, attempts: 2, id: account },
-      level: "error",
-      tags: { queue: "credit", job: "credit" },
-    });
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        { extra: { account, attempts: 2, id: account }, level: "error", tags: { queue: "credit", job: "credit" } },
+      ],
+    ]);
   });
 
   it("continues sentry traces", async () => {
@@ -331,24 +353,33 @@ describe("credit worker", () => {
 
   it("captures worker errors", () => {
     const error = new Error("worker error");
+    const before = recorded.length;
 
     worker.queue.emit("error", error);
 
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { queue: "credit" } });
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "credit" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
     const setUser = await spyScopeSetUser();
+    const [before, calls] = [recorded.length, setUser.mock.calls.length];
 
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account: undefined, attempts: undefined, id: undefined },
-      level: "error",
-      tags: { queue: "credit", job: undefined },
-    });
+    expect(setUser.mock.calls.slice(calls)).toStrictEqual([]);
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [
+        error,
+        {
+          extra: { account: undefined, attempts: undefined, id: undefined },
+          level: "error",
+          tags: { queue: "credit", job: undefined },
+        },
+      ],
+    ]);
   });
 });
 
@@ -357,14 +388,18 @@ async function jobFinished(
   options?: JobsOptions,
   trace?: Pick<Credit, "sentryBaggage" | "sentryTrace">,
 ) {
+  const sentryTrace =
+    trace?.sentryTrace ??
+    (trace?.sentryBaggage ? undefined : startSpan({ name: "test" }, (span) => spanToTraceHeader(span)));
+  traces.add(sentryTrace?.split("-")[0] ?? "");
   const result = finished(events, current);
   const job = await queue.add(
     "credit",
-    { account: current, ...trace },
+    { account: current, sentryTrace, ...trace },
     { attempts: 1, jobId: current, removeOnComplete: true, removeOnFail: true, ...options },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() => captures().length > 0);
     throw error;
   });
   return job;
@@ -404,6 +439,18 @@ function fail(error: Error, times = Infinity) {
     .mockImplementation((parameters) =>
       parameters.args?.[0] === account && remaining-- > 0 ? Promise.reject(error) : readContract(parameters as never),
     );
+}
+
+function captures() {
+  return recorded.filter(({ trace }) => trace && traces.has(trace)).map(({ parameters }) => parameters);
+}
+
+function users(setUser: ReturnType<typeof vi.fn>) {
+  return setUser.mock.calls.filter(([user]) => [account, debit, empty, unknown].includes((user as { id: Address }).id));
+}
+
+function pushes(current: Address) {
+  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === current);
 }
 
 function reads(spy: MockInstance<typeof publicClient.readContract>) {
