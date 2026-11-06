@@ -47,25 +47,24 @@ vi.mock("node:timers/promises", async (importOriginal) => {
 });
 
 const account = parse(Address, padHex("0xb0b", { size: 20 }));
+const own = new Set<string>();
 const queue = new Queue<Subscribe, void, typeof name>(name, { connection: bullmq });
 const subscribe = createSubscribe(redis);
 const events = new QueueEvents(name, { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 let worker: ReturnType<typeof subscribeWorker> | undefined;
+let release: () => void = () => undefined;
 
-beforeAll(async () => {
+beforeAll(() => {
   if (!env.REDIS_URL) throw new Error("missing redis url");
-  await queue.drain(true);
 });
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.restoreAllMocks();
   mocks.networks = networks("ANVIL");
-  await queue.drain(true);
-  await queue.clean(0, 1000, "completed");
-  await queue.clean(0, 1000, "failed");
 });
 
 afterEach(async () => {
+  release();
   await worker?.queue.waitUntilReady();
   await worker?.close();
   worker = undefined;
@@ -131,9 +130,10 @@ describe("subscribe worker", () => {
 
     expect(alchemy.createWebhook).not.toHaveBeenCalled();
     expect(alchemy.getWebhookAddresses.mock.calls).toStrictEqual([["hook"], ["hook"]]);
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledTimes(2);
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(1, "hook", accounts.slice(0, 500));
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(2, "hook", accounts.slice(500));
+    expect(calls(alchemy, ...accounts)).toStrictEqual([
+      ["hook", accounts.slice(0, 500)],
+      ["hook", accounts.slice(500)],
+    ]);
   });
 
   it("creates missing webhooks before backfilling", async () => {
@@ -152,7 +152,7 @@ describe("subscribe worker", () => {
       webhook_url: activityUrl,
     });
     expect(alchemy.getWebhookAddresses.mock.calls).toStrictEqual([["new"], ["new"]]);
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledExactlyOnceWith("new", [current]);
+    expect(calls(alchemy, current)).toStrictEqual([["new", [current]]]);
     expect(alchemy.setWebhookActive).not.toHaveBeenCalled();
   });
 
@@ -164,14 +164,13 @@ describe("subscribe worker", () => {
     alchemy.getWebhookAddresses
       .mockResolvedValueOnce({ data: [], pagination: { cursors: {}, total_count: 0 } })
       .mockResolvedValueOnce({ data: [current], pagination: { cursors: {}, total_count: 1 } });
-    alchemy.setWebhookActive.mockImplementation(() => {
-      expect(alchemy.addWebhookAddresses).toHaveBeenCalledExactlyOnceWith("new", [current]);
-      return Promise.resolve();
-    });
+    gate(alchemy, current);
+    activateAfterAdding(alchemy, current);
 
     worker = subscribeWorker({ alchemy, bullmq, database: source([current]) });
     await worker.ready;
 
+    expect(calls(alchemy, current)).toStrictEqual([["new", [current]]]);
     expect(alchemy.setWebhookActive).toHaveBeenCalledExactlyOnceWith("new", true);
   });
 
@@ -198,10 +197,8 @@ describe("subscribe worker", () => {
         pagination: { cursors: {}, total_count: total },
       });
     }
-    alchemy.setWebhookActive.mockImplementation((id) => {
-      expect(alchemy.addWebhookAddresses).toHaveBeenCalledWith(id, [current]);
-      return Promise.resolve();
-    });
+    gate(alchemy, current);
+    activateAfterAdding(alchemy, current);
 
     worker = subscribeWorker({ alchemy, bullmq, database: source([current]) });
     await worker.ready;
@@ -219,14 +216,14 @@ describe("subscribe worker", () => {
     const current = address(1);
     alchemy.getWebhooks.mockResolvedValue([webhook("anvil"), webhook("optimism", "OPT_SEPOLIA")]);
     alchemy.getWebhookAddresses.mockRejectedValueOnce(new Error("list failed"));
-    alchemy.addWebhookAddresses.mockRejectedValueOnce(new Error("add failed"));
+    failFor(alchemy, current, new Error("add failed"));
 
     worker = subscribeWorker({ alchemy, bullmq, database: source([current]) });
 
     await expect(worker.ready).rejects.toThrow("activity webhook reconciliation failed");
     await expect(worker.ready).rejects.toMatchObject({ errors: [new Error("list failed"), new Error("add failed")] });
     expect(alchemy.getWebhookAddresses.mock.calls).toStrictEqual([["anvil"], ["optimism"]]);
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledExactlyOnceWith("optimism", [current]);
+    expect(calls(alchemy, current)).toStrictEqual([["optimism", [current]]]);
   });
 
   it("processes jobs after discovery while reconciliation is running", async () => {
@@ -238,7 +235,7 @@ describe("subscribe worker", () => {
 
     await jobFinished(current);
 
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledExactlyOnceWith("hook", [current]);
+    expect(calls(alchemy, current)).toStrictEqual([["hook", [current]]]);
     accounts.resolve([]);
     await worker.ready;
   });
@@ -249,32 +246,35 @@ describe("subscribe worker", () => {
     alchemy.getWebhooks.mockResolvedValue([webhook("anvil"), webhook("optimism", "OPT_SEPOLIA")]);
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
-    alchemy.addWebhookAddresses.mockRejectedValueOnce(new Error("first failed")).mockResolvedValueOnce();
     const current = address(1);
+    failFor(alchemy, current, new Error("first failed"));
 
     await expect(jobFinished(current)).rejects.toThrow("account subscription failed");
 
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(1, "anvil", [current]);
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(2, "optimism", [current]);
+    expect(calls(alchemy, current)).toStrictEqual([
+      ["anvil", [current]],
+      ["optimism", [current]],
+    ]);
   });
 
   it("warns and fails before reaching provider capacity", async () => {
     const alchemy = api();
+    const current = address(1);
     alchemy.getWebhooks.mockResolvedValue([webhook("full")]);
     alchemy.getWebhookAddresses.mockResolvedValue({
       data: [],
       pagination: { cursors: {}, total_count: 100_000 },
     });
 
-    worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
+    worker = subscribeWorker({ alchemy, bullmq, database: source([current]) });
 
     await expect(worker.ready).rejects.toThrow("activity webhook reconciliation failed");
+    expect(calls(alchemy, current)).toStrictEqual([]);
     expect(captureMessage).toHaveBeenCalledExactlyOnceWith("alchemy activity webhook nearing capacity", {
       level: "warning",
       tags: { network: "ANVIL", webhook: "full" },
       extra: { addresses: 100_000 },
     });
-    expect(alchemy.addWebhookAddresses).not.toHaveBeenCalled();
   });
 
   it("skips webhooks that already hold every account", async () => {
@@ -290,7 +290,7 @@ describe("subscribe worker", () => {
     await worker.ready;
 
     expect(alchemy.getWebhookAddresses).toHaveBeenCalledExactlyOnceWith("hook");
-    expect(alchemy.addWebhookAddresses).not.toHaveBeenCalled();
+    expect(calls(alchemy, current)).toStrictEqual([]);
     expect(captureMessage).not.toHaveBeenCalled();
   });
 
@@ -303,8 +303,10 @@ describe("subscribe worker", () => {
 
     await jobFinished(account);
 
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(1, "anvil", [account]);
-    expect(alchemy.addWebhookAddresses).toHaveBeenNthCalledWith(2, "optimism", [account]);
+    expect(calls(alchemy, account)).toStrictEqual([
+      ["anvil", [account]],
+      ["optimism", [account]],
+    ]);
     expect(vi.mocked(startSpan)).toHaveBeenCalledWith(
       expect.objectContaining({ forceTransaction: true, name: "subscribe worker" }),
       expect.any(Function),
@@ -313,7 +315,7 @@ describe("subscribe worker", () => {
       expect.objectContaining({ name: "subscribe", op: "queue.process" }),
       expect.any(Function),
     );
-    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("subscribes an account to the other backend's active webhooks", async () => {
@@ -339,70 +341,76 @@ describe("subscribe worker", () => {
 
     expect(alchemy.getWebhookAddresses.mock.calls).toStrictEqual([["own"], ["own"]]);
     expect(alchemy.addWebhookAddresses).toHaveBeenCalledWith("own", expect.arrayContaining([current]));
-    expect(alchemy.addWebhookAddresses.mock.calls.filter(([id]) => id !== "own")).toStrictEqual([]);
+    expect(
+      alchemy.addWebhookAddresses.mock.calls.filter(([id, addresses]) => id !== "own" && addresses.includes(current)),
+    ).toStrictEqual([]);
 
     alchemy.addWebhookAddresses.mockClear();
+    own.add(current);
     const result = finished(events, current);
     await subscribe.enqueue(current);
     await result;
 
-    expect(alchemy.addWebhookAddresses.mock.calls).toStrictEqual([
+    expect(calls(alchemy, current)).toStrictEqual([
       ["own", [current]],
       ["peer", [current]],
     ]);
     expect(alchemy.createWebhook).not.toHaveBeenCalled();
     expect(alchemy.setWebhookActive).not.toHaveBeenCalled();
-    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("activates an empty inactive webhook after its first subscription", async () => {
     const alchemy = api();
     alchemy.getWebhooks.mockResolvedValue([]);
     alchemy.createWebhook.mockResolvedValue(webhook("new", "ANVIL", false));
-    alchemy.setWebhookActive.mockImplementation(() => {
-      expect(alchemy.addWebhookAddresses).toHaveBeenCalledExactlyOnceWith("new", [account]);
-      return Promise.resolve();
-    });
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
 
-    expect(alchemy.setWebhookActive).not.toHaveBeenCalled();
-
     await jobFinished(account);
 
+    expect(calls(alchemy, account)).toStrictEqual([["new", [account]]]);
     expect(alchemy.setWebhookActive).toHaveBeenCalledExactlyOnceWith("new", true);
+    expect(alchemy.setWebhookActive.mock.invocationCallOrder[0]).toBeGreaterThan(
+      Math.min(...alchemy.addWebhookAddresses.mock.invocationCallOrder),
+    );
   });
 
   it("retries alchemy failures", async () => {
     const alchemy = api();
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
-    alchemy.addWebhookAddresses.mockRejectedValueOnce(new Error("bad")).mockResolvedValueOnce();
+    failFor(alchemy, account, new Error("bad"));
 
     await jobFinished(account, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+    expect(calls(alchemy, account)).toStrictEqual([
+      ["hook", [account]],
+      ["hook", [account]],
+    ]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("normalizes non-error failures", async () => {
     const alchemy = api();
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
-    alchemy.addWebhookAddresses.mockRejectedValueOnce("bad");
+    failFor(alchemy, account, "bad");
     const setUser = await spyScopeSetUser();
 
     await expect(jobFinished(account)).rejects.toThrow("account subscription failed");
 
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "account subscription failed", errors: ["bad"] }),
-      {
-        level: "error",
-        tags: { queue: "subscribe", job: "subscribe" },
-        extra: { account, attempts: 1, id: account },
-      },
-    );
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "account subscription failed", errors: ["bad"] }),
+        {
+          level: "error",
+          tags: { queue: "subscribe", job: "subscribe" },
+          extra: { account, attempts: 1, id: account },
+        },
+      ],
+    ]);
   });
 
   it("continues sentry traces", async () => {
@@ -423,12 +431,13 @@ describe("subscribe worker", () => {
     worker = subscribeWorker({ alchemy: api(), bullmq, database: source([]) });
     await worker.ready;
 
+    const before = vi.mocked(captureException).mock.calls.length;
+
     worker.queue.emit("error", error);
 
-    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(error, {
-      level: "error",
-      tags: { queue: "subscribe" },
-    });
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "subscribe" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
@@ -436,15 +445,21 @@ describe("subscribe worker", () => {
     worker = subscribeWorker({ alchemy: api(), bullmq, database: source([]) });
     await worker.ready;
     const setUser = await spyScopeSetUser();
+    const [before, scoped] = [vi.mocked(captureException).mock.calls.length, setUser.mock.calls.length];
 
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(setUser).not.toHaveBeenCalled();
-    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(error, {
-      level: "error",
-      tags: { queue: "subscribe", job: undefined },
-      extra: { account: undefined, attempts: undefined, id: undefined },
-    });
+    expect(setUser.mock.calls.slice(scoped)).toStrictEqual([]);
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [
+        error,
+        {
+          level: "error",
+          tags: { queue: "subscribe", job: undefined },
+          extra: { account: undefined, attempts: undefined, id: undefined },
+        },
+      ],
+    ]);
   });
 
   it("captures persisted terminal failures", async () => {
@@ -452,28 +467,29 @@ describe("subscribe worker", () => {
     const alchemy = api();
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
-    alchemy.addWebhookAddresses.mockRejectedValueOnce(error);
+    failFor(alchemy, account, error);
     const setUser = await spyScopeSetUser();
 
     await expect(jobFinished(account, { removeOnFail: false })).rejects.toThrow("account subscription failed");
 
-    await expect(queue.getFailedCount()).resolves.toBe(1);
     await expect(queue.getJobState(account)).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob(account);
     if (!job) throw new Error("job not found");
     expect(job.id).toBe(account);
     expect(job.failedReason).toBe("account subscription failed");
     expect(job.attemptsMade).toBe(1);
     expect(job.stacktrace).toHaveLength(1);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "account subscription failed", errors: [error] }),
-      {
-        level: "error",
-        tags: { queue: "subscribe", job: "subscribe" },
-        extra: { account, attempts: 1, id: account },
-      },
-    );
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "account subscription failed", errors: [error] }),
+        {
+          level: "error",
+          tags: { queue: "subscribe", job: "subscribe" },
+          extra: { account, attempts: 1, id: account },
+        },
+      ],
+    ]);
     await job.remove();
   });
 
@@ -482,23 +498,28 @@ describe("subscribe worker", () => {
     const alchemy = api();
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
-    alchemy.addWebhookAddresses.mockRejectedValue(error);
+    failFor(alchemy, account, error, error);
     const setUser = await spyScopeSetUser();
 
     await expect(jobFinished(account, { attempts: 2, backoff: { type: "fixed", delay: 1 } })).rejects.toThrow(
       "account subscription failed",
     );
 
-    expect(alchemy.addWebhookAddresses).toHaveBeenCalledTimes(2);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "account subscription failed", errors: [error] }),
-      {
-        level: "error",
-        tags: { queue: "subscribe", job: "subscribe" },
-        extra: { account, attempts: 2, id: account },
-      },
-    );
+    expect(calls(alchemy, account)).toStrictEqual([
+      ["hook", [account]],
+      ["hook", [account]],
+    ]);
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "account subscription failed", errors: [error] }),
+        {
+          level: "error",
+          tags: { queue: "subscribe", job: "subscribe" },
+          extra: { account, attempts: 2, id: account },
+        },
+      ],
+    ]);
   });
 });
 
@@ -507,6 +528,7 @@ async function jobFinished(
   options?: JobsOptions,
   trace?: Pick<Subscribe, "sentryBaggage" | "sentryTrace">,
 ) {
+  own.add(current);
   const result = finished(events, current);
   await queue.add(
     name,
@@ -514,7 +536,7 @@ async function jobFinished(
     { attempts: 1, jobId: current, removeOnComplete: true, removeOnFail: true, ...options },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() => captures().length > 0);
     throw error;
   });
 }
@@ -533,6 +555,47 @@ async function spyScopeSetUser() {
     }),
   );
   return setUser;
+}
+
+function calls(alchemy: ReturnType<typeof api>, ...owned: Address[]) {
+  return alchemy.addWebhookAddresses.mock.calls.filter(([, addresses]) =>
+    addresses.every((current) => owned.includes(current)),
+  );
+}
+
+function failFor(alchemy: ReturnType<typeof api>, current: Address, ...errors: unknown[]) {
+  alchemy.addWebhookAddresses.mockImplementation((_, addresses) => {
+    const error = addresses.includes(current) ? errors.shift() : undefined;
+    return error === undefined ? Promise.resolve() : Promise.reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors -- mirrors any rejection
+  });
+}
+
+function captures() {
+  return vi
+    .mocked(captureException)
+    .mock.calls.filter(([, context]) =>
+      own.has(String((context as undefined | { extra?: { id?: string } })?.extra?.id)),
+    );
+}
+
+function users(setUser: ReturnType<typeof vi.fn>) {
+  return setUser.mock.calls.filter(([user]) => own.has((user as { id: string }).id));
+}
+
+function activateAfterAdding(alchemy: ReturnType<typeof api>, ...owned: Address[]) {
+  alchemy.setWebhookActive.mockImplementation((id) => {
+    expect(calls(alchemy, ...owned)).toContainEqual([id, owned]);
+    return Promise.resolve();
+  });
+}
+
+function gate(alchemy: ReturnType<typeof api>, ...owned: Address[]) {
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  alchemy.addWebhookAddresses.mockImplementation(async (_, addresses) => {
+    if (!addresses.every((current) => owned.includes(current))) await held;
+  });
 }
 
 function api() {

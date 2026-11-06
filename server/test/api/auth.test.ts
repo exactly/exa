@@ -18,7 +18,7 @@ import { nonEmpty, object, parse, pipe, string, type InferOutput } from "valibot
 import { getAddress, hexToBytes, keccak256, padHex, slice, toBytes, verifyMessage, zeroAddress, zeroHash } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { parseSiweMessage, validateSiweMessage } from "viem/siwe";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress, * as derive from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
@@ -40,8 +40,8 @@ import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import createWalletExtension from "../../utils/walletExtension";
+import createSubscribe from "../../workers/subscribe/queue";
 
-import type createSubscribe from "../../workers/subscribe/queue";
 import type * as GeneratedChain from "@exactly/common/generated/chain";
 import type { Span } from "@sentry/node";
 import type * as SimpleWebAuthn from "@simplewebauthn/server";
@@ -64,11 +64,8 @@ const consumer = "https://web.exactly.app";
 const business = "https://business.localhost";
 const unregistered = "https://corporate.exactly.app";
 const foreign = "https://business.exactly.app";
-const subscribe = {
-  close: vi.fn<ReturnType<typeof createSubscribe>["close"]>().mockResolvedValue(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createSubscribe>["enqueue"]>().mockResolvedValue(),
-};
+const queue = createSubscribe(redis);
+const subscribe = { ...queue, enqueue: vi.fn(queue.enqueue) };
 const sardine = createSardine(
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_KEY),
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
@@ -100,6 +97,8 @@ const appClient = testClient(
 const registrationAppClient = testClient(
   registration({ business: true, createCredential, intercom, redis, walletExtension }),
 );
+
+afterAll(() => subscribe.close());
 
 function expectWalletExtensionExpire(expire: number, auth: number, start: number) {
   expect(expire).toBeGreaterThan(auth);

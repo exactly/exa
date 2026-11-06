@@ -13,17 +13,18 @@ import database, { credentials } from "../../database";
 import createCredentialFactory from "../../utils/createCredential";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
-
-import type createSubscribe from "../../workers/subscribe/queue";
+import createSubscribe from "../../workers/subscribe/queue";
 
 vi.mock("hono/cookie", () => ({ setSignedCookie: vi.fn() }));
 
 const credentialId = "0x1234567890123456789012345678901234567888";
-const enqueue = vi.fn<ReturnType<typeof createSubscribe>["enqueue"]>().mockResolvedValue();
+const subscribe = createSubscribe(redis);
+const enqueue = vi.fn(subscribe.enqueue);
 const segment = { close: vi.fn<() => Promise<void>>().mockResolvedValue(), identify: vi.fn(), track: vi.fn() };
 
 afterAll(async () => {
   await database.delete(credentials).where(eq(credentials.id, credentialId));
+  await subscribe.close();
 });
 
 describe("createCredential", () => {
@@ -34,7 +35,10 @@ describe("createCredential", () => {
   it("creates a credential and enqueues account subscription", async () => {
     const pending = Symbol("pending");
     const deferred = Promise.withResolvers<undefined>();
-    enqueue.mockReturnValueOnce(deferred.promise);
+    enqueue.mockImplementationOnce(async (account) => {
+      await deferred.promise;
+      return subscribe.enqueue(account);
+    });
     const response = request();
 
     await vi.waitFor(() => expect(enqueue).toHaveBeenCalledOnce());
@@ -49,6 +53,7 @@ describe("createCredential", () => {
     });
     if (!row) throw new Error("missing credential");
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(row.account);
+    await expect(enqueue.mock.results[0]?.value).resolves.toBeUndefined();
     expect(row).toStrictEqual({
       account: row.account,
       factory: exaAccountFactoryAddress,
@@ -97,11 +102,7 @@ function request() {
         redis,
         sardine: createSardine("sardine", "https://api.sardine.ai"),
         segment,
-        subscribe: {
-          close: vi.fn<() => Promise<void>>().mockResolvedValue(),
-          ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-          enqueue,
-        },
+        subscribe: { ...subscribe, enqueue },
       })(c, credentialId);
       return c.body(null);
     })
