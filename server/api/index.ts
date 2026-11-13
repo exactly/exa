@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { base } from "viem/chains";
 
 import domain from "@exactly/common/domain";
-import chain from "@exactly/common/generated/chain";
+import chain, { lifiURL } from "@exactly/common/generated/chain";
 import { tenantScript } from "@exactly/common/tenants";
 
 import activity from "./activity";
@@ -243,7 +243,7 @@ frontend.use(
       ],
       connectSrc: [
         "'self'",
-        "https://li.quest",
+        ...(lifiURL.startsWith("https://") ? [new URL(lifiURL).origin] : []),
         "https://*.g.alchemy.com",
         "https://assets.smold.app",
         "https://assets.exactly.app",
