@@ -3702,6 +3702,43 @@ describe.concurrent("authenticated", () => {
       expect(json.filter(({ type }) => type === "repay")).toHaveLength(4);
     });
 
+    it("keeps rollover repays on statements", { concurrent: false }, async () => {
+      const repay = await anvilClient
+        .getContractEvents({
+          abi: marketAbi,
+          eventName: "RepayAtMaturity",
+          address: marketUSDCAddress,
+          args: { borrower: account },
+          toBlock: "latest",
+          fromBlock: 0n,
+          strict: true,
+        })
+        .then((logs) => logs.find(({ args }) => args.caller === debtManagerAddress));
+      assert.ok(repay, "expected a rollover repay");
+      const id = `${chain.id}:${repay.blockNumber}:${repay.transactionIndex}:${repay.logIndex}`;
+
+      const response = await appClient.index.$get(
+        { query: { maturity: String(repay.args.maturity) } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+      const calls = vi.mocked(Statement).mock.calls.length;
+      const pdf = await appClient.index.$get(
+        { query: { maturity: String(repay.args.maturity), include: ["repay", "rollover"] } },
+        { headers: { "test-credential-id": "bob", accept: "application/pdf" } },
+      );
+
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as { id: string; type: string }[];
+      expect(json).toContainEqual(expect.objectContaining({ id, type: "repay" }));
+      expect(pdf.status).toBe(200);
+      expect(
+        vi
+          .mocked(Statement)
+          .mock.calls.slice(calls)
+          .flatMap(([statement]) => statement.payments),
+      ).toContainEqual(expect.objectContaining({ id }));
+    });
+
     it("leaves loans out by default", async () => {
       const response = await appClient.index.$get({}, { headers: { "test-credential-id": "bob" } });
 
