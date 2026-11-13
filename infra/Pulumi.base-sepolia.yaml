@@ -5,6 +5,6 @@ config:
   exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
   exa:appOrigins: https://business.sandbox.exactly.app
-  exa:disabled: [chat, indexer, manteca, panda, pax, pay]
+  exa:disabled: [chat, indexer, manteca, mockfi, panda, pax, pay]
   exa:stopped: [block]
   exa:whatsappPhoneNumberId: "1284591438064923"
