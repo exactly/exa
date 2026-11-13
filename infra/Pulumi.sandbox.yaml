@@ -11,6 +11,7 @@ config:
     indexer: { connections: 80, tier: db-g1-small }
   exa:disabled: [bridge, chat, pax]
   exa:environment: sandbox
+  exa:mockfiMinimum: 1
   exa:pandaMinimum: 1
   exa:valkey: { nodeType: SHARED_CORE_NANO }
   exa:valkeyStandby: true
