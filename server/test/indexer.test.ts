@@ -53,6 +53,7 @@ import {
   delays,
   deposits,
   exaPlugins,
+  liquidations,
   markets,
   plugins,
   swaps,
@@ -537,6 +538,51 @@ describe("indexer", () => {
       },
     ]);
   });
+
+  it("indexes liquidations of exa accounts", async () => {
+    const liquidated = deriveAddress(exaAccountFactoryAddress, {
+      x: padHex(privateKeyToAddress(padHex("0x11a"))),
+      y: zeroHash,
+    });
+    const logs = await anvilClient.getContractEvents({
+      abi: marketAbi,
+      eventName: "Liquidate",
+      args: { borrower: liquidated },
+      fromBlock: 0n,
+      strict: true,
+    });
+    assert.ok(logs[0], "expected a Liquidate event");
+    const { timestamp } = await anvilClient.getBlock({ blockNumber: logs[0].blockNumber });
+
+    await expect(
+      database
+        .select()
+        .from(liquidations)
+        .where(and(eq(liquidations.chainId, anvil.id), eq(liquidations.account, liquidated.toLowerCase() as Hex)))
+        .orderBy(asc(liquidations.logIndex)),
+    ).resolves.toStrictEqual(
+      await Promise.all(
+        logs.map(async ({ address, args, blockNumber, logIndex, transactionHash, transactionIndex }) => ({
+          id: expect.any(String), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+          chainId: anvil.id,
+          hash: transactionHash,
+          block: blockNumber,
+          timestamp,
+          transactionIndex,
+          logIndex,
+          account: liquidated.toLowerCase(),
+          liquidator: args.receiver.toLowerCase(),
+          market: address.toLowerCase(),
+          assets: args.assets,
+          lendersAssets: args.lendersAssets,
+          seizeMarket: args.seizeMarket.toLowerCase(),
+          seizedAssets: args.seizedAssets,
+          usdPrice: await marketPrice(address, blockNumber),
+          seizeUsdPrice: await marketPrice(args.seizeMarket, blockNumber),
+        })),
+      ),
+    );
+  });
 });
 
 async function indexed(block: bigint) {
@@ -568,6 +614,12 @@ async function installMock(plugin: Hex) {
       [],
     ],
   });
+}
+
+function marketPrice(market: Hex, blockNumber: bigint) {
+  return anvilClient
+    .readContract({ address: market, abi: marketAbi, functionName: "asset" })
+    .then((asset) => assetPrice(asset, blockNumber));
 }
 
 async function assetPrice(asset: Hex, blockNumber: bigint, client: PublicClient = anvilClient) {
