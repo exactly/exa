@@ -11,6 +11,7 @@ import {
   exaPluginAbi,
   factoryChains,
   marketAbi,
+  mockSwapperAbi,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   webauthnOwnerPluginAbi,
@@ -25,11 +26,12 @@ const ownerUpdated = getAbiItem({
   args: [zeroAddress, [{ x: 0n, y: 0n }], []],
 });
 const sources = [...chains].map(([id, network]) => {
-  const { auditor, factories, webauthnOwnerPlugin } = network;
+  const { auditor, factories, swapper, webauthnOwnerPlugin } = network;
   return {
     auditor,
     factories: [...factories.versions, ...factories.legacy],
     network,
+    swapper,
     webauthnOwnerPlugin,
     rpc: multicall3(http(`${network.rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)),
     auditorBlock: {
@@ -105,6 +107,12 @@ export default createConfig({
             startBlock,
           },
         ]),
+      ),
+    },
+    Swapper: {
+      abi: mockSwapperAbi,
+      chain: Object.fromEntries(
+        sources.map(({ network, startBlock, swapper }) => [network.name, { address: swapper, startBlock }]),
       ),
     },
     WebauthnOwnerPlugin: {
