@@ -65,9 +65,11 @@ export default function PayActivity({ item }: { item: Extract<ActivityItem, { ty
               </Text>
             )}
           </Text>
-          <Text title primary strikeThrough={state === "refunded"} color="uiNeutralPrimary">
-            {`$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          </Text>
+          {usdAmount !== undefined && (
+            <Text title primary strikeThrough={state === "refunded"} color="uiNeutralPrimary">
+              {`$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </Text>
+          )}
           {state === "refundFailed" && (
             <Text footnote color="uiNeutralSecondary" textAlign="center">
               {t("Contact our support team for more details.")}

@@ -36,6 +36,11 @@ export default function SentActivity({ item }: { item: Extract<ActivityItem, { t
       minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
       maximumFractionDigits: 2,
     })}`;
+  const total = fiatAmount
+    ? money(fiatAmount)
+    : usdAmount === undefined
+      ? undefined
+      : `$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const shared =
     shareable &&
     offramp &&
@@ -87,11 +92,11 @@ export default function SentActivity({ item }: { item: Extract<ActivityItem, { t
               </Text>
             )}
           </Text>
-          <Text title primary strikeThrough={state === "failed"} color="uiErrorSecondary">
-            {fiatAmount
-              ? money(fiatAmount)
-              : `$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          </Text>
+          {total !== undefined && (
+            <Text title primary strikeThrough={state === "failed"} color="uiErrorSecondary">
+              {total}
+            </Text>
+          )}
           <XStack gap="s3" alignItems="center">
             <Text emphasized subHeadline color="uiNeutralSecondary">
               {amount.toLocaleString(language, { maximumFractionDigits: 8, minimumFractionDigits: 0 })}
