@@ -7,6 +7,7 @@ import {
   deposits,
   exaPlugins,
   legacyProposals,
+  markets,
   plugins,
   proposalManagers,
   proposals,
@@ -14,18 +15,28 @@ import {
   withdraws,
 } from "ponder:schema";
 import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
   decodeEventLog,
   decodeFunctionData,
+  ExecutionRevertedError,
   getAbiItem,
+  HttpRequestError,
   isAddressEqual,
   numberToHex,
+  RpcError,
+  RpcRequestError,
+  TimeoutError,
   toEventSelector,
   toFunctionSelector,
+  TransactionRejectedRpcError,
+  WebSocketRequestError,
   type Hex,
 } from "viem";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import { chains, exaPluginAbi, proposalManagerAbi } from "@exactly/common/generated/chain";
+import { auditorAbi, chains, exaPluginAbi, marketAbi, proposalManagerAbi } from "@exactly/common/generated/chain";
 
 const executeProposalAbi = [getAbiItem({ abi: exaPluginAbi, name: "executeProposal" })] as const;
 const executeProposal = toFunctionSelector(executeProposalAbi[0]);
@@ -117,6 +128,24 @@ ponder.on("ProposalManager:DelaySet", async ({ event, context }) => {
     .onConflictDoUpdate({ delay: event.args.delay });
 });
 
+ponder.on("Auditor:MarketListed", async ({ event, context }) => {
+  const [asset, symbol] = await Promise.all([
+    context.client.readContract({ address: event.args.market, abi: marketAbi, functionName: "asset" }),
+    context.client.readContract({ address: event.args.market, abi: marketAbi, functionName: "symbol" }),
+  ]);
+  const metadata = { asset, symbol: symbol.slice(3), decimals: event.args.decimals };
+  await context.db
+    .insert(markets)
+    .values({ chainId: context.chain.id, address: event.args.market, ...metadata })
+    .onConflictDoUpdate(metadata);
+});
+
+ponder.on("Auditor:PriceFeedSet", async ({ event, context }) => {
+  const key = { chainId: context.chain.id, address: event.args.market };
+  if (!(await context.db.find(markets, key))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  await context.db.update(markets, key).set({ priceFeed: event.args.priceFeed });
+});
+
 ponder.on("Market:Deposit", async ({ event, context }) => {
   if (!(await context.db.find(accounts, { chainId: context.chain.id, address: event.args.owner }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
   await context.db.insert(deposits).values({
@@ -125,6 +154,7 @@ ponder.on("Market:Deposit", async ({ event, context }) => {
     caller: event.args.caller,
     market: event.log.address,
     assets: event.args.assets,
+    usdPrice: await usdPrice(context, event.log.address),
   });
 });
 
@@ -143,6 +173,7 @@ ponder.on("Market:Withdraw", async ({ event, context }) => {
     receiver: event.args.receiver,
     market: event.log.address,
     assets: event.args.assets,
+    usdPrice: await usdPrice(context, event.log.address),
     proposalManager: nonce === null ? event.args.receiver : manager && nonce !== undefined ? manager.address : null,
     nonce: manager ? (nonce ?? null) : null,
   });
@@ -158,6 +189,7 @@ ponder.on("Market:BorrowAtMaturity", async ({ event, context }) => {
     market: event.log.address,
     maturity: event.args.maturity,
     assets: event.args.assets,
+    usdPrice: await usdPrice(context, event.log.address),
     fee: event.args.fee,
   });
 });
@@ -171,6 +203,7 @@ ponder.on("Market:RepayAtMaturity", async ({ event, context }) => {
     market: event.log.address,
     maturity: event.args.maturity,
     assets: event.args.assets,
+    usdPrice: await usdPrice(context, event.log.address),
     positionAssets: event.args.positionAssets,
   });
 });
@@ -189,6 +222,42 @@ ponder.on("ProposalManager:Proposed", async ({ event, context }) => {
     unlock: event.args.unlock,
   });
 });
+
+async function usdPrice(context: Context, market: Hex) {
+  const found = await context.db.find(markets, { chainId: context.chain.id, address: market }); // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  const auditor = chains.get(context.chain.id)?.auditor;
+  if (!found?.priceFeed || !auditor) return null;
+  return context.client
+    .readContract({ address: auditor, abi: auditorAbi, functionName: "assetPrice", args: [found.priceFeed] })
+    .catch(fallback(() => null));
+}
+
+function fallback<T>(value: () => T) {
+  return (error: unknown) => {
+    if (
+      error instanceof BaseError &&
+      !error.walk(
+        (cause) =>
+          cause instanceof HttpRequestError ||
+          cause instanceof TimeoutError ||
+          cause instanceof WebSocketRequestError ||
+          ((cause instanceof RpcRequestError || cause instanceof RpcError) &&
+            [-1, 429, -32_603, -32_005, -32_007].includes(cause.code as number)),
+      ) &&
+      (error.walk(
+        (cause) =>
+          cause instanceof ContractFunctionRevertedError ||
+          cause instanceof ContractFunctionZeroDataError ||
+          cause instanceof ExecutionRevertedError ||
+          cause instanceof TransactionRejectedRpcError,
+      ) ??
+        !error.walk((cause) => cause instanceof RpcRequestError || cause instanceof RpcError))
+    ) {
+      return value();
+    }
+    throw error;
+  };
+}
 
 ponder.on("LegacyPlugin:Proposed", async ({ event, context }) => {
   if (!(await context.db.find(accounts, { chainId: context.chain.id, address: event.args.account }))) return; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
