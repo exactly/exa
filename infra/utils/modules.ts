@@ -39,6 +39,7 @@ export default define({
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
+      indexer: "views",
       secrets: [
         "alchemy-webhooks-key",
         "manteca-api-key",
