@@ -4,4 +4,5 @@ config:
   exa:alertChannel: "#monitoring"
   exa:blockMinimum: 1
   exa:disabled: [activity, api, bridge, chat, pax, pay]
+  exa:mockfiMinimum: 1
   exa:whatsappPhoneNumberId: "1287864854409817"
