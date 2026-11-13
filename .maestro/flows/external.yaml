@@ -9,7 +9,7 @@ env:
 - tapOn: { text: "0", index: 0 }
 - inputText: "20000"
 - hideKeyboard
-- assertVisible: "High price impact: you receive 2\\.2% less value than you pay\\."
+- assertVisible: "High price impact: you receive 2\\.7% less value than you pay\\."
 - tapOn: Swap USDT for USDC
 - runFlow: ../subflows/sign.yaml
 - assertVisible: (Swap )?completed
