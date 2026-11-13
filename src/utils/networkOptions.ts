@@ -62,8 +62,14 @@ export default function networkOptions(account: Address | undefined, chainId: nu
             lifi: tokens !== undefined,
             timestamp: wallet.timestamp,
             balance: wallet.balance,
-            markets: protocol.markets,
-            rates: protocol.rates,
+            ...(contracts && {
+              markets: protocol.markets.map((row) => ({
+                ...withFlags(row.market, row),
+                balance: row.balance,
+                chainId,
+              })),
+              snapshot: protocol.rates.length > 0 ? protocol.rates : undefined,
+            }),
           };
         }
       : skipToken,
@@ -72,6 +78,18 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : false),
     meta: { reportOnce: true },
   });
+}
+
+export function withFlags<T extends { isCollateral: boolean }>(
+  market: T,
+  flags: undefined | { isFrozen: boolean; nonCollateral: boolean },
+) {
+  return {
+    ...market,
+    isCollateral: market.isCollateral && !flags?.nonCollateral,
+    isFrozen: !!flags?.isFrozen,
+    nonCollateral: !!flags?.nonCollateral,
+  };
 }
 
 const appPreviewerAddress = getContractAddress({
