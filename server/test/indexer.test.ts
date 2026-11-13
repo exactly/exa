@@ -14,8 +14,10 @@ import {
   padHex,
   parseEventLogs,
   toEventSelector,
+  toHex,
   zeroHash,
   type Hex,
+  type PublicClient,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil } from "viem/chains";
@@ -45,6 +47,7 @@ import anvilClient from "./anvilClient";
 import database from "../database";
 import {
   accounts,
+  bridges,
   collectors,
   delays,
   deposits,
@@ -454,6 +457,89 @@ describe("indexer", () => {
       ).then((rows) => rows.toSorted((a, b) => a.symbol.localeCompare(b.symbol))),
     );
   });
+
+  it("indexes exa app bridges sent by exa accounts", async () => {
+    const [started] = await anvilClient.getContractEvents({
+      address: swapperAddress,
+      abi: mockSwapperAbi,
+      eventName: "LiFiTransferStarted",
+      fromBlock: 0n,
+      strict: true,
+    });
+    assert.ok(started, "expected a LiFiTransferStarted event");
+    const { timestamp } = await anvilClient.getBlock({ blockNumber: started.blockNumber });
+
+    await expect(
+      database
+        .select()
+        .from(bridges)
+        .where(and(eq(bridges.chainId, anvil.id), eq(bridges.account, account.toLowerCase() as Hex))),
+    ).resolves.toStrictEqual([
+      {
+        id: expect.any(String), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        chainId: anvil.id,
+        hash: started.transactionHash,
+        block: started.blockNumber,
+        timestamp,
+        transactionIndex: started.transactionIndex,
+        logIndex: started.logIndex,
+        account: account.toLowerCase(),
+        transactionId: keccak256(toHex("bob")),
+        bridge: "mock",
+        asset: started.args.bridgeData.sendingAssetId.toLowerCase(),
+        amount: 30n * 10n ** 18n,
+        receiver: privateKeyToAddress(padHex("0xb0b")).toLowerCase(),
+        nonEVMReceiver: null,
+        destinationChainId: 1281n,
+        usdPrice: await assetPrice(started.args.bridgeData.sendingAssetId, started.blockNumber),
+      },
+    ]);
+  });
+  it("indexes exa app bridges received by exa accounts from other networks", async () => {
+    const chain = chains[1];
+    assert.ok(chain, "expected a second chain");
+    const client = createPublicClient({ chain, transport: http() });
+    const [started] = await client
+      .getContractEvents({
+        address: swapperAddress,
+        abi: mockSwapperAbi,
+        eventName: "LiFiTransferStarted",
+        fromBlock: 0n,
+        strict: true,
+      })
+      .then((logs) => logs.filter(({ args }) => args.bridgeData.receiver === account));
+    assert.ok(started, "expected a LiFiTransferStarted event");
+    const { timestamp } = await client.getBlock({ blockNumber: started.blockNumber });
+    const asset = started.args.bridgeData.sendingAssetId;
+
+    await expect(
+      database
+        .select()
+        .from(bridges)
+        .where(
+          and(eq(bridges.destinationChainId, BigInt(anvil.id)), eq(bridges.receiver, account.toLowerCase() as Hex)),
+        ),
+    ).resolves.toStrictEqual([
+      {
+        id: expect.any(String), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        chainId: chain.id,
+        hash: started.transactionHash,
+        block: started.blockNumber,
+        timestamp,
+        transactionIndex: started.transactionIndex,
+        logIndex: started.logIndex,
+        account: null,
+        transactionId: keccak256(toHex("bob in")),
+        bridge: "mock",
+        asset: asset.toLowerCase(),
+        amount: 25n * 10n ** 6n,
+        receiver: account.toLowerCase(),
+        nonEVMReceiver: null,
+        destinationChainId: BigInt(anvil.id),
+        usdPrice: await assetPrice(asset, started.blockNumber, client),
+      },
+    ]);
+  });
 });
 
 async function indexed(block: bigint) {
@@ -487,17 +573,17 @@ async function installMock(plugin: Hex) {
   });
 }
 
-async function assetPrice(asset: Hex, blockNumber: bigint) {
-  const all = await anvilClient.readContract({ address: auditorAddress, abi: auditorAbi, functionName: "allMarkets" });
+async function assetPrice(asset: Hex, blockNumber: bigint, client: PublicClient = anvilClient) {
+  const all = await client.readContract({ address: auditorAddress, abi: auditorAbi, functionName: "allMarkets" });
   const assets = await Promise.all(
-    all.map((address) => anvilClient.readContract({ address, abi: marketAbi, functionName: "asset" })),
+    all.map((address) => client.readContract({ address, abi: marketAbi, functionName: "asset" })),
   );
   const market = all[assets.indexOf(asset)];
   if (!market) return null;
-  const priceFeed = await anvilClient
+  const priceFeed = await client
     .readContract({ address: auditorAddress, abi: auditorAbi, functionName: "markets", args: [market] })
     .then((data) => data[4]);
-  return anvilClient.readContract({
+  return client.readContract({
     address: auditorAddress,
     abi: auditorAbi,
     functionName: "assetPrice",
