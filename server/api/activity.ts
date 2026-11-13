@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq, getViewSelectedFields, gt, inArray, lte, min, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, getViewSelectedFields, gt, inArray, lte, min, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
@@ -44,7 +44,7 @@ import {
   type InferInput,
   type InferOutput,
 } from "valibot";
-import { hexToBigInt, TransactionReceiptNotFoundError, zeroHash } from "viem";
+import { bytesToString, hexToBigInt, hexToBytes, TransactionReceiptNotFoundError, zeroHash } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import fixedRate from "@exactly/common/fixedRate";
@@ -56,7 +56,7 @@ import chain, {
   marketWETHAddress,
 } from "@exactly/common/generated/chain";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
-import { Address, Hash, type Hex } from "@exactly/common/validation";
+import { Address, Hash, Hex } from "@exactly/common/validation";
 import { effectiveRate, WAD } from "@exactly/lib";
 
 import * as indexer from "../database/indexer";
@@ -73,7 +73,18 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan", "rollover", "swap", "liquidation"]);
+const ActivityTypes = picklist([
+  "card",
+  "pay",
+  "received",
+  "repay",
+  "sent",
+  "loan",
+  "rollover",
+  "swap",
+  "liquidation",
+  "bridge",
+]);
 const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received", "repay", "sent"]);
 
 const fromToken = alias(indexer.tokens, "from_token");
@@ -352,7 +363,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             )
             .where(and(eq(indexer.swaps.chainId, chain.id), eq(indexer.swaps.account, owner)));
 
-      const [deposits, repays, withdraws, borrows, userOperations, loans, rollovers, swapped, liquidated] =
+      const [deposits, repays, withdraws, borrows, userOperations, loans, rollovers, swapped, liquidated, bridged] =
         await Promise.all([
           ignore("received")
             ? []
@@ -591,6 +602,30 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                       seizeMarket: market(row.seizeMarket, row.seizeUsdPrice),
                     }),
                   ),
+                ),
+          ignore("bridge")
+            ? []
+            : database
+                .select({
+                  bridge: getViewSelectedFields(indexer.bridges),
+                  token: { symbol: indexer.tokens.symbol, decimals: indexer.tokens.decimals },
+                })
+                .from(indexer.bridges)
+                .innerJoin(
+                  indexer.tokens,
+                  and(
+                    eq(indexer.tokens.chainId, indexer.bridges.chainId),
+                    eq(indexer.tokens.address, indexer.bridges.asset),
+                  ),
+                )
+                .where(
+                  or(
+                    and(eq(indexer.bridges.chainId, chain.id), eq(indexer.bridges.account, owner)),
+                    and(eq(indexer.bridges.destinationChainId, BigInt(chain.id)), eq(indexer.bridges.receiver, owner)),
+                  ),
+                )
+                .then((rows) =>
+                  rows.map(({ bridge, token }) => parse(BridgeActivity, { ...bridge, assets: bridge.amount, token })),
                 ),
         ]);
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
@@ -858,6 +893,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         ...rollovers,
         ...swapped,
         ...liquidated,
+        ...bridged,
       ]
         .filter(<T>(value: T | undefined): value is T => value !== undefined)
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
@@ -1093,6 +1129,15 @@ const Activity = array(
       ...Onchain,
       type: literal("liquidation"),
       seize: object({ currency: string(), amount: number(), usdAmount: optional(number()) }),
+    }),
+    object({
+      ...Onchain,
+      type: literal("bridge"),
+      bridge: string(),
+      receiver: Address,
+      nonEVMReceiver: optional(string()),
+      sourceChainId: number(),
+      destinationChainId: number(),
     }),
   ]),
 );
@@ -1598,6 +1643,44 @@ export const SwapActivity = pipe(
   }),
 );
 
+export const BridgeActivity = pipe(
+  object({
+    ...omit(OnchainActivity, ["market"]).entries,
+    chainId: number(),
+    token: Token,
+    usdPrice: nullable(bigint()),
+    bridge: string(),
+    receiver: Address,
+    nonEVMReceiver: optional(nullable(Hex)),
+    destinationChainId: bigint(),
+  }),
+  transform(({ chainId, token, usdPrice, bridge, receiver, nonEVMReceiver, destinationChainId, ...activity }) => ({
+    ...transformActivity({ ...activity, market: { ...token, usdPrice } }),
+    id: `${chainId}:${activity.block}:${activity.transactionIndex}:${activity.logIndex}`,
+    bridge,
+    receiver,
+    ...(nonEVMReceiver && { nonEVMReceiver: nonEVM(destinationChainId, nonEVMReceiver) }),
+    sourceChainId: chainId,
+    destinationChainId: Number(destinationChainId),
+    type: "bridge" as const,
+  })),
+);
+
+function nonEVM(chainId: bigint, receiver: Hex) {
+  const bytes = hexToBytes(receiver);
+  if (chainId === 1_151_111_081_099_710n && bytes.length === 32) {
+    let encoded = "";
+    for (let value = hexToBigInt(receiver); value > 0n; value /= 58n)
+      encoded = base58.charAt(Number(value % 58n)) + encoded;
+    const zeros = bytes.findIndex((byte) => byte !== 0);
+    return "1".repeat(zeros === -1 ? bytes.length : zeros) + encoded;
+  }
+  if (bytes.length > 0 && bytes.every((byte) => byte > 0x20 && byte < 0x7f)) return bytesToString(bytes);
+  return receiver;
+}
+
+const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"; // cspell:ignore ABCDEFGHJKLMNPQRSTUVWXY Zabcdefghijkmnopqrstuvwxyz
+
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
     /* v8 ignore start */
@@ -1620,6 +1703,7 @@ function text(value?: null | string) {
   return value.replaceAll(/(^|[\t\n\r",;])(?=[\t\r+=@-])/g, "$1'");
 }
 
+export type BridgeActivity = InferOutput<typeof BridgeActivity>;
 export type CreditActivity = InferOutput<typeof CreditActivity>;
 export type DebitActivity = InferOutput<typeof DebitActivity>;
 export type DepositActivity = InferOutput<typeof DepositActivity>;
