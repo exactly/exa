@@ -571,10 +571,19 @@ describe("allow backfill at scale", () => {
     const accounts = await scale();
     const addBulk = spyBackfill();
     const calls = spyCalls();
+    const create = vi.mocked(wallet).getMockImplementation();
+    if (!create) throw new Error("missing wallet");
+    vi.mocked(wallet).mockImplementation((signerAccount, network) =>
+      create(signerAccount, network && { ...network, contracts: { ...network.contracts, multicall3: undefined } }),
+    );
 
-    worker = allowWorker({ allower, bullmq, database });
-    await worker.ready;
-    await addBulk.settled();
+    try {
+      worker = allowWorker({ allower, bullmq, database });
+      await worker.ready;
+      await addBulk.settled();
+    } finally {
+      vi.mocked(wallet).mockImplementation(create);
+    }
 
     const deployless = calls.filter(({ to }) => to === undefined).map(({ size }) => size);
     expect(deployless.length).toBeGreaterThanOrEqual(Math.ceil(accounts.length / 153));
