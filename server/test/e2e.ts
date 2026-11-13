@@ -54,10 +54,9 @@ import domain from "@exactly/common/domain";
 import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
-import { chains } from "./anvil";
-import lifi from "./lifi";
 import updates from "./updates";
 import database, { cards as cardsTable, credentials, transactions } from "../database";
+import mockfi from "../hooks/mockfi";
 import auth from "../middleware/auth";
 import createAlchemy from "../utils/alchemy";
 import appOrigin, { origins, related } from "../utils/appOrigin";
@@ -438,6 +437,7 @@ describe("e2e", () => {
 
           const expiring = new Set<string>();
           const holds = new Map<string, { held: boolean; released: PromiseWithResolvers<void> }>();
+          let outage = false;
           const { fetch } = app;
           app.fetch = async (request, ...rest) => {
             const { pathname } = new URL(request.url);
@@ -504,7 +504,15 @@ describe("e2e", () => {
             return c.json({ code: "ok" });
           });
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
-          app.route("/e2e/lifi", lifi(chains));
+          app.post("/e2e/lifi/outage", async (c) => {
+            outage = (await c.req.text()) === "on";
+            return c.json({ code: "ok" });
+          });
+          app.use("/hooks/mockfi/v1/token", async (c, next) => {
+            if (outage) return c.json({ code: 1000, message: "outage" }, 503);
+            await next();
+          });
+          app.route("/hooks/mockfi", mockfi({ database, testnets: Boolean(env.MOCKFI_PRIVATE_KEY) }).app);
           app.route("/e2e/updates", updates(root));
           app.get("/e2e/credential", async (c) => {
             const credential = await database.query.credentials.findFirst({
