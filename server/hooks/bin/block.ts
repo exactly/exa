@@ -3,6 +3,8 @@ import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Redis } from "ioredis";
 
+import chain from "@exactly/common/generated/chain";
+
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
@@ -34,7 +36,18 @@ supervise(
     secret("redis-url", secrets).then((url) => new Redis(url)),
   ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis]) => {
     const pay = createPay(redis);
-    const hook = block({ alchemy, blockKey, database, executor, manteca, onesignal, persona, checks: pay, redis });
+    const hook = block({
+      alchemy,
+      blockKey,
+      database,
+      executor,
+      manteca,
+      onesignal,
+      persona,
+      checks: pay,
+      redis,
+      source: chain.testnet ? "indexer" : "alchemy",
+    });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
       () => database.$client.end(),
