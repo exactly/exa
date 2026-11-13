@@ -174,6 +174,26 @@ export const swaps = onchainTable(
   (table) => ({ account: index().on(table.chainId, table.account) }),
 );
 
+export const bridges = onchainTable(
+  "bridges",
+  (t) => ({
+    ...log(t),
+    account: t.hex(),
+    transactionId: t.hex().notNull(),
+    bridge: t.text().notNull(),
+    asset: t.hex().notNull(),
+    amount: t.bigint().notNull(),
+    receiver: t.hex().notNull(),
+    nonEVMReceiver: t.hex(),
+    destinationChainId: t.bigint().notNull(),
+    usdPrice: t.bigint(),
+  }),
+  (table) => ({
+    account: index().on(table.chainId, table.account),
+    receiver: index().on(table.destinationChainId, table.receiver),
+  }),
+);
+
 export const legacyProposals = onchainTable(
   "legacy_proposals",
   (t) => ({
