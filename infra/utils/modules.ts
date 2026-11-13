@@ -77,6 +77,7 @@ export default define({
       ],
       shared: ["manteca-api-url", "redis-url", "sardine-api-url"],
     },
+    mockfi: { indexer: "only", secrets: ["postgres-url"] },
     panda: {
       secrets: [
         "onesignal-api-key",
@@ -115,6 +116,7 @@ export default define({
     allow: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["allower"], timeout: "300s" },
     credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
+    mockfi: { indexer: "only", secrets: ["postgres-url"], shared: ["redis-url"], signers: ["bridger"] },
     poke: {
       secrets: ["onesignal-api-key", "onesignal-api-keys", "segment-write-key"],
       shared: ["redis-url"],
