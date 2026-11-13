@@ -4,7 +4,7 @@ config:
   exa:alertChannel: "#monitoring"
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
-  exa:disabled: [activity, api, block, business, chat, panda, pay]
+  exa:disabled: [activity, api, block, business, chat, mockfi, panda, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
