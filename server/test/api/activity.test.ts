@@ -5,7 +5,7 @@ import "../mocks/sentry";
 import { walletClient } from "../mocks/wallet";
 
 import { captureException, setUser } from "@sentry/node";
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -62,6 +62,7 @@ import chain, {
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
+  mockPluginAddress,
   mockSwapperAbi,
   proposalManagerAbi,
   proposalManagerAddress,
@@ -76,6 +77,7 @@ import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import route, { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "../../api/activity";
 import database, { cards, credentials, transactions } from "../../database";
+import * as indexer from "../../database/indexer";
 import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
@@ -2983,6 +2985,125 @@ describe.concurrent("authenticated", () => {
       },
     );
 
+    it("returns withdraws to plugins that are not exa plugins", async () => {
+      assert.ok(mockPluginAddress, "expected the mock plugin");
+      const owner = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      const holder = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+      const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+      await Promise.all([
+        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+        database.insert(credentials).values({
+          id: owner.account.address,
+          publicKey: new Uint8Array(),
+          account: holder,
+          factory: exaAccountFactoryAddress,
+        }),
+      ]);
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [owner.account.address, 2_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 2_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          gas: 1_000_000n,
+          args: [2_000_000n, holder],
+        }),
+      });
+      const manifest = await anvilClient.readContract({
+        address: mockPluginAddress,
+        abi: exaPluginAbi,
+        functionName: "pluginManifest",
+      });
+      const proposed = await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: holder,
+          abi: upgradeableModularAccountAbi,
+          functionName: "executeBatch",
+          args: [
+            [
+              {
+                target: holder,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: upgradeableModularAccountAbi,
+                  functionName: "installPlugin",
+                  args: [
+                    mockPluginAddress,
+                    keccak256(
+                      encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [
+                        manifest,
+                      ]),
+                    ),
+                    "0x",
+                    [],
+                  ],
+                }),
+              },
+              {
+                target: holder,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: exaPluginAbi,
+                  functionName: "propose",
+                  args: [
+                    marketUSDCAddress,
+                    1_000_000n,
+                    ProposalType.Withdraw,
+                    encodeAbiParameters([{ type: "address" }], [mockPluginAddress]),
+                  ],
+                }),
+              },
+            ],
+          ],
+        }),
+      });
+      expect(proposed.status).toBe("success");
+      await anvilClient.mine({ blocks: 1, interval: proposalManager.delay[anvil.id] });
+      const executed = await keeper.exaSend(
+        { name: "execute proposal", op: "exa.execute" },
+        { address: holder, abi: exaPluginAbi, functionName: "executeProposal", args: [0n] },
+      );
+      assert.ok(executed);
+      await indexed(executed.blockNumber);
+
+      const response = await appClient.index.$get(
+        { query: { include: "sent" } },
+        { headers: { "test-credential-id": owner.account.address } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject([
+        { type: "sent", currency: "USDC", amount: 1, receiver: mockPluginAddress },
+      ]);
+    });
+
     it("omits weth collected by the plugin", async () => {
       const owner = createWalletClient({
         chain,
@@ -3946,6 +4067,36 @@ describe("plugin 1.0.0", () => {
     ]);
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account100 });
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("keeps both plugins as exa plugins after the upgrade", async () => {
+    const [uninstalled] = await anvilClient.getContractEvents({
+      address: account100,
+      abi: upgradeableModularAccountAbi,
+      eventName: "PluginUninstalled",
+      args: { plugin: release },
+      fromBlock: 0n,
+      strict: true,
+    });
+    assert.ok(uninstalled, "expected a PluginUninstalled event");
+
+    await expect(
+      database
+        .select({ address: indexer.plugins.address, uninstalled: indexer.plugins.uninstalled })
+        .from(indexer.plugins)
+        .innerJoin(
+          indexer.exaPlugins,
+          and(
+            eq(indexer.exaPlugins.chainId, indexer.plugins.chainId),
+            eq(indexer.exaPlugins.address, indexer.plugins.address),
+          ),
+        )
+        .where(and(eq(indexer.plugins.chainId, chain.id), eq(indexer.plugins.account, account100.toLowerCase() as Hex)))
+        .orderBy(desc(indexer.plugins.block), desc(indexer.plugins.logIndex)),
+    ).resolves.toStrictEqual([
+      { address: exaPluginAddress.toLowerCase(), uninstalled: null },
+      { address: release.toLowerCase(), uninstalled: uninstalled.blockNumber },
+    ]);
   });
 });
 
