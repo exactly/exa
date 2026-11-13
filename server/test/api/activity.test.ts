@@ -13,6 +13,7 @@ import path from "node:path";
 import { parse, safeParse, type InferOutput } from "valibot";
 import {
   concatHex,
+  createPublicClient,
   createTestClient,
   createWalletClient,
   encodeAbiParameters,
@@ -33,6 +34,7 @@ import {
   type Chain,
   type Hash,
   type Hex,
+  type PublicClient,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil, moonbeamDev } from "viem/chains";
@@ -66,6 +68,7 @@ import { WAD } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import route, {
+  BridgeActivity,
   CreditActivity,
   DebitActivity,
   DepositActivity,
@@ -80,6 +83,7 @@ import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import Statement from "../../utils/Statement";
 import wallet from "../../utils/wallet";
+import { chains } from "../anvil";
 import anvilClient from "../anvilClient";
 
 import type * as C from "@exactly/common/generated/chain";
@@ -2926,6 +2930,109 @@ describe.concurrent("authenticated", () => {
       await expect(response.json()).resolves.toStrictEqual(expected.toReversed());
     });
 
+    it("returns bridges to and from other networks", async () => {
+      const anvil2Client = createPublicClient({ chain: chains[1], transport: http() });
+      const sources = await Promise.all(
+        [anvilClient, anvil2Client].map(async (client) => ({
+          client,
+          chainId: await client.getChainId(),
+          logs: await client.getContractEvents({
+            address: swapperAddress,
+            abi: mockSwapperAbi,
+            eventName: "LiFiTransferStarted",
+            fromBlock: 0n,
+            strict: true,
+          }),
+        })),
+      );
+      const bridged = sources.flatMap(({ client, chainId, logs }) =>
+        logs
+          .filter(
+            ({ args: { bridgeData } }) =>
+              chainId === chain.id ||
+              (bridgeData.receiver === account && bridgeData.destinationChainId === BigInt(chain.id)),
+          )
+          .map((log) => ({ client, chainId, log })),
+      );
+      expect(bridged.map(({ chainId }) => chainId)).toStrictEqual([chain.id, chains[1]?.id]);
+      const collator = new Intl.Collator(undefined, { numeric: true });
+      const expected = await Promise.all(
+        bridged.map(
+          async ({
+            client,
+            chainId,
+            log: {
+              args: { bridgeData },
+              blockNumber,
+              logIndex,
+              transactionHash,
+              transactionIndex,
+            },
+          }) => {
+            const [{ timestamp }, token, usdPrice] = await Promise.all([
+              client.getBlock({ blockNumber }),
+              metadata(bridgeData.sendingAssetId, client),
+              assetPrice(bridgeData.sendingAssetId, blockNumber, client),
+            ]);
+            return {
+              id: `${chainId}:${blockNumber}:${transactionIndex}:${logIndex}`,
+              type: "bridge",
+              currency: token.symbol,
+              amount: Number(bridgeData.minAmount) / 10 ** token.decimals,
+              usdAmount: Number((bridgeData.minAmount * usdPrice) / WAD) / 10 ** token.decimals,
+              bridge: bridgeData.bridge,
+              receiver: bridgeData.receiver,
+              sourceChainId: chainId,
+              destinationChainId: Number(bridgeData.destinationChainId),
+              transactionHash,
+              timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+            };
+          },
+        ),
+      );
+
+      const response = await appClient.index.$get(
+        { query: { include: "bridge" } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual(
+        expected.toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id)),
+      );
+    });
+
+    it("leaves unpriced sends to other networks without usd amount", () => {
+      const bridge = parse(BridgeActivity, {
+        block: 1n,
+        timestamp: 0n,
+        hash: zeroHash,
+        transactionIndex: 0,
+        logIndex: 0,
+        chainId: 1,
+        assets: 10n ** 18n,
+        token: { symbol: "TOKEN", decimals: 18 },
+        usdPrice: null,
+        bridge: "mock",
+        receiver: account,
+        destinationChainId: 1n,
+      });
+
+      expect(bridge.amount).toBe(1);
+      expect(bridge.usdAmount).toBeUndefined();
+    });
+
+    it("encodes receivers of sends to non-evm networks", () => {
+      expect(
+        nonEVMSend(1_151_111_081_099_710n, "0x2a245594f2480f462fca1ac76a44a3575a4d662d357f3334389333176cb1e95b"),
+      ).toBe("3qWFwPpshaKPS5rrhmdX49FGByi3wVQFjbNYfSnJJkdG");
+      expect(nonEVMSend(1_151_111_081_099_710n, padHex("0x01", { size: 32 }))).toBe(`${"1".repeat(31)}2`);
+      expect(nonEVMSend(20_000_000_000_001n, toHex("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"))).toBe(
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", // cspell:ignore qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq
+      );
+      expect(nonEVMSend(9_270_000_000_000_000n, keccak256(toHex("sui")))).toBe(keccak256(toHex("sui")));
+    });
+
     it("returns swaps", async () => {
       const logs = await anvilClient
         .getContractEvents({
@@ -3596,25 +3703,25 @@ const spendTemplate = {
   userLastName: "SAMPLEapproved",
 };
 
-async function metadata(address: Hex) {
+async function metadata(address: Hex, client: PublicClient = anvilClient) {
   const [symbol, decimals] = await Promise.all([
-    anvilClient.readContract({ address, abi: erc20Abi, functionName: "symbol" }),
-    anvilClient.readContract({ address, abi: erc20Abi, functionName: "decimals" }),
+    client.readContract({ address, abi: erc20Abi, functionName: "symbol" }),
+    client.readContract({ address, abi: erc20Abi, functionName: "decimals" }),
   ]);
   return { symbol, decimals };
 }
 
-async function assetPrice(asset: Hex, blockNumber: bigint) {
-  const all = await anvilClient.readContract({ address: auditorAddress, abi: auditorAbi, functionName: "allMarkets" });
+async function assetPrice(asset: Hex, blockNumber: bigint, client: PublicClient = anvilClient) {
+  const all = await client.readContract({ address: auditorAddress, abi: auditorAbi, functionName: "allMarkets" });
   const assets = await Promise.all(
-    all.map((address) => anvilClient.readContract({ address, abi: marketAbi, functionName: "asset" })),
+    all.map((address) => client.readContract({ address, abi: marketAbi, functionName: "asset" })),
   );
   const market = all[assets.indexOf(asset)];
   assert.ok(market, "expected a market");
-  const priceFeed = await anvilClient
+  const priceFeed = await client
     .readContract({ address: auditorAddress, abi: auditorAbi, functionName: "markets", args: [market] })
     .then((data) => data[4]);
-  return anvilClient.readContract({
+  return client.readContract({
     address: auditorAddress,
     abi: auditorAbi,
     functionName: "assetPrice",
@@ -3670,4 +3777,22 @@ async function indexed(block: bigint) {
     },
     { timeout: 30_000 },
   );
+}
+
+function nonEVMSend(destinationChainId: bigint, nonEVMReceiver: Hex) {
+  return parse(BridgeActivity, {
+    block: 1n,
+    timestamp: 0n,
+    hash: zeroHash,
+    transactionIndex: 0,
+    logIndex: 0,
+    chainId: 10,
+    assets: 10n ** 6n,
+    token: { symbol: "USDC", decimals: 6 },
+    usdPrice: null,
+    bridge: "across",
+    receiver: "0x11f111f111f111F111f111F111F111f111f111F1",
+    nonEVMReceiver,
+    destinationChainId,
+  }).nonEVMReceiver;
 }
