@@ -16,12 +16,13 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: USDC
 - runFlow: { file: scrollTo.yaml, env: { element: Bridge and swap via } }
 - assertVisible: Verify your identity to use these funds
+- runScript: ../dist/block.js
 - tapOn: Bridge USDC
 - repeat: { times: 2, commands: [{ runFlow: sign.yaml }] }
 - extendedWaitUntil: { visible: Add funds request sent, timeout: 120000 }
 - runScript:
     file: ../dist/bridge.js
-    env: { asset: USDC, destination: Anvil2, to: "${output.deposit}", amount: "50" }
+    env: { asset: USDC, destination: Anvil2, after: "${output.block}", to: "${output.deposit}", amount: "50" }
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - tapOn: Home
 - tapOn: Deposit
