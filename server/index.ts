@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { env } from "node:process";
 import { array, nonEmpty, optional, parse, picklist, pipe, string, transform } from "valibot";
 
+import chain from "@exactly/common/generated/chain";
+
 import createApi, { web } from "./api";
 import database from "./database";
 import createActivityHook from "./hooks/activity";
@@ -68,6 +70,7 @@ const sardine = createSardine(
 );
 const segment = createSegment(parse(pipe(string("segment"), nonEmpty("segment")), env.SEGMENT_WRITE_KEY));
 const subscribe = createSubscribe(redis);
+const source = chain.testnet ? "indexer" : "alchemy";
 const hooks = {
   activity: () => createActivityHook({ alchemy, database, manteca, onesignal, poke, redis, sardine }),
   block: () =>
@@ -82,6 +85,7 @@ const hooks = {
       checks: pay,
       redis,
       segment,
+      source,
     }),
   bridge: () =>
     createBridgeHook({
@@ -217,6 +221,7 @@ export const close = supervise(
         () => allow.close(),
         ...(events ? [() => events.close()] : []),
         () => credit.close(),
+        ...enabledHooks.flatMap(([, hook]) => ("close" in hook ? [hook.close] : [])),
         ...enabledWorkers.map((worker) => () => worker.close()),
         () => poke.close(),
         () => pay.close(),
