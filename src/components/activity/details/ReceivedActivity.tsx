@@ -153,9 +153,11 @@ export default function ReceivedActivity({
               </Text>
             )}
           </Text>
-          <Text title primary color="uiSuccessSecondary">
-            {`$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-          </Text>
+          {usdAmount !== undefined && (
+            <Text title primary color="uiSuccessSecondary">
+              {`$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </Text>
+          )}
           <XStack gap="s3" alignItems="center">
             <Text emphasized subHeadline color="uiNeutralSecondary">
               {amount.toLocaleString(language, { maximumFractionDigits: 8, minimumFractionDigits: 0 })}

@@ -48,8 +48,6 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
   debtManagerAddress,
-  exaPreviewerAbi,
-  exaPreviewerAddress,
   isBase,
   marketAbi,
   marketUSDCAddress,
@@ -171,6 +169,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         default: "application/json",
       });
       const pdf = accept === "application/pdf";
+      const legacy = accept === "application/json" && maturity === undefined;
+
       function ignore(type: InferInput<typeof ActivityTypes>) {
         if (accept === "text/csv" && type !== "card") return true;
         if (include === undefined) return type === "pay";
@@ -216,9 +216,15 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         }),
       );
       const [markets, plugins] = await Promise.all([
-        publicClient
-          .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
-          .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
+        database
+          .select({
+            address: indexer.markets.address,
+            symbol: indexer.markets.symbol,
+            decimals: indexer.markets.decimals,
+          })
+          .from(indexer.markets)
+          .where(eq(indexer.markets.chainId, chain.id))
+          .then((rows) => new Map(rows.map(({ address, ...m }) => [address, m]))),
         !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received")
           ? Promise.all([
               database
@@ -240,10 +246,10 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           : Promise.resolve(forbid(new Set<Hex>())),
       ]);
 
-      const market = (address: Hex) => {
+      const market = (address: Hex, usdPrice: bigint | null) => {
         const found = markets.get(address.toLowerCase() as Hex);
         if (!found) throw new Error("market not found");
-        return found;
+        return { ...found, usdPrice };
       };
 
       const repayPromise =
@@ -282,14 +288,16 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             ]).then(([deposit, repay]) =>
               deposit
                 .filter(({ hash }) => !repay.some(({ hash: repayHash }) => repayHash === hash))
-                .map((row) => parse(DepositActivity, { ...row, market: market(row.market) })),
+                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
+                .map((row) => parse(DepositActivity, { ...row, market: market(row.market, row.usdPrice) })),
             ),
         ignore("repay")
           ? []
           : repayPromise.then((rows) =>
               rows
                 .filter((row) => maturity === undefined || Number(row.maturity) === maturity)
-                .map((row) => parse(RepayActivity, { ...row, market: market(row.market) })),
+                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
+                .map((row) => parse(RepayActivity, { ...row, market: market(row.market, row.usdPrice) })),
             ),
         ignore("sent") && ignore("pay")
           ? []
@@ -348,10 +356,11 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   return { ...row, receiver: decodeWithdraw(proposal.data) };
                 })
                 .filter((row) => !!row)
+                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
                 .map((row) => {
                   const offramp = row.market === marketUSDCAddress.toLowerCase() ? offramps.get(row.hash) : undefined;
                   return {
-                    ...parse(WithdrawActivity, { ...row, market: market(row.market) }),
+                    ...parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice) }),
                     ...(offramp && {
                       offramp: {
                         provider: offramp.provider,
@@ -482,7 +491,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           .values()
           .filter(
             ({ currency, transactionHash }) =>
-              transactionHash === hash && currency === market(marketUSDCAddress).symbol,
+              transactionHash === hash && currency === markets.get(marketUSDCAddress.toLowerCase() as Hex)?.symbol,
           )
           .toArray();
         if (funding.length === 0) continue;
@@ -689,15 +698,12 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
             return;
           }
-          return {
-            ...pay,
-            type: "pay" as const,
-            id,
-            timestamp,
-            transactionHash: hash,
-            usdAmount: operations.reduce((sum, { usdAmount }) => sum + usdAmount, 0),
-            operations,
-          };
+          const usdAmount = operations.reduce<number | undefined>(
+            (sum, { usdAmount: amount }) => (sum === undefined || amount === undefined ? undefined : sum + amount),
+            0,
+          );
+          if (legacy && usdAmount === undefined) return;
+          return { ...pay, type: "pay" as const, id, timestamp, transactionHash: hash, usdAmount, operations };
         }),
         ...deposits,
         ...repays,
@@ -752,7 +758,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             })),
           payments: response
             .filter((item) => item.type === "repay")
-            .filter((repay) => repay.currency === market(marketUSDCAddress).symbol)
+            .filter((repay) => repay.currency === markets.get(marketUSDCAddress.toLowerCase() as Hex)?.symbol)
             .map(({ id, timestamp, amount, positionAmount }) => ({
               id,
               timestamp,
@@ -871,7 +877,7 @@ const Onchain = {
   id: string(),
   currency: string(),
   amount: number(),
-  usdAmount: number(),
+  usdAmount: optional(number()),
   transactionHash: string(),
   timestamp: string(),
 };
@@ -899,7 +905,7 @@ const Activity = array(
       id: string(),
       timestamp: string(),
       transactionHash: string(),
-      usdAmount: number(),
+      usdAmount: optional(number()),
       operations: array(object({ ...Onchain, timestamp: optional(string()), mode: number() })),
       merchant: optional(object({ name: string() })),
       amount: optional(number()),
@@ -1274,7 +1280,7 @@ export const InstallmentsActivity = pipe(
 
 export const OnchainActivity = object({
   assets: bigint(),
-  market: object({ decimals: number(), symbol: string(), usdPrice: bigint() }),
+  market: object({ decimals: number(), symbol: string(), usdPrice: nullable(bigint()) }),
   block: bigint(),
   timestamp: bigint(),
   hash: Hash,
@@ -1296,7 +1302,7 @@ function transformActivity({
     id: `${chain.id}:${block}:${transactionIndex}:${logIndex}`,
     currency: symbol,
     amount: Number(value) / baseUnit,
-    usdAmount: Number((value * usdPrice) / WAD) / baseUnit,
+    usdAmount: usdPrice === null ? undefined : Number((value * usdPrice) / WAD) / baseUnit,
     timestamp: new Date(Number(timestamp) * 1000).toISOString(),
     transactionHash: hash,
   };
