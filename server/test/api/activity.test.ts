@@ -1672,7 +1672,7 @@ describe.concurrent("authenticated", () => {
     it("returns statement pdf", async () => {
       expect.hasAssertions();
       const response = await appClient.index.$get(
-        { query: { maturity } },
+        { query: { maturity, timezone: "America/Argentina/Buenos_Aires" } },
         { headers: { "test-credential-id": "bob", accept: "application/pdf" } },
       );
 
@@ -1683,6 +1683,24 @@ describe.concurrent("authenticated", () => {
       const directory = path.join("node_modules/@exactly/.runtime");
       await mkdir(directory, { recursive: true });
       await writeFile(path.join(directory, `statement-${Date.now()}.pdf`), new Uint8Array(body)); // eslint-disable-line security/detect-non-literal-fs-filename -- test artifact path includes timestamp
+    });
+
+    it("returns statement pdf with unknown timezone", async () => {
+      const calls = vi.mocked(Statement).mock.calls.length;
+      const response = await appClient.index.$get(
+        { query: { maturity, timezone: "Mars/Olympus" } },
+        { headers: { "test-credential-id": "bob", accept: "application/pdf" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      const statements = vi
+        .mocked(Statement)
+        .mock.calls.slice(calls)
+        .map(([statement]) => statement.timeZone);
+      expect(statements).toContain(undefined);
+      expect(statements).not.toContain("Mars/Olympus");
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns statement pdf with mixed borrow operations", async () => {
