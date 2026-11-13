@@ -34,4 +34,9 @@ env:
 - runFlow: ../subflows/dustInstallments.yaml
 - runFlow: ../subflows/credit.yaml
 - runFlow: ../subflows/assertHistory.yaml
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Activity } }
+- tapOn: Debt rollover
+- assertVisible: New due date
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - runFlow: ../subflows/storeCoverage.yaml
