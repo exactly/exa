@@ -3,6 +3,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
 import { and, arrayOverlaps, eq, getViewSelectedFields, gt, inArray, lte, min, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { describeRoute, resolver } from "hono-openapi";
@@ -29,6 +30,7 @@ import {
   nullish,
   number,
   object,
+  omit,
   optional,
   parse,
   picklist,
@@ -71,8 +73,11 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan", "rollover"]);
+const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan", "rollover", "swap"]);
 const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received", "repay", "sent"]);
+
+const fromToken = alias(indexer.tokens, "from_token");
+const toToken = alias(indexer.tokens, "to_token");
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors()].map((a) => a.toLowerCase() as Hex));
 
@@ -332,7 +337,26 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             )
             .execute();
 
-      const [deposits, repays, withdraws, borrows, userOperations, loans, rollovers] = await Promise.all([
+      const swapPromise = ignore("swap")
+        ? Promise.resolve(forbid([]))
+        : database
+            .select({
+              swap: getViewSelectedFields(indexer.swaps),
+              from: { symbol: fromToken.symbol, decimals: fromToken.decimals },
+              to: { symbol: toToken.symbol, decimals: toToken.decimals },
+            })
+            .from(indexer.swaps)
+            .innerJoin(
+              fromToken,
+              and(eq(fromToken.chainId, indexer.swaps.chainId), eq(fromToken.address, indexer.swaps.fromAsset)),
+            )
+            .innerJoin(
+              toToken,
+              and(eq(toToken.chainId, indexer.swaps.chainId), eq(toToken.address, indexer.swaps.toAsset)),
+            )
+            .where(and(eq(indexer.swaps.chainId, chain.id), eq(indexer.swaps.account, owner)));
+
+      const [deposits, repays, withdraws, borrows, userOperations, loans, rollovers, swapped] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
@@ -546,6 +570,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 parse(RolloverActivity, { ...repay, market: market(repay.market, repay.usdPrice), borrow }),
               ),
             ),
+        ignore("swap")
+          ? []
+          : swapPromise.then((rows) => rows.map(({ swap, from, to }) => parse(SwapActivity, { ...swap, from, to }))),
       ]);
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
       const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
@@ -804,6 +831,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         ...(ignore("sent") ? [] : sends.values()),
         ...loans,
         ...rollovers,
+        ...swapped,
       ]
         .filter(<T>(value: T | undefined): value is T => value !== undefined)
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
@@ -1035,6 +1063,7 @@ const Activity = array(
       maturity: number(),
       borrow: object({ amount: number(), fee: number(), maturity: number(), rate: number() }),
     }),
+    object({ ...Onchain, type: literal("swap"), from: object({ currency: string(), amount: number() }) }),
   ]),
 );
 
@@ -1499,6 +1528,34 @@ export const RolloverActivity = pipe(
   }),
 );
 
+const Token = object({ symbol: string(), decimals: number() });
+
+export const SwapActivity = pipe(
+  object({
+    ...omit(OnchainActivity, ["assets", "market"]).entries,
+    from: Token,
+    to: Token,
+    fromAmount: bigint(),
+    toAmount: bigint(),
+    fromUsdPrice: nullable(bigint()),
+    toUsdPrice: nullable(bigint()),
+  }),
+  transform(({ from, to, fromAmount, toAmount, fromUsdPrice, toUsdPrice, ...activity }) => {
+    const usd =
+      toUsdPrice === null
+        ? fromUsdPrice === null
+          ? undefined
+          : { assets: fromAmount, usdPrice: fromUsdPrice, decimals: from.decimals }
+        : { assets: toAmount, usdPrice: toUsdPrice, decimals: to.decimals };
+    return {
+      ...transformActivity({ ...activity, assets: toAmount, market: { ...to, usdPrice: toUsdPrice ?? 0n } }),
+      usdAmount: usd && Number((usd.assets * usd.usdPrice) / WAD) / 10 ** usd.decimals,
+      from: { currency: from.symbol, amount: Number(fromAmount) / 10 ** from.decimals },
+      type: "swap" as const,
+    };
+  }),
+);
+
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
     /* v8 ignore start */
@@ -1530,4 +1587,5 @@ export type OnchainActivity = InferOutput<typeof OnchainActivity>;
 export type PandaActivity = InferOutput<typeof PandaActivity>;
 export type RepayActivity = InferOutput<typeof RepayActivity>;
 export type RolloverActivity = InferOutput<typeof RolloverActivity>;
+export type SwapActivity = InferOutput<typeof SwapActivity>;
 export type WithdrawActivity = InferOutput<typeof WithdrawActivity>;
