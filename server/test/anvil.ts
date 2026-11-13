@@ -60,7 +60,7 @@ async function start(dump = false) {
       codeSizeLimit: 69_000,
       blockBaseFeePerGas: 1n,
       chainId: id,
-      ...(state && { loadState: snapshot(index) }),
+      ...(state && { loadState: snapshot(index), maxPersistedStates: 1_000_000 }),
       ...(dump && { dumpState: snapshot(index), preserveHistoricalStates: true }),
       port: Number(new URL(rpcUrls.default.http[0]).port) + (dump ? 0 : 1),
     }),
