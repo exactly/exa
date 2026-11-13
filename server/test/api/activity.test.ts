@@ -50,6 +50,7 @@ import { anvil, moonbeamDev } from "viem/chains";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
+import fixedRate from "@exactly/common/fixedRate";
 import chain, {
   alchemyChains,
   auditorAbi,
@@ -355,7 +356,8 @@ describe("onchain", () => {
     const [deposit] = parseEventLogs({ abi: marketAbi, eventName: "Deposit", logs, args: { owner: unpriced } });
     const [repay] = parseEventLogs({ abi: marketAbi, eventName: "RepayAtMaturity", logs });
     const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs, args: { receiver } });
-    assert.ok(deposit && repay && withdraw);
+    const [borrow] = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs });
+    assert.ok(deposit && repay && withdraw && borrow);
     const id = ({ transactionIndex, logIndex }: { logIndex: number; transactionIndex: number }) =>
       `${chain.id}:${block}:${transactionIndex}:${logIndex}`;
     const { timestamp: minted } = await anvilClient.getBlock({ blockNumber: block });
@@ -394,9 +396,13 @@ describe("onchain", () => {
     });
 
     const legacy = await appClient.index.$get({}, { headers });
-    const paid = await appClient.index.$get({ query: { include: ["pay"] } }, { headers });
+    const paid = await appClient.index.$get({ query: { include: ["pay", "loan"] } }, { headers });
     const released = await appClient.index.$get(
       { query: { include: ["card", "pay", "received", "repay", "sent"] } },
+      { headers },
+    );
+    const included = await appClient.index.$get(
+      { query: { include: ["received", "repay", "sent", "loan"] } },
       { headers },
     );
     const json = await appClient.index.$get(
@@ -413,7 +419,21 @@ describe("onchain", () => {
     expect(released.status).toBe(200);
     await expect(released.json()).resolves.toStrictEqual([]);
     expect(paid.status).toBe(200);
-    await expect(paid.json()).resolves.toStrictEqual([]);
+    const payments = (await paid.json()) as Record<string, unknown>[];
+    expect(payments).toMatchObject([
+      { id: id(borrow), type: "loan" },
+      { type: "pay", id: payment, amount: 2090.1, operations: [{ id: id(withdraw), currency: "USDC", amount: 3 }] },
+    ]);
+    expect(payments.map((row) => "usdAmount" in row)).toStrictEqual([false, false]);
+    expect(included.status).toBe(200);
+    const rows = (await included.json()) as Record<string, unknown>[];
+    expect(rows).toMatchObject([
+      { id: id(withdraw), type: "sent", currency: "USDC", amount: 3 },
+      { id: id(repay), type: "repay", currency: "USDC", amount: Number(repay.args.assets) / 1e6 },
+      { id: id(borrow), type: "loan", currency: "USDC", amount: Number(borrow.args.assets) / 1e6 },
+      { id: id(deposit), type: "received", currency: "USDC", amount: 10 },
+    ]);
+    expect(rows.map((row) => "usdAmount" in row)).toStrictEqual([false, false, false, false]);
     expect(json.status).toBe(200);
     const due = (await json.json()) as Record<string, unknown>[];
     expect(due).toMatchObject([
@@ -3774,6 +3794,50 @@ describe.concurrent("authenticated", () => {
       await expect(response.json()).resolves.toStrictEqual([]);
       expect(captureException).not.toHaveBeenCalled();
     });
+
+    it("returns loans", async () => {
+      const [borrow] = await anvilClient.getContractEvents({
+        abi: marketAbi,
+        eventName: "BorrowAtMaturity",
+        address: marketUSDCAddress,
+        args: { borrower: account, receiver: privateKeyToAddress(padHex("0xb0b")) },
+        toBlock: "latest",
+        fromBlock: 0n,
+        strict: true,
+      });
+      assert.ok(borrow, "expected a loan");
+      const { timestamp } = await anvilClient.getBlock({ blockNumber: borrow.blockNumber });
+
+      const response = await appClient.index.$get(
+        { query: { include: "loan" } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual([
+        {
+          id: `${chain.id}:${borrow.blockNumber}:${borrow.transactionIndex}:${borrow.logIndex}`,
+          type: "loan",
+          currency: "USDC",
+          amount: 50,
+          usdAmount: 50,
+          fee: Number(borrow.args.fee) / 1e6,
+          maturity: Number(borrow.args.maturity),
+          rate: Number(fixedRate(borrow.args.maturity, borrow.args.assets, borrow.args.fee, timestamp)) / 1e18,
+          receiver: privateKeyToAddress(padHex("0xb0b")),
+          transactionHash: borrow.transactionHash,
+          timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+        },
+      ]);
+    });
+
+    it("leaves loans out by default", async () => {
+      const response = await appClient.index.$get({}, { headers: { "test-credential-id": "bob" } });
+
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as { type: string }[];
+      expect(json.some(({ type }) => type === "loan")).toBe(false);
+    });
   });
 
   describe("offramp", { concurrent: false }, () => {
@@ -4864,6 +4928,53 @@ describe.concurrent("authenticated", () => {
             operations: [expect.objectContaining({ mode: 1, amount: 1, borrow: installment(loan) }) as unknown],
           }),
         );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("lists a borrowed pay once with loans", async () => {
+        const [loan] = lent.borrows;
+        if (!loan || !lent.userOpHash) throw new Error("missing borrow");
+        const id = lent.userOpHash;
+        async function rows() {
+          const response = await appClient.index.$get(
+            { query: { include: ["pay", "loan"] } },
+            { headers: { "test-credential-id": owner.account.address } },
+          );
+          expect(response.status).toBe(200);
+          return ((await response.json()) as Item[]).filter(
+            ({ transactionHash }) => transactionHash === lent.receipt.transactionHash,
+          );
+        }
+
+        await expect(rows()).resolves.toStrictEqual([expect.objectContaining({ type: "pay", id })]);
+
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [lent.receipt.transactionHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              {
+                withdraws: [
+                  {
+                    id: `${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`,
+                    assets: "1000000",
+                  },
+                ],
+                createdAt,
+              },
+              accepted,
+            ],
+          },
+        });
+
+        await expect(rows()).resolves.toStrictEqual([
+          expect.objectContaining({ type: "pay", id, merchant: { name: "Ricardo Fort" } }),
+        ]);
         expect(captureException).not.toHaveBeenCalled();
       });
 
