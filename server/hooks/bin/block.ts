@@ -3,6 +3,8 @@ import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Redis } from "ioredis";
 
+import chain from "@exactly/common/generated/chain";
+
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
@@ -47,6 +49,7 @@ supervise(
       checks: pay,
       redis,
       segment,
+      source: chain.testnet ? "indexer" : "alchemy",
     });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
