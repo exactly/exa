@@ -50,12 +50,13 @@ env:
 - inputText: "1"
 - assertVisible: { text: "1", below: You pay }
 - hideKeyboard
+- runScript: { file: ../dist/block.js, env: { network: Anvil2 } }
 - tapOn: MAX
 - assertVisible: { text: "4.004", above: You receive }
 - tapOn: { text: Swap USDC.e for USDC, enabled: true }
 - runScript:
     file: ../dist/bridge.js
-    env: { network: Anvil2, to: "${output.account}", amount: "4.004" }
+    env: { network: Anvil2, after: "${output.block}", to: "${output.account}", amount: "4.004", asset: USDC }
 - assertVisible: completed
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: ../subflows/waitAriaGone.yaml, env: { aria: Pending operations } }
