@@ -98,7 +98,7 @@ export function extender(
   return {
     exaSend: async (
       spanOptions: Prettify<Omit<Parameters<typeof startSpan>[0], "name" | "op"> & { name: string; op: string }>,
-      call: Prettify<Pick<WriteContractParameters, "abi" | "address" | "args" | "functionName">>,
+      call: Prettify<Pick<WriteContractParameters, "abi" | "address" | "args" | "functionName" | "value">>,
       options?: {
         fees?: "auto";
         gas?: bigint;
@@ -145,7 +145,14 @@ export function extender(
           const data = dataSuffix ? concatHex([encoded, dataSuffix]) : encoded;
           const fees = estimated ? { gas: options?.gas ?? headroom(gas), ...estimated } : {};
           const prepared = await startSpan({ name: "prepare transaction", op: "tx.prepare" }, () =>
-            keeper.prepareTransactionRequest({ to: call.address, data, ...txOptions, ...fees, nonceManager }),
+            keeper.prepareTransactionRequest({
+              to: call.address,
+              data,
+              value: call.value,
+              ...txOptions,
+              ...fees,
+              nonceManager,
+            }),
           );
           scope.setContext("tx", { request, prepared });
           span.setAttribute("tx.nonce", prepared.nonce);
