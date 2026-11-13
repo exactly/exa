@@ -38,6 +38,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
+import { Hash } from "@exactly/common/validation";
 
 import updates from "./updates";
 import database, { cards as cardsTable, credentials } from "../database";
@@ -61,6 +62,7 @@ import ServiceError from "../utils/ServiceError";
 import allowWorker from "../workers/allow/worker";
 import creditWorker from "../workers/credit/worker";
 import hookWorker from "../workers/hook/worker";
+import mockfiWorker from "../workers/mockfi/worker";
 import pokeWorker from "../workers/poke/worker";
 import refundWorker from "../workers/refund/worker";
 import subscribeWorker from "../workers/subscribe/worker";
@@ -105,6 +107,14 @@ describe("e2e", () => {
           segment,
         }),
         hookWorker({ bullmq, database, panda }),
+        mockfiWorker({
+          bridger: privateKeyToAccount(
+            env.MOCKFI_PRIVATE_KEY ? parse(Hash, env.MOCKFI_PRIVATE_KEY) : keccak256(toBytes("e2e.ts")),
+          ),
+          bullmq,
+          database,
+          testnets: Boolean(env.MOCKFI_PRIVATE_KEY),
+        }),
         subscribeWorker({ alchemy: createAlchemy("webhooks"), bullmq, database }),
       ];
       async function deliver(inquiry: Inquiry, status: Inquiry["status"]) {
