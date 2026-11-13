@@ -51,7 +51,7 @@ export default function ActivityItem({
     i18n: { language },
   } = useTranslation();
   const extra =
-    !declined && item.usdAmount > 0 && "markup" in item && item.markup
+    !declined && "markup" in item && item.markup && item.usdAmount > 0
       ? overcharge(item.usdAmount, item.markup, language)
       : undefined;
   return (
