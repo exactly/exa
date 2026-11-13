@@ -214,9 +214,7 @@ describe("organization invitations", () => {
   let organizationId = "";
 
   async function signIn(wallet: PrivateKeyAccount) {
-    const { nonce: siweNonce } = await auth.api.getSiweNonce({
-      body: { walletAddress: wallet.address, chainId: chain.id },
-    });
+    const { nonce: siweNonce } = await auth.api.getSiweNonce({});
     const message = createSiweMessage({
       address: wallet.address,
       chainId: chain.id,
@@ -229,8 +227,6 @@ describe("organization invitations", () => {
       body: {
         message,
         signature: await wallet.signMessage({ message }),
-        walletAddress: wallet.address,
-        chainId: chain.id,
       },
       request: new Request(appOrigin),
       asResponse: true,
@@ -329,3 +325,80 @@ describe("options", () => {
     expect(auth.options.rateLimit).toStrictEqual({ enabled: false });
   });
 });
+
+describe("siwe compatibility", () => {
+  const message = createSiweMessage({
+    address: account.address,
+    chainId: chain.id,
+    domain,
+    nonce: "abcdef0123456789",
+    uri: appOrigin,
+    version: "1",
+  });
+
+  it.each([
+    ["another address", { message, walletAddress: padHex("0xbad", { size: 20 }) }],
+    ["a non-string address", { message, walletAddress: 1 }],
+    ["another chain", { message, chainId: chain.id + 1 }],
+    ["no message", { walletAddress: account.address }],
+  ])("rejects legacy fields with %s", async (_, body) => {
+    const response = await siwe("verify", { signature: "0x", ...body });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({ code: "UNAUTHORIZED_SIWE_MESSAGE_MISMATCH" });
+  });
+
+  it("drops matching legacy fields", async () => {
+    const response = await siwe("nonce", { walletAddress: account.address, chainId: chain.id });
+    expect(response.status).toBe(200);
+  });
+
+  it("drops the legacy nonce address", async () => {
+    const response = await siwe("nonce", { address: account.address, chainId: chain.id });
+    expect(response.status).toBe(200);
+  });
+
+  it("signs in with matching legacy fields", async () => {
+    const wallet = privateKeyToAccount(padHex("0xa11ce5"));
+    const issued = await siwe("nonce", { walletAddress: wallet.address });
+    const { nonce: siweNonce } = (await issued.json()) as { nonce: string };
+    const signed = createSiweMessage({
+      address: wallet.address,
+      chainId: chain.id,
+      domain,
+      nonce: siweNonce,
+      uri: appOrigin,
+      version: "1",
+    });
+    const response = await siwe("verify", {
+      message: signed,
+      signature: await wallet.signMessage({ message: signed }),
+      walletAddress: wallet.address,
+      chainId: chain.id,
+    });
+    expect(response.status).toBe(200);
+    const session = await auth.api.getSession({
+      headers: new Headers({ cookie: String(response.headers.get("set-cookie")) }),
+    });
+    expect(session?.user.name).toBe(wallet.address);
+  });
+
+  it("leaves a body that is not an object to validation", async () => {
+    const response = await siwe("nonce", 1);
+    expect(response.status).toBe(400);
+  });
+
+  it("ignores requests without a body", async () => {
+    const response = await auth.handler(new Request(`${appOrigin}/api/auth/siwe/nonce`, { method: "POST" }));
+    expect(response.status).toBe(200);
+  });
+});
+
+function siwe(path: string, body: unknown) {
+  return auth.handler(
+    new Request(`${appOrigin}/api/auth/siwe/${path}`, {
+      method: "POST",
+      headers: { origin: appOrigin, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
