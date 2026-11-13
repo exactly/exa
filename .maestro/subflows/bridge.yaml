@@ -1,4 +1,6 @@
 appId: ${APP_ID ?? "app.exactly"}
+onFlowComplete:
+  - runScript: { file: ../dist/automine.js, env: { enabled: "true", network: Anvil2 } } # cspell:ignore automine
 ---
 - runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.credential}", amount: "50" } }
 - runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.credential}", amount: "10", network: Anvil2 } }
@@ -16,6 +18,8 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: USDC
 - runFlow: { file: scrollTo.yaml, env: { element: Bridge and swap via } }
 - assertVisible: Verify your identity to use these funds
+- runScript: ../dist/block.js
+- runScript: { file: ../dist/automine.js, env: { enabled: "false", network: Anvil2 } }
 - tapOn: Bridge USDC
 - repeat: { times: 2, commands: [{ runFlow: sign.yaml }] }
 - extendedWaitUntil: { visible: Add funds request sent, timeout: 120000 }
@@ -28,9 +32,10 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow:
     when: { platform: web }
     commands: [{ extendedWaitUntil: { visible: { id: ".*USDC.*from Anvil.*" }, timeout: 30000 } }]
+- runScript: { file: ../dist/automine.js, env: { enabled: "true", network: Anvil2 } }
 - runScript:
     file: ../dist/bridge.js
-    env: { asset: USDC, destination: Anvil2, to: "${output.deposit}", amount: "50" }
+    env: { asset: USDC, destination: Anvil2, after: "${output.block}", to: "${output.deposit}", amount: "50" }
 - runFlow:
     when: { true: "${maestro.platform != 'web'}" }
     commands: [{ extendedWaitUntil: { notVisible: ".*USDC.*from Anvil.*", timeout: 60000 } }]
