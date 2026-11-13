@@ -58,6 +58,11 @@ env:
     file: ../subflows/tapWhileAria.yaml
     env: { aria: Pending operations, tap: Home }
 - extendedWaitUntil: { notVisible: ".+ arrived on Anvil", timeout: 15000 }
+- tapOn: Activity
+- tapOn: Received from another network
+- assertVisible: { text: Anvil2, rightOf: Source network }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- tapOn: Home
 - runScript: { file: ../dist/awaitDeployment.js, env: { account: "${output.account}" } }
 - runFlow: ../subflows/swap.yaml
 - runFlow: ../subflows/assertOnboarding.yaml
