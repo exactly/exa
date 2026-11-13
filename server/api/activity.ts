@@ -71,7 +71,8 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent"]);
+const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan"]);
+const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received", "repay", "sent"]);
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors()].map((a) => a.toLowerCase() as Hex));
 
@@ -171,11 +172,14 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         default: "application/json",
       });
       const pdf = accept === "application/pdf";
-      const legacy = accept === "application/json" && maturity === undefined;
+      const legacy =
+        accept === "application/json" &&
+        maturity === undefined &&
+        [include ?? []].flat().every((type) => type === "pay" || legacyTypes.has(type));
 
       function ignore(type: InferInput<typeof ActivityTypes>) {
         if (accept === "text/csv" && type !== "card") return true;
-        if (include === undefined) return type === "pay";
+        if (!include) return !legacyTypes.has(type);
         return Array.isArray(include) ? !include.includes(type) : include !== type;
       }
 
@@ -270,7 +274,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               .orderBy(indexer.repays.block, indexer.repays.logIndex)
           : Promise.resolve(forbid([]));
 
-      const [deposits, repays, withdraws, borrows, userOperations] = await Promise.all([
+      const [deposits, repays, withdraws, borrows, userOperations, loans] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
@@ -451,6 +455,31 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 captureException(error, { level: "error" });
                 return [];
               }),
+        ignore("loan")
+          ? []
+          : Promise.all([
+              database
+                .select()
+                .from(indexer.borrows)
+                .where(
+                  and(
+                    eq(indexer.borrows.chainId, chain.id),
+                    eq(indexer.borrows.account, owner),
+                    eq(indexer.borrows.caller, owner),
+                    inArray(indexer.borrows.market, [...markets.keys()]),
+                  ),
+                )
+                .orderBy(indexer.borrows.block, indexer.borrows.logIndex),
+              database
+                .select({ address: indexer.collectors.address })
+                .from(indexer.collectors)
+                .where(eq(indexer.collectors.chainId, chain.id)),
+            ]).then(([rows, indexed]) => {
+              const known = new Set([...collectors, ...indexed.map(({ address }) => address)]);
+              return rows
+                .filter(({ receiver }) => !known.has(receiver))
+                .map((row) => parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice) }));
+            }),
       ]);
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
       const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
@@ -707,6 +736,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         ...deposits,
         ...repays,
         ...(ignore("sent") ? [] : sends.values()),
+        ...loans,
       ]
         .filter(<T>(value: T | undefined): value is T => value !== undefined)
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
@@ -930,6 +960,7 @@ const Activity = array(
         }),
       ),
     }),
+    object({ ...Onchain, type: literal("loan"), fee: number(), maturity: number(), rate: number(), receiver: Address }),
   ]),
 );
 
@@ -1361,6 +1392,18 @@ const PayActivity = pipe(
   }),
 );
 
+export const LoanActivity = pipe(
+  object({ ...OnchainActivity.entries, maturity: bigint(), fee: bigint(), receiver: Address }),
+  transform((activity) => ({
+    ...transformActivity(activity),
+    fee: Number(activity.fee) / 10 ** activity.market.decimals,
+    maturity: Number(activity.maturity),
+    rate: Number(fixedRate(activity.maturity, activity.assets, activity.fee, activity.timestamp)) / 1e18,
+    receiver: activity.receiver,
+    type: "loan" as const,
+  })),
+);
+
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
     /* v8 ignore start */
@@ -1387,6 +1430,7 @@ export type CreditActivity = InferOutput<typeof CreditActivity>;
 export type DebitActivity = InferOutput<typeof DebitActivity>;
 export type DepositActivity = InferOutput<typeof DepositActivity>;
 export type InstallmentsActivity = InferOutput<typeof InstallmentsActivity>;
+export type LoanActivity = InferOutput<typeof LoanActivity>;
 export type OnchainActivity = InferOutput<typeof OnchainActivity>;
 export type PandaActivity = InferOutput<typeof PandaActivity>;
 export type RepayActivity = InferOutput<typeof RepayActivity>;
