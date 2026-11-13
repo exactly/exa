@@ -25,7 +25,6 @@ import {
   zeroAddress,
   type TransactionReceipt,
 } from "viem";
-import { anvil } from "viem/chains";
 
 import exaChain, {
   activityChains,
@@ -462,7 +461,6 @@ async function lifiToken(
   address: Address,
   redis: Redis,
 ): Promise<{ known: boolean; usdPrice?: number }> {
-  if (chainId === anvil.id) return { known: true };
   const key = `lifi:tokens:${chainId}`;
   const pricesKey = `lifi:prices:${chainId}`;
   try {
@@ -476,7 +474,7 @@ async function lifiToken(
     );
     if (isMember) return { known: true, usdPrice: price(cached) };
     if (count > 0) return { known: false };
-    const response = await fetch(`${lifiURL ?? "https://li.quest/v1"}/tokens?chains=${chainId}`, {
+    const response = await fetch(`${lifiURL}/tokens?chains=${chainId}`, {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) throw new Error(`lifi tokens ${response.status}`);
