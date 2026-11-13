@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, getViewSelectedFields, gt, inArray, lte, min, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { describeRoute, resolver } from "hono-openapi";
@@ -72,7 +72,7 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan"]);
+const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent", "loan", "rollover"]);
 const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received", "repay", "sent"]);
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors()].map((a) => a.toLowerCase() as Hex));
@@ -279,6 +279,7 @@ A withdraw that funded an offramp carries it in \`offramp\`, as recorded when th
                 ),
               )
               .orderBy(indexer.repays.block, indexer.repays.logIndex)
+              .execute()
           : Promise.resolve(forbid([]));
 
       const borrowed =
@@ -341,7 +342,64 @@ A withdraw that funded an offramp carries it in \`offramp\`, as recorded when th
                 ]);
                 return [...rows, ...recent.flat()];
               });
-      const [deposits, repays, withdraws, borrows, lent, userOperations, loans] = await Promise.all([
+      const nextBorrow = views
+        .select({
+          chainId: indexer.borrows.chainId,
+          account: indexer.borrows.account,
+          hash: indexer.borrows.hash,
+          market: indexer.borrows.market,
+          caller: indexer.borrows.caller,
+          logIndex: indexer.borrows.logIndex,
+        })
+        .from(indexer.borrows)
+        .as("next_borrow");
+      const rolloverPromise = ignore("rollover")
+        ? Promise.resolve(forbid([]))
+        : views
+            .select({
+              repay: getViewSelectedFields(indexer.repays),
+              borrow: {
+                maturity: indexer.borrows.maturity,
+                assets: indexer.borrows.assets,
+                fee: indexer.borrows.fee,
+              },
+            })
+            .from(indexer.repays)
+            .innerJoin(
+              indexer.borrows,
+              and(
+                eq(indexer.borrows.chainId, indexer.repays.chainId),
+                eq(indexer.borrows.hash, indexer.repays.hash),
+                eq(
+                  indexer.borrows.logIndex,
+                  views
+                    .select({ logIndex: min(nextBorrow.logIndex) })
+                    .from(nextBorrow)
+                    .where(
+                      and(
+                        eq(nextBorrow.chainId, indexer.repays.chainId),
+                        eq(nextBorrow.account, indexer.repays.account),
+                        eq(nextBorrow.hash, indexer.repays.hash),
+                        eq(nextBorrow.market, indexer.repays.market),
+                        eq(nextBorrow.caller, indexer.repays.caller),
+                        gt(nextBorrow.logIndex, indexer.repays.logIndex),
+                      ),
+                    ),
+                ),
+              ),
+            )
+            .where(
+              and(
+                eq(indexer.repays.chainId, chain.id),
+                eq(indexer.repays.account, owner),
+                eq(indexer.repays.caller, debtManagerAddress.toLowerCase() as Hex),
+                inArray(indexer.repays.market, [...markets.keys()]),
+                maturity === undefined ? undefined : eq(indexer.repays.maturity, BigInt(maturity)),
+              ),
+            )
+            .execute();
+
+      const [deposits, repays, withdraws, borrows, lent, userOperations, loans, rollovers] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
@@ -366,8 +424,9 @@ A withdraw that funded an offramp carries it in \`offramp\`, as recorded when th
             ),
         ignore("repay")
           ? []
-          : repayPromise.then((rows) =>
+          : Promise.all([repayPromise, pdf || ignore("rollover") ? [] : rolloverPromise]).then(([rows, rolled]) =>
               rows
+                .filter((row) => !rolled.some(({ repay }) => repay.id === row.id))
                 .filter((row) => maturity === undefined || Number(row.maturity) === maturity)
                 .filter(({ usdPrice }) => !legacy || usdPrice !== null)
                 .map((row) => parse(RepayActivity, { ...row, market: market(row.market, row.usdPrice) })),
@@ -509,6 +568,13 @@ A withdraw that funded an offramp carries it in \`offramp\`, as recorded when th
                 .filter(({ receiver }) => !known.has(receiver))
                 .map((row) => parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice) }));
             }),
+        ignore("rollover")
+          ? []
+          : rolloverPromise.then((rows) =>
+              rows.map(({ repay, borrow }) =>
+                parse(RolloverActivity, { ...repay, market: market(repay.market, repay.usdPrice), borrow }),
+              ),
+            ),
       ]);
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
       const debts = new Map(loans.map((loan) => [loan.id, loan]));
@@ -823,6 +889,7 @@ A withdraw that funded an offramp carries it in \`offramp\`, as recorded when th
         ...repays,
         ...(ignore("sent") ? [] : sends.values()),
         ...debts.values(),
+        ...rollovers,
       ]
         .filter(<T>(value: T | undefined): value is T => value !== undefined)
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
@@ -1061,6 +1128,13 @@ const Activity = array(
       ),
     }),
     object({ ...Onchain, type: literal("loan"), fee: number(), maturity: number(), rate: number(), receiver: Address }),
+    object({
+      ...Onchain,
+      type: literal("rollover"),
+      positionAmount: number(),
+      maturity: number(),
+      borrow: object({ amount: number(), fee: number(), maturity: number(), rate: number() }),
+    }),
   ]),
 );
 
@@ -1514,6 +1588,27 @@ export const LoanActivity = pipe(
   })),
 );
 
+export const RolloverActivity = pipe(
+  object({ ...OnchainActivity.entries, maturity: bigint(), positionAssets: bigint(), borrow: Borrow }),
+  transform((activity) => {
+    const { decimals } = activity.market;
+    return {
+      ...transformActivity(activity),
+      positionAmount: Number(activity.positionAssets) / 10 ** decimals,
+      maturity: Number(activity.maturity),
+      borrow: {
+        amount: Number(activity.borrow.assets + activity.borrow.fee) / 10 ** decimals,
+        fee: Number(activity.borrow.fee) / 10 ** decimals,
+        maturity: Number(activity.borrow.maturity),
+        rate:
+          Number(fixedRate(activity.borrow.maturity, activity.borrow.assets, activity.borrow.fee, activity.timestamp)) /
+          1e18,
+      },
+      type: "rollover" as const,
+    };
+  }),
+);
+
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
     /* v8 ignore start */
@@ -1544,4 +1639,5 @@ export type LoanActivity = InferOutput<typeof LoanActivity>;
 export type OnchainActivity = InferOutput<typeof OnchainActivity>;
 export type PandaActivity = InferOutput<typeof PandaActivity>;
 export type RepayActivity = InferOutput<typeof RepayActivity>;
+export type RolloverActivity = InferOutput<typeof RolloverActivity>;
 export type WithdrawActivity = InferOutput<typeof WithdrawActivity>;
