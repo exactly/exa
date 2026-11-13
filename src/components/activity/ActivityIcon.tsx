@@ -2,15 +2,22 @@ import React from "react";
 
 import { getTokens, Square } from "tamagui";
 
+import chain from "@exactly/common/generated/chain";
+
 import CategoryIcon from "./CategoryIcon";
 import PayIcon from "./PayIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
+import { ArrowLeftRight } from "../../generated/icons/ArrowLeftRight";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
+import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
 import { ClockAlert } from "../../generated/icons/ClockAlert";
+import { HandCoins } from "../../generated/icons/HandCoins";
 import { Import } from "../../generated/icons/Import";
+import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { ShoppingCart } from "../../generated/icons/ShoppingCart";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
+import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import Image from "../shared/Image";
 
 import type payState from "./payState";
@@ -24,6 +31,7 @@ export default function ActivityIcon({
   variant,
 }: {
   item: Pick<ActivityItem, "type"> & {
+    destinationChainId?: number;
     merchant?: { icon?: string | undefined; mcc?: string | undefined; name: string };
   };
   pay?: ReturnType<typeof payState>;
@@ -54,6 +62,20 @@ export default function ActivityIcon({
         <ArrowUpFromLine {...size.icon} color="interactiveOnBaseErrorSoft" />
       ) : item.type === "repay" ? (
         <CircleDollarSign {...size.icon} color="interactiveOnBaseErrorSoft" />
+      ) : item.type === "loan" ? (
+        <HandCoins {...size.icon} color="interactiveOnBaseSuccessSoft" />
+      ) : item.type === "rollover" ? (
+        <RefreshCw {...size.icon} color="uiNeutralPrimary" />
+      ) : item.type === "swap" ? (
+        <ArrowLeftRight {...size.icon} color="uiNeutralPrimary" />
+      ) : item.type === "liquidation" ? (
+        <TriangleAlert {...size.icon} color="interactiveOnBaseErrorSoft" />
+      ) : item.type === "bridge" ? (
+        item.destinationChainId === chain.id ? (
+          <ArrowDownToLine {...size.icon} color="interactiveOnBaseSuccessSoft" />
+        ) : (
+          <ArrowUpRight {...size.icon} color="interactiveOnBaseErrorSoft" />
+        )
       ) : (
         <SquareDashed {...size.icon} color="uiNeutralPrimary" />
       )}
