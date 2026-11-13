@@ -3,6 +3,7 @@ import { ponder, type Context, type Event } from "ponder:registry";
 import {
   accounts,
   borrows,
+  bridges,
   collectors,
   delays,
   deposits,
@@ -31,6 +32,7 @@ import {
   HttpRequestError,
   isAddressEqual,
   numberToHex,
+  parseAbi,
   parseEventLogs,
   RpcError,
   RpcRequestError,
@@ -61,6 +63,11 @@ const proposalNonceSet = toEventSelector(getAbiItem({ abi: proposalManagerAbi, n
 const collectCollateral = toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "collectCollateral" }));
 const legacyWithdraw = toFunctionSelector("withdraw()");
 const integrator = "exa_app";
+const nonEVMAddress = "0x11f111f111f111F111f111F111F111f111f111F1";
+const nonEVMAbi = parseAbi([
+  "event BridgeToNonEVMChain(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes receiver)",
+  "event BridgeToNonEVMChainBytes32(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes32 receiver)",
+]);
 const native = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 ponder.on("ExaAccountFactory:ExaAccountInitialized", async ({ event, context }) => {
@@ -266,6 +273,74 @@ ponder.on("Swapper:LiFiGenericSwapCompleted", async ({ event, context }) => {
     toUsdPrice,
   });
 });
+
+ponder.on("Swapper:LiFiTransferStarted", async ({ event, context }) => {
+  const { bridgeData } = event.args;
+  if (bridgeData.integrator !== integrator) return;
+  const [account, usd, , nonEVMReceiver] = await Promise.all([
+    sender(context, event.transaction, event.log, bridgeData.sendingAssetId),
+    assetPrice(context, bridgeData.sendingAssetId),
+    token(context, bridgeData.sendingAssetId),
+    isAddressEqual(bridgeData.receiver, nonEVMAddress)
+      ? context.client.getTransactionReceipt({ hash: event.transaction.hash }).then(
+          ({ logs }) =>
+            parseEventLogs({
+              abi: nonEVMAbi,
+              logs: logs.filter(({ address }) => isAddressEqual(address, event.log.address)),
+              args: { transactionId: bridgeData.transactionId },
+            }).at(-1)?.args.receiver ?? null,
+        )
+      : null,
+  ]);
+  await context.db.insert(bridges).values({
+    ...log(event, context),
+    account,
+    transactionId: bridgeData.transactionId,
+    bridge: bridgeData.bridge,
+    asset: bridgeData.sendingAssetId,
+    amount: bridgeData.minAmount,
+    receiver: bridgeData.receiver,
+    nonEVMReceiver,
+    destinationChainId: bridgeData.destinationChainId,
+    usdPrice: usd,
+  });
+});
+
+async function sender(
+  context: Context,
+  { hash, to }: { hash: Hex; to: Hex | null },
+  { address, logIndex }: { address: Hex; logIndex: number },
+  asset: Hex,
+) {
+  if (!chains.has(context.chain.id)) return null;
+  const { logs } = await context.client.getTransactionReceipt({ hash });
+  const operations = parseEventLogs({
+    abi: entryPoint06Abi,
+    eventName: "UserOperationEvent",
+    logs: logs.filter((entry) => isAddressEqual(entry.address, entryPoint06Address)),
+  });
+  const operation = operator(logs, logIndex);
+  const floor = Math.max(
+    -1,
+    ...operations.map((userOperation) => userOperation.logIndex).filter((index) => index < logIndex),
+  );
+  const candidates = [
+    ...(operation ? [operation.args.sender] : []),
+    ...(to ? [to] : []),
+    ...parseEventLogs({
+      abi: erc20Abi,
+      eventName: "Transfer",
+      logs: logs.filter((entry) => isAddressEqual(entry.address, asset)),
+      args: { to: address },
+    })
+      .filter((transfer) => transfer.logIndex > floor && transfer.logIndex < logIndex)
+      .map(({ args }) => args.from),
+  ];
+  for (const candidate of candidates) {
+    if (await context.db.find(accounts, { chainId: context.chain.id, address: candidate })) return candidate; // eslint-disable-line unicorn/no-array-method-this-argument -- ponder store
+  }
+  return null;
+}
 
 function operator(logs: Parameters<typeof parseEventLogs>[0]["logs"], logIndex: number) {
   const entries = logs.filter((entry) => isAddressEqual(entry.address, entryPoint06Address));
