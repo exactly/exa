@@ -20,6 +20,7 @@ describe("hook", () => {
     ["activity", () => import("../../hooks/activity")],
     ["block", () => import("../../hooks/block")],
     ["bridge", () => import("../../hooks/bridge")],
+    ["mockfi", () => import("../../hooks/mockfi")],
     ["manteca", () => import("../../hooks/manteca")],
     ["panda", () => import("../../hooks/panda")],
     ["persona", () => import("../../hooks/persona")],
