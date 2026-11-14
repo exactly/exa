@@ -62,12 +62,15 @@ import chain, {
   exaAccountFactoryAddress,
   exaPluginAbi,
   exaPluginAddress,
+  exaPreviewerAbi,
   factories,
+  firewallAbi,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
   mockPluginAddress,
   mockSwapperAbi,
+  chains as networks,
   proposalManagerAbi,
   swapperAddress,
   upgradeableModularAccountAbi,
@@ -92,7 +95,7 @@ import database, { cards, credentials, transactions } from "../../database";
 import * as indexer from "../../database/indexer";
 import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import { encodeNonceKey } from "../../utils/ramps/manteca";
 import Statement from "../../utils/Statement";
 import wallet from "../../utils/wallet";
@@ -887,6 +890,96 @@ describe.concurrent("authenticated", () => {
         );
       } finally {
         await database.delete(transactions).where(eq(transactions.id, "landed-retry"));
+      }
+    });
+
+    it("reads card borrows only on networks of card spends", async () => {
+      const remote = clients.get(moonbeamDev.id);
+      assert.ok(remote, "expected remote client");
+      const head = vi.spyOn(remote, "request");
+      const response = await appClient.index.$get(
+        { query: { include: "card" } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(head).not.toHaveBeenCalledWith({ method: "eth_blockNumber" });
+    });
+
+    it("reads home borrows once for card purchases and payments", async () => {
+      const head = vi.spyOn(publicClient, "request");
+      const response = await appClient.index.$get(
+        { query: { include: ["card", "pay"] } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        (head.mock.calls as unknown as [{ method: string }][]).filter(([{ method }]) => method === "eth_blockNumber"),
+      ).toHaveLength(1);
+    });
+
+    it("skips remote network reads when every card spend is on the home network", async () => {
+      const select = vi.spyOn(database, "select");
+      const response = await appClient.index.$get(
+        { query: { include: "card" } },
+        { headers: { "test-credential-id": "bob" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        (select.mock.calls as [Record<string, unknown> | undefined][]).filter(([fields = {}]) =>
+          ["chainId,latest", "chainId,address"].includes(Object.keys(fields).join(",")),
+        ),
+      ).toHaveLength(0);
+    });
+
+    it.each([
+      { title: "", filtered: false },
+      { title: " when filtering by maturity", filtered: true },
+    ])("returns card borrows on the network of a card spend$title", async ({ filtered }) => {
+      const { credentialId, cardId, receipt, statement, borrows } = await remoteBorrow();
+      const id = `remote-borrow-${String(filtered)}`;
+      const bodies = [{ ...retried(0), chainId: moonbeamDev.id, body: { ...retried(0).body, id } }];
+      await database
+        .insert(transactions)
+        .values([{ id, cardId, hashes: [receipt.transactionHash], payload: { type: "panda", bodies } }]);
+      const select = database.select.bind(database);
+      const checkpoints = vi.spyOn(database, "select").mockImplementation(((fields?: Parameters<typeof select>[0]) => {
+        if (!fields || Object.keys(fields).join(",") !== "chainId,latest") return fields ? select(fields) : select();
+        const rows = select(fields)
+          .from(indexer.checkpoints)
+          .then((found) =>
+            (found as { chainId: number; latest: string }[]).map((checkpoint) =>
+              checkpoint.chainId === moonbeamDev.id
+                ? {
+                    ...checkpoint,
+                    latest: `${checkpoint.latest.slice(0, 26)}${String(receipt.blockNumber - 1n).padStart(16, "0")}${checkpoint.latest.slice(42)}`,
+                  }
+                : checkpoint,
+            ),
+          );
+        return { from: () => Object.assign(rows, { where: () => rows }) };
+      }) as unknown as typeof select);
+      try {
+        const response = await appClient.index.$get(
+          { query: { include: "card", ...(filtered && { maturity: String(statement) }) } },
+          { headers: { "test-credential-id": credentialId } },
+        );
+
+        expect(response.status).toBe(200);
+        const json = (await response.json()) as { id: string }[];
+        expect(json.find((entry) => entry.id === id)).toStrictEqual(
+          httpSerialize({
+            ...parse(PandaActivity, { type: "panda", hashes: [receipt.transactionHash], borrows, bodies }),
+            cardId,
+            lastFour: "7272",
+          }),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        checkpoints.mockRestore();
+        await database.delete(transactions).where(eq(transactions.id, id));
       }
     });
 
@@ -1754,6 +1847,515 @@ describe.concurrent("authenticated", () => {
       }
     });
 
+    it("counts each part of a split spend once", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = { ...spendTemplate, amount: 9000, authorizedAmount: 9000, localAmount: 9000, localCurrency: "usd" };
+      const created = {
+        id: "split-event",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "split", type: "spend", spend },
+      };
+      const hashes = [padHex("0x5917", { size: 32 }), padHex("0x5927", { size: 32 }), padHex("0x5937", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [
+          null,
+          { timestamp: 0n, events: [{ maturity: 2_419_200n, assets: 30_000_000n, fee: 300_000n }] },
+          null,
+        ],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "60000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "30000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "30000000", signed: 1000 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 90, usdAmount: 90, status: "pending" });
+      expect(panda.output.operations).toStrictEqual([
+        expect.objectContaining({ chainId: chain.id, transactionHash: hashes[0], mode: 0, amount: 60, usdAmount: 60 }),
+        expect.objectContaining({ chainId: remote, transactionHash: hashes[1], mode: 1, amount: 30, usdAmount: 30 }),
+      ]);
+    });
+
+    it("counts a part once when settlement replays the authorization plan", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "replayed-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "replayed", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        id: "replayed-completed",
+        action: "completed",
+        createdAt: new Date(1).toISOString(),
+        body: { ...created.body, spend: { ...spend, status: "completed" } },
+      };
+      const hashes = [
+        padHex("0x5b17", { size: 32 }),
+        padHex("0x5b27", { size: 32 }),
+        padHex("0x5b37", { size: 32 }),
+        padHex("0x5b47", { size: 32 }),
+      ];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null, null, null],
+        mined: [true, true, false, false],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "75000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "75000000", signed: 1000 },
+          { ...completed, chainId: chain.id, collected: "75000000", signed: 1000 },
+          { ...completed, chainId: remote, collected: "75000000", signed: 1000 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150, status: "settled" });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual(hashes.slice(0, 2));
+    });
+
+    it("counts nothing for a settlement without authorized amount that collected nothing", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "held-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "held", type: "spend", spend },
+      };
+      const hashes = [padHex("0x5d17", { size: 32 }), padHex("0x5d27", { size: 32 }), zeroHash];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null, null],
+        mined: [true, true, false],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "75000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "75000000", signed: 1000 },
+          {
+            ...created,
+            id: "held-completed",
+            action: "completed",
+            createdAt: new Date(1).toISOString(),
+            body: { ...created.body, spend: { ...spend, authorizedAmount: null, status: "completed" } },
+            collected: "0",
+          },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150, status: "settled" });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual(hashes.slice(0, 2));
+    });
+
+    it("counts a reverted part once when a settlement collects it again on another network", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "replaced-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "replaced", type: "spend", spend },
+      };
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes: [padHex("0x5e17", { size: 32 }), padHex("0x5e27", { size: 32 }), padHex("0x5e37", { size: 32 })],
+        borrows: [null, null, null],
+        mined: [true, false, true],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "75000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "75000000", signed: 1000 },
+          {
+            ...created,
+            id: "replaced-completed",
+            action: "completed",
+            createdAt: new Date(1).toISOString(),
+            body: { ...created.body, spend: { ...spend, authorizedAmount: null, status: "completed" } },
+            chainId: chain.id,
+            collected: "75000000",
+            signed: 900,
+            replaced: [`${remote}:75000000:1000`],
+          },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150, status: "settled" });
+    });
+
+    it("counts a reverted whole collection once when a settlement collects it again in parts", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "rewound-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "rewound", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        action: "completed",
+        createdAt: new Date(1).toISOString(),
+        body: { ...created.body, spend: { ...spend, authorizedAmount: null, status: "completed" } },
+      };
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes: [1, 2, 3, 4, 5].map((index) => padHex(toHex(index), { size: 32 })),
+        borrows: [null, null, null, null, null],
+        mined: [false, false, false, true, true],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "75000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "75000000", signed: 1000 },
+          {
+            ...completed,
+            id: "rewound-completed",
+            chainId: chain.id,
+            whole: "150000000",
+            signed: 1000,
+            replaced: [`${chain.id}:75000000:1000`, `${remote}:75000000:1000`],
+          },
+          ...[chain.id, remote].map((chainId) => ({
+            ...completed,
+            id: "rewound-again",
+            createdAt: new Date(2).toISOString(),
+            chainId,
+            collected: "75000000",
+            signed: 1000,
+            replaced: [`${chain.id}:150000000:1000`],
+          })),
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150, status: "settled" });
+    });
+
+    it("counts a part once when a later settlement collects it again on a slot an earlier one replaced", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_600,
+        authorizedAmount: 15_600,
+        localAmount: 15_600,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "returned-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "returned", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        action: "completed",
+        body: { ...created.body, spend: { ...spend, authorizedAmount: null, status: "completed" } },
+      };
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes: [1, 2, 3, 4].map((index) => padHex(toHex(index), { size: 32 })),
+        borrows: [null, null, null, null],
+        mined: [true, false, false, true],
+        bodies: [
+          { ...created, chainId: chain.id, collected: "78000001", signed: 1000 },
+          { ...created, chainId: remote, collected: "77999999", signed: 1000 },
+          {
+            ...completed,
+            id: "returned-home",
+            createdAt: new Date(1).toISOString(),
+            chainId: chain.id,
+            collected: "77999999",
+            signed: 1000,
+            replaced: [`${remote}:77999999:1000`],
+          },
+          {
+            ...completed,
+            id: "returned-remote",
+            createdAt: new Date(2).toISOString(),
+            chainId: remote,
+            collected: "77999999",
+            signed: 1000,
+            replaced: [`${chain.id}:77999999:1000`],
+          },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 156, usdAmount: 156, status: "settled" });
+    });
+
+    it("counts a whole collection once when settlement recovers it as a part", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "recovered-whole-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "recovered-whole", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        id: "recovered-whole-completed",
+        action: "completed",
+        createdAt: new Date(1).toISOString(),
+        body: { ...created.body, spend: { ...spend, amount: 22_500, localAmount: 22_500, status: "completed" } },
+      };
+      const hashes = [padHex("0x5c17", { size: 32 }), padHex("0x5c17", { size: 32 }), padHex("0x5c37", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null, null],
+        mined: [true, true, true],
+        bodies: [
+          { ...created, chainId: chain.id, whole: "150000000", signed: 1000 },
+          { ...completed, chainId: chain.id, collected: "150000000", signed: 1000 },
+          { ...completed, chainId: remote, collected: "75000000", signed: 900 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 225, usdAmount: 225 });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual([
+        hashes[0],
+        hashes[2],
+      ]);
+    });
+
+    it("reports the whole amount of a settlement the authorization recovered", () => {
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "forced-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(1).toISOString(),
+        body: { id: "forced", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        id: "forced-completed",
+        action: "completed",
+        createdAt: new Date(0).toISOString(),
+        body: { ...created.body, spend: { ...spend, amount: 22_500, localAmount: 22_500, status: "completed" } },
+      };
+      const hashes = [padHex("0x5d17", { size: 32 }), padHex("0x5d27", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null],
+        mined: [true, false],
+        bodies: [
+          { ...completed, chainId: chain.id, whole: "225000000", signed: 1000 },
+          { ...created, chainId: chain.id, collected: "225000000", signed: 1000 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 225, usdAmount: 225 });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual([hashes[0]]);
+    });
+
+    it("counts a whole collection once when both webhooks broadcast it", () => {
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "doubled-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "doubled", type: "spend", spend },
+      };
+      const completed = {
+        ...created,
+        id: "doubled-completed",
+        action: "completed",
+        createdAt: new Date(1).toISOString(),
+        body: { ...created.body, spend: { ...spend, status: "completed" } },
+      };
+      const hashes = [padHex("0x5e17", { size: 32 }), padHex("0x5e27", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null],
+        mined: [true, false],
+        bodies: [
+          { ...created, chainId: chain.id, whole: "150000000", signed: 1000 },
+          { ...completed, chainId: chain.id, whole: "150000000", signed: 1000 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150 });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual([hashes[0]]);
+    });
+
+    it("keeps whole retries of one event across networks together", () => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 15_000,
+        authorizedAmount: 15_000,
+        localAmount: 15_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "moved-created",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "moved", type: "spend", spend },
+      };
+      const hashes = [padHex("0x5f17", { size: 32 }), padHex("0x5f27", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null],
+        mined: [false, true],
+        bodies: [
+          { ...created, chainId: chain.id, whole: "150000000", signed: 1000 },
+          { ...created, chainId: remote, whole: "150000000", signed: 1000 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 150, usdAmount: 150 });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual([hashes[1]]);
+    });
+
+    it.each([
+      { state: "pending", mined: [] },
+      { state: "mined", mined: [true, true, true] },
+    ])("counts distinct parts collected on the same network when $state", ({ mined }) => {
+      const remote = chains[1]?.id;
+      assert.ok(remote, "expected remote chain");
+      const spend = {
+        ...spendTemplate,
+        amount: 11_000,
+        authorizedAmount: 11_000,
+        localAmount: 11_000,
+        localCurrency: "usd",
+      };
+      const created = {
+        id: "recovered-event",
+        action: "created",
+        resource: "transaction",
+        createdAt: new Date(0).toISOString(),
+        body: { id: "recovered", type: "spend", spend },
+      };
+      const hashes = [padHex("0x5a17", { size: 32 }), padHex("0x5a27", { size: 32 }), padHex("0x5a37", { size: 32 })];
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes,
+        borrows: [null, null, null],
+        mined,
+        bodies: [
+          { ...created, chainId: chain.id, collected: "60000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "25000000", signed: 1000 },
+          { ...created, chainId: remote, collected: "25000000", signed: 900 },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toMatchObject({ amount: 110, usdAmount: 110 });
+      expect(panda.output.operations.map(({ transactionHash }) => transactionHash)).toStrictEqual(hashes);
+    });
+
+    it("fails when a charged network is not indexed", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const has = clients.has.bind(clients);
+      vi.spyOn(clients, "has").mockImplementation((id) => id === 999 || has(id));
+      await database.insert(transactions).values([
+        {
+          id: "lagging",
+          cardId: "first-activity-card",
+          hashes: [padHex("0x5b17", { size: 32 })],
+          payload: { type: "panda", bodies: [{ action: "created", chainId: 999, collected: "1000000", signed: 1000 }] },
+        },
+      ]);
+      try {
+        const response = await appClient.index.$get(
+          { query: { include: "card" } },
+          { headers: { "test-credential-id": "bob" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(error).toHaveBeenCalledExactlyOnceWith(new Error("indexer not ready"));
+      } finally {
+        await database.delete(transactions).where(eq(transactions.id, "lagging"));
+      }
+    });
+
     it("reports bad transaction", async () => {
       await database
         .insert(transactions)
@@ -2364,7 +2966,8 @@ describe.concurrent("authenticated", () => {
         ) {
           return select(fields);
         }
-        return { from: () => ({ where: () => Promise.resolve([{ latest }]) }) };
+        const rows = Promise.resolve([{ chainId: chain.id, latest }]);
+        return { from: () => Object.assign(rows, { where: () => rows }) };
       }) as unknown as typeof select);
       const request = publicClient.request as (parameters: { method: string }, options?: unknown) => Promise<unknown>;
       vi.spyOn(publicClient, "request").mockImplementation(((parameters: { method: string }, options?: unknown) => {
@@ -6817,4 +7420,94 @@ async function keeperContract(plugin: Hex) {
     }),
   });
   return address;
+}
+
+let remoteBorrowed: ReturnType<typeof borrowRemote> | undefined;
+function remoteBorrow() {
+  remoteBorrowed ??= borrowRemote();
+  return remoteBorrowed;
+}
+
+async function borrowRemote() {
+  const remote = alchemyChains.get(moonbeamDev.id) as Chain;
+  const reader = clients.get(moonbeamDev.id);
+  const exaPreviewer = networks.get(moonbeamDev.id)?.exaPreviewer;
+  assert.ok(reader && exaPreviewer, "expected remote network");
+  const keeper = createWalletClient({ chain: remote, transport: http(), account: walletClient.account });
+  const mined = async (hash: Promise<Hash>) => {
+    const receipt = await reader.waitForTransactionReceipt({ hash: await hash });
+    expect(receipt.status).toBe("success");
+    return receipt;
+  };
+  const owner = privateKeyToAddress(generatePrivateKey());
+  const borrower = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
+  await database.insert(credentials).values({
+    id: "remote-borrower",
+    publicKey: new Uint8Array(),
+    account: borrower,
+    factory: exaAccountFactoryAddress,
+  });
+  await database
+    .insert(cards)
+    .values({ id: "remote-borrower-card", credentialId: "remote-borrower", tenant: "OP", lastFour: "7272", mode: 1 });
+  const { firewall, issuerCheckers } = await reader.readContract({
+    address: exaPreviewer,
+    abi: exaPreviewerAbi,
+    functionName: "discover",
+    args: [factories.versions],
+  });
+  await mined(
+    keeper.writeContract({ address: firewall, abi: firewallAbi, functionName: "allow", args: [borrower, true] }),
+  );
+  await mined(
+    keeper.writeContract({
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(owner), y: 0n }]],
+    }),
+  );
+  await mined(
+    keeper.writeContract({
+      address: usdcAddress,
+      abi: parseAbi(["function mint(address, uint256)"]),
+      functionName: "mint",
+      args: [borrower, 100_000_000n],
+    }),
+  );
+  await mined(
+    keeper.writeContract({ address: borrower, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] }),
+  );
+  const { timestamp } = await reader.getBlock({ blockTag: "latest" });
+  const statement = timestamp - (timestamp % BigInt(MATURITY_INTERVAL)) + BigInt(MATURITY_INTERVAL);
+  const receipt = await mined(
+    keeper.writeContract({
+      address: borrower,
+      abi: exaPluginAbi,
+      functionName: "collectCredit",
+      args: [
+        statement,
+        1_000_003n,
+        timestamp,
+        await signIssuerOp(
+          { account: borrower, amount: 1_000_003n, timestamp: Number(timestamp) },
+          privateKeyToAccount(padHex("0x420")),
+          issuerCheckers.at(-1),
+          moonbeamDev.id,
+        ),
+      ],
+    }),
+  );
+  const { timestamp: collected } = await reader.getBlock({ blockNumber: receipt.blockNumber });
+  const events = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs }).map(
+    ({ args: { maturity, assets, fee } }) => ({ maturity, assets, fee }),
+  );
+  expect(events).toHaveLength(1);
+  return {
+    credentialId: "remote-borrower",
+    cardId: "remote-borrower-card",
+    receipt,
+    statement,
+    borrows: [{ timestamp: collected, events }],
+  };
 }
