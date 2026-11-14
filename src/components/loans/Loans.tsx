@@ -10,8 +10,8 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { presentArticle } from "../../utils/intercom";
 import { refreshNetworks } from "../../utils/networkOptions";
-import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import { refreshActivity } from "../../utils/server";
 import PaymentSheet from "../pay/PaymentSheet";
 import RolloverIntroSheet from "../pay/RolloverIntroSheet";
 import UpcomingPayments from "../pay/UpcomingPayments";
@@ -35,13 +35,7 @@ export default function Loans() {
           contentContainerStyle={{ flexGrow: 1, backgroundColor: "backgroundMild" }}
           showsVerticalScrollIndicator={false}
           flex={1}
-          refreshControl={
-            <RefreshControl
-              onRefresh={() =>
-                Promise.all([refreshNetworks(), queryClient.invalidateQueries({ queryKey: ["activity"], exact: true })])
-              }
-            />
-          }
+          refreshControl={<RefreshControl onRefresh={() => Promise.all([refreshNetworks(), refreshActivity()])} />}
         >
           <>
             <View backgroundColor="backgroundSoft" padded>
