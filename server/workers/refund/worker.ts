@@ -32,6 +32,7 @@ import { cards, transactions } from "../../database/schema";
 import t, { f } from "../../i18n";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
+import remember from "../../utils/liquidity";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet from "../../utils/wallet";
 import { name as hookName } from "../hook/job";
@@ -311,8 +312,11 @@ export default function worker({
                 });
                 if (tx?.cardId !== spend.cardId) throw new Error("transaction card mismatch");
               },
-              onReceipt: ({ blockNumber, status, transactionHash }) => {
+              onReceipt({ blockNumber, status, transactionHash }) {
                 if (status === "reverted") return;
+                remember(bullmq, spend.userId, account, chain.id).catch((error: unknown) =>
+                  captureException(error, { level: "warning", tags: { chainId: chain.id } }),
+                );
                 emit(bullmq, account, "card", blockNumber);
                 return hook
                   .enqueue(

@@ -120,6 +120,7 @@ import authenticate from "../../middleware/auth";
 import createAlchemy, { blockName } from "../../utils/alchemy";
 import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
+import { refresh } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
@@ -748,6 +749,7 @@ describe("proposal", () => {
       });
       expect(hasExpectedTransfers(receipts, expected)).toBe(true);
       expect(removals).toStrictEqual([1, 1]);
+      expect(refresh).toHaveBeenCalledWith(database, redis, bobAccount, chain.id);
       expect(setUser).toHaveBeenCalledWith({ id: bobAccount });
       await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
       const block: unknown = expect.stringMatching(/^\d+$/);
@@ -1536,7 +1538,13 @@ describe("proposal", () => {
       expect(captureException).toHaveBeenCalledWith(new Error("missing withdraw event"), {
         level: "error",
         contexts: {
-          proposal: { account: redeem.args.account, market: marketUSDCAddress, nonce: Number(redeem.args.nonce), hash },
+          proposal: {
+            account: redeem.args.account,
+            chainId: chain.id,
+            market: marketUSDCAddress,
+            nonce: Number(redeem.args.nonce),
+            hash,
+          },
         },
       });
       expect(removed).toStrictEqual([1]);
@@ -2286,11 +2294,13 @@ describe("proposal", () => {
         fingerprint: ["offramp-check", "{{ default }}"],
       });
       const messages = scheduledFor(zadd, bobAccount);
-      expect(
-        contractReads.mock.calls.filter(
-          ([{ args, functionName }]) => functionName === "pendingProposals" && args?.[0] === bobAccount,
-        ),
-      ).toHaveLength(messages.length);
+      const bobReads = contractReads.mock.calls
+        .filter(([{ args }]) => args?.[0] === bobAccount)
+        .map(([{ functionName }]) => functionName);
+      const liquidityReads = bobReads.filter((functionName) => functionName === "exactly").length;
+      expect(bobReads.filter((functionName) => functionName === "pendingProposals")).toHaveLength(
+        messages.length + liquidityReads,
+      );
       const holds = messages.filter(({ nonce }) => nonce === later.args.nonce);
       expect(holds.length).toBeGreaterThan(2);
       expect(holds.map(({ held, retryCount }) => [held, retryCount])).toStrictEqual(
@@ -3202,6 +3212,7 @@ describe("proposal", () => {
         );
 
       expect(recoveryCapture).toBeUndefined();
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(database, redis, proposal.args.account, chain.id);
     });
   });
 
@@ -4239,6 +4250,7 @@ describe("legacy withdraw", () => {
       ),
     });
     expect(vi.mocked(captureException).mock.calls.filter((call) => match.capture(call))).toEqual([]);
+    expect(refresh).toHaveBeenCalledWith(database, redis, withdrawAccount, chain.id);
     expect(setUser).toHaveBeenCalledWith({ id: withdrawAccount });
   });
 
@@ -11545,6 +11557,7 @@ afterEach(() => vi.restoreAllMocks());
 
 vi.mock("@sentry/core", { spy: true });
 vi.mock("@sentry/node", { spy: true });
+vi.mock("../../utils/liquidity", { spy: true });
 
 const wrappedErrorAbi = [
   {

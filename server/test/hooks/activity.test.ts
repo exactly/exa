@@ -413,6 +413,42 @@ describe("address activity", () => {
     expect(response.status).toBe(200);
   });
 
+  it("queues the card user of the account", async () => {
+    await database
+      .update(credentials)
+      .set({ pandaId: `activity-${account}` })
+      .where(eq(credentials.id, account));
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [
+            {
+              ...activityPayload.json.event.activity[1],
+              toAddress: account,
+              rawContract: { ...activityPayload.json.event.activity[1].rawContract, address: wethAddress },
+            },
+          ],
+        },
+      },
+    });
+
+    expect(poke.enqueue).toHaveBeenCalledExactlyOnceWith({
+      account,
+      assets: [wethAddress],
+      chainId: 31_337,
+      factory: exaAccountFactoryAddress,
+      salt: zeroAddress,
+      origin: "activity",
+      pandaId: `activity-${account}`,
+      publicKey: owner.address.toLowerCase(),
+      source: null,
+    });
+    expect(response.status).toBe(200);
+  });
+
   it("reports unpriced deposits to sardine without amount", async () => {
     const transfer = activityPayload.json.event.activity[2];
     mockLifiTokens({ [anvil.id]: [{ address: transfer.rawContract.address }] });
