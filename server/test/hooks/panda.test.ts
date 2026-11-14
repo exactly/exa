@@ -7,11 +7,12 @@ import { enableTracing, failedTraces } from "../mocks/traceClient";
 import "../mocks/wallet";
 
 import { captureException, captureMessage, getClient, setTag, setUser, spanToJSON } from "@sentry/node";
+import { serialize } from "@wagmi/core";
 import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { v5 } from "uuid";
-import { parse } from "valibot";
+import { array, looseObject, number, object, optional, parse, string } from "valibot";
 import {
   BaseError,
   ContractFunctionExecutionError,
@@ -78,6 +79,7 @@ import { proposalManager } from "@exactly/plugin/deploy.json";
 import database, { cards, credentials, transactions } from "../../database";
 import createPandaHook from "../../hooks/panda";
 import t, { f } from "../../i18n";
+import remember, { limit, key as liquidity } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import createPanda, * as Panda from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
@@ -2286,21 +2288,35 @@ describe("card operations", () => {
         const feedback = vi.spyOn(sardine, "feedback");
         const pending: (() => unknown)[] = [];
         let appended: Promise<unknown> | undefined;
+        const sent = Promise.withResolvers<boolean>();
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           const hash = amountHash(args[1].args?.[0] as bigint);
           pending.push(() => args[2]?.onHash?.(hash));
+          sent.resolve(true);
           if (pending.length === attempts.length)
             appended = Promise.all([...pending, ...pending].map((append) => append()));
           await appended;
         });
 
-        const responses = await Promise.all(attempts.map((json) => appClient.index.$post({ ...authorization, json })));
+        const responses = await Promise.all(
+          attempts.map(async (json, index) => {
+            if (index > 0) await sent.promise;
+            return appClient.index.$post({ ...authorization, json });
+          }),
+        );
         const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
         const bodies = new Map<string, unknown>(
-          [existing, ...attempts.map((json) => ({ ...json, createdAt: authorizedAt, chainId: chain.id }))].map(
-            (body) => [amountHash(BigInt(body.body.spend.amount) * 10_000n), body],
-          ),
+          [
+            existing,
+            ...attempts.map((json) => ({
+              ...json,
+              createdAt: authorizedAt,
+              chainId: chain.id,
+              signed: Math.floor(new Date(authorizedAt).getTime() / 1000),
+              whole: String(json.body.spend.amount * 10_000),
+            })),
+          ].map((body) => [amountHash(BigInt(body.body.spend.amount) * 10_000n), body]),
         );
 
         expect(responses.map(({ status }) => status)).toStrictEqual([200, 200]);
@@ -4717,13 +4733,7 @@ describe("plugin 1.0.0", () => {
     });
     expect(
       vi.mocked(captureException).mock.calls.filter(([, hint]) => (hint as { level?: string }).level !== "fatal"),
-    ).toStrictEqual([
-      ...captures,
-      [
-        expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-        expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "Unauthorized"] }),
-      ],
-    ]);
+    ).toStrictEqual(captures);
     expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ name: "ContractFunctionExecutionError" }), {
       level: "fatal",
       fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
@@ -5273,7 +5283,7 @@ describe("plugin 1.0.0", () => {
           "panda.settlement": "false",
         },
         contexts: {
-          tx: { call: { functionName: "collectDebit", args: [9_110_000n, expect.any(BigInt), expect.any(String)] } },
+          tx: { call: undefined },
           pandaCollection: {
             action: "created",
             cardId: `${account100}-upgraded`,
@@ -5385,7 +5395,7 @@ describe("plugin 1.0.0", () => {
           "panda.settlement": "false",
         },
         contexts: {
-          tx: { call: { functionName: "collectDebit", args: [9_100_000n, expect.any(BigInt), expect.any(String)] } },
+          tx: { call: undefined },
           pandaCollection: {
             action: "created",
             cardId: `${account100}-upgraded`,
@@ -5498,7 +5508,7 @@ describe("plugin 1.0.0", () => {
           "panda.settlement": "false",
         },
         contexts: {
-          tx: { call: { functionName: "collectDebit", args: [9_050_000n, expect.any(BigInt), expect.any(String)] } },
+          tx: { call: undefined },
           pandaCollection: {
             action: "created",
             cardId: `${account100}-upgraded`,
@@ -5785,6 +5795,8 @@ describe("multi-chain", () => {
           },
           createdAt: authorizedAt,
           chainId: remote.id,
+          signed: Math.floor(new Date(authorizedAt).getTime() / 1000),
+          whole: "9000000",
         },
       ],
     });
@@ -5867,6 +5879,8 @@ describe("multi-chain", () => {
           body,
           createdAt: authorizedAt,
           chainId: remote.id,
+          signed: Math.floor(new Date(authorizedAt).getTime() / 1000),
+          whole: "3000000",
         },
       ],
     });
@@ -5906,7 +5920,15 @@ describe("multi-chain", () => {
       type: "panda",
       bodies: [
         { ...authorization.json, action: "created", body, chainId: chain.id },
-        { ...authorization.json, action: "created", body, createdAt: authorizedAt, chainId: remote.id },
+        {
+          ...authorization.json,
+          action: "created",
+          body,
+          createdAt: authorizedAt,
+          chainId: remote.id,
+          signed: Math.floor(new Date(authorizedAt).getTime() / 1000),
+          whole: "2000000",
+        },
       ],
     });
     expect(
@@ -6354,10 +6376,6 @@ describe("multi-chain", () => {
         fingerprint: ["{{ default }}", "panda.collection", "completed", "collectCredit", "Unauthorized"],
       }),
     );
-    await expect(database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).resolves.toMatchObject({
-      hashes: [zeroHash],
-      payload: { bodies: [{ action: "created" }] },
-    });
   });
 
   it("does not resign for the checker already signed for on other networks", async () => {
@@ -6442,6 +6460,3293 @@ describe("multi-chain", () => {
       ),
     ];
   }
+});
+
+describe("partial", () => {
+  const remote = alchemyChains.get(moonbeamDev.id) as Chain;
+  const remoteClient = createPublicClient({ chain: remote, transport: http() });
+  const remoteKeeper = wallet(privateKeyToAccount(padHex("0x69")), remote);
+  const clients = new Map([
+    [chain.id, createPublicClient({ chain, transport: http() })],
+    [remote.id, remoteClient],
+  ]);
+
+  it("authorizes and collects debit split across networks", async () => {
+    enableTracing();
+    const user = await prepare("split");
+    await recall(user);
+
+    await expect(purchase(user, 15_000).then(({ status }) => status)).resolves.toBe(200);
+    const { status } = await purchase(user, 15_000, "created");
+
+    expect(failedTraces).toStrictEqual([]);
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "fatal" }));
+    expect(status).toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    expect(collections.every(({ amount, recorded }) => amount > 0n && recorded === amount)).toBe(true);
+    expect(segment.track).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "TransactionAuthorized", userId: user.account }),
+    );
+    expect(hookQueue.enqueue.mock.calls.filter(([{ receipt }]) => receipt)).toStrictEqual([
+      [
+        {
+          account: user.account,
+          receipt: {
+            blockNumber: expect.any(Number) as number,
+            chainId: expect.any(Number) as number,
+            transactionHash: expect.any(String) as string,
+          },
+        },
+        authorization.json.id,
+      ],
+    ]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("splits around a queued withdrawal", async () => {
+    const user = await prepare("queued");
+    const signer = createWalletClient({ chain, transport: http(), account: user.signer });
+    await anvilClient.setBalance({ address: user.signer.address, value: 10n ** 24n });
+    await anvilClient.waitForTransactionReceipt({
+      hash: await signer.writeContract({
+        address: user.account,
+        abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+        functionName: "execute",
+        args: [
+          user.account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [
+              marketUSDCAddress,
+              40_000_000n,
+              ProposalType.Withdraw,
+              encodeAbiParameters([{ type: "address" }], [user.signer.address]),
+            ],
+          }),
+        ],
+      }),
+    });
+    await recall(user);
+
+    await expect(purchase(user, 15_000).then(({ status }) => status)).resolves.toBe(200);
+    const { status } = await purchase(user, 15_000, "created");
+
+    expect(status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    expect(
+      collections.filter(({ chainId }) => chainId === chain.id).reduce((total, { amount }) => total + amount, 0n),
+    ).toBeLessThanOrEqual(60_000_000n);
+  });
+
+  it("splits around a queued withdrawal and redemption", async () => {
+    const user = await prepare("redeeming");
+    const signer = createWalletClient({ chain, transport: http(), account: user.signer });
+    await anvilClient.setBalance({ address: user.signer.address, value: 10n ** 24n });
+    for (const [amount, type] of [
+      [40_000_000n, ProposalType.Withdraw],
+      [20_000_000n, ProposalType.Redeem],
+    ] as const) {
+      await anvilClient.waitForTransactionReceipt({
+        hash: await signer.writeContract({
+          address: user.account,
+          abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+          functionName: "execute",
+          args: [
+            user.account,
+            0n,
+            encodeFunctionData({
+              abi: exaPluginAbi,
+              functionName: "propose",
+              args: [
+                marketUSDCAddress,
+                amount,
+                type,
+                encodeAbiParameters([{ type: "address" }], [user.signer.address]),
+              ],
+            }),
+          ],
+        }),
+      });
+    }
+    await recall(user);
+
+    await expect(purchase(user, 13_500).then(({ status }) => status)).resolves.toBe(200);
+    const { status } = await purchase(user, 13_500, "created");
+
+    expect(status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(135_000_000n);
+    expect(
+      collections.filter(({ chainId }) => chainId === chain.id).reduce((total, { amount }) => total + amount, 0n),
+    ).toBeLessThanOrEqual(40_000_000n);
+  });
+
+  it("authorizes and collects credit split across networks", async () => {
+    const user = await prepare("credit-split", 1);
+    await recall(user);
+
+    await expect(purchase(user, 15_000).then(({ status }) => status)).resolves.toBe(200);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("authorizes credit split at the combined limit", async () => {
+    const user = await prepare("credit-limit", 1);
+    const snapshots = await recall(user);
+    const authorized = Math.floor(new Date(user.authorizedAt).getTime() / 1000);
+    const next = authorized - (authorized % MATURITY_INTERVAL) + MATURITY_INTERVAL;
+    const maturity = BigInt(next - authorized < MIN_BORROW_INTERVAL ? next + MATURITY_INTERVAL : next);
+    const markets = await Promise.all(
+      [publicClient, remoteClient].map((client) =>
+        client
+          .readContract({
+            address: parse(Address, chains.get(client.chain.id)?.exaPreviewer),
+            abi: exaPreviewerAbi,
+            functionName: "discover",
+            args: [factories.versions],
+          })
+          .then(({ exaUSDC }) => exaUSDC),
+      ),
+    );
+    const total = markets.reduce(
+      (sum, market, index) => sum + (limit(snapshots[index], market, maturity, authorized) ?? 0n),
+      0n,
+    );
+    const cents = Number(total / 10n ** 4n);
+
+    const over = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        body: {
+          ...authorization.json.body,
+          id: `${user.cardId}-over`,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: cents + 1,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+    await expect(purchase(user, cents).then(({ status }) => status)).resolves.toBe(200);
+    await expect(purchase(user, cents, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    expect(over.status).toBe(557);
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((sum, { amount }) => sum + amount, 0n)).toBe(BigInt(cents) * 10n ** 4n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("authorizes a split without transaction id", async () => {
+    const user = await prepare("anonymous");
+    await recall(user);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        body: {
+          ...authorization.json.body,
+          id: undefined,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("signs split parts apart from full purchases of the same second", async () => {
+    const user = await prepare("apart");
+    await recall(user);
+    await purchase(user, 15_000);
+    vi.mocked(Panda.signIssuerOp).mockClear();
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const authorized = Math.floor(new Date(user.authorizedAt).getTime() / 1000);
+    const stamps = vi
+      .mocked(Panda.signIssuerOp)
+      .mock.calls.filter(([{ amount }]) => amount !== 150_000_000n)
+      .map(([{ timestamp }]) => timestamp);
+    expect(stamps).toHaveLength(2);
+    expect(stamps.every((timestamp) => timestamp < authorized && timestamp > authorized - 3600)).toBe(true);
+  });
+
+  it("signs split parts apart from full purchases when the transaction id hashes to no shift", async () => {
+    const user = await prepare("unshifted"); // cspell:ignore unshifted
+    const unshifted = { ...user, cardId: "00000000-0000-4000-8000-000000000053" };
+    await database
+      .insert(cards)
+      .values([{ id: unshifted.cardId, credentialId: user.account, tenant: "OP", lastFour: "3001", mode: 0 }]);
+    await recall(user);
+    await purchase(unshifted, 15_000);
+    vi.mocked(Panda.signIssuerOp).mockClear();
+
+    await expect(purchase(unshifted, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const authorized = Math.floor(new Date(user.authorizedAt).getTime() / 1000);
+    const stamps = vi
+      .mocked(Panda.signIssuerOp)
+      .mock.calls.filter(([{ amount }]) => amount !== 150_000_000n)
+      .map(([{ timestamp }]) => timestamp);
+    expect(stamps).toHaveLength(2);
+    expect(stamps.every((timestamp) => timestamp < authorized && timestamp > authorized - 3600)).toBe(true);
+  });
+
+  it("keeps retried split collection", async () => {
+    const user = await prepare("retry");
+    await recall(user);
+    await purchase(user, 15_000);
+    await purchase(user, 15_000, "created");
+    const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toStrictEqual(before);
+    expect(vi.mocked(captureException).mock.calls.map(([, hint]) => hint)).toStrictEqual([
+      { level: "error", fingerprint: ["{{ default }}", "Replay"] },
+    ]);
+  });
+
+  it("keeps a split authorization redelivered under another event", async () => {
+    const user = await prepare("redelivered");
+    await recall(user);
+    await purchase(user, 15_000);
+    await purchase(user, 15_000, "created");
+    const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    const mint = {
+      address: usdcAddress,
+      abi: mockERC20Abi,
+      functionName: "mint",
+      args: [user.account, 100_000_000n],
+    } as const;
+    const poke = { address: user.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] } as const;
+    await Promise.all([
+      keeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+      remoteKeeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+    ]);
+    await Promise.all([
+      keeper.exaSend({ name: "poke", op: "exa.poke" }, poke),
+      remoteKeeper.exaSend({ name: "poke", op: "exa.poke" }, poke),
+    ]);
+    await recall(user);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toStrictEqual(before);
+  });
+
+  it("completes split collection when a landed part lost its record", async () => {
+    const user = await prepare("lost");
+    await recall(user);
+    await purchase(user, 15_000);
+    await purchase(user, 15_000, "created");
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    const { bodies } = parse(Bodies, transaction?.payload);
+    await database
+      .update(transactions)
+      .set({ hashes: transaction?.hashes.slice(0, 1), payload: { type: "panda", bodies: bodies.slice(0, 1) } })
+      .where(eq(transactions.id, user.cardId));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toMatchObject({ hashes: transaction?.hashes.slice(0, 1) });
+    expect(vi.mocked(captureException).mock.calls.map(([, hint]) => hint)).toStrictEqual([
+      { level: "error", fingerprint: ["{{ default }}", "Replay"] },
+    ]);
+  });
+
+  it("reuses the split plan when every record is lost", async () => {
+    const user = await prepare("forgotten");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+    expect(vi.mocked(captureException).mock.calls.map(([, hint]) => hint)).toStrictEqual([
+      { level: "error", fingerprint: ["{{ default }}", "Replay"] },
+    ]);
+  });
+
+  it("reuses the split plan when a settlement finds no record", async () => {
+    const user = await prepare("settled");
+    await recall(user);
+    await purchase(user, 15_000);
+    await purchase(user, 15_000, "created");
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("replays a recovered single network plan when the settlement amount differs", async () => {
+    const user = await prepare("resettled");
+    await recall(user);
+    await purchase(user, 5000);
+    await purchase(user, 5000, "created");
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 6000,
+            authorizedAmount: 5000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(10_000_000n);
+  });
+
+  it("records the amount of a recovered single network plan", async () => {
+    const user = await prepare("recorded");
+    await purchase(user, 5000);
+    await redis.hset(`split:${user.cardId}`, {
+      "completed:fedcba-654321": JSON.stringify([
+        {
+          chainId: chain.id,
+          collected: "60000000",
+          timestamp: Math.floor(new Date(user.authorizedAt).getTime() / 1000) - 60,
+        },
+      ]),
+      version: "1",
+    });
+
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    await expect(collected(user.cardId)).resolves.toStrictEqual([
+      { amount: 60_000_000n, chainId: chain.id, recorded: 60_000_000n },
+    ]);
+  });
+
+  it("keeps a recovered part apart from another operation of the same amount", async () => {
+    const user = await prepare("rekeyed");
+    const part =
+      Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+      1 -
+      Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    const settled = part - 60;
+    const body = {
+      ...authorization.json,
+      action: "created",
+      body: {
+        ...authorization.json.body,
+        id: user.cardId,
+        spend: {
+          ...authorization.json.body.spend,
+          amount: 6000,
+          authorizedAt: user.authorizedAt,
+          cardId: user.cardId,
+          userId: user.user,
+        },
+      },
+      collected: "30000000",
+    };
+    await database.insert(transactions).values([
+      {
+        id: user.cardId,
+        cardId: user.cardId,
+        hashes: [zeroHash, zeroHash],
+        payload: {
+          type: "panda",
+          bodies: [
+            { ...body, chainId: chain.id },
+            { ...body, chainId: remote.id },
+          ],
+        },
+      },
+    ]);
+    await redis.hset(`split:${user.cardId}`, {
+      "completed:fedcba-654321": JSON.stringify([{ chainId: remote.id, collected: "30000000", timestamp: settled }]),
+      version: "1",
+    });
+    const checker = await remoteClient
+      .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    await Promise.all([
+      keeper.exaSend(
+        { name: "collect", op: "exa.collect" },
+        {
+          address: user.account,
+          abi: exaPluginAbi,
+          functionName: "collectDebit",
+          args: [
+            30_000_000n,
+            BigInt(part),
+            await Panda.signIssuerOp({ account: user.account, amount: 30_000_000n, timestamp: part }, issuer),
+          ],
+        },
+      ),
+      remoteKeeper.exaSend(
+        { name: "collect", op: "exa.collect" },
+        {
+          address: user.account,
+          abi: exaPluginAbi,
+          functionName: "collectDebit",
+          args: [
+            30_000_000n,
+            BigInt(settled),
+            await Panda.signIssuerOp(
+              { account: user.account, amount: 30_000_000n, timestamp: settled },
+              issuer,
+              checker,
+              remote.id,
+            ),
+          ],
+        },
+      ),
+    ]);
+
+    await expect(purchase(user, 6000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.slice(2)).toStrictEqual([{ amount: 30_000_000n, chainId: remote.id, recorded: 30_000_000n }]);
+  });
+
+  it("skips a settlement planned before the authorization claimed", async () => {
+    const user = await prepare("overlapped");
+    await recall(user);
+    const { traceCall: trace } = traceClient;
+    const { promise: home, resolve } = Promise.withResolvers<unknown>();
+    onTestFinished(() => resolve(null));
+    vi.spyOn(traceClient, "traceCall").mockImplementation(async (parameters) => {
+      await home;
+      return trace(parameters);
+    });
+    await purchase(user, 5000);
+    await purchase(user, 5000, "created");
+    await expect(collected(user.cardId).then((parts) => parts.map(({ chainId }) => chainId))).resolves.toStrictEqual([
+      remote.id,
+    ]);
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+    vi.spyOn(redis, "hgetall").mockResolvedValueOnce({});
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 5000,
+            authorizedAmount: 5000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(569);
+    await expect(response.text()).resolves.toBe("plan changed");
+    expect(segment.track).not.toHaveBeenCalledWith(expect.objectContaining({ event: "PandaCollectionFailed" }));
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "fatal" }));
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("skips an authorization already collected by a force capture", async () => {
+    const user = await prepare("forced");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(
+      appClient.index
+        .$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            id: "fedcba-654321",
+            body: {
+              ...authorization.json.body,
+              id: user.cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 15_000,
+                authorizedAmount: 15_000,
+                authorizedAt: user.authorizedAt,
+                postedAt: new Date().toISOString(),
+                cardId: user.cardId,
+                status: "completed",
+                userId: user.user,
+              },
+            },
+          },
+        })
+        .then(({ status }) => status),
+    ).resolves.toBe(200);
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+  });
+
+  it("keeps a split force capture redelivered under another event", async () => {
+    const user = await prepare("recaptured");
+    await recall(user);
+    const { authorizedAmount, ...spend } = authorization.json.body.spend;
+    const settlement = (id: string) =>
+      appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          id,
+          body: {
+            ...authorization.json.body,
+            id: user.cardId,
+            spend: {
+              ...spend,
+              amount: 15_000,
+              authorizedAt: user.authorizedAt,
+              postedAt: new Date().toISOString(),
+              cardId: user.cardId,
+              status: "completed",
+              userId: user.user,
+            },
+          },
+        },
+      });
+    await expect(settlement(authorization.json.id).then(({ status }) => status)).resolves.toBe(200);
+    const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    const mint = {
+      address: usdcAddress,
+      abi: mockERC20Abi,
+      functionName: "mint",
+      args: [user.account, 100_000_000n],
+    } as const;
+    const poke = { address: user.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] } as const;
+    await Promise.all([
+      keeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+      remoteKeeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+    ]);
+    await Promise.all([
+      keeper.exaSend({ name: "poke", op: "exa.poke" }, poke),
+      remoteKeeper.exaSend({ name: "poke", op: "exa.poke" }, poke),
+    ]);
+    await recall(user);
+
+    const response = await settlement("fedcba-654321");
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toStrictEqual(before);
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+  });
+
+  it("skips collection when another plan was saved meanwhile", async () => {
+    const user = await prepare("raced");
+    await recall(user);
+    await purchase(user, 15_000);
+    await redis.hset(
+      `split:${user.cardId}`,
+      `created:${authorization.json.id}`,
+      JSON.stringify([{ chainId: chain.id, collected: "150000000" }]),
+    );
+    vi.spyOn(redis, "hgetall").mockResolvedValueOnce({});
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(569);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("skips a single network collection when another plan was saved meanwhile", async () => {
+    const user = await prepare("overtaken");
+    await recall(user);
+    await purchase(user, 5000);
+    await redis.hset(
+      `split:${user.cardId}`,
+      `created:${authorization.json.id}`,
+      JSON.stringify([
+        { chainId: chain.id, collected: "25000000" },
+        { chainId: remote.id, collected: "25000000" },
+      ]),
+    );
+    vi.spyOn(redis, "hgetall").mockResolvedValueOnce({});
+
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(569);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps a claimed part that no longer covers", async () => {
+    const user = await prepare("pinned");
+    await recall(user);
+    await purchase(user, 15_000);
+    await redis.hset(`split:${user.cardId}`, {
+      [`created:${authorization.json.id}`]: JSON.stringify([{ chainId: chain.id, collected: "150000000" }]),
+      version: "1",
+    });
+
+    const response = await purchase(user, 15_000, "created");
+
+    expect(response.status).toBe(569);
+    await expect(response.text()).resolves.toContain("InsufficientAccountLiquidity");
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("suspects split settlement collection failures", async () => {
+    const user = await prepare("drained");
+    await recall(user);
+    await redis.hset(`split:${user.cardId}`, {
+      [`created:${authorization.json.id}`]: JSON.stringify([
+        { chainId: chain.id, collected: "30000000" },
+        { chainId: remote.id, collected: "120000000" },
+      ]),
+      version: "1",
+    });
+    const updateUser = vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            postedAt: new Date().toISOString(),
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(556);
+    await expect(response.text()).resolves.toContain("InsufficientAccountLiquidity");
+    expect(updateUser).toHaveBeenCalledWith({ id: user.user, isActive: false });
+  });
+
+  it("skips collection when the plan is out of reach", async () => {
+    const user = await prepare("unplanned");
+    await recall(user);
+    await purchase(user, 15_000);
+    vi.spyOn(redis, "hgetall").mockRejectedValueOnce(new Error("redis failure"));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(500);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("skips collection when the plan read stalls", async () => {
+    const user = await prepare("stalled");
+    await recall(user);
+    await purchase(user, 15_000);
+    vi.spyOn(redis, "hgetall").mockReturnValueOnce(new Promise(() => undefined));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(500);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("skips collection when the plan write stalls", async () => {
+    const user = await prepare("unsaved");
+    await recall(user);
+    await purchase(user, 15_000);
+    vi.spyOn(redis, "eval").mockReturnValueOnce(new Promise(() => undefined));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(569);
+
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("retries a recorded part that never landed on its network", async () => {
+    const user = await prepare("unlanded");
+    const body = {
+      ...authorization.json.body,
+      id: user.cardId,
+      spend: {
+        ...authorization.json.body.spend,
+        amount: 15_000,
+        authorizedAt: user.authorizedAt,
+        cardId: user.cardId,
+        userId: user.user,
+      },
+    };
+    await database.insert(transactions).values([
+      {
+        id: user.cardId,
+        cardId: user.cardId,
+        hashes: [zeroHash],
+        payload: {
+          type: "panda",
+          bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id, collected: "75000000" }],
+        },
+      },
+    ]);
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.slice(1).toSorted((a, b) => a.chainId - b.chainId)).toStrictEqual(
+      [
+        { amount: 75_000_000n, chainId: chain.id, recorded: 75_000_000n },
+        { amount: 75_000_000n, chainId: remote.id, recorded: 75_000_000n },
+      ].toSorted((a, b) => a.chainId - b.chainId),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("collects a split part whose operation another purchase took", async () => {
+    const user = await prepare("taken");
+    await recall(user);
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    let taken: undefined | { amount: bigint; timestamp: number };
+    signIssuerOp.mockImplementation(async (operation, signer, verifyingContract, chainId) => {
+      if (!taken && chainId === chain.id && operation.amount !== 150_000_000n) {
+        taken = operation;
+        await anvilClient.setStorageAt({
+          address: issuerCheckerAddress,
+          index: keccak256(
+            encodeAbiParameters(
+              [{ type: "bytes32" }, { type: "bytes32" }],
+              [
+                keccak256(
+                  encodeAbiParameters(
+                    [{ type: "uint256" }, { type: "uint256" }],
+                    [operation.amount, BigInt(operation.timestamp)],
+                  ),
+                ),
+                keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [user.account, 6n])),
+              ],
+            ),
+          ),
+          value: padHex("0x1", { size: 32 }),
+        });
+      }
+      return original(operation, signer, verifyingContract, chainId);
+    });
+
+    try {
+      await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    expect(signIssuerOp).toHaveBeenCalledWith(
+      { account: user.account, amount: taken?.amount, timestamp: (taken?.timestamp ?? 0) - 1 },
+      issuer,
+      issuerCheckerAddress,
+      chain.id,
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("authorizes a split part whose operation another purchase took", async () => {
+    const user = await prepare("occupied");
+    await recall(user);
+    const original = traceClient.traceCall.bind(traceClient);
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const traced: { amount: bigint; timestamp: bigint }[] = [];
+    traceCall.mockImplementation(async (parameters) => {
+      const decoded = parameters.data && decodeFunctionData({ abi: exaPluginAbi, data: parameters.data });
+      if (decoded?.functionName === "collectDebit" && decoded.args[0] !== 150_000_000n) {
+        const [amount, timestamp] = decoded.args;
+        if (traced.length === 0) {
+          await anvilClient.setStorageAt({
+            address: issuerCheckerAddress,
+            index: keccak256(
+              encodeAbiParameters(
+                [{ type: "bytes32" }, { type: "bytes32" }],
+                [
+                  keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [amount, timestamp])),
+                  keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [user.account, 6n])),
+                ],
+              ),
+            ),
+            value: padHex("0x1", { size: 32 }),
+          });
+        }
+        traced.push({ amount, timestamp });
+      }
+      return original(parameters);
+    });
+
+    try {
+      await expect(purchase(user, 15_000).then(({ status }) => status)).resolves.toBe(200);
+    } finally {
+      traceCall.mockRestore();
+    }
+
+    const [taken] = traced;
+    expect(traced).toStrictEqual([taken, { amount: taken?.amount, timestamp: (taken?.timestamp ?? 0n) - 1n }]);
+    expect(segment.track).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "TransactionAuthorized", userId: user.account }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("collects a split part whose operation another issuer checker took", async () => {
+    const user = await prepare("elsewhere");
+    await recall(user);
+    const checker = await publicClient
+      .readContract({
+        address: parse(Address, chains.get(chain.id)?.exaPreviewer),
+        abi: exaPreviewerAbi,
+        functionName: "discover",
+        args: [factories.versions],
+      })
+      .then(({ issuerCheckers }) =>
+        parse(
+          Address,
+          issuerCheckers.find((address) => address.toLowerCase() !== issuerCheckerAddress.toLowerCase()),
+        ),
+      );
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    let taken: undefined | { amount: bigint; timestamp: number };
+    signIssuerOp.mockImplementation(async (operation, signer, verifyingContract, chainId) => {
+      if (!taken && chainId === chain.id && operation.amount !== 150_000_000n) {
+        taken = operation;
+        await anvilClient.setStorageAt({
+          address: checker,
+          index: keccak256(
+            encodeAbiParameters(
+              [{ type: "bytes32" }, { type: "bytes32" }],
+              [
+                keccak256(
+                  encodeAbiParameters(
+                    [{ type: "uint256" }, { type: "uint256" }],
+                    [operation.amount, BigInt(operation.timestamp)],
+                  ),
+                ),
+                keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [user.account, 6n])),
+              ],
+            ),
+          ),
+          value: padHex("0x1", { size: 32 }),
+        });
+      }
+      return original(operation, signer, verifyingContract, chainId);
+    });
+
+    try {
+      await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    expect(signIssuerOp).toHaveBeenCalledWith(
+      { account: user.account, amount: taken?.amount, timestamp: (taken?.timestamp ?? 0) - 1 },
+      issuer,
+      issuerCheckerAddress,
+      chain.id,
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("counts a landed part recorded twice once", async () => {
+    const user = await prepare("twice");
+    const authorized = Math.floor(new Date(user.authorizedAt).getTime() / 1000);
+    const part = authorized - 1 - Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    await expect(
+      purchase({ ...user, authorizedAt: new Date(part * 1000).toISOString() }, 7500, "created").then(
+        ({ status }) => status,
+      ),
+    ).resolves.toBe(200);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    const [first] = parse(Bodies, transaction?.payload).bodies;
+    const body = {
+      ...authorization.json,
+      action: "created",
+      body: {
+        ...authorization.json.body,
+        id: user.cardId,
+        spend: {
+          ...authorization.json.body.spend,
+          amount: 15_000,
+          authorizedAt: user.authorizedAt,
+          cardId: user.cardId,
+          userId: user.user,
+        },
+      },
+      chainId: first?.chainId,
+      collected: "75000000",
+    };
+    await database
+      .update(transactions)
+      .set({
+        hashes: [transaction?.hashes[0] ?? zeroHash, transaction?.hashes[0] ?? zeroHash],
+        payload: { type: "panda", bodies: [body, body] },
+      })
+      .where(eq(transactions.id, user.cardId));
+
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.slice(2)).toStrictEqual([
+      { amount: 75_000_000n, chainId: first?.chainId === chain.id ? remote.id : chain.id, recorded: 75_000_000n },
+    ]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("skips collection when a split part fails", async () => {
+    const user = await prepare("overrated");
+    await recall(user);
+    const { traceCall } = traceClient;
+    let drained = false;
+    vi.spyOn(traceClient, "traceCall").mockImplementation(async (parameters) => {
+      if (
+        !drained &&
+        parameters.to === user.account &&
+        parameters.data &&
+        decodeFunctionData({ abi: exaPluginAbi, data: parameters.data }).args[0] !== 190_000_000n
+      ) {
+        drained = true;
+        const timestamp = Math.floor(Date.now() / 1000);
+        await keeper.exaSend(
+          { name: "drain", op: "exa.collect" },
+          {
+            address: user.account,
+            abi: exaPluginAbi,
+            functionName: "collectDebit",
+            args: [
+              60_000_000n,
+              BigInt(timestamp),
+              await Panda.signIssuerOp({ account: user.account, amount: 60_000_000n, timestamp }, issuer),
+            ],
+          },
+        );
+      }
+      return traceCall(parameters);
+    });
+
+    const response = await purchase(user, 19_000, "created");
+
+    expect(response.status).toBe(569);
+    await expect(response.text()).resolves.toContain("InsufficientAccountLiquidity");
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+    expect(captureException).toHaveBeenCalledWith(
+      expect.any(ContractFunctionExecutionError),
+      expect.objectContaining({ level: "fatal" }),
+    );
+  });
+
+  it("fails collection when a split part replays and another fails", async () => {
+    const user = await prepare("replayed");
+    await recall(user);
+    const failure = new Error("receipt timeout");
+    const failures = [
+      new ContractFunctionExecutionError(
+        new ContractFunctionRevertedError({
+          abi: issuerCheckerAbi,
+          functionName: "collectDebit",
+          data: encodeErrorResult({ abi: issuerCheckerAbi, errorName: "Replay" }),
+        }),
+        { abi: exaPluginAbi, functionName: "collectDebit", args: [] },
+      ),
+      failure,
+    ];
+    const reject = () => Promise.reject(failures.shift() ?? new Error("unexpected collection"));
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const { calls, results } = vi.mocked(wallet).mock;
+    vi.spyOn(keeper, "exaSend").mockImplementationOnce(reject);
+    vi.spyOn(
+      results.findLast((_, index) => calls[index]?.[1]?.id === remote.id)?.value as typeof keeper,
+      "exaSend",
+    ).mockImplementationOnce(reject);
+
+    const response = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(failures).toStrictEqual([]);
+    expect(response.status).toBe(569);
+    expect(captureException).toHaveBeenCalledWith(failure, expect.objectContaining({ level: "fatal" }));
+  });
+
+  it("delivers when another handler collected the other split part", async () => {
+    const user = await prepare("raced");
+    await recall(user);
+    const replayed = new ContractFunctionExecutionError(
+      new ContractFunctionRevertedError({
+        abi: issuerCheckerAbi,
+        functionName: "collectDebit",
+        data: encodeErrorResult({ abi: issuerCheckerAbi, errorName: "Replay" }),
+      }),
+      { abi: exaPluginAbi, functionName: "collectDebit", args: [] },
+    );
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const { calls, results } = vi.mocked(wallet).mock;
+    const send = vi
+      .spyOn(results.findLast((_, index) => calls[index]?.[1]?.id === remote.id)?.value as typeof keeper, "exaSend")
+      .mockRejectedValueOnce(replayed);
+
+    const response = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(hookQueue.enqueue.mock.calls.filter(([{ receipt }]) => receipt)).toStrictEqual([
+      [
+        {
+          account: user.account,
+          receipt: {
+            blockNumber: expect.any(Number) as number,
+            chainId: chain.id,
+            transactionHash: expect.any(String) as string,
+          },
+        },
+        authorization.json.id,
+      ],
+    ]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("delivers a landed split part when another part fails", async () => {
+    const user = await prepare("stranded");
+    await recall(user);
+    const failure = new Error("receipt timeout");
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const { calls, results } = vi.mocked(wallet).mock;
+    vi.spyOn(
+      results.findLast((_, index) => calls[index]?.[1]?.id === remote.id)?.value as typeof keeper,
+      "exaSend",
+    ).mockRejectedValueOnce(failure);
+
+    const response = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(569);
+    expect(captureException).toHaveBeenCalledWith(failure, expect.objectContaining({ level: "fatal" }));
+    await expect(collected(user.cardId)).resolves.toStrictEqual([
+      { amount: 75_000_000n, chainId: chain.id, recorded: 75_000_000n },
+    ]);
+    expect(hookQueue.enqueue.mock.calls.filter(([{ receipt }]) => receipt)).toStrictEqual([
+      [
+        {
+          account: user.account,
+          receipt: {
+            blockNumber: expect.any(Number) as number,
+            chainId: chain.id,
+            transactionHash: expect.any(String) as string,
+          },
+        },
+        authorization.json.id,
+      ],
+    ]);
+  });
+
+  it("collects the missing part of a partial authorization on settlement", async () => {
+    const user = await prepare("unsettled");
+    await recall(user);
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const { calls, results } = vi.mocked(wallet).mock;
+    vi.spyOn(
+      results.findLast((_, index) => calls[index]?.[1]?.id === remote.id)?.value as typeof keeper,
+      "exaSend",
+    ).mockRejectedValueOnce(new Error("receipt timeout"));
+    const spend = {
+      ...authorization.json.body.spend,
+      amount: 15_000,
+      authorizedAt: user.authorizedAt,
+      cardId: user.cardId,
+      userId: user.user,
+    };
+    await testClient(hook.app).index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: user.cardId, spend } },
+    });
+
+    const response = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...spend,
+            authorizedAmount: 15_000,
+            postedAt: new Date().toISOString(),
+            status: "completed",
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+  });
+
+  it("collects only the settled amount when a lower force capture recovers a split", async () => {
+    const user = await prepare("shorter");
+    await recall(user);
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const { calls, results } = vi.mocked(wallet).mock;
+    vi.spyOn(
+      results.findLast((_, index) => calls[index]?.[1]?.id === remote.id)?.value as typeof keeper,
+      "exaSend",
+    ).mockRejectedValueOnce(new Error("receipt timeout"));
+    const spend = {
+      ...authorization.json.body.spend,
+      amount: 15_000,
+      authorizedAt: user.authorizedAt,
+      cardId: user.cardId,
+      userId: user.user,
+    };
+    await testClient(hook.app).index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: user.cardId, spend } },
+    });
+    const landed = await collected(user.cardId);
+
+    const response = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...spend,
+            amount: 10_000,
+            authorizedAmount: undefined,
+            postedAt: new Date().toISOString(),
+            status: "completed",
+          },
+        },
+      },
+    });
+    const retried = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: user.cardId, spend } },
+    });
+
+    expect(response.status).toBe(200);
+    expect(retried.status).toBe(200);
+    expect(landed).toHaveLength(1);
+    expect(landed[0]?.amount).toBeLessThan(100_000_000n);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(100_000_000n);
+    expect(collections.every(({ amount, recorded }) => amount > 0n && recorded === amount)).toBe(true);
+  });
+
+  it("tops up a settlement on the networks of recovered parts", async () => {
+    const user = await prepare("topped");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 16_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(collected(user.cardId)).resolves.toStrictEqual([
+      { amount: 10_000_000n, chainId: expect.any(Number) as number, recorded: 10_000_000n },
+    ]);
+  });
+
+  it("settles a collected split after an authorization update", async () => {
+    const user = await prepare("unauthorized");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    await expect(
+      appClient.index
+        .$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "updated",
+            id: "update-654321",
+            body: {
+              ...authorization.json.body,
+              id: user.cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 16_000,
+                authorizationUpdateAmount: 1000,
+                authorizedAt: user.authorizedAt,
+                cardId: user.cardId,
+                userId: user.user,
+              },
+            },
+          },
+        })
+        .then(({ status }) => status),
+    ).resolves.toBe(200);
+    const parts = await collected(user.cardId);
+    const mint = {
+      address: usdcAddress,
+      abi: mockERC20Abi,
+      functionName: "mint",
+      args: [user.account, 150_000_000n],
+    } as const;
+    await Promise.all([
+      keeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+      remoteKeeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+    ]);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 16_000,
+            authorizedAmount: 16_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(parts.reduce((total, { amount }) => total + amount, 0n)).toBe(160_000_000n);
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, user.cardId) })
+        .then((transaction) => transaction?.hashes.slice(parts.length)),
+    ).resolves.toStrictEqual([zeroHash]);
+  });
+
+  it("settles a collected split past a declined authorization update", async () => {
+    const user = await prepare("increase");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const increase = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "updated",
+        id: "update-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 19_000,
+            authorizationUpdateAmount: 4000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            status: "declined",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+
+    expect(increase.status).toBe(200);
+    expect(response.status).toBe(200);
+    expect(transaction?.payload).toMatchObject({
+      bodies: [
+        { action: "created" },
+        { action: "created" },
+        { action: "updated", status: "declined" },
+        { action: "completed", collected: "0" },
+      ],
+    });
+    expect(transaction?.hashes.slice(2)).toStrictEqual([zeroHash, zeroHash]);
+  });
+
+  it("force-captures past a declined authorization", async () => {
+    const user = await prepare("refused");
+    await recall(user);
+    const declined = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 5000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            declinedReason: "insufficient funds",
+            status: "declined",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 5000,
+            authorizedAmount: null,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(declined.status).toBe(200);
+    expect(response.status).toBe(200);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    const [, settled] = parse(object({ bodies: array(looseObject({})) }), transaction?.payload).bodies;
+    const { chainId } = parse(looseObject({ chainId: number() }), settled);
+    const receipt = await clients
+      .get(chainId)
+      ?.waitForTransactionReceipt({ hash: transaction?.hashes[1] as Hex, confirmations: 0 });
+    expect(receipt && usdcToAddress(receipt, Panda.collectors(chainId)[0])).toBe(50_000_000n);
+    expect(transaction?.hashes[0]).toBe(zeroHash);
+    expect(transaction?.payload).toMatchObject({
+      bodies: [
+        { action: "created", status: "declined" },
+        { action: "completed", whole: "50000000" },
+      ],
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("collects a settlement without authorized amount after a collected authorization", async () => {
+    const user = await prepare("lowered");
+    await recall(user);
+    await purchase(user, 5000);
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const landed = await collected(user.cardId);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 3000,
+            authorizedAmount: null,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(refund.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(landed.reduce((total, { amount }) => total + amount, 0n)).toBe(50_000_000n);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    expect(transaction?.hashes).toHaveLength(landed.length + 1);
+    expect(transaction?.payload).toMatchObject({
+      bodies: [...landed.map(() => ({ action: "created" })), { action: "completed", whole: "30000000" }],
+    });
+    const settled = parse(
+      looseObject({ chainId: number() }),
+      parse(object({ bodies: array(looseObject({})) }), transaction?.payload).bodies.at(-1),
+    );
+    const receipt = await clients
+      .get(settled.chainId)
+      ?.waitForTransactionReceipt({ hash: transaction?.hashes.at(-1) as Hex, confirmations: 0 });
+    expect(receipt && usdcToAddress(receipt, Panda.collectors(settled.chainId)[0])).toBe(30_000_000n);
+  });
+
+  it("settles nothing when a settlement without authorized amount repeats a collected split", async () => {
+    const user = await prepare("repeated");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const landed = await collected(user.cardId);
+    const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    expect(landed.filter(({ amount }) => amount > 0n)).toHaveLength(2);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAmount: null,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(refund.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    expect(transaction?.hashes).toStrictEqual([...(before?.hashes ?? []), zeroHash]);
+    expect(transaction?.payload).toMatchObject({
+      bodies: [...landed.map(() => ({ action: "created" })), { action: "completed", collected: "0" }],
+    });
+  });
+
+  it.each([
+    {
+      title: "with zero authorized amount",
+      name: "zeroed",
+      amount: 15_200,
+      authorizedAmount: 0,
+      at: (time: string) => time,
+    },
+    {
+      title: "in the same second",
+      name: "reformatted",
+      amount: 15_400,
+      authorizedAmount: null,
+      at: (time: string) => time.replace(/\.\d+Z$/, "Z"),
+    },
+  ])(
+    "settles nothing when a settlement $title repeats a collected split",
+    async ({ name, amount, authorizedAmount, at }) => {
+      const user = await prepare(name);
+      await recall(user);
+      await purchase(user, amount);
+      await expect(purchase(user, amount, "created").then(({ status }) => status)).resolves.toBe(200);
+      const landed = await collected(user.cardId);
+      const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+      expect(landed.filter(({ amount: part }) => part > 0n)).toHaveLength(2);
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          id: "fedcba-654321",
+          body: {
+            ...authorization.json.body,
+            id: user.cardId,
+            spend: {
+              ...authorization.json.body.spend,
+              amount,
+              authorizedAmount,
+              authorizedAt: at(user.authorizedAt),
+              postedAt: new Date().toISOString(),
+              cardId: user.cardId,
+              status: "completed",
+              userId: user.user,
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(refund.enqueue).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+      expect(transaction?.hashes).toStrictEqual([...(before?.hashes ?? []), zeroHash]);
+      expect(transaction?.payload).toMatchObject({
+        bodies: [...landed.map(() => ({ action: "created" })), { action: "completed", collected: "0" }],
+      });
+    },
+  );
+
+  it("settles a collected split again when a settlement without authorized amount has another authorization time", async () => {
+    const user = await prepare("resettled");
+    await recall(user);
+    await purchase(user, 15_600);
+    await expect(purchase(user, 15_600, "created").then(({ status }) => status)).resolves.toBe(200);
+    const landed = await collected(user.cardId);
+    expect(landed.filter(({ amount }) => amount > 0n)).toHaveLength(2);
+    const mint = {
+      address: usdcAddress,
+      abi: mockERC20Abi,
+      functionName: "mint",
+      args: [user.account, 200_000_000n],
+    } as const;
+    const poke = { address: user.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] } as const;
+    await Promise.all(
+      [keeper, remoteKeeper].map(async (sender) => {
+        await sender.exaSend({ name: "mint usdc", op: "tx.mint" }, mint);
+        await sender.exaSend({ name: "poke", op: "exa.poke" }, poke);
+      }),
+    );
+    await recall(user);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_600,
+            authorizedAmount: null,
+            authorizedAt: new Date(new Date(user.authorizedAt).getTime() + 1000).toISOString(),
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const settled = await collected(user.cardId);
+    expect(settled.slice(landed.length).reduce((total, { amount }) => total + amount, 0n)).toBe(156_000_000n);
+  });
+
+  it("settles again when a settlement without authorized amount has another authorization time", async () => {
+    const user = await prepare("shifted");
+    await recall(user);
+    await purchase(user, 5000);
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const landed = await collected(user.cardId);
+    const before = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 5000,
+            authorizedAmount: null,
+            authorizedAt: new Date(new Date(user.authorizedAt).getTime() + 1000).toISOString(),
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    expect(transaction?.hashes).toStrictEqual([...(before?.hashes ?? []), expect.not.stringMatching(zeroHash)]);
+    expect(transaction?.payload).toMatchObject({
+      bodies: [...landed.map(() => ({ action: "created" })), { action: "completed" }],
+    });
+  });
+
+  it("collects nothing again when a settlement without authorized amount repeats a collected authorization", async () => {
+    const user = await prepare("replayed");
+    await recall(user);
+    await purchase(user, 5000);
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const landed = await collected(user.cardId);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 5000,
+            authorizedAmount: null,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(
+      vi
+        .mocked(captureException)
+        .mock.calls.filter(([, hint]) => (hint as { fingerprint?: string[] }).fingerprint?.[1] !== "Replay"),
+    ).toStrictEqual([]);
+    expect(landed.map(({ amount }) => amount)).toStrictEqual([50_000_000n]);
+    const settled = await collected(user.cardId);
+    expect(settled.reduce((total, { amount }) => total + amount, 0n)).toBe(50_000_000n);
+  });
+
+  it("collects a settlement without authorized amount that repeats a reverted authorization", async () => {
+    const user = await prepare("reverted");
+    await recall(user);
+    await purchase(user, 5000);
+    const spend = {
+      ...authorization.json.body.spend,
+      amount: 5000,
+      authorizedAt: user.authorizedAt,
+      cardId: user.cardId,
+      userId: user.user,
+    };
+    await database.insert(transactions).values({
+      id: user.cardId,
+      cardId: user.cardId,
+      hashes: [keccak256(toBytes(user.cardId))],
+      payload: {
+        type: "panda",
+        bodies: [
+          {
+            ...authorization.json,
+            action: "created",
+            body: { ...authorization.json.body, id: user.cardId, spend },
+            createdAt: user.authorizedAt,
+            chainId: chain.id,
+            signed: Math.floor(new Date(user.authorizedAt).getTime() / 1000),
+            whole: "50000000",
+          },
+        ],
+      },
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...spend,
+            authorizedAmount: null,
+            postedAt: new Date().toISOString(),
+            status: "completed",
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    expect(transaction?.payload).toMatchObject({
+      bodies: [{ action: "created" }, { action: "completed", whole: "50000000" }],
+    });
+    const settled = parse(
+      looseObject({ chainId: number() }),
+      parse(object({ bodies: array(looseObject({})) }), transaction?.payload).bodies.at(-1),
+    );
+    const receipt = await clients
+      .get(settled.chainId)
+      ?.waitForTransactionReceipt({ hash: transaction?.hashes.at(-1) as Hex, confirmations: 0 });
+    expect(receipt && usdcToAddress(receipt, Panda.collectors(settled.chainId)[0])).toBe(50_000_000n);
+  });
+
+  it("tops up a settlement apart from recovered parts that have not landed", async () => {
+    const user = await prepare("pending");
+    await recall(user);
+    const part =
+      Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+      1 -
+      Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    await redis.hset(`split:${user.cardId}`, {
+      [`created:${authorization.json.id}`]: JSON.stringify([
+        { chainId: chain.id, collected: "40000000", timestamp: part },
+        { chainId: remote.id, collected: "40000000", timestamp: part },
+      ]),
+      version: "1",
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 12_000,
+            authorizedAmount: 8000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(120_000_000n);
+  });
+
+  it("keeps a settlement plan whose top-up landed while its parts were recorded", async () => {
+    const user = await prepare("refilled");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const part =
+      Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+      1 -
+      Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    await redis.hset(`split:${user.cardId}`, {
+      "completed:fedcba-654321": JSON.stringify([
+        ...parse(Bodies, transaction?.payload).bodies.map(({ chainId, collected: value }) => ({
+          chainId,
+          collected: value,
+          timestamp: part,
+        })),
+        { chainId: chain.id, collected: "10000000", timestamp: part },
+      ]),
+    });
+    await anvilClient.setStorageAt({
+      address: issuerCheckerAddress,
+      index: keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [
+            keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [10_000_000n, BigInt(part)])),
+            keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [user.account, 6n])),
+          ],
+        ),
+      ),
+      value: padHex("0x1", { size: 32 }),
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 16_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+  });
+
+  it("tops up a settlement plan whose top-up never landed while its parts were recorded", async () => {
+    const user = await prepare("unfilled");
+    await recall(user);
+    await purchase(user, 15_000);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+    const part =
+      Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+      1 -
+      Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) });
+    await redis.hset(`split:${user.cardId}`, {
+      "completed:fedcba-654321": JSON.stringify([
+        ...parse(Bodies, transaction?.payload).bodies.map(({ chainId, collected: value }) => ({
+          chainId,
+          collected: value,
+          timestamp: part,
+        })),
+        { chainId: chain.id, collected: "10000000", timestamp: part },
+      ]),
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 16_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(160_000_000n);
+  });
+
+  it("tops up a settlement on the network of its recovered part when another network is short", async () => {
+    const user = await prepare("leaning");
+    await keeper.exaSend(
+      { name: "mint usdc", op: "tx.mint" },
+      { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [user.account, 100_000_000n] },
+    );
+    await keeper.exaSend(
+      { name: "poke", op: "exa.poke" },
+      { address: user.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+    );
+    const timestamp = Math.floor(Date.now() / 1000);
+    const checker = await remoteClient
+      .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    await remoteKeeper.exaSend(
+      { name: "drain", op: "exa.collect" },
+      {
+        address: user.account,
+        abi: exaPluginAbi,
+        functionName: "collectDebit",
+        args: [
+          95_000_000n,
+          BigInt(timestamp),
+          await Panda.signIssuerOp(
+            { account: user.account, amount: 95_000_000n, timestamp },
+            issuer,
+            checker,
+            remote.id,
+          ),
+        ],
+      },
+    );
+    await recall(user);
+    await purchase(user, 7500);
+    await expect(purchase(user, 7500, "created").then(({ status }) => status)).resolves.toBe(200);
+    await expect(collected(user.cardId)).resolves.toStrictEqual([
+      { amount: 75_000_000n, chainId: chain.id, recorded: undefined },
+    ]);
+    await database.delete(transactions).where(eq(transactions.id, user.cardId));
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAmount: 7500,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId)).toStrictEqual([chain.id]);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(75_000_000n);
+  });
+
+  it("tops up a settlement on the network whose recovered part another issuer checker took", async () => {
+    const user = await prepare("upgraded");
+    const [checker, other] = await Promise.all([
+      publicClient
+        .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+        .then(([plugin]) =>
+          publicClient.readContract({
+            address: parse(Address, plugin),
+            abi: exaPluginAbi,
+            functionName: "ISSUER_CHECKER",
+          }),
+        ),
+      publicClient
+        .readContract({
+          address: parse(Address, chains.get(chain.id)?.exaPreviewer),
+          abi: exaPreviewerAbi,
+          functionName: "discover",
+          args: [factories.versions],
+        })
+        .then(({ issuerCheckers }) =>
+          parse(
+            Address,
+            issuerCheckers.find((address) => address.toLowerCase() !== issuerCheckerAddress.toLowerCase()),
+          ),
+        ),
+    ]);
+    const timestamp = Math.floor(Date.now() / 1000);
+    await keeper.exaSend(
+      { name: "drain", op: "exa.collect" },
+      {
+        address: user.account,
+        abi: exaPluginAbi,
+        functionName: "collectDebit",
+        args: [
+          40_000_000n,
+          BigInt(timestamp),
+          await Panda.signIssuerOp(
+            { account: user.account, amount: 40_000_000n, timestamp },
+            issuer,
+            checker,
+            chain.id,
+          ),
+        ],
+      },
+    );
+    await recall(user);
+    const part =
+      Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+      1 -
+      Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+    await anvilClient.setStorageAt({
+      address: other,
+      index: keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [
+            keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [75_000_000n, BigInt(part)])),
+            keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [user.account, 6n])),
+          ],
+        ),
+      ),
+      value: padHex("0x1", { size: 32 }),
+    });
+    await redis.hset(`split:${user.cardId}`, {
+      [`created:${authorization.json.id}`]: JSON.stringify([
+        { chainId: chain.id, collected: "75000000", timestamp: part },
+        { chainId: remote.id, collected: "75000000", timestamp: part },
+      ]),
+      version: "1",
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "completed",
+        id: "fedcba-654321",
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 20_000,
+            authorizedAmount: 15_000,
+            authorizedAt: user.authorizedAt,
+            postedAt: new Date().toISOString(),
+            cardId: user.cardId,
+            status: "completed",
+            userId: user.user,
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(
+      collections.map(({ amount, chainId }) => ({ amount, chainId })).toSorted((a, b) => a.chainId - b.chainId),
+    ).toStrictEqual(
+      [
+        { amount: 50_000_000n, chainId: chain.id },
+        { amount: 75_000_000n, chainId: remote.id },
+      ].toSorted((a, b) => a.chainId - b.chainId),
+    );
+  });
+
+  it("declines a top-up beyond what recovered networks keep after their parts", async () => {
+    const user = await prepare("stretched");
+    await recall(user);
+    await redis.hset(`split:${user.cardId}`, {
+      [`created:${authorization.json.id}`]: JSON.stringify([
+        { chainId: chain.id, collected: "75000000" },
+        { chainId: remote.id, collected: "75000000" },
+      ]),
+      version: "1",
+    });
+    vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
+    const settlement = () =>
+      appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          id: "fedcba-654321",
+          body: {
+            ...authorization.json.body,
+            id: user.cardId,
+            spend: {
+              ...authorization.json.body.spend,
+              amount: 22_500,
+              authorizedAmount: 15_000,
+              authorizedAt: user.authorizedAt,
+              postedAt: new Date().toISOString(),
+              cardId: user.cardId,
+              status: "completed",
+              userId: user.user,
+            },
+          },
+        },
+      });
+
+    const declined = await settlement();
+
+    expect(declined.status).toBe(556);
+    await expect(declined.text()).resolves.toContain("InsufficientAccountLiquidity");
+    await expect(redis.hget(`split:${user.cardId}`, "completed:fedcba-654321")).resolves.toBeNull();
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+
+    await remoteKeeper.exaSend(
+      { name: "mint usdc", op: "tx.mint" },
+      { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [user.account, 100_000_000n] },
+    );
+    await remoteKeeper.exaSend(
+      { name: "poke", op: "exa.poke" },
+      { address: user.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+    );
+    await recall(user);
+
+    const response = await settlement();
+
+    expect(response.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(225_000_000n);
+  });
+
+  it.each([1, 2])(
+    "tops up the reversal refunded before a settlement recovers a partial split (%i attempts)",
+    async (attempts) => {
+      const user = await prepare(`reversed-${attempts}`);
+      await recall(user);
+      const part =
+        Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+        1 -
+        Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+      const body = {
+        ...authorization.json,
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 15_000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      };
+      await database.insert(transactions).values([
+        {
+          id: user.cardId,
+          cardId: user.cardId,
+          hashes: Array.from({ length: attempts + 1 }, () => zeroHash),
+          payload: {
+            type: "panda",
+            bodies: [
+              { ...body, action: "created", chainId: chain.id, collected: "75000000", signed: part },
+              ...Array.from({ length: attempts }, () => ({
+                ...body,
+                action: "updated",
+                id: "reversal-654321",
+                chainId: chain.id,
+                body: {
+                  ...body.body,
+                  spend: { ...body.body.spend, authorizationUpdateAmount: -2000, status: "reversed" },
+                },
+              })),
+            ],
+          },
+        },
+      ]);
+      await redis.hset(`split:${user.cardId}`, {
+        [`created:${authorization.json.id}`]: JSON.stringify([
+          { chainId: chain.id, collected: "75000000", timestamp: part },
+          { chainId: remote.id, collected: "75000000", timestamp: part },
+        ]),
+        version: "1",
+      });
+      await keeper.exaSend(
+        { name: "collect", op: "exa.collect" },
+        {
+          address: user.account,
+          abi: exaPluginAbi,
+          functionName: "collectDebit",
+          args: [
+            75_000_000n,
+            BigInt(part),
+            await Panda.signIssuerOp({ account: user.account, amount: 75_000_000n, timestamp: part }, issuer),
+          ],
+        },
+      );
+      await recall(user);
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          id: "fedcba-654321",
+          body: {
+            ...body.body,
+            spend: {
+              ...body.body.spend,
+              amount: 16_000,
+              authorizedAmount: 13_000,
+              postedAt: new Date().toISOString(),
+              status: "completed",
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      const collections = await collected(user.cardId);
+      expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(105_000_000n);
+    },
+  );
+
+  it.each(["collected", "whole"])(
+    "counts a landed %s update when settlement recovers a partial split",
+    async (field) => {
+      const user = await prepare(`updated-${field}`);
+      await recall(user);
+      const part =
+        Math.floor(new Date(user.authorizedAt).getTime() / 1000) -
+        1 -
+        Number(BigInt(keccak256(toBytes(user.cardId))) % 3599n);
+      const update = part - 120;
+      const body = {
+        ...authorization.json,
+        body: {
+          ...authorization.json.body,
+          id: user.cardId,
+          spend: {
+            ...authorization.json.body.spend,
+            amount: 8000,
+            authorizedAt: user.authorizedAt,
+            cardId: user.cardId,
+            userId: user.user,
+          },
+        },
+      };
+      await database.insert(transactions).values([
+        {
+          id: user.cardId,
+          cardId: user.cardId,
+          hashes: [zeroHash, zeroHash],
+          payload: {
+            type: "panda",
+            bodies: [
+              { ...body, action: "created", chainId: chain.id, collected: "40000000", signed: part },
+              {
+                ...body,
+                action: "updated",
+                id: "update-654321",
+                chainId: remote.id,
+                [field]: "20000000",
+                signed: update,
+              },
+            ],
+          },
+        },
+      ]);
+      await redis.hset(`split:${user.cardId}`, {
+        [`created:${authorization.json.id}`]: JSON.stringify([
+          { chainId: chain.id, collected: "40000000", timestamp: part },
+          { chainId: remote.id, collected: "40000000", timestamp: part },
+        ]),
+        version: "1",
+      });
+      const checker = await remoteClient
+        .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+        .then(([plugin]) =>
+          remoteClient.readContract({
+            address: parse(Address, plugin),
+            abi: exaPluginAbi,
+            functionName: "ISSUER_CHECKER",
+          }),
+        );
+      await Promise.all([
+        keeper.exaSend(
+          { name: "collect", op: "exa.collect" },
+          {
+            address: user.account,
+            abi: exaPluginAbi,
+            functionName: "collectDebit",
+            args: [
+              40_000_000n,
+              BigInt(part),
+              await Panda.signIssuerOp({ account: user.account, amount: 40_000_000n, timestamp: part }, issuer),
+            ],
+          },
+        ),
+        remoteKeeper.exaSend(
+          { name: "collect", op: "exa.collect" },
+          {
+            address: user.account,
+            abi: exaPluginAbi,
+            functionName: "collectDebit",
+            args: [
+              20_000_000n,
+              BigInt(update),
+              await Panda.signIssuerOp(
+                { account: user.account, amount: 20_000_000n, timestamp: update },
+                issuer,
+                checker,
+                remote.id,
+              ),
+            ],
+          },
+        ),
+      ]);
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          id: "fedcba-654321",
+          body: {
+            ...body.body,
+            spend: {
+              ...body.body.spend,
+              amount: 10_000,
+              authorizedAmount: 10_000,
+              postedAt: new Date().toISOString(),
+              status: "completed",
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      const collections = await collected(user.cardId);
+      expect(collections.slice(2)).toStrictEqual([{ amount: 40_000_000n, chainId: remote.id, recorded: 40_000_000n }]);
+    },
+  );
+
+  it("renews a split that does not cover", async () => {
+    const user = await prepare("stale");
+    const [, positions] = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      String(remote.id),
+      serialize(
+        positions.map((position) =>
+          position.market === parse(Address, marketUSDCAddress)
+            ? { ...position, floatingDepositAssets: 180_000_000n }
+            : position,
+        ),
+      ),
+    );
+
+    const response = await purchase(user, 19_000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("declines when a renewed split does not cover", async () => {
+    const user = await prepare("spent");
+    const [, positions] = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      String(remote.id),
+      serialize(
+        positions.map((position) =>
+          position.market === parse(Address, marketUSDCAddress)
+            ? { ...position, floatingDepositAssets: 180_000_000n }
+            : position,
+        ),
+      ),
+    );
+
+    const response = await purchase(user, 25_000);
+
+    expect(response.status).toBe(557);
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "InsufficientAccountLiquidity",
+      rejectionCode: "INSUFFICIENT_FUNDS",
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("renews snapshots too low to split", async () => {
+    const user = await prepare("understated");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: 40_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("splits without waiting for the snapshot write", async () => {
+    const user = await prepare("unwritten");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: 40_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const error = new Error("redis down");
+    const hset = redis.hset.bind(redis);
+    vi.spyOn(redis, "hset").mockImplementation(((key: string, ...rest: Parameters<typeof redis.hset>) =>
+      key === liquidity(user.user)
+        ? new Promise((_, reject) => globalThis.setTimeout(() => reject(error), 1500))
+        : hset(key, ...rest)) as typeof redis.hset);
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureException).not.toHaveBeenCalledWith(new Error("snapshot timeout"), expect.anything());
+    await vi.waitFor(
+      () => expect(captureException).toHaveBeenCalledWith(error, { level: "warning", tags: { chainId: chain.id } }),
+      { timeout: 3000 },
+    );
+  });
+
+  it("keeps a snapshot read slower than its deadline", async () => {
+    const user = await prepare("tardy");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: 40_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: { functionName: string }) =>
+      parameters.functionName === "exactly"
+        ? new Promise((resolve) => globalThis.setTimeout(resolve, 1500)).then(() => readContract(parameters as never))
+        : readContract(parameters as never)) as typeof readContract);
+    const hset = vi.spyOn(redis, "hset");
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(557);
+    expect(captureException).toHaveBeenCalledWith(new Error("snapshot timeout"), {
+      level: "warning",
+      tags: { chainId: chain.id },
+    });
+    await vi.waitFor(
+      () =>
+        expect(hset).toHaveBeenCalledWith(
+          liquidity(user.user),
+          expect.objectContaining({ [`${chain.id}:at`]: expect.any(String) as string }),
+        ),
+      { timeout: 3000 },
+    );
+  });
+
+  it("skips networks that cannot take a cent", async () => {
+    const user = await prepare("crumbs");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: id === chain.id ? 98_999_999n : 5n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+
+    const response = await purchase(user, 9900);
+
+    expect(response.status).toBe(200);
+    expect(
+      traceCall.mock.calls.map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0]),
+    ).toStrictEqual([99_000_000n]);
+  });
+
+  it("races every network when snapshots are old", async () => {
+    const user = await prepare("aged");
+    const snapshots = await recall(user);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const checker = await remoteClient
+      .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    await remoteKeeper.exaSend(
+      { name: "drain", op: "exa.collect" },
+      {
+        address: user.account,
+        abi: exaPluginAbi,
+        functionName: "collectDebit",
+        args: [
+          95_000_000n,
+          BigInt(timestamp),
+          await Panda.signIssuerOp(
+            { account: user.account, amount: 95_000_000n, timestamp },
+            issuer,
+            checker,
+            remote.id,
+          ),
+        ],
+      },
+    );
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].flatMap((id, index) => [
+          [
+            id,
+            serialize(
+              snapshots[index]?.map((position) =>
+                position.market === parse(Address, marketUSDCAddress)
+                  ? { ...position, floatingDepositAssets: id === chain.id ? 40_000_000n : 60_000_000n }
+                  : position,
+              ),
+            ),
+          ],
+          [`${id}:at`, String(timestamp - 3601)],
+        ]),
+      ),
+    );
+
+    const response = await purchase(user, 9000);
+
+    expect(response.status).toBe(200);
+  });
+
+  it("races every network when a fresh split fails", async () => {
+    const user = await prepare("moved");
+    const snapshots = await recall(user);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const checker = await remoteClient
+      .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    await remoteKeeper.exaSend(
+      { name: "drain", op: "exa.collect" },
+      {
+        address: user.account,
+        abi: exaPluginAbi,
+        functionName: "collectDebit",
+        args: [
+          95_000_000n,
+          BigInt(timestamp),
+          await Panda.signIssuerOp(
+            { account: user.account, amount: 95_000_000n, timestamp },
+            issuer,
+            checker,
+            remote.id,
+          ),
+        ],
+      },
+    );
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: id === chain.id ? 40_000_000n : 60_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+
+    const response = await purchase(user, 9000);
+
+    expect(response.status).toBe(200);
+    expect(
+      traceCall.mock.calls.map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0]),
+    ).toContain(90_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("splits when a network that covers alone fails its trace", async () => {
+    const user = await prepare("overstated");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const checker = await remoteClient
+      .readContract({ address: user.account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    await remoteKeeper.exaSend(
+      { name: "drain", op: "exa.collect" },
+      {
+        address: user.account,
+        abi: exaPluginAbi,
+        functionName: "collectDebit",
+        args: [
+          40_000_000n,
+          BigInt(timestamp),
+          await Panda.signIssuerOp(
+            { account: user.account, amount: 40_000_000n, timestamp },
+            issuer,
+            checker,
+            remote.id,
+          ),
+        ],
+      },
+    );
+    await recall(user);
+    const original = traceClient.traceCall.bind(traceClient);
+    const traceCall = vi.spyOn(traceClient, "traceCall").mockImplementation(async (parameters) => {
+      const frame = await original(parameters);
+      const decoded = parameters.data && decodeFunctionData({ abi: exaPluginAbi, data: parameters.data });
+      return decoded?.functionName === "collectDebit" && decoded.args[0] === 90_000_000n
+        ? { ...frame, output: encodeErrorResult({ abi: auditorAbi, errorName: "InsufficientAccountLiquidity" }) }
+        : frame;
+    });
+
+    const response = await purchase(user, 9000);
+    const parts = traceCall.mock.calls.length;
+    const settled = await purchase(user, 9000, "created");
+
+    expect(response.status).toBe(200);
+    expect(
+      traceCall.mock.calls
+        .slice(0, parts)
+        .map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0])
+        .filter((value) => value !== 90_000_000n),
+    ).toHaveLength(1);
+    expect(settled.status).toBe(200);
+    const collections = await collected(user.cardId);
+    expect(collections.length).toBeGreaterThan(1);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(90_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("races every network when a fresh split stalls", async () => {
+    const user = await prepare("stalling");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: id === chain.id ? 40_000_000n : 60_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const traceCall = traceClient.traceCall.bind(traceClient);
+    const stalled = vi
+      .spyOn(traceClient, "traceCall")
+      .mockImplementation((parameters) =>
+        parameters.data && decodeFunctionData({ abi: exaPluginAbi, data: parameters.data }).args[0] === 90_000_000n
+          ? traceCall(parameters)
+          : new Promise(() => undefined),
+      );
+
+    const response = await purchase(user, 9000);
+
+    expect(response.status).toBe(200);
+    expect(
+      stalled.mock.calls.map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0]),
+    ).toContain(36_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("renews a cached split once one of its parts falls short", async () => {
+    const user = await prepare("overstated");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      Object.fromEntries(
+        [chain.id, remote.id].map((id, index) => [
+          id,
+          serialize(
+            snapshots[index]?.map((position) =>
+              position.market === parse(Address, marketUSDCAddress)
+                ? { ...position, floatingDepositAssets: id === chain.id ? 30_000_000n : 120_000_000n }
+                : position,
+            ),
+          ),
+        ]),
+      ),
+    );
+    const traceCall = traceClient.traceCall.bind(traceClient);
+    const stalled = vi
+      .spyOn(traceClient, "traceCall")
+      .mockImplementation((parameters) =>
+        parameters.data && decodeFunctionData({ abi: exaPluginAbi, data: parameters.data }).args[0] === 30_000_000n
+          ? new Promise(() => undefined)
+          : traceCall(parameters),
+      );
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(
+      stalled.mock.calls.map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0]),
+    ).toContain(30_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("renews old snapshots to split", async () => {
+    const user = await prepare("idle");
+    await recall(user);
+    const timestamp = Math.floor(Date.now() / 1000);
+    await redis.hset(liquidity(user.user), {
+      [`${chain.id}:at`]: timestamp - 3601,
+      [`${remote.id}:at`]: timestamp - 3601,
+    });
+
+    await expect(purchase(user, 15_000).then(({ status }) => status)).resolves.toBe(200);
+    await expect(purchase(user, 15_000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const collections = await collected(user.cardId);
+    expect(collections.map(({ chainId }) => chainId).toSorted()).toStrictEqual([chain.id, remote.id].toSorted());
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+    const renewed = await redis.hgetall(liquidity(user.user));
+    expect(Number(renewed[`${chain.id}:at`])).toBeGreaterThanOrEqual(timestamp);
+    expect(Number(renewed[`${remote.id}:at`])).toBeGreaterThanOrEqual(timestamp);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("splits when an old snapshot cannot be stored", async () => {
+    const user = await prepare("stuck");
+    await recall(user);
+    const timestamp = Math.floor(Date.now() / 1000);
+    await redis.hset(liquidity(user.user), {
+      [`${chain.id}:at`]: timestamp - 3601,
+      [`${remote.id}:at`]: timestamp - 3601,
+    });
+    const failure = new Error("redis failure");
+    vi.spyOn(redis, "hset").mockRejectedValueOnce(failure);
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, {
+      level: "warning",
+      tags: { chainId: expect.any(Number) as number },
+    });
+  });
+
+  it("declines when a split network fails", async () => {
+    const user = await prepare("broken");
+    await recall(user);
+    const failure = new Error("trace failure");
+    vi.spyOn(traceClient, "traceCall").mockRejectedValue(failure);
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(569);
+    expect(captureException).toHaveBeenCalledWith(failure, { level: "warning", tags: { chainId: chain.id } });
+    expect(captureException).toHaveBeenCalledWith(new Error("network failure"));
+  });
+
+  it("renews an unreadable snapshot", async () => {
+    const user = await prepare("unreadable");
+    await recall(user);
+    await redis.hset(liquidity(user.user), String(chain.id), "bad");
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(SyntaxError), { level: "warning" });
+  });
+
+  it("renews snapshots out of reach", async () => {
+    const user = await prepare("unreachable");
+    await recall(user);
+    const failure = new Error("redis failure");
+    vi.spyOn(redis, "hgetall").mockRejectedValueOnce(failure);
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, { level: "warning" });
+  });
+
+  it("renews snapshots too slow", async () => {
+    const user = await prepare("slow");
+    await recall(user);
+    vi.spyOn(redis, "hgetall").mockReturnValueOnce(new Promise(() => undefined));
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(spans.map(({ data }) => data["panda.snapshot"])).toContain("late");
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("traces every network before snapshots arrive", async () => {
+    const user = await prepare("eager");
+    await recall(user);
+    const snapshot = await redis.hgetall(liquidity(user.user));
+    const { promise, resolve } = Promise.withResolvers<Record<string, string>>();
+    vi.spyOn(redis, "hgetall").mockReturnValueOnce(promise as never);
+    const traceCall = traceClient.traceCall.bind(traceClient);
+    vi.spyOn(traceClient, "traceCall").mockImplementation((...parameters) => {
+      resolve(snapshot);
+      return traceCall(...parameters);
+    });
+
+    const response = await purchase(user, 15_000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("authorizes covered spends before snapshots arrive", async () => {
+    const user = await prepare("prompt");
+    await recall(user);
+    const snapshot = await redis.hgetall(liquidity(user.user));
+    const { promise, resolve } = Promise.withResolvers<Record<string, string>>();
+    vi.spyOn(redis, "hgetall").mockReturnValueOnce(promise as never);
+    const set = redis.set.bind(redis);
+    vi.spyOn(redis, "set").mockImplementation(((...parameters: Parameters<typeof set>) => {
+      resolve(snapshot);
+      return set(...parameters);
+    }) as never);
+
+    const response = await purchase(user, 5000);
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("races every network when snapshots exceed the amount", async () => {
+    const user = await prepare("short");
+    const snapshots = await recall(user);
+    await redis.hset(
+      liquidity(user.user),
+      String(chain.id),
+      serialize(
+        snapshots[0].map((position) =>
+          position.market === parse(Address, marketUSDCAddress)
+            ? { ...position, floatingDepositAssets: 300_000_000n }
+            : position,
+        ),
+      ),
+    );
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+
+    const response = await purchase(user, 25_000);
+
+    expect(response.status).toBe(557);
+    expect(
+      traceCall.mock.calls.map(([{ data }]) => data && decodeFunctionData({ abi: exaPluginAbi, data }).args[0]),
+    ).toContain(250_000_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("collects when a snapshot cannot be stored", async () => {
+    const user = await prepare("forgetful");
+    const failure = new Error("redis failure");
+    vi.spyOn(redis, "hset").mockRejectedValueOnce(failure);
+
+    const response = await purchase(user, 15_000, "created");
+
+    expect(response.status).toBe(200);
+    expect(captureException).toHaveBeenCalledWith(failure, {
+      level: "warning",
+      tags: { chainId: expect.any(Number) as number },
+    });
+    const collections = await collected(user.cardId);
+    expect(collections.reduce((total, { amount }) => total + amount, 0n)).toBe(150_000_000n);
+  });
+
+  it("collects when a snapshot write stalls", async () => {
+    const user = await prepare("unflushed"); // cspell:ignore unflushed
+    vi.spyOn(redis, "hset").mockReturnValueOnce(new Promise(() => undefined) as never);
+
+    const response = await purchase(user, 15_000, "created");
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalledWith(new Error("snapshot timeout"), expect.anything());
+  });
+
+  it("fails collection when a snapshot read stalls", async () => {
+    const user = await prepare("stalled");
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: { functionName: string }) =>
+      parameters.functionName === "exactly"
+        ? new Promise(() => undefined)
+        : readContract(parameters as never)) as typeof readContract);
+
+    const response = await purchase(user, 15_000, "created");
+
+    expect(response.status).toBe(569);
+    expect(captureException).toHaveBeenCalledWith(new Error("snapshot timeout"), {
+      level: "warning",
+      tags: { chainId: expect.any(Number) as number },
+    });
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, user.cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("reports snapshot failures after collection", async () => {
+    const user = await prepare("receipt");
+    const failure = new Error("redis failure");
+    const hset = vi.spyOn(redis, "hset").mockRejectedValue(failure);
+    onTestFinished(() => hset.mockRestore());
+
+    await expect(purchase(user, 5000, "created").then(({ status }) => status)).resolves.toBe(200);
+
+    const [collection] = await collected(user.cardId);
+    await vi.waitFor(() =>
+      expect(captureException).toHaveBeenCalledWith(failure, {
+        level: "warning",
+        tags: { chainId: collection?.chainId },
+      }),
+    );
+  });
+
+  async function prepare(name: string, mode = 0) {
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const address = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer.address), y: zeroHash });
+    const user = {
+      account: address,
+      authorizedAt: new Date().toISOString(),
+      cardId: `${name}-${address}`,
+      signer,
+      user: `${name}-${address}`,
+    };
+    const create = {
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(signer.address), y: 0n }]],
+    } as const;
+    const mint = {
+      address: usdcAddress,
+      abi: mockERC20Abi,
+      functionName: "mint",
+      args: [address, 100_000_000n],
+    } as const;
+    const poke = { address, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] } as const;
+    await Promise.all([
+      keeper.exaSend({ name: "create account", op: "exa.account" }, create),
+      remoteKeeper.exaSend(
+        { name: "allow", op: "exa.firewall" },
+        {
+          address: await remoteKeeper
+            .readContract({
+              address: parse(Address, chains.get(remote.id)?.exaPreviewer),
+              abi: exaPreviewerAbi,
+              functionName: "discover",
+              args: [[]],
+            })
+            .then(({ firewall }) => firewall),
+          abi: firewallAbi,
+          functionName: "allow",
+          args: [address, true],
+        },
+      ),
+    ]);
+    await Promise.all([
+      keeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+      remoteKeeper.exaSend({ name: "create account", op: "exa.account" }, create),
+    ]);
+    await Promise.all([
+      keeper.exaSend({ name: "poke", op: "exa.poke" }, poke),
+      remoteKeeper.exaSend({ name: "mint usdc", op: "tx.mint" }, mint),
+    ]);
+    await remoteKeeper.exaSend({ name: "poke", op: "exa.poke" }, poke);
+    await database.insert(credentials).values([
+      {
+        id: address,
+        publicKey: new Uint8Array(),
+        account: address,
+        factory: exaAccountFactoryAddress,
+        pandaId: user.user,
+      },
+    ]);
+    await database
+      .insert(cards)
+      .values([{ id: user.cardId, credentialId: address, tenant: "OP", lastFour: "3000", mode }]);
+    onTestFinished(() => Panda.getMutex(address)?.release());
+    return user;
+  }
+
+  function recall({ account: address, user }: { account: Address; user: string }) {
+    return Promise.all([remember(redis, user, address, chain.id), remember(redis, user, address, remote.id)]);
+  }
+
+  async function collected(cardId: string) {
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+    const { bodies } = parse(Bodies, transaction?.payload);
+    return Promise.all(
+      bodies.map(async ({ chainId, collected: recorded }, index) => {
+        const hash = transaction?.hashes[index] as Hex;
+        const client = clients.get(chainId);
+        return {
+          amount:
+            hash === zeroHash || !client
+              ? 0n
+              : usdcToAddress(
+                  await client.waitForTransactionReceipt({ hash, confirmations: 0 }),
+                  Panda.collectors(chainId)[0],
+                ),
+          chainId,
+          recorded: recorded === undefined ? undefined : BigInt(recorded),
+        };
+      }),
+    );
+  }
+});
+
+const Bodies = object({
+  bodies: array(looseObject({ chainId: number(), collected: optional(string()) })),
 });
 
 describe("card notification", () => {
@@ -7017,7 +10322,7 @@ describe("concurrency", () => {
 
       sign(true);
 
-      await expect(collect).resolves.toHaveProperty("status", 200);
+      await expect(collect).resolves.toHaveProperty("status", 569);
       await expect(
         database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
       ).resolves.toHaveProperty("hashes", [expect.any(String)]);
@@ -10663,6 +13968,25 @@ describe("webhooks", () => {
   });
 });
 
+function purchase(
+  { authorizedAt, cardId, user }: { authorizedAt: string; cardId: string; user: string },
+  amount: number,
+  action: "created" | "requested" = "requested",
+) {
+  return appClient.index.$post({
+    ...authorization,
+    json: {
+      ...authorization.json,
+      action,
+      body: {
+        ...authorization.json.body,
+        id: cardId,
+        spend: { ...authorization.json.body.spend, amount, authorizedAt, cardId, userId: user },
+      },
+    },
+  });
+}
+
 const authorization = {
   header: { signature: "panda-signature" },
   json: {
@@ -10979,8 +14303,9 @@ vi.mock("debug", () => {
   return { default: createDebug };
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await redis.del(liquidity(authorization.json.body.spend.userId));
 });
 
 afterAll(() => Promise.all([refund.close(), hookQueue.close()]));
