@@ -9,7 +9,7 @@ import { getTokens, Separator, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
-import chain, { chains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 
 import { Copy } from "../../../generated/icons/Copy";
@@ -36,12 +36,12 @@ export default function TransactionDetails({
     ? Number(operation.id.split(":")[0])
     : item.type === "bridge"
       ? item.sourceChainId
-      : chain.id;
+      : (("chainId" in item ? item.chainId : undefined) ?? chain.id);
   const { data: source } = useQuery({
     ...lifiChainsOptions,
     select: (supported) => supported.find(({ id }) => id === chainId),
   });
-  const local = chainId === chain.id ? chain : chains.get(chainId);
+  const local = chainId === chain.id ? chain : alchemyChains.get(chainId);
   const network = local
     ? { name: local.name, explorer: local.blockExplorers?.default.url }
     : { name: source?.name ?? String(chainId), explorer: source?.metamask.blockExplorerUrls[0]?.replace(/\/$/, "") };
