@@ -8,7 +8,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceStrict } from "date-fns";
 
-import { marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import Empty from "./Empty";
@@ -53,7 +53,7 @@ export default function Pay() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
-  const { checking: checkingRollover, check: checkRollover, cancel: cancelRollover } = useRolloverCheck();
+  const { checking: checkingRollover, check: checkRollover, cancel: cancelRollover } = useRolloverCheck(chain.id);
   useFocusEffect(useCallback(() => cancelRollover, [cancelRollover]));
   const { market: exaUSDC } = useAsset(marketUSDCAddress);
   const { markets, timestamp, refetch } = useMarkets({ refetchInterval: 30_000 });

@@ -48,7 +48,7 @@ export default function HomeActions() {
   const scale = column && widest ? Math.min(1, (column * 0.94) / widest) : 1;
 
   const { plugin, refetch: refetchPlugin } = useExaPlugin(chain.id);
-  const { proposalManager, failed: managerFailed, refetch: refetchManager } = useProposalManagerQuery();
+  const { proposalManager, failed: managerFailed, refetch: refetchManager } = useProposalManagerQuery(chain.id);
   const retryingRef = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const { isPending } = useReadContract({

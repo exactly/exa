@@ -2,21 +2,20 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { BaseError, ExecutionRevertedError, type Address } from "viem";
 
-import chain from "@exactly/common/generated/chain";
 import { exaPluginAbi } from "@exactly/common/generated/hooks";
 
 import queryClient from "./queryClient";
 import useExaPlugin from "./useExaPlugin";
 import exa from "./wagmi/exa";
 
-export default function useProposalManager() {
-  return useProposalManagerQuery().proposalManager;
+export default function useProposalManager(chainId: number) {
+  return useProposalManagerQuery(chainId).proposalManager;
 }
 
-export function useProposalManagerQuery() {
-  const { plugin, failed, refetch: refetchPlugin } = useExaPlugin(chain.id, Infinity);
+export function useProposalManagerQuery(chainId: number) {
+  const { plugin, failed, refetch: refetchPlugin } = useExaPlugin(chainId, Infinity);
   const installed = useQuery({
-    ...installedProposalManagerOptions(plugin),
+    ...installedProposalManagerOptions(plugin, chainId),
     enabled: !!plugin,
     refetchInterval: ({ state }) => (state.error ? 20_000 : false),
   });
@@ -27,14 +26,14 @@ export function useProposalManagerQuery() {
     refetch: async () => {
       const found = plugin ?? (await refetchPlugin());
       if (found === undefined) return;
-      return queryClient.fetchQuery(installedProposalManagerOptions(found)).catch(() => undefined);
+      return queryClient.fetchQuery(installedProposalManagerOptions(found, chainId)).catch(() => undefined);
     },
   };
 }
 
-function installedProposalManagerOptions(plugin: Address | undefined) {
+function installedProposalManagerOptions(plugin: Address | undefined, chainId: number) {
   return queryOptions({
-    queryKey: ["plugin", "proposalManager", chain.id, plugin],
+    queryKey: ["plugin", "proposalManager", chainId, plugin],
     queryFn: async () => {
       if (!plugin) throw new Error("no plugin");
       try {
@@ -42,7 +41,7 @@ function installedProposalManagerOptions(plugin: Address | undefined) {
           address: plugin,
           abi: exaPluginAbi,
           functionName: "proposalManager",
-          chainId: chain.id,
+          chainId,
         });
       } catch (error: unknown) {
         if (error instanceof BaseError && error.walk((cause) => cause instanceof ExecutionRevertedError) !== null) {

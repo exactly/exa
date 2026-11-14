@@ -123,8 +123,8 @@ export default function Repay() {
     query: { enabled: !!account && !!bytecode && !!maturity },
   });
 
-  const proposalManager = useProposalManager();
-  const proposalPreview = useProposalPreview({ account });
+  const proposalManager = useProposalManager(chain.id);
+  const proposalPreview = useProposalPreview({ account, chainId: chain.id });
   useEffect(() => {
     if (proposalPreview.error) toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
   }, [proposalPreview.error, t]);
@@ -277,6 +277,7 @@ export default function Repay() {
     isPending: isSimulatingRepay,
   } = useSimulateProposal({
     account,
+    chainId: chain.id,
     amount: maxRepay,
     market: selectedAsset.address,
     proposalType: ProposalType.RepayAtMaturity,
@@ -291,6 +292,7 @@ export default function Repay() {
     isPending: isSimulatingCrossRepay,
   } = useSimulateProposal({
     account,
+    chainId: chain.id,
     amount: maxAmountIn,
     market: selectedAsset.address,
     proposalType: ProposalType.CrossRepayAtMaturity,
