@@ -32,6 +32,7 @@ import { cards, transactions } from "../../database/schema";
 import t, { f } from "../../i18n";
 import { own } from "../../supervise";
 import { emit } from "../../utils/events";
+import remember from "../../utils/liquidity";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet from "../../utils/wallet";
 import { name as hookName } from "../hook/job";
@@ -165,7 +166,14 @@ export default function worker({
                 ? spend.authorizedAmount - spend.amount
                 : undefined;
         if (cents === undefined || cents <= 0) throw new Error("refund amount not found");
-        if (cents * 10_000 !== amount) throw new UnrecoverableError("amount mismatch");
+        if (
+          spend.status === "reversed" || spend.amount < 0
+            ? cents * 10_000 !== amount
+            : amount <= 0 || amount > cents * 10_000 || amount % 10_000 !== 0
+        ) {
+          throw new UnrecoverableError("amount mismatch");
+        }
+        const refund = amount / 10_000;
         span.setAttribute("refund.amount", amount);
         const card = await database.query.cards.findFirst({
           columns: { mode: true },
@@ -177,7 +185,7 @@ export default function worker({
         const user = await panda.getUser(spend.userId);
         if (!user.isActive) throw new Error("user is not active");
         const [{ parameters }, contracts] = await Promise.all([
-          panda.getWithdrawal(cents, parse(Address, refunderContract), parse(Address, refunder.address)),
+          panda.getWithdrawal(refund, parse(Address, refunderContract), parse(Address, refunder.address)),
           panda.getContracts(),
         ]);
         const target = contracts.find(
@@ -278,6 +286,7 @@ export default function worker({
               async onHash(hash) {
                 const body = {
                   ...requestBody,
+                  refunded: String(amount),
                   createdAt:
                     requestBody.action === "completed"
                       ? requestBody.body.spend.postedAt
@@ -311,8 +320,11 @@ export default function worker({
                 });
                 if (tx?.cardId !== spend.cardId) throw new Error("transaction card mismatch");
               },
-              onReceipt: ({ blockNumber, status, transactionHash }) => {
+              onReceipt({ blockNumber, status, transactionHash }) {
                 if (status === "reverted") return;
+                remember(bullmq, spend.userId, account, chain.id).catch((error: unknown) =>
+                  captureException(error, { level: "warning", tags: { chainId: chain.id } }),
+                );
                 emit(bullmq, account, "card", { block: blockNumber });
                 return hook
                   .enqueue(
@@ -344,7 +356,7 @@ export default function worker({
             throw Object.assign(new UnrecoverableError(revertReason(revert)), { cause: revert });
           });
         if (!receipt) return;
-        const refundAmountUsd = cents / 100;
+        const refundAmountUsd = refund / 100;
         onesignal
           .sendPushNotification({
             userId: account,
