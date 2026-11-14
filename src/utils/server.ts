@@ -7,7 +7,7 @@ import { sdk } from "@farcaster/miniapp-sdk";
 import { getTraceData, SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
 import { getActiveSpan, startInactiveSpan, withActiveSpan } from "@sentry/react-native";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
-import { onlineManager } from "@tanstack/react-query";
+import { infiniteQueryOptions, onlineManager, type InfiniteData } from "@tanstack/react-query";
 import { getConnection, signMessage } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
@@ -705,19 +705,123 @@ async function getActivity(
   if (typeof activity === "string" || activity instanceof Uint8Array) throw new Error("bad activity response");
   return activity;
 }
-queryClient.setQueryDefaults(["activity"], {
-  staleTime: 60_000,
-  gcTime: isServer ? Infinity : 60 * 60_000,
-  queryFn: () =>
-    getActivity({
-      include: ["card", "pay", "received", "repay", "sent", "loan", "rollover", "swap", "liquidation", "bridge"],
-    }),
+const activityPage = 50;
+const activityQuery = {
+  include: ["card", "pay", "received", "repay", "sent", "loan", "rollover", "swap", "liquidation", "bridge"],
+  limit: String(activityPage),
+} satisfies NonNullable<Parameters<typeof api.activity.$get>[0]>["query"];
+const collator = new Intl.Collator(undefined, { numeric: true });
+queryClient.setQueryDefaults(["activity"], { staleTime: 60_000, gcTime: isServer ? Infinity : 60 * 60_000 });
+export const activityOptions = infiniteQueryOptions<
+  Activity,
+  Error,
+  InfiniteData<Activity>,
+  string[],
+  { before?: string }
+>({
+  queryKey: ["activity"],
+  initialPageParam: {},
+  queryFn: ({ pageParam }) => getActivity({ ...activityQuery, ...pageParam }),
+  getNextPageParam: (page) => {
+    const last = page.at(-1);
+    return page.length >= activityPage && last ? { before: `${last.timestamp},${last.id}` } : undefined;
+  },
   meta: { events: ["activity", "card", "pay"], rerun: true },
 });
+export function refreshActivity() {
+  queryClient.setQueryData(
+    activityOptions.queryKey,
+    (data) => data && { pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1) },
+  );
+  return queryClient.invalidateQueries({ queryKey: activityOptions.queryKey, exact: true });
+}
+export async function mergeActivity() {
+  const query = queryClient.getQueryCache().find<Activity, Error, InfiniteData<Activity>>({
+    queryKey: activityOptions.queryKey,
+    exact: true,
+  });
+  const merge = { stale: false };
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.query === query &&
+      event.action.type === "fetch" &&
+      !event.action.meta?.fetchMore
+    ) {
+      merge.stale = true;
+    }
+  });
+  let latest: Activity;
+  try {
+    latest = await queryClient.fetchQuery({
+      queryKey: ["activity", "latest"],
+      queryFn: () => getActivity(activityQuery),
+      staleTime: 0,
+      gcTime: 0,
+    });
+    while (query?.state.fetchStatus === "fetching" && query.promise) await query.promise.catch(() => undefined);
+  } finally {
+    unsubscribe();
+  }
+  const data = queryClient.getQueryData(activityOptions.queryKey);
+  if (!data || merge.stale) return;
+  const fresh = new Map(latest.map(({ id, timestamp }) => [id, timestamp]));
+  const oldest = latest.length >= activityPage ? latest.at(-1) : undefined;
+  if (oldest && !data.pages.some((page) => page.some(({ id, timestamp }) => fresh.get(id) === timestamp))) {
+    return refreshActivity();
+  }
+  const rows = [
+    ...latest,
+    ...data.pages.flat().filter((item) => !fresh.has(item.id) && oldest && newest(item, oldest) > 0),
+  ];
+  const count = Math.max(1, Math.floor(rows.length / activityPage));
+  const head = rows.length - (count - 1) * activityPage;
+  const pages = Array.from({ length: count }, (_, index) =>
+    index === 0 ? rows.slice(0, head) : rows.slice(head + (index - 1) * activityPage, head + index * activityPage),
+  );
+  queryClient.setQueryData(activityOptions.queryKey, {
+    pages,
+    pageParams: pages.map((_, index) => {
+      const last = pages[index - 1]?.at(-1);
+      return last ? { before: `${last.timestamp},${last.id}` } : {};
+    }),
+  });
+}
+function newest(a: Activity[number], b: Activity[number]) {
+  return b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id);
+}
+export function syncActivity() {
+  return (queryClient.getQueryData(activityOptions.queryKey)?.pages.length ?? 0) > 1
+    ? mergeActivity()
+    : queryClient.invalidateQueries({ queryKey: activityOptions.queryKey, exact: true });
+}
+export async function findActivity(id: string) {
+  const cached = await queryClient.ensureInfiniteQueryData(activityOptions);
+  if (!cached.pages.some((page) => page.some((entry) => entry.id === id))) await mergeActivity();
+  const { pages } = queryClient.getQueryData(activityOptions.queryKey) ?? cached;
+  const item = pages.flat().find((entry) => entry.id === id);
+  if (item) return item;
+  const last = pages.at(-1);
+  let cursor = last && last.length >= activityPage ? last.at(-1) : undefined;
+  while (cursor) {
+    const { timestamp, id: previous } = cursor;
+    const page = await getActivity({ ...activityQuery, limit: "1000", before: `${timestamp},${previous}` });
+    const found = page.find((entry) => entry.id === id);
+    if (found) return found;
+    cursor = page.length >= 1000 && !page.some((entry) => entry.id === previous) ? page.at(-1) : undefined;
+  }
+  return null;
+}
 queryClient.setQueryDefaults(["activity", "card"], {
   queryFn: async () => {
     const activity = await getActivity({ include: "card" });
-    return activity.filter((item): item is CardActivity => item.type === "card" || item.type === "panda");
+    const cards = activity.filter((item): item is CardActivity => item.type === "card" || item.type === "panda");
+    const fresh = new Map(cards.map((item) => [item.id, item]));
+    queryClient.setQueryData(
+      activityOptions.queryKey,
+      (data) => data && { ...data, pages: data.pages.map((page) => page.map((item) => fresh.get(item.id) ?? item)) },
+    );
+    return cards;
   },
   meta: { events: ["card"] },
 });

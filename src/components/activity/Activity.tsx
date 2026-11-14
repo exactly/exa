@@ -1,13 +1,13 @@
-import React, { memo, use, useCallback, useMemo, useRef, useState } from "react";
+import React, { memo, use, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { PixelRatio, useWindowDimensions } from "react-native";
 
 import { useFocusEffect } from "expo-router";
 
-import { useTheme } from "tamagui";
+import { Spinner, useTheme } from "tamagui";
 
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
 import ActivityItem from "./ActivityItem";
@@ -16,23 +16,33 @@ import Loading from "./Loading";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient, { type ActivityItem as ActivityEvent } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import { activityOptions, refreshActivity, syncActivity } from "../../utils/server";
 import useTabPress from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
 import ProcessingBalanceBanner from "../shared/ProcessingBalanceBanner";
 import ProposalBanner from "../shared/ProposalBanner";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
+import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Activity() {
-  const { data: activity, isPending } = useQuery<ActivityEvent[]>({ queryKey: ["activity"] });
+  const {
+    data: activity,
+    fetchNextPage,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    isPending,
+  } = useInfiniteQuery({ ...activityOptions, select: ({ pages }) => pages.flat() });
+  const { t } = useTranslation();
   const { fontScale } = useWindowDimensions();
   const theme = useTheme();
-  const [limit, setLimit] = useState(page);
 
   const layout = useMemo(() => {
-    const events = activity?.slice(0, limit) ?? [];
+    const events: ActivityEvent[] = activity ?? [];
     const items: ActivityItemType[] = [];
     const stickies: number[] = [];
     const dateHeight = PixelRatio.roundToNearestPixel(21 * fontScale) + 16;
@@ -51,20 +61,21 @@ export default function Activity() {
     }
 
     return { items, stickies, dateHeight };
-  }, [activity, fontScale, limit]);
+  }, [activity, fontScale]);
   const filled = layout.items.length > 0 || isPending;
 
   const listRef = useRef<FlashListRef<ActivityItemType>>(null);
   useFocusEffect(
     useCallback(() => {
-      queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }).catch(reportError);
+      Promise.all([
+        syncActivity(),
+        queryClient.invalidateQueries({ queryKey: ["activity", "card"], exact: true }),
+      ]).catch(reportError);
     }, []),
   );
   useTabPress("activity", () => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    refresh()
-      .then(() => setLimit(page))
-      .catch(reportError);
+    refresh().catch(reportError);
   });
 
   return (
@@ -83,20 +94,44 @@ export default function Activity() {
           refreshControl={<RefreshControl onRefresh={refresh} reloads />}
           ListHeaderComponent={<ListHeader title={filled} />}
           ListEmptyComponent={isPending ? <Loading dateHeight={layout.dateHeight} /> : <Empty />}
+          ListFooterComponent={
+            isFetchingNextPage ? (
+              <View padded alignItems="center">
+                <Spinner color="uiBrandSecondary" />
+              </View>
+            ) : isFetchNextPageError ? (
+              <View padded alignItems="center">
+                <Button
+                  outlined
+                  onPress={() => {
+                    fetchNextPage({ cancelRefetch: false }).catch(reportError);
+                  }}
+                >
+                  <Button.Text>{t("Retry")}</Button.Text>
+                </Button>
+              </View>
+            ) : null
+          }
           data={layout.items}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
           getItemType={getItemType}
           onEndReachedThreshold={1}
-          onEndReached={() => setLimit((current) => (activity && current < activity.length ? current + page : current))}
+          onEndReached={() => {
+            if (!hasNextPage || isFetchingNextPage) return;
+            const refetching = isFetching;
+            fetchNextPage({ cancelRefetch: false })
+              .then((result) =>
+                refetching && result.hasNextPage ? fetchNextPage({ cancelRefetch: false }) : undefined,
+              )
+              .catch(reportError);
+          }}
           stickyHeaderIndices={layout.stickies}
         />
       </View>
     </SafeView>
   );
 }
-
-const page = 40;
 
 type ActivityItemType =
   | { date: string; height: number; type: "header" }
@@ -132,7 +167,11 @@ const HeaderRow = memo(function HeaderRow({ date, height }: { date: string; heig
 HeaderRow.displayName = "HeaderRow";
 
 function refresh() {
-  return Promise.all([queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }), refreshNetworks()]);
+  return Promise.all([
+    refreshActivity(),
+    queryClient.invalidateQueries({ queryKey: ["activity", "card"], exact: true }),
+    refreshNetworks(),
+  ]);
 }
 
 function renderItem({ item }: { item: ActivityItemType }) {
