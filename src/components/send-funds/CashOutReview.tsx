@@ -44,7 +44,7 @@ import {
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, startOfframp } from "../../utils/server";
+import { APIError, refreshActivity, startOfframp } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useCover from "../../utils/useCover";
@@ -182,7 +182,7 @@ export default function CashOutReview() {
     },
     onSuccess: () => {
       queryClient.setQueryData<OfframpAttempt>(attemptKey, { id: crypto.randomUUID() });
-      queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+      refreshActivity().catch(reportError);
     },
     onError: (error) => {
       if (error.message === "order expired") return;

@@ -29,7 +29,7 @@ import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import sameName from "../../utils/sameName";
-import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
+import { APIError, getRampQuote, listExternalAccounts, refreshActivity } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useCover from "../../utils/useCover";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -120,7 +120,7 @@ export default function Review() {
       return receipt?.transactionHash;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+      refreshActivity().catch(reportError);
     },
     onError: (error) => {
       reportError(error);
