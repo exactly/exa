@@ -6538,7 +6538,7 @@ describe("pay", () => {
           segment: createSegment("segment"),
         }).app,
       );
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+      const request = vi.spyOn(publicClient, "request").mockResolvedValue(null);
       for (const payload of [
         {
           event: "SYNTHETIC_STATUS_UPDATE",
@@ -6597,6 +6597,7 @@ describe("pay", () => {
           payload: { type: "pay", bodies: [{ paymentAssetAmount: "1.706,37" }] },
         },
       ]);
+      request.mockRestore();
       const after = await list("block-pay-bundle");
 
       function item(index: number) {
