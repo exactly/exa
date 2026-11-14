@@ -474,7 +474,7 @@ function FirstMaturityCard({
 function refresh() {
   return Promise.all([
     refreshNetworks(),
-    queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }),
+    queryClient.invalidateQueries({ queryKey: ["activity", "card"], exact: true }),
     queryClient.invalidateQueries({ queryKey: ["activity", "statement"] }),
   ]);
 }
