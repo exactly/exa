@@ -5,7 +5,7 @@ import "../mocks/sentry";
 import { walletClient } from "../mocks/wallet";
 
 import { captureException, setUser } from "@sentry/node";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -130,7 +130,7 @@ const markets = await anvilClient.readContract({
   functionName: "allMarkets",
 });
 
-describe.concurrent("validation", () => {
+describe("validation", () => {
   it("fails with no auth", async () => {
     const response = await appClient.index.$get();
 
@@ -152,6 +152,50 @@ describe.concurrent("validation", () => {
     );
 
     expect(response.status).toBe(400);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+      fingerprint: ["{{ default }}", "bad request"],
+      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+    });
+  });
+
+  it.each([
+    ["invalid cursor", { limit: "1", before: "yesterday" }, expect.stringMatching(/^Invalid format: /) as unknown],
+    ["invalid cursor month", { limit: "1", after: "2026-99-01T00:00:00.000Z,1" }, "invalid cursor"],
+    ["invalid cursor day", { limit: "1", before: "2026-02-30T00:00:00.000Z,1" }, "invalid cursor"],
+    ["out of range cursor", { limit: "1", before: "2026-01-01T00:00:00.000Z,99999999999:1:1:1" }, "invalid cursor"],
+    [
+      "oversized block cursor",
+      { limit: "1", before: `2026-01-01T00:00:00.000Z,1:${"9".repeat(79)}:1:1` },
+      "invalid cursor",
+    ],
+    ["zero limit", { limit: "0" }, String.raw`Invalid format: Expected /^(?:[1-9]\d{0,2}|1000)$/ but received "0"`],
+    [
+      "oversized limit",
+      { limit: "1001" },
+      String.raw`Invalid format: Expected /^(?:[1-9]\d{0,2}|1000)$/ but received "1001"`,
+    ],
+    ["padded limit", { limit: "01" }, String.raw`Invalid format: Expected /^(?:[1-9]\d{0,2}|1000)$/ but received "01"`],
+    [
+      "both cursors",
+      { limit: "1", before: "2026-01-01T00:00:00.000Z,1", after: "2026-01-01T00:00:00.000Z,1" },
+      "bad cursor",
+    ],
+  ])("fails with %s", async (_, query, message) => {
+    const response = await appClient.index.$get({ query }, { headers: { "test-credential-id": "activity" } });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "bad request",
+    });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
+      fingerprint: ["{{ default }}", "bad request"],
+      contexts: {
+        validation: expect.objectContaining({
+          issues: [expect.objectContaining({ message })],
+          success: false,
+        }) as unknown,
+      },
+    });
   });
 
   it("succeeds with valid credential", async () => {
@@ -401,6 +445,7 @@ describe("onchain", () => {
     });
 
     const legacy = await appClient.index.$get({}, { headers });
+    const page = await appClient.index.$get({ query: { limit: "1" } }, { headers });
     const paid = await appClient.index.$get({ query: { include: ["pay", "loan"] } }, { headers });
     const released = await appClient.index.$get(
       { query: { include: ["card", "pay", "received", "repay", "sent"] } },
@@ -421,6 +466,8 @@ describe("onchain", () => {
 
     expect(legacy.status).toBe(200);
     await expect(legacy.json()).resolves.toStrictEqual([]);
+    expect(page.status).toBe(200);
+    await expect(page.json()).resolves.toStrictEqual([]);
     expect(released.status).toBe(200);
     await expect(released.json()).resolves.toStrictEqual([]);
     expect(paid.status).toBe(200);
@@ -1655,6 +1702,58 @@ describe.concurrent("authenticated", () => {
       });
     });
 
+    it("normalizes card timestamps with offsets", async () => {
+      const offsets = ["+05", " -03:30"];
+      try {
+        await database.insert(transactions).values(
+          offsets.map((offset, index) => ({
+            id: `offset-${index}`,
+            cardId: "first-activity-card",
+            hashes: [zeroHash],
+            payload: {
+              type: "panda",
+              bodies: [
+                {
+                  action: "created",
+                  resource: "transaction",
+                  createdAt: `2025-12-20T01:00:00${offset}`,
+                  body: { id: `offset-${index}`, spend: spendTemplate },
+                },
+              ],
+            },
+          })),
+        );
+        const response = await appClient.index.$get(
+          { query: { include: "card" } },
+          { headers: { "test-credential-id": "bob" } },
+        );
+
+        expect(response.status).toBe(200);
+        const purchase = {
+          currency: "ARS",
+          amount: 100,
+          merchant: { name: "once", city: "Buenos Aires", country: "ARG", state: "", mcc: "once" },
+          operations: [],
+          type: "panda",
+          usdAmount: 100,
+          status: "pending",
+          cardId: "first-activity-card",
+          lastFour: "1234",
+        };
+        expect(
+          ((await response.json()) as { id: string }[]).filter(({ id }) =>
+            offsets.some((_, index) => id === `offset-${index}`),
+          ),
+        ).toStrictEqual([
+          { id: "offset-1", ...purchase, timestamp: "2025-12-20T04:30:00.000Z" },
+          { id: "offset-0", ...purchase, timestamp: "2025-12-19T20:00:00.000Z" },
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        await database.delete(transactions).where(inArray(transactions.id, ["offset-0", "offset-1"]));
+      }
+    });
+
     it("reports bad transaction", async () => {
       await database
         .insert(transactions)
@@ -1966,6 +2065,109 @@ describe.concurrent("authenticated", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/json");
       expect(Array.isArray(await response.json())).toBe(true);
+    });
+
+    it("pages through every activity", async () => {
+      const include = [
+        "card",
+        "received",
+        "repay",
+        "sent",
+        "loan",
+        "rollover",
+        "swap",
+        "liquidation",
+        "bridge",
+      ] as const;
+      const headers = { "test-credential-id": "bob" };
+      const before = await appClient.index.$get({ query: { include: [...include] } }, { headers });
+      const tie = ((await before.json()) as { timestamp: string; type: string }[]).find(({ type }) => type === "loan");
+      assert.ok(tie, "expected fixture loan");
+      const ids = ["99999z", "letter-first", "milliseconds"];
+      try {
+        await database.insert(transactions).values(
+          ids.map((id, index) => ({
+            id,
+            cardId: "first-activity-card",
+            hashes: [padHex(toHex(index + 1), { size: 32 })],
+            payload: {
+              operation_id: id,
+              type: "cryptomate",
+              data: {
+                created_at: id === "milliseconds" ? tie.timestamp.replace(".000Z", ".500Z") : tie.timestamp,
+                bill_amount: 1,
+                transaction_amount: 1200,
+                transaction_currency_code: "ARS",
+                merchant_data: { name: "Merchant", country: "ARG", city: "Buenos Aires", state: "BA" },
+              },
+            },
+          })),
+        );
+        const full = await appClient.index.$get({ query: { include: [...include] } }, { headers });
+        expect(full.status).toBe(200);
+        const all = (await full.json()) as { id: string; timestamp: string; type: string }[];
+        expect(all.map(({ id }) => id).filter((id) => ids.includes(id))).toStrictEqual([
+          "milliseconds",
+          "letter-first",
+          "99999z",
+        ]);
+        const fixture = all.slice(all.findIndex(({ id }) => id === "milliseconds"));
+        expect(new Set(fixture.map(({ type }) => type)).size).toBeGreaterThan(5);
+        const known = new Set(all.map(({ id }) => id));
+
+        const start = all.at(-fixture.length - 1);
+        const oldest = all.at(-1);
+        assert.ok(oldest, "expected activity");
+        await Promise.all(
+          [1, 2, 3, 7].flatMap((limit) => [
+            (async () => {
+              const pages: (typeof all)[] = [];
+              let cursor = start && `${start.timestamp},${start.id}`;
+              do {
+                const response = await appClient.index.$get(
+                  { query: { include: [...include], limit: String(limit), ...(cursor && { before: cursor }) } },
+                  { headers },
+                );
+                expect(response.status).toBe(200);
+                const page = (await response.json()) as typeof all;
+                expect(page.length).toBeLessThanOrEqual(limit);
+                pages.push(page);
+                const last = page.at(-1);
+                cursor = page.length === limit && last ? `${last.timestamp},${last.id}` : undefined;
+              } while (cursor);
+              const paged = pages.flat();
+              expect(new Set(paged.map(({ id }) => id)).size).toBe(paged.length);
+              expect(paged.filter(({ id }) => known.has(id))).toStrictEqual(fixture);
+            })(),
+            (async () => {
+              const newer: (typeof all)[] = [];
+              for (let after: string | undefined = `${oldest.timestamp},${oldest.id}`; after; ) {
+                const response = await appClient.index.$get(
+                  { query: { include: [...include], limit: String(limit), after } },
+                  { headers },
+                );
+                expect(response.status).toBe(200);
+                const page = (await response.json()) as typeof all;
+                expect(page.length).toBeLessThanOrEqual(limit);
+                newer.unshift(page);
+                const first = page[0];
+                after =
+                  page.length === limit && first && !page.some(({ id }) => id === "milliseconds")
+                    ? `${first.timestamp},${first.id}`
+                    : undefined;
+              }
+              const backward = [...newer.flat(), oldest];
+              expect(new Set(backward.map(({ id }) => id)).size).toBe(backward.length);
+              expect(
+                backward.slice(backward.findIndex(({ id }) => id === "milliseconds")).filter(({ id }) => known.has(id)),
+              ).toStrictEqual(fixture);
+            })(),
+          ]),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        await database.delete(transactions).where(inArray(transactions.id, ids));
+      }
     });
 
     it("scopes maturity transaction lookup to user cards", async () => {
@@ -2476,6 +2678,51 @@ describe.concurrent("authenticated", () => {
       const repayHashes = new Set(repays.map(({ transactionHash }) => transactionHash));
       const received = (await response.json()) as { transactionHash: Hash; type: "received" }[];
       expect(received.every(({ transactionHash }) => !repayHashes.has(transactionHash))).toBe(true);
+    });
+
+    it("pages repays of one maturity", async () => {
+      const repays = await anvilClient.getContractEvents({
+        abi: marketAbi,
+        eventName: "RepayAtMaturity",
+        address: [...markets],
+        args: { borrower: account },
+        toBlock: "latest",
+        fromBlock: 0n,
+        strict: true,
+      });
+      const maturities = new Set(repays.map(({ args }) => args.maturity));
+      const headers = { "test-credential-id": "bob" };
+
+      expect(maturities.size).toBeGreaterThan(1);
+      for (const maturity of maturities) {
+        const response = await appClient.index.$get(
+          { query: { include: "repay", maturity: String(maturity) } },
+          { headers },
+        );
+        expect(response.status).toBe(200);
+        const all = (await response.json()) as { id: string; timestamp: string; transactionHash: Hash }[];
+        expect(all.map(({ transactionHash }) => transactionHash)).toStrictEqual(
+          repays
+            .filter(({ args }) => args.maturity === maturity)
+            .toReversed()
+            .map(({ transactionHash }) => transactionHash),
+        );
+        const pages: (typeof all)[] = [];
+        let before: string | undefined;
+        do {
+          const page = await appClient.index.$get(
+            { query: { include: "repay", maturity: String(maturity), limit: "1", ...(before && { before }) } },
+            { headers },
+          );
+          expect(page.status).toBe(200);
+          const items = (await page.json()) as typeof all;
+          pages.push(items);
+          const last = items.at(-1);
+          before = items.length === 1 && last ? `${last.timestamp},${last.id}` : undefined;
+        } while (before);
+        expect(pages.flat()).toStrictEqual(all);
+      }
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns repays", async () => {
@@ -4776,6 +5023,44 @@ describe.concurrent("authenticated", () => {
           operations: sends.map((send) => funding(send)),
         }),
       ]);
+    });
+
+    it("returns a payment split across withdraws once on any page size", async () => {
+      const sends = await payer("bob-pay-paged", (all) => [
+        { withdraws: all.map(({ id }) => ({ id, assets: "1" })), createdAt },
+        accepted,
+      ]);
+      const all = await list("bob");
+      const items = scoped(all, sends);
+
+      expect(sends.length).toBeGreaterThan(1);
+      expect(items).toStrictEqual([
+        expect.objectContaining({
+          type: "pay",
+          id: "bob-pay-paged-payment",
+          operations: sends.map((send) => funding(send)),
+        }),
+      ]);
+      for (const limit of [1, 2]) {
+        const pages: Item[][] = [];
+        let before: string | undefined;
+        do {
+          const response = await appClient.index.$get(
+            { query: { include: ["pay", "sent"], limit: String(limit), ...(before && { before }) } },
+            { headers: { "test-credential-id": "bob" } },
+          );
+          expect(response.status).toBe(200);
+          const page = (await response.json()) as Item[];
+          expect(page.length).toBeLessThanOrEqual(limit);
+          pages.push(page);
+          const last = page.at(-1);
+          before = page.length === limit && last ? `${last.timestamp},${last.id}` : undefined;
+        } while (before);
+        const paged = pages.flat();
+        expect(scoped(paged, sends)).toStrictEqual(items);
+        expect(paged.filter(({ id }) => all.some((item) => item.id === id))).toStrictEqual(all);
+      }
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns a pay row whose withdraw is missing", async () => {
