@@ -47,7 +47,7 @@ import parseAmount from "../../utils/parseAmount";
 import publicClient from "../../utils/publicClient";
 import queryClient, { persist } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, getPayment, lockPayment } from "../../utils/server";
+import { APIError, getPayment, lockPayment, refreshActivity } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useBeginKYC from "../../utils/useBeginKYC";
@@ -170,7 +170,7 @@ export default function Pay() {
       return { hash, validUntil };
     },
     onSuccess() {
-      queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+      refreshActivity().catch(reportError);
       queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
     },
     onError(error) {
@@ -343,7 +343,7 @@ export default function Pay() {
     if (!(completed || refunded) || refreshedRef.current) return;
     refreshedRef.current = true;
     if (completed && Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+    refreshActivity().catch(reportError);
     queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
   }, [completed, refunded, marketsQueryKey]);
 
