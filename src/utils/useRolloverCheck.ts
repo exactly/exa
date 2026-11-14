@@ -5,9 +5,9 @@ import { toast } from "@tamagui/toast";
 
 import { useProposalManagerQuery } from "./useProposalManager";
 
-export default function useRolloverCheck() {
+export default function useRolloverCheck(chainId: number) {
   const { t } = useTranslation();
-  const { proposalManager, refetch } = useProposalManagerQuery();
+  const { proposalManager, refetch } = useProposalManagerQuery(chainId);
   const checkingRef = useRef(false);
   const generationRef = useRef(0);
   const [checking, setChecking] = useState(false);

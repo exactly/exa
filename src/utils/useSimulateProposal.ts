@@ -11,9 +11,9 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
+import { ChainNotConfiguredError, useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
 
-import chain, { appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
+import { alchemyChains, appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
 import {
   appPreviewerAbi,
   auditorAbi,
@@ -31,7 +31,7 @@ import useSimulateBlocks from "./wagmi/useSimulateBlocks";
 export default function useSimulateProposal({
   account,
   amount,
-  chain: previewChain,
+  chainId,
   enabled = true,
   fresh,
   market,
@@ -40,7 +40,7 @@ export default function useSimulateProposal({
 }: {
   account: Address | undefined;
   amount: bigint | undefined;
-  chain?: { contracts: { multicall3: { address: Address } } };
+  chainId: number;
   enabled?: boolean;
   fresh?: () => boolean;
   market: Address | undefined;
@@ -81,7 +81,7 @@ export default function useSimulateProposal({
     }
   | { proposalType: typeof ProposalType.Withdraw; receiver: Address | undefined }
 )) {
-  const proposalPreview = useProposalPreview({ account, chain: previewChain, enabled, poll, fresh: true });
+  const proposalPreview = useProposalPreview({ account, chainId, enabled, poll, fresh: true });
   const { preview, delay, timestamp, blockNumber } = proposalPreview;
   const nonce = preview?.queueNonce;
   const executed = preview?.nonce;
@@ -104,6 +104,7 @@ export default function useSimulateProposal({
       ? undefined
       : encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] });
   const simulation = useSimulateBlocks({
+    chainId,
     blockNumber,
     blocks: blocks(account, calldata, execution, timestamp, delay),
     query: {
@@ -156,6 +157,7 @@ export default function useSimulateProposal({
         ? outdated && { request: outdated, calls: [encodeFunctionData(outdated), execution] }
         : undefined;
   const retry = useSimulateBlocks({
+    chainId,
     blockNumber,
     blocks: blocks(account, fallback?.calls[0], fallback?.calls[1], timestamp, delay),
     query: {
@@ -199,22 +201,21 @@ export default function useSimulateProposal({
 
 export function useProposalPreview({
   account,
-  chain: {
-    contracts: {
-      multicall3: { address: multicall3Address },
-    },
-  } = chain,
+  chainId,
   enabled = true,
   fresh = false,
   poll = false,
 }: {
   account: Address | undefined;
-  chain?: { contracts: { multicall3: { address: Address } } };
+  chainId: number;
   enabled?: boolean;
   fresh?: boolean;
   poll?: boolean;
 }) {
+  const multicall3Address = alchemyChains.get(chainId)?.contracts?.multicall3?.address;
   const reads = useReadContracts({
+    chainId,
+    multicallAddress: multicall3Address,
     contracts: [
       {
         address: previewerAddress,
@@ -243,7 +244,7 @@ export function useProposalPreview({
     allowFailure: false,
     stateOverride: [{ address: previewerAddress, code: appPreviewerDeployedCode }],
     query: {
-      enabled: enabled && !!account,
+      enabled: enabled && !!account && !!multicall3Address,
       refetchInterval: ({ state: { data, error } }) =>
         error
           ? 20_000
@@ -259,7 +260,7 @@ export function useProposalPreview({
     address: data?.[3][0],
     abi: outdatedAbi,
     functionName: "PROPOSAL_DELAY",
-    chainId: chain.id,
+    chainId,
     query: { enabled: enabled && outdated && !!data?.[3][0], staleTime: Infinity },
   });
   return {
@@ -269,7 +270,7 @@ export function useProposalPreview({
     blockNumber: data?.[2],
     plugins: data?.[3],
     isLoading: reads.isLoading || outdatedDelay.isLoading,
-    error: reads.error ?? outdatedDelay.error,
+    error: enabled && !multicall3Address ? chainNotConfigured : (reads.error ?? outdatedDelay.error),
     refetch: () => Promise.all([reads.refetch(), outdatedDelay.error && outdatedDelay.refetch()]),
   };
 }
@@ -458,6 +459,7 @@ function encodeAddress(receiver: Address | undefined) {
   return receiver && encodeAbiParameters([{ type: "address" }], [receiver]);
 }
 
+const chainNotConfigured = new ChainNotConfiguredError();
 const proposeAbi = [...upgradeableModularAccountAbi, ...exaPluginAbi, ...proposalManagerAbi, ...auditorAbi];
 const outdatedAbi = [
   ...upgradeableModularAccountAbi,
