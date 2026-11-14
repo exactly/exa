@@ -2,8 +2,24 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq, getViewSelectedFields, gt, inArray, lte, min, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import {
+  and,
+  arrayOverlaps,
+  asc,
+  desc,
+  eq,
+  getViewSelectedFields,
+  gt,
+  inArray,
+  lte,
+  min,
+  not,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias, type AnyPgColumn, type PgSelect } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { describeRoute, resolver } from "hono-openapi";
@@ -35,6 +51,7 @@ import {
   parse,
   picklist,
   pipe,
+  regex,
   safeParse,
   string,
   transform,
@@ -103,6 +120,8 @@ Get the activity of the authenticated user, newest first: card purchases, paymen
 
 \`include\` limits the activity to the given types. Without it, the response holds card purchases, deposits, repays and withdraws only. A row without a usd price leaves \`usdAmount\` out, unless the request has no \`maturity\` and includes no type beyond card purchases, payments, deposits, repays and withdraws: then the row is left out, so app versions that predate the other types get a usd amount on every row. With \`maturity\`, card purchases, payments and repays are limited to that maturity, so only payments borrowed with an installment in it are left, and the response is a pdf statement when the request accepts \`application/pdf\`, with the card purchases and the payments borrowed in installments. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
 
+\`limit\` pages the activity, at most that many items per page. \`before\` takes the \`<timestamp>,<id>\` of the last item of a page and returns the older items that follow it. \`after\` takes the first item's and returns the newer items that precede it. Pages are newest first either way. Without \`limit\`, the response holds the whole activity.
+
 A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when the withdraw ran and updated by the provider's outcome.
       `,
       tags: ["Activity"],
@@ -141,10 +160,16 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
     vValidator(
       "query",
       optional(
-        object({
-          include: optional(union([ActivityTypes, array(ActivityTypes)])),
-          maturity: optional(pipe(string(), digits(), transform(Number))),
-        }),
+        pipe(
+          object({
+            include: optional(union([ActivityTypes, array(ActivityTypes)])),
+            maturity: optional(pipe(string(), digits(), transform(Number))),
+            limit: optional(pipe(string(), regex(/^(?:[1-9]\d{0,2}|1000)$/))),
+            before: optional(Cursor),
+            after: optional(Cursor),
+          }),
+          check(({ before, after }) => !before || !after, "bad cursor"),
+        ),
         {},
       ),
       validatorHook(),
@@ -174,7 +199,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       validatorHook(),
     ),
     async (c) => {
-      const { include, maturity } = c.req.valid("query");
+      const { include, maturity, before, after, ...page } = c.req.valid("query");
+      const limit = page.limit === undefined ? undefined : Number(page.limit);
       const timeZone = c.req.valid("header")["time-zone"];
       if (maturity !== undefined && maturity > 864e10) return c.json({ code: "invalid maturity" }, 400);
       const accept = accepts(c, {
@@ -272,23 +298,73 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         return { ...found, usdPrice };
       };
 
-      const repayPromise =
-        !ignore("repay") || !ignore("received")
-          ? database
-              .select()
-              .from(indexer.repays)
-              .where(
-                and(
-                  eq(indexer.repays.chainId, chain.id),
-                  eq(indexer.repays.account, owner),
-                  inArray(indexer.repays.caller, [...plugins, debtManagerAddress.toLowerCase() as Hex]),
-                  inArray(indexer.repays.market, [...markets.keys()]),
+      let start = before ?? after;
+      function rank(a: { id: string; timestamp: string }, b: { id: string; timestamp: string }) {
+        return after ? order(b, a) : order(a, b);
+      }
+      const boundaries: { id: string; timestamp: string }[] = [];
+      function beyond(view: Paged) {
+        if (!start) return;
+        const seconds = BigInt(Math.floor(Date.parse(start.timestamp) / 1000));
+        const position = /^(\d+):(\d+):\d+:(\d+)$/.exec(start.id);
+        if (position) {
+          const [, chainId, block, logIndex] = position;
+          const row = sql`(${view.timestamp}, ${view.chainId}, ${view.block}, ${view.logIndex})`;
+          const cursor = sql`(${seconds}, ${chainId}, ${block}, ${logIndex})`;
+          return after ? sql`${row} > ${cursor}` : sql`${row} < ${cursor}`;
+        }
+        const older = (() => {
+          const leading = Number(/^\d+/.exec(start.id)?.[0]);
+          if (!start.timestamp.endsWith(".000Z") || !(leading <= 0x7f_ff_ff_ff)) return lte(view.timestamp, seconds);
+          const tie = collator.compare(`${leading}:`, start.id) < 0 ? sql` or ${view.chainId} = ${leading}` : sql``;
+          return sql`(${view.timestamp} < ${seconds} or (${view.timestamp} = ${seconds} and (${view.chainId} < ${leading}${tie})))`;
+        })();
+        return after ? not(older) : older;
+      }
+      function paged<T extends PgSelect>(query: T, view: Paged) {
+        return limit === undefined
+          ? query
+          : query
+              .orderBy(
+                ...[view.timestamp, view.chainId, view.block, view.logIndex].map((column) =>
+                  after ? asc(column) : desc(column),
                 ),
               )
-              .orderBy(indexer.repays.block, indexer.repays.logIndex)
-              .execute()
-          : Promise.resolve(forbid([]));
+              .limit(limit);
+      }
+      function bound<R>(rows: R[], last: Position | undefined) {
+        if (limit !== undefined && rows.length === limit && last) {
+          const { chainId, block, transactionIndex, logIndex, timestamp } = last;
+          boundaries.push({
+            id: `${chainId}:${block}:${transactionIndex}:${logIndex}`,
+            timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+          });
+        }
+        return rows;
+      }
 
+      const repayHash = database
+        .select({
+          chainId: indexer.repays.chainId,
+          account: indexer.repays.account,
+          hash: indexer.repays.hash,
+          market: indexer.repays.market,
+          caller: indexer.repays.caller,
+        })
+        .from(indexer.repays)
+        .as("repay_hash");
+
+      const nextBorrow = database
+        .select({
+          chainId: indexer.borrows.chainId,
+          account: indexer.borrows.account,
+          hash: indexer.borrows.hash,
+          market: indexer.borrows.market,
+          caller: indexer.borrows.caller,
+          logIndex: indexer.borrows.logIndex,
+        })
+        .from(indexer.borrows)
+        .as("next_borrow");
       const borrowed =
         ignore("card") && ignore("pay")
           ? Promise.resolve([])
@@ -298,7 +374,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               .where(eq(indexer.checkpoints.chainId, chain.id))
               .then(async ([checkpoint]) => {
                 if (!checkpoint) throw new Error("indexer not ready");
-                const latest = BigInt(checkpoint.latest.slice(26, 42));
+                const block = BigInt(checkpoint.latest.slice(26, 42));
                 const [rows, recent] = await Promise.all([
                   database
                     .select()
@@ -308,21 +384,22 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                         eq(indexer.borrows.chainId, chain.id),
                         eq(indexer.borrows.account, owner),
                         eq(indexer.borrows.market, marketUSDCAddress.toLowerCase() as Hex),
-                        lte(indexer.borrows.block, latest),
+                        lte(indexer.borrows.block, block),
                       ),
                     )
                     .orderBy(indexer.borrows.block, indexer.borrows.logIndex),
                   publicClient
-                    .getBlockNumber({ cacheTime: 0 })
+                    .request({ method: "eth_blockNumber" })
+                    .then(hexToBigInt)
                     .then(async (head) =>
-                      head <= latest
+                      head <= block
                         ? []
                         : publicClient.getContractEvents({
                             address: marketUSDCAddress,
                             abi: marketAbi,
                             eventName: "BorrowAtMaturity",
                             args: { borrower: account },
-                            fromBlock: latest + 1n,
+                            fromBlock: block + 1n,
                             toBlock: head,
                             strict: true,
                           }),
@@ -331,10 +408,10 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                       Promise.all(
                         Map.groupBy(logs, ({ blockNumber }) => blockNumber)
                           .entries()
-                          .map(([block, events]) =>
-                            publicClient.getBlock({ blockNumber: block }).then(({ timestamp }) =>
+                          .map(([blockNumber, events]) =>
+                            publicClient.getBlock({ blockNumber }).then(({ timestamp }) =>
                               events.map(({ transactionHash: hash, transactionIndex, logIndex, args }) => ({
-                                block,
+                                block: blockNumber,
                                 timestamp,
                                 hash,
                                 transactionIndex,
@@ -349,212 +426,356 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 ]);
                 return [...rows, ...recent.flat()];
               });
-      const nextBorrow = database
-        .select({
-          chainId: indexer.borrows.chainId,
-          account: indexer.borrows.account,
-          hash: indexer.borrows.hash,
-          market: indexer.borrows.market,
-          caller: indexer.borrows.caller,
-          logIndex: indexer.borrows.logIndex,
-        })
-        .from(indexer.borrows)
-        .as("next_borrow");
-      const rolloverPromise = ignore("rollover")
-        ? Promise.resolve(forbid([]))
-        : database
-            .select({
-              repay: getViewSelectedFields(indexer.repays),
-              borrow: {
-                maturity: indexer.borrows.maturity,
-                assets: indexer.borrows.assets,
-                fee: indexer.borrows.fee,
-              },
-            })
-            .from(indexer.repays)
-            .innerJoin(
-              indexer.borrows,
-              and(
-                eq(indexer.borrows.chainId, indexer.repays.chainId),
-                eq(indexer.borrows.hash, indexer.repays.hash),
-                eq(
-                  indexer.borrows.logIndex,
+      async function load(first: boolean) {
+        const rolloverPromise = ignore("rollover")
+          ? Promise.resolve(forbid([]))
+          : paged(
+              database
+                .select({
+                  repay: getViewSelectedFields(indexer.repays),
+                  borrow: {
+                    maturity: indexer.borrows.maturity,
+                    assets: indexer.borrows.assets,
+                    fee: indexer.borrows.fee,
+                  },
+                })
+                .from(indexer.repays)
+                .innerJoin(
+                  indexer.borrows,
+                  and(
+                    eq(indexer.borrows.chainId, indexer.repays.chainId),
+                    eq(indexer.borrows.hash, indexer.repays.hash),
+                    eq(
+                      indexer.borrows.logIndex,
+                      database
+                        .select({ logIndex: min(nextBorrow.logIndex) })
+                        .from(nextBorrow)
+                        .where(
+                          and(
+                            eq(nextBorrow.chainId, indexer.repays.chainId),
+                            eq(nextBorrow.account, indexer.repays.account),
+                            eq(nextBorrow.hash, indexer.repays.hash),
+                            eq(nextBorrow.market, indexer.repays.market),
+                            eq(nextBorrow.caller, indexer.repays.caller),
+                            gt(nextBorrow.logIndex, indexer.repays.logIndex),
+                          ),
+                        ),
+                    ),
+                  ),
+                )
+                .where(
+                  and(
+                    eq(indexer.repays.chainId, chain.id),
+                    eq(indexer.repays.account, owner),
+                    eq(indexer.repays.caller, debtManagerAddress.toLowerCase() as Hex),
+                    inArray(indexer.repays.market, [...markets.keys()]),
+                    maturity === undefined ? undefined : eq(indexer.repays.maturity, BigInt(maturity)),
+                    beyond(indexer.repays),
+                  ),
+                )
+                .$dynamic(),
+              indexer.repays,
+            ).then((rows) => bound(rows, rows.at(-1)?.repay));
+
+        const swapPromise = ignore("swap")
+          ? Promise.resolve(forbid([]))
+          : paged(
+              database
+                .select({
+                  swap: getViewSelectedFields(indexer.swaps),
+                  from: { symbol: fromToken.symbol, decimals: fromToken.decimals },
+                  to: { symbol: toToken.symbol, decimals: toToken.decimals },
+                })
+                .from(indexer.swaps)
+                .innerJoin(
+                  fromToken,
+                  and(eq(fromToken.chainId, indexer.swaps.chainId), eq(fromToken.address, indexer.swaps.fromAsset)),
+                )
+                .innerJoin(
+                  toToken,
+                  and(eq(toToken.chainId, indexer.swaps.chainId), eq(toToken.address, indexer.swaps.toAsset)),
+                )
+                .where(
+                  and(eq(indexer.swaps.chainId, chain.id), eq(indexer.swaps.account, owner), beyond(indexer.swaps)),
+                )
+                .$dynamic(),
+              indexer.swaps,
+            ).then((rows) => bound(rows, rows.at(-1)?.swap));
+
+        return Promise.all([
+          ignore("received")
+            ? []
+            : paged(
+                database
+                  .select()
+                  .from(indexer.deposits)
+                  .where(
+                    and(
+                      eq(indexer.deposits.chainId, chain.id),
+                      eq(indexer.deposits.account, owner),
+                      eq(indexer.deposits.caller, owner),
+                      inArray(indexer.deposits.market, [...markets.keys()]),
+                      notExists(
+                        database
+                          .select({ hash: repayHash.hash })
+                          .from(repayHash)
+                          .where(
+                            and(
+                              eq(repayHash.chainId, indexer.deposits.chainId),
+                              eq(repayHash.account, indexer.deposits.account),
+                              eq(repayHash.hash, indexer.deposits.hash),
+                              inArray(repayHash.caller, [...plugins, debtManagerAddress.toLowerCase() as Hex]),
+                              inArray(repayHash.market, [...markets.keys()]),
+                            ),
+                          ),
+                      ),
+                      beyond(indexer.deposits),
+                    ),
+                  )
+                  .$dynamic(),
+                indexer.deposits,
+              )
+                .then((rows) => bound(rows, rows.at(-1)))
+                .then((rows) =>
+                  rows
+                    .filter(({ usdPrice }) => !legacy || usdPrice !== null)
+                    .map((row) => parse(DepositActivity, { ...row, market: market(row.market, row.usdPrice) })),
+                ),
+          ignore("repay")
+            ? []
+            : Promise.all([
+                paged(
                   database
-                    .select({ logIndex: min(nextBorrow.logIndex) })
-                    .from(nextBorrow)
+                    .select()
+                    .from(indexer.repays)
                     .where(
                       and(
-                        eq(nextBorrow.chainId, indexer.repays.chainId),
-                        eq(nextBorrow.account, indexer.repays.account),
-                        eq(nextBorrow.hash, indexer.repays.hash),
-                        eq(nextBorrow.market, indexer.repays.market),
-                        eq(nextBorrow.caller, indexer.repays.caller),
-                        gt(nextBorrow.logIndex, indexer.repays.logIndex),
+                        eq(indexer.repays.chainId, chain.id),
+                        eq(indexer.repays.account, owner),
+                        inArray(indexer.repays.caller, [...plugins, debtManagerAddress.toLowerCase() as Hex]),
+                        inArray(indexer.repays.market, [...markets.keys()]),
+                        maturity === undefined ? undefined : eq(indexer.repays.maturity, BigInt(maturity)),
+                        beyond(indexer.repays),
                       ),
+                    )
+                    .$dynamic(),
+                  indexer.repays,
+                ).then((rows) => bound(rows, rows.at(-1))),
+                pdf || ignore("rollover") ? [] : rolloverPromise,
+              ]).then(([rows, rolled]) =>
+                rows
+                  .filter((row) => !rolled.some(({ repay }) => repay.id === row.id))
+                  .filter(({ usdPrice }) => !legacy || usdPrice !== null)
+                  .map((row) => parse(RepayActivity, { ...row, market: market(row.market, row.usdPrice) })),
+              ),
+          ignore("sent")
+            ? []
+            : Promise.all([
+                paged(
+                  database
+                    .select()
+                    .from(indexer.withdraws)
+                    .where(
+                      and(
+                        eq(indexer.withdraws.chainId, chain.id),
+                        eq(indexer.withdraws.account, owner),
+                        eq(indexer.withdraws.caller, owner),
+                        inArray(indexer.withdraws.market, [...markets.keys()]),
+                        or(
+                          notInArray(indexer.withdraws.receiver, [...collectors, ...plugins, owner]),
+                          and(
+                            inArray(indexer.withdraws.receiver, [...plugins]),
+                            eq(indexer.withdraws.market, marketWETHAddress.toLowerCase() as Hex),
+                          ),
+                        ),
+                        beyond(indexer.withdraws),
+                      ),
+                    )
+                    .$dynamic(),
+                  indexer.withdraws,
+                ).then((rows) => bound(rows, rows.at(-1))),
+                database
+                  .select()
+                  .from(indexer.proposals)
+                  .where(
+                    and(
+                      eq(indexer.proposals.chainId, chain.id),
+                      eq(indexer.proposals.account, owner),
+                      eq(indexer.proposals.market, marketWETHAddress.toLowerCase() as Hex),
+                      inArray(indexer.proposals.proposalType, [ProposalType.Withdraw, ProposalType.Redeem]),
                     ),
-                ),
-              ),
-            )
-            .where(
-              and(
-                eq(indexer.repays.chainId, chain.id),
-                eq(indexer.repays.account, owner),
-                eq(indexer.repays.caller, debtManagerAddress.toLowerCase() as Hex),
-                inArray(indexer.repays.market, [...markets.keys()]),
-                maturity === undefined ? undefined : eq(indexer.repays.maturity, BigInt(maturity)),
-              ),
-            )
-            .execute();
-
-      const swapPromise = ignore("swap")
-        ? Promise.resolve(forbid([]))
-        : database
-            .select({
-              swap: getViewSelectedFields(indexer.swaps),
-              from: { symbol: fromToken.symbol, decimals: fromToken.decimals },
-              to: { symbol: toToken.symbol, decimals: toToken.decimals },
-            })
-            .from(indexer.swaps)
-            .innerJoin(
-              fromToken,
-              and(eq(fromToken.chainId, indexer.swaps.chainId), eq(fromToken.address, indexer.swaps.fromAsset)),
-            )
-            .innerJoin(
-              toToken,
-              and(eq(toToken.chainId, indexer.swaps.chainId), eq(toToken.address, indexer.swaps.toAsset)),
-            )
-            .where(and(eq(indexer.swaps.chainId, chain.id), eq(indexer.swaps.account, owner)));
-
-      const [
-        deposits,
-        repays,
-        withdraws,
-        borrows,
-        lent,
-        userOperations,
-        loans,
-        rollovers,
-        swapped,
-        liquidated,
-        bridged,
-      ] = await Promise.all([
-        ignore("received")
-          ? []
-          : Promise.all([
-              database
-                .select()
-                .from(indexer.deposits)
-                .where(
-                  and(
-                    eq(indexer.deposits.chainId, chain.id),
-                    eq(indexer.deposits.account, owner),
-                    eq(indexer.deposits.caller, owner),
-                    inArray(indexer.deposits.market, [...markets.keys()]),
                   ),
-                )
-                .orderBy(indexer.deposits.block, indexer.deposits.logIndex),
-              repayPromise,
-            ]).then(([deposit, repay]) =>
-              deposit
-                .filter(({ hash }) => !repay.some(({ hash: repayHash }) => repayHash === hash))
-                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
-                .map((row) => parse(DepositActivity, { ...row, market: market(row.market, row.usdPrice) })),
-            ),
-        ignore("repay")
-          ? []
-          : Promise.all([repayPromise, pdf || ignore("rollover") ? [] : rolloverPromise]).then(([rows, rolled]) =>
-              rows
-                .filter((row) => !rolled.some(({ repay }) => repay.id === row.id))
-                .filter((row) => maturity === undefined || Number(row.maturity) === maturity)
-                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
-                .map((row) => parse(RepayActivity, { ...row, market: market(row.market, row.usdPrice) })),
-            ),
-        ignore("sent") && ignore("pay")
-          ? []
-          : Promise.all([
-              database
-                .select()
-                .from(indexer.withdraws)
-                .where(
-                  and(
-                    eq(indexer.withdraws.chainId, chain.id),
-                    eq(indexer.withdraws.account, owner),
-                    eq(indexer.withdraws.caller, owner),
-                    inArray(indexer.withdraws.market, [...markets.keys()]),
-                  ),
-                )
-                .orderBy(indexer.withdraws.block, indexer.withdraws.logIndex),
-              database
-                .select()
-                .from(indexer.proposals)
-                .where(
-                  and(
-                    eq(indexer.proposals.chainId, chain.id),
-                    eq(indexer.proposals.account, owner),
-                    eq(indexer.proposals.market, marketWETHAddress.toLowerCase() as Hex),
-                    inArray(indexer.proposals.proposalType, [ProposalType.Withdraw, ProposalType.Redeem]),
-                  ),
-                ),
-              database
-                .select()
-                .from(indexer.legacyProposals)
-                .where(
-                  and(
-                    eq(indexer.legacyProposals.chainId, chain.id),
-                    eq(indexer.legacyProposals.account, owner),
-                    eq(indexer.legacyProposals.market, marketWETHAddress.toLowerCase() as Hex),
-                  ),
-                )
-                .orderBy(indexer.legacyProposals.block, indexer.legacyProposals.logIndex),
-            ]).then(([withdraw, proposed, legacyProposals]) =>
-              withdraw
-                .map((row) => {
-                  if (!collectors.has(row.receiver) && !plugins.has(row.receiver) && row.receiver !== owner) return row;
-                  if (row.market !== marketWETHAddress.toLowerCase() || !plugins.has(row.receiver)) return;
-                  if (row.proposalManager === row.receiver) {
-                    const proposal = legacyProposals.findLast(
-                      ({ plugin, block, logIndex }) =>
-                        plugin === row.receiver &&
-                        (block < row.block || (block === row.block && logIndex < row.logIndex)),
+                database
+                  .select()
+                  .from(indexer.legacyProposals)
+                  .where(
+                    and(
+                      eq(indexer.legacyProposals.chainId, chain.id),
+                      eq(indexer.legacyProposals.account, owner),
+                      eq(indexer.legacyProposals.market, marketWETHAddress.toLowerCase() as Hex),
+                    ),
+                  )
+                  .orderBy(indexer.legacyProposals.block, indexer.legacyProposals.logIndex),
+              ]).then(([withdraw, proposed, legacyProposals]) =>
+                withdraw
+                  .map((row) => {
+                    if (!collectors.has(row.receiver) && !plugins.has(row.receiver) && row.receiver !== owner)
+                      return row;
+                    if (row.market !== marketWETHAddress.toLowerCase() || !plugins.has(row.receiver)) return;
+                    if (row.proposalManager === row.receiver) {
+                      const proposal = legacyProposals.findLast(
+                        ({ plugin, block, logIndex }) =>
+                          plugin === row.receiver &&
+                          (block < row.block || (block === row.block && logIndex < row.logIndex)),
+                      );
+                      return { ...row, receiver: proposal?.receiver ?? row.receiver };
+                    }
+                    const proposal = proposed.find(
+                      ({ proposalManager, nonce }) => proposalManager === row.proposalManager && nonce === row.nonce,
                     );
-                    return { ...row, receiver: proposal?.receiver ?? row.receiver };
-                  }
-                  const proposal = proposed.find(
-                    ({ proposalManager, nonce }) => proposalManager === row.proposalManager && nonce === row.nonce,
-                  );
-                  if (!proposal) return;
-                  return { ...row, receiver: decodeWithdraw(proposal.data) };
-                })
-                .filter((row) => !!row)
-                .filter(({ usdPrice }) => !legacy || usdPrice !== null)
-                .map((row) => {
-                  const offramp = row.market === marketUSDCAddress.toLowerCase() ? offramps.get(row.hash) : undefined;
-                  return {
-                    ...parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice) }),
-                    ...(offramp && {
-                      offramp: {
-                        provider: offramp.provider,
-                        status: offramp.status,
-                        currency: offramp.currency,
-                        amount: offramp.amount,
-                        quote: offramp.quote,
-                        destination: offramp.destination,
-                      },
+                    if (!proposal) return;
+                    return { ...row, receiver: decodeWithdraw(proposal.data) };
+                  })
+                  .filter((row) => !!row)
+                  .filter(({ usdPrice }) => !legacy || usdPrice !== null)
+                  .map((row) => {
+                    const offramp = row.market === marketUSDCAddress.toLowerCase() ? offramps.get(row.hash) : undefined;
+                    return {
+                      ...parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice) }),
+                      ...(offramp && {
+                        offramp: {
+                          provider: offramp.provider,
+                          status: offramp.status,
+                          currency: offramp.currency,
+                          amount: offramp.amount,
+                          quote: offramp.quote,
+                          destination: offramp.destination,
+                        },
+                      }),
+                    };
+                  }),
+              ),
+          ignore("card") || !first
+            ? undefined
+            : borrowed.then((rows) =>
+                rows.reduce((map, { hash, timestamp, maturity: m, assets, fee }) => {
+                  const data = map.get(hash);
+                  if (!data) return map.set(hash, { timestamp, events: [{ maturity: m, assets, fee }] });
+                  data.events.push({ maturity: m, assets, fee });
+                  return map;
+                }, new Map<Hash, { events: { assets: bigint; fee: bigint; maturity: bigint }[]; timestamp: bigint }>()),
+              ),
+          ignore("loan")
+            ? []
+            : paged(
+                database
+                  .select()
+                  .from(indexer.borrows)
+                  .where(
+                    and(
+                      eq(indexer.borrows.chainId, chain.id),
+                      eq(indexer.borrows.account, owner),
+                      eq(indexer.borrows.caller, owner),
+                      inArray(indexer.borrows.market, [...markets.keys()]),
+                      notInArray(indexer.borrows.receiver, [...collectors]),
+                      notInArray(
+                        indexer.borrows.receiver,
+                        database
+                          .select({ address: indexer.collectors.address })
+                          .from(indexer.collectors)
+                          .where(eq(indexer.collectors.chainId, chain.id)),
+                      ),
+                      beyond(indexer.borrows),
+                    ),
+                  )
+                  .$dynamic(),
+                indexer.borrows,
+              ).then((rows) =>
+                bound(rows, rows.at(-1)).map((row) =>
+                  parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice) }),
+                ),
+              ),
+          ignore("rollover")
+            ? []
+            : rolloverPromise.then((rows) =>
+                rows.map(({ repay, borrow }) =>
+                  parse(RolloverActivity, { ...repay, market: market(repay.market, repay.usdPrice), borrow }),
+                ),
+              ),
+          ignore("swap")
+            ? []
+            : swapPromise.then((rows) => rows.map(({ swap, from, to }) => parse(SwapActivity, { ...swap, from, to }))),
+          ignore("liquidation")
+            ? []
+            : paged(
+                database
+                  .select()
+                  .from(indexer.liquidations)
+                  .where(
+                    and(
+                      eq(indexer.liquidations.chainId, chain.id),
+                      eq(indexer.liquidations.account, owner),
+                      inArray(indexer.liquidations.market, [...markets.keys()]),
+                      inArray(indexer.liquidations.seizeMarket, [...markets.keys()]),
+                      beyond(indexer.liquidations),
+                    ),
+                  )
+                  .$dynamic(),
+                indexer.liquidations,
+              )
+                .then((rows) => bound(rows, rows.at(-1)))
+                .then((rows) =>
+                  rows.map((row) =>
+                    parse(LiquidationActivity, {
+                      ...row,
+                      market: market(row.market, row.usdPrice),
+                      seizeMarket: market(row.seizeMarket, row.seizeUsdPrice),
                     }),
-                  };
-                }),
-            ),
-        ignore("card")
-          ? undefined
-          : borrowed.then((rows) =>
-              rows.reduce((map, { hash, timestamp, maturity: m, assets, fee }) => {
-                const data = map.get(hash);
-                if (!data) return map.set(hash, { timestamp, events: [{ maturity: m, assets, fee }] });
-                data.events.push({ maturity: m, assets, fee });
-                return map;
-              }, new Map<Hash, { events: { assets: bigint; fee: bigint; maturity: bigint }[]; timestamp: bigint }>()),
-            ),
-        ignore("pay") ? [] : borrowed,
+                  ),
+                ),
+          ignore("bridge")
+            ? []
+            : paged(
+                database
+                  .select({
+                    bridge: getViewSelectedFields(indexer.bridges),
+                    token: { symbol: indexer.tokens.symbol, decimals: indexer.tokens.decimals },
+                  })
+                  .from(indexer.bridges)
+                  .innerJoin(
+                    indexer.tokens,
+                    and(
+                      eq(indexer.tokens.chainId, indexer.bridges.chainId),
+                      eq(indexer.tokens.address, indexer.bridges.asset),
+                    ),
+                  )
+                  .where(
+                    and(
+                      or(
+                        and(eq(indexer.bridges.chainId, chain.id), eq(indexer.bridges.account, owner)),
+                        and(
+                          eq(indexer.bridges.destinationChainId, BigInt(chain.id)),
+                          eq(indexer.bridges.receiver, owner),
+                        ),
+                      ),
+                      beyond(indexer.bridges),
+                    ),
+                  )
+                  .$dynamic(),
+                indexer.bridges,
+              )
+                .then((rows) => bound(rows, rows.at(-1)?.bridge))
+                .then((rows) =>
+                  rows.map(({ bridge, token }) => parse(BridgeActivity, { ...bridge, assets: bridge.amount, token })),
+                ),
+        ]);
+      }
+      const [
+        [deposits, repays, withdraws, borrows, loans, rollovers, swapped, liquidated, bridged],
+        userOperations,
+        lent,
+      ] = await Promise.all([
+        load(true),
         ignore("pay")
           ? []
           : publicClient
@@ -571,126 +792,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 captureException(error, { level: "error" });
                 return [];
               }),
-        ignore("loan")
-          ? []
-          : Promise.all([
-              database
-                .select()
-                .from(indexer.borrows)
-                .where(
-                  and(
-                    eq(indexer.borrows.chainId, chain.id),
-                    eq(indexer.borrows.account, owner),
-                    eq(indexer.borrows.caller, owner),
-                    inArray(indexer.borrows.market, [...markets.keys()]),
-                  ),
-                )
-                .orderBy(indexer.borrows.block, indexer.borrows.logIndex),
-              database
-                .select({ address: indexer.collectors.address })
-                .from(indexer.collectors)
-                .where(eq(indexer.collectors.chainId, chain.id)),
-            ]).then(([rows, indexed]) => {
-              const known = new Set([...collectors, ...indexed.map(({ address }) => address)]);
-              return rows
-                .filter(({ receiver }) => !known.has(receiver))
-                .map((row) => parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice) }));
-            }),
-        ignore("rollover")
-          ? []
-          : rolloverPromise.then((rows) =>
-              rows.map(({ repay, borrow }) =>
-                parse(RolloverActivity, { ...repay, market: market(repay.market, repay.usdPrice), borrow }),
-              ),
-            ),
-        ignore("swap")
-          ? []
-          : swapPromise.then((rows) => rows.map(({ swap, from, to }) => parse(SwapActivity, { ...swap, from, to }))),
-        ignore("liquidation")
-          ? []
-          : database
-              .select()
-              .from(indexer.liquidations)
-              .where(
-                and(
-                  eq(indexer.liquidations.chainId, chain.id),
-                  eq(indexer.liquidations.account, owner),
-                  inArray(indexer.liquidations.market, [...markets.keys()]),
-                  inArray(indexer.liquidations.seizeMarket, [...markets.keys()]),
-                ),
-              )
-              .then((rows) =>
-                rows.map((row) =>
-                  parse(LiquidationActivity, {
-                    ...row,
-                    market: market(row.market, row.usdPrice),
-                    seizeMarket: market(row.seizeMarket, row.seizeUsdPrice),
-                  }),
-                ),
-              ),
-        ignore("bridge")
-          ? []
-          : database
-              .select({
-                bridge: getViewSelectedFields(indexer.bridges),
-                token: { symbol: indexer.tokens.symbol, decimals: indexer.tokens.decimals },
-              })
-              .from(indexer.bridges)
-              .innerJoin(
-                indexer.tokens,
-                and(
-                  eq(indexer.tokens.chainId, indexer.bridges.chainId),
-                  eq(indexer.tokens.address, indexer.bridges.asset),
-                ),
-              )
-              .where(
-                or(
-                  and(eq(indexer.bridges.chainId, chain.id), eq(indexer.bridges.account, owner)),
-                  and(eq(indexer.bridges.destinationChainId, BigInt(chain.id)), eq(indexer.bridges.receiver, owner)),
-                ),
-              )
-              .then((rows) =>
-                rows.map(({ bridge, token }) => parse(BridgeActivity, { ...bridge, assets: bridge.amount, token })),
-              ),
+        ignore("pay") ? [] : borrowed,
       ]);
-      const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
-      const debts = new Map(loans.map((loan) => [loan.id, loan]));
-      const credits = new Map(
-        lent.map((loan) => [`${chain.id}:${loan.block}:${loan.transactionIndex}:${loan.logIndex}`, loan]),
-      );
-      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
-        credit: typeof lent;
-        funding: (typeof withdraws)[number][];
-        hash: string;
-        id: string;
-      })[] = [];
-      for (const { id, hashes, payload } of credential.transactions) {
-        if (is(OfframpRecord, payload)) continue;
-        const pay = safeParse(PayActivity, payload);
-        if (!pay.success) {
-          captureException(new Error("bad pay transaction"), {
-            level: "error",
-            contexts: { pay: { id, ...flatten(pay.issues) } },
-          });
-          continue;
-        }
-        const { ids, ...details } = pay.output;
-        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) continue;
-        const funding = ids.flatMap((sent) => {
-          const send = sends.get(sent);
-          return send && hashes.includes(send.transactionHash) ? [send] : [];
-        });
-        const credit = ids.flatMap((sent) => {
-          const loan = credits.get(sent);
-          return loan && hashes.includes(loan.hash) ? [loan] : [];
-        });
-        const [hash] = hashes;
-        if (ignore("pay") || !hash) continue;
-        for (const send of funding) sends.delete(send.id);
-        for (const loan of credit) debts.delete(`${chain.id}:${loan.block}:${loan.transactionIndex}:${loan.logIndex}`);
-        if (maturity !== undefined && !credit.some((loan) => Number(loan.maturity) === maturity)) continue;
-        pays.push({ ...details, id, hash, funding, credit });
-      }
+      const usdc = markets.get(marketUSDCAddress.toLowerCase() as Hex)?.symbol;
       const stored = new Set(credential.transactions.map(({ id }) => id));
       const batched = new Set(
         Map.groupBy(userOperations, ({ transactionHash }) => transactionHash)
@@ -698,31 +802,146 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           .filter(([, operations]) => operations.length > 1)
           .map(([hash]) => hash),
       );
-      for (const { args, transactionHash: hash } of userOperations) {
-        const { nonce, userOpHash } = args;
-        if (batched.has(hash) || stored.has(userOpHash) || decodeNonceKey(nonce) === undefined) continue;
-        const funding = sends
-          .values()
-          .filter(
-            ({ currency, transactionHash }) =>
-              transactionHash === hash && currency === markets.get(marketUSDCAddress.toLowerCase() as Hex)?.symbol,
-          )
-          .toArray();
-        const credit = lent.filter((loan) => loan.hash === hash);
-        if (funding.length === 0 && credit.length === 0) continue;
-        for (const send of funding) sends.delete(send.id);
-        for (const loan of credit) debts.delete(`${chain.id}:${loan.block}:${loan.transactionIndex}:${loan.logIndex}`);
-        if (maturity !== undefined && !credit.some((loan) => Number(loan.maturity) === maturity)) continue;
-        const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
-        pays.push({
-          ...pending,
-          status: "COMPLETED",
-          id: userOpHash,
-          hash,
-          funding,
-          credit,
-        });
+      const unrecorded = new Set<string>();
+      const pays = [
+        ...credential.transactions
+          .flatMap(({ id, hashes, payload }) => {
+            if (is(OfframpRecord, payload)) return [];
+            const pay = safeParse(PayActivity, payload);
+            if (pay.success) return [{ id, hashes, ...pay.output }];
+            captureException(new Error("bad pay transaction"), {
+              level: "error",
+              contexts: { pay: { id, ...flatten(pay.issues) } },
+            });
+            return [];
+          })
+          .filter(({ ids }) => ids.length === 0 || ids.some((sent) => sent.startsWith(`${chain.id}:`))),
+        ...userOperations.flatMap(({ args: { nonce, userOpHash }, transactionHash }) => {
+          if (batched.has(transactionHash) || stored.has(userOpHash) || decodeNonceKey(nonce) === undefined) return [];
+          unrecorded.add(userOpHash);
+          return [
+            {
+              ...parse(PayActivity, { type: "pay", bodies: [] }),
+              status: "COMPLETED" as const,
+              id: userOpHash,
+              hashes: [transactionHash as string],
+            },
+          ];
+        }),
+      ];
+      function funding(
+        pay: (typeof pays)[number],
+        { id, transactionHash, currency }: Pick<WithdrawActivity, "currency" | "id" | "transactionHash">,
+      ) {
+        if (!pay.hashes.includes(transactionHash)) return false;
+        return unrecorded.has(pay.id) ? currency === usdc : pay.ids.includes(id);
       }
+      function paid<T extends LoanActivity | WithdrawActivity>(sent: T[]) {
+        if (ignore("pay")) return sent;
+        return sent.filter((send) => !pays.some((pay) => funding(pay, send)));
+      }
+      const credits = lent.flatMap((row) => {
+        if (!pays.some(({ hashes }) => hashes.includes(row.hash))) return [];
+        const activity = { ...row, market: market(marketUSDCAddress, row.usdPrice) };
+        return [{ ...activity, activity: transformActivity(activity) }];
+      });
+      const funds = await (ignore("pay") || pays.length === 0
+        ? new Map<string, WithdrawActivity>()
+        : database
+            .select()
+            .from(indexer.withdraws)
+            .where(
+              and(
+                eq(indexer.withdraws.chainId, chain.id),
+                eq(indexer.withdraws.account, owner),
+                inArray(indexer.withdraws.market, [...markets.keys()]),
+                inArray(
+                  indexer.withdraws.hash,
+                  pays.flatMap(({ hashes }) => hashes as Hex[]),
+                ),
+              ),
+            )
+            .orderBy(indexer.withdraws.block, indexer.withdraws.logIndex)
+            .then(
+              (rows) =>
+                new Map(
+                  rows
+                    .map((row) => parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice) }))
+                    .map((send) => [send.id, send]),
+                ),
+            ));
+      const payments = ignore("pay")
+        ? []
+        : pays
+            .map((entry) => {
+              const { id, hashes, ids, createdAt, amount, ...pay } = entry;
+              const trimmed = maturity !== undefined && !pdf;
+              const sends = (
+                unrecorded.has(id)
+                  ? funds
+                      .values()
+                      .filter((send) => funding(entry, send))
+                      .toArray()
+                  : ids.flatMap((sent) => {
+                      const send = funds.get(sent);
+                      return send && funding(entry, send) ? [send] : [];
+                    })
+              ).map(({ receiver: _, type: __, ...operation }) => ({ ...operation, mode: 0 }));
+              const credit = credits.filter(({ activity }) => funding(entry, activity));
+              if (maturity !== undefined && !credit.some((loan) => Number(loan.maturity) === maturity)) return;
+              const owed = credit.filter((loan) => !trimmed || Number(loan.maturity) === maturity);
+              const operations = [
+                ...(trimmed ? [] : sends),
+                ...credit.slice(0, 1).map((head) => {
+                  const loan = transformActivity({
+                    ...head,
+                    assets: owed.reduce((sum, { assets }) => sum + assets, 0n),
+                  });
+                  if (credit.length === 1) return { ...loan, mode: 1, borrow: transformBorrow(head, head.timestamp) };
+                  const plan = schedule(credit, head.timestamp);
+                  const due = plan.installments.filter((installment) => installment.maturity === maturity);
+                  return {
+                    ...loan,
+                    mode: credit.length,
+                    borrow: trimmed
+                      ? {
+                          fee: due.reduce((sum, { fee }) => sum + fee, 0),
+                          rate: due.reduce((sum, { rate }) => sum + rate, 0) / due.length,
+                          installments: due,
+                        }
+                      : plan,
+                  };
+                }),
+              ];
+              const [hash] = hashes;
+              const timestamp = operations[0]?.timestamp ?? createdAt;
+              if (!hash || (unrecorded.has(id) && operations.length === 0)) return;
+              if (timestamp === undefined) {
+                captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
+                return;
+              }
+              const usdAmount = operations.reduce<number | undefined>(
+                (sum, { usdAmount: value }) => (sum === undefined || value === undefined ? undefined : sum + value),
+                0,
+              );
+              if (legacy && usdAmount === undefined) return;
+              return {
+                ...pay,
+                amount:
+                  trimmed && amount !== undefined
+                    ? (amount * owed.reduce((sum, { assets }) => sum + Number(assets) / 1e6, 0)) /
+                      (credit.reduce((sum, { assets }) => sum + Number(assets) / 1e6, 0) +
+                        sends.reduce((sum, send) => sum + send.amount, 0))
+                    : amount,
+                type: "pay" as const,
+                id,
+                timestamp,
+                transactionHash: hash,
+                usdAmount,
+                operations,
+              };
+            })
+            .filter(<T>(value: T | undefined): value is T => value !== undefined);
       const purchases =
         !ignore("card") && borrows && maturity !== undefined
           ? await (() => {
@@ -776,8 +995,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           : [],
       );
 
-      const response = [
-        ...purchases.flatMap(({ id: cardId, lastFour, transactions: txs }) =>
+      const purchased = purchases
+        .flatMap(({ id: cardId, lastFour, transactions: txs }) =>
           txs.map(({ hashes, payload }) => {
             const panda = safeParse(PandaActivity, {
               ...(payload as object),
@@ -905,74 +1124,37 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               },
             });
           }),
-        ),
-        ...pays.map(({ amount, createdAt, credit, funding, hash, id, ...pay }) => {
-          const trimmed = maturity !== undefined && !pdf;
-          const owed = credit.filter((loan) => !trimmed || Number(loan.maturity) === maturity);
-          const operations = [
-            ...(trimmed ? [] : funding).map(({ offramp: ___, receiver: _, type: __, ...send }) => ({
-              ...send,
-              mode: 0,
-            })),
-            ...credit.slice(0, 1).map((first) => {
-              const loan = transformActivity({
-                ...first,
-                assets: owed.reduce((sum, { assets }) => sum + assets, 0n),
-                market: market(marketUSDCAddress, first.usdPrice),
-              });
-              if (credit.length === 1) return { ...loan, mode: 1, borrow: transformBorrow(first, first.timestamp) };
-              const plan = schedule(credit, first.timestamp);
-              const due = plan.installments.filter((installment) => installment.maturity === maturity);
-              return {
-                ...loan,
-                mode: credit.length,
-                borrow: trimmed
-                  ? {
-                      fee: due.reduce((sum, { fee }) => sum + fee, 0),
-                      rate: due.reduce((sum, { rate }) => sum + rate, 0) / due.length,
-                      installments: due,
-                    }
-                  : plan,
-              };
-            }),
-          ];
-          const timestamp = operations[0]?.timestamp ?? createdAt;
-          if (timestamp === undefined) {
-            captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
-            return;
-          }
-          const usdAmount = operations.reduce<number | undefined>(
-            (sum, { usdAmount: value }) => (sum === undefined || value === undefined ? undefined : sum + value),
-            0,
-          );
-          if (legacy && usdAmount === undefined) return;
-          return {
-            ...pay,
-            amount:
-              trimmed && amount !== undefined
-                ? (amount * owed.reduce((sum, { assets }) => sum + Number(assets) / 1e6, 0)) /
-                  (credit.reduce((sum, { assets }) => sum + Number(assets) / 1e6, 0) +
-                    funding.reduce((sum, send) => sum + send.amount, 0))
-                : amount,
-            type: "pay" as const,
-            id,
-            timestamp,
-            transactionHash: hash,
-            usdAmount,
-            operations,
-          };
-        }),
-        ...deposits,
-        ...repays,
-        ...(ignore("sent") ? [] : sends.values()),
-        ...debts.values(),
-        ...rollovers,
-        ...swapped,
-        ...liquidated,
-        ...bridged,
-      ]
-        .filter(<T>(value: T | undefined): value is T => value !== undefined)
-        .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
+        )
+        .filter(<T>(value: T | undefined): value is T => value !== undefined);
+      const response: (
+        | (typeof bridged)[number]
+        | (typeof deposits)[number]
+        | (typeof liquidated)[number]
+        | (typeof payments)[number]
+        | (typeof purchased)[number]
+        | (typeof repays)[number]
+        | (typeof rollovers)[number]
+        | (typeof swapped)[number]
+        | LoanActivity
+        | WithdrawActivity
+      )[] = [];
+      for (
+        let batch = [deposits, repays, paid(withdraws), paid(loans), rollovers, swapped, liquidated, bridged].flat();
+        ;
+      ) {
+        const boundary = boundaries.toSorted(rank)[0];
+        response.push(
+          ...[...purchased, ...payments, ...batch]
+            .filter((item) => (!start || rank(start, item) < 0) && (!boundary || rank(item, boundary) <= 0))
+            .toSorted(rank),
+        );
+        if (limit === undefined || response.length >= limit || !boundary) break;
+        start = boundary;
+        boundaries.length = 0;
+        batch = await load(false).then(([d, r, w, , l, o, s, q, b]) => [d, r, paid(w), paid(l), o, s, q, b].flat());
+      }
+      response.splice(limit ?? Infinity);
+      if (after) response.reverse();
 
       if (maturity !== undefined && pdf) {
         const listed = response.flatMap((item) => {
@@ -1498,7 +1680,7 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
       action: activity.action,
       id: activity.body.id,
       transactionHash: activity.hash,
-      timestamp: activity.createdAt,
+      timestamp: instant(activity.createdAt),
       currency:
         activity.body.spend.amount < 0 && activity.body.spend.localAmount === activity.body.spend.amount
           ? "USD"
@@ -1526,7 +1708,7 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
     provider: "cryptomate" as const,
     id: activity.operation_id,
     transactionHash: activity.hash,
-    timestamp: activity.data.created_at,
+    timestamp: instant(activity.data.created_at),
     currency: activity.data.transaction_currency_code,
     amount: activity.data.transaction_amount,
     usdAmount: activity.data.bill_amount,
@@ -1775,7 +1957,36 @@ function forbid<T extends object>(value: T) {
   });
 }
 
+function instant(timestamp: string) {
+  return new Date(
+    timestamp.replace(/ ?([+-]\d\d):?(\d\d)?$/, (_, hours: string, minutes = "00") => `${hours}:${minutes}`),
+  ).toISOString();
+}
+
 const collator = new Intl.Collator(undefined, { numeric: true });
+
+function order(a: { id: string; timestamp: string }, b: { id: string; timestamp: string }) {
+  return b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id);
+}
+
+const Cursor = pipe(
+  string(),
+  regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z,.+$/),
+  transform((value) => {
+    const index = value.indexOf(",");
+    return { timestamp: value.slice(0, index), id: value.slice(index + 1) };
+  }),
+  check(({ timestamp }) => new Date(timestamp).toJSON() === timestamp, "invalid cursor"),
+  check(({ id }) => {
+    const position = /^(\d+):(\d+):(\d+):(\d+)$/.exec(id);
+    if (!position) return true;
+    const [, chainId, block = "", transactionIndex, logIndex] = position;
+    return block.length <= 78 && [chainId, transactionIndex, logIndex].every((value) => Number(value) <= 0x7f_ff_ff_ff);
+  }, "invalid cursor"),
+);
+
+type Paged = { block: AnyPgColumn; chainId: AnyPgColumn; logIndex: AnyPgColumn; timestamp: AnyPgColumn };
+type Position = { block: bigint; chainId: number; logIndex: number; timestamp: bigint; transactionIndex: number };
 
 function text(value?: null | string) {
   if (!value) return "";
