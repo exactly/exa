@@ -4,6 +4,7 @@ import { walletClient } from "../mocks/wallet";
 
 import { SPAN_STATUS_OK } from "@sentry/core";
 import { captureException, continueTrace, spanToTraceHeader, startNewTrace, startSpan, withScope } from "@sentry/node";
+import { deserialize } from "@wagmi/core";
 import { Queue, QueueEvents, Job as QueueJob } from "bullmq";
 import { v5 } from "uuid";
 import { parse } from "valibot";
@@ -49,6 +50,7 @@ import { Address } from "@exactly/common/validation";
 
 import t from "../../i18n";
 import decodePublicKey from "../../utils/decodePublicKey";
+import { key } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import { bullmq } from "../../utils/redis";
@@ -289,6 +291,15 @@ afterAll(async () => {
 });
 
 describe("poke queue", () => {
+  it("publishes panda ids", async () => {
+    await poke.enqueue({ ...request, origin: "activity", pandaId: `queue-${account}` });
+
+    const job = await queue.getJob(`${request.chainId}-${account}`);
+    if (!job) throw new Error("job not found");
+    expect(job.data).toMatchObject({ pandaId: `queue-${account}` });
+    await job.remove();
+  });
+
   it("publishes account poke jobs", async () => {
     await expect(poke.enqueue(request)).resolves.toBeUndefined();
 
@@ -811,6 +822,31 @@ describe("poke worker", () => {
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
   });
 
+  it("refreshes liquidity after pokes", async () => {
+    const deposit = parseEther("5");
+    await anvilClient.setBalance({ address: account, value: deposit });
+
+    await jobFinished({ ...request, assets: [eth], origin: "activity", pandaId: `poke-${account}` });
+
+    const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+      (await bullmq.hget(key(`poke-${account}`), String(chain.id))) ?? "[]",
+    );
+    expect(
+      Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
+    ).toBeCloseTo(Number(deposit) / 1e18, 9);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("captures liquidity refresh failures", async () => {
+    const error = new Error("redis down");
+    await anvilClient.setBalance({ address: account, value: parseEther("5") });
+    vi.spyOn(bullmq, "hset").mockRejectedValueOnce(error);
+
+    await jobFinished({ ...request, assets: [eth], origin: "activity", pandaId: `poke-${account}` });
+
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning", tags: { chainId: chain.id } });
+  });
+
   it.each([
     { origin: "activity" as const, assets: [eth] },
     { origin: "allow" as const, assets: undefined },
@@ -1160,7 +1196,13 @@ describe("poke worker", () => {
   it("pokes funds that land while a poke completes", async () => {
     const deposit = parseEther("2");
     const usdcDeposit = 2_000_000n;
-    const current = { ...request, assets: [token, token2], origin: "activity" as const };
+    const holders = [`poke-${account}`];
+    const current = {
+      ...request,
+      assets: [token, token2],
+      origin: "activity" as const,
+      pandaId: `poke-${account}`,
+    };
     const id = `${current.chainId}-${account}-${token}-${token2}`;
     const followUp = `${current.chainId}-${account}-${token}`;
     const { updateData } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
@@ -1180,6 +1222,7 @@ describe("poke worker", () => {
     const rechecks = await spyRechecks();
     const poked = new Promise<void>((resolve, reject) => {
       function completed({ id: jobId }: QueueJob<Poke>) {
+        if (jobId === id) bullmq.del(holders.map((user) => key(user))).catch(reject);
         if (jobId !== followUp) return;
         worker.queue.off("completed", completed).off("failed", failed);
         resolve();
@@ -1213,6 +1256,14 @@ describe("poke worker", () => {
     ]);
     expect(await getWETHMarket(account)).toMatchObject({ deposited: 2n * deposit, isCollateral: true });
     expect(await getMarket(account, token2)).toMatchObject({ deposited: usdcDeposit, isCollateral: true });
+    for (const user of holders) {
+      const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(user), String(chain.id))) ?? "[]",
+      );
+      expect(
+        Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
+      ).toBeCloseTo((2 * Number(deposit)) / 1e18, 9);
+    }
     expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
     expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
@@ -1496,9 +1547,9 @@ describe("poke worker", () => {
         if (options.name === "poke worker") parent = record;
         if (parent && options.attributes?.["messaging.message.id"] === id) spans.push(parent, record);
         const setAttribute = span.setAttribute.bind(span);
-        span.setAttribute = (key, value) => {
-          record.attributes[key] = value;
-          return setAttribute(key, value);
+        span.setAttribute = (attribute, value) => {
+          record.attributes[attribute] = value;
+          return setAttribute(attribute, value);
         };
         const setStatus = span.setStatus.bind(span);
         span.setStatus = (status) => {

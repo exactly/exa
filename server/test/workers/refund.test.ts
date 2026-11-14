@@ -4,6 +4,7 @@ import "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException, continueTrace, setUser, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
+import { serialize } from "@wagmi/core";
 import { Queue, QueueEvents } from "bullmq";
 import { eq } from "drizzle-orm";
 import { env } from "node:process";
@@ -27,10 +28,11 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { optimismSepolia } from "viem/chains";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, assert, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import chain, {
   exaAccountFactoryAddress,
+  marketUSDCAddress,
   refunderAbi,
   refunderAddress,
   simple7702AccountAddress,
@@ -39,6 +41,7 @@ import { Address, type Hash } from "@exactly/common/validation";
 
 import database, { cards, credentials, transactions } from "../../database";
 import t, { f } from "../../i18n";
+import { key as liquidity } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import createPanda, { signIssuerOp } from "../../utils/panda";
 import redis, { bullmq } from "../../utils/redis";
@@ -52,7 +55,9 @@ import anvilClient from "../anvilClient";
 import listen from "../events";
 import { finished, tip } from "../redis";
 
+import type * as L from "../../utils/liquidity";
 import type * as P from "../../utils/panda";
+import type * as PC from "../../utils/publicClient";
 import type * as W from "../../utils/wallet";
 import type * as H from "../../workers/hook/queue";
 import type createHook from "../../workers/hook/queue";
@@ -83,6 +88,7 @@ const own = new Set<string>();
 const traces = new Set<string>();
 let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
 const hook = vi.hoisted(() => ({ enqueue: vi.fn<ReturnType<typeof createHook>["enqueue"]>().mockResolvedValue() }));
+const remember = vi.hoisted(() => vi.fn<typeof L.default>());
 const slot = keccak256(
   encodeAbiParameters(
     [{ type: "address" }, { type: "bytes32" }],
@@ -363,7 +369,10 @@ describe("refund worker", () => {
       cardId: "refund-card",
       credentialId: null,
       hashes: [expect.stringMatching(/^0x[0-9a-f]{64}$/) as string],
-      payload: { type: "panda", bodies: [{ ...requestBody, createdAt: "2026-01-01T00:00:01.000Z" }] },
+      payload: {
+        type: "panda",
+        bodies: [{ ...requestBody, refunded: "10000000", createdAt: "2026-01-01T00:00:01.000Z" }],
+      },
     });
     expect(hook.enqueue).toHaveBeenCalledExactlyOnceWith(
       { account, receipt: { blockNumber: expect.any(Number) as number, transactionHash: transaction?.hashes[0] } },
@@ -409,6 +418,12 @@ describe("refund worker", () => {
       expect.any(Function),
     );
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+    expect(remember).toHaveBeenCalledExactlyOnceWith(connection, "user", account, chain.id);
+    const [result] = remember.mock.results;
+    assert.ok(result?.type === "return");
+    const positions = await result.value;
+    expect(positions.map(({ market }) => market)).toContain(parse(Address, marketUSDCAddress));
+    await expect(redis.hget(liquidity("user"), String(chain.id))).resolves.toBe(serialize(positions));
     expect(captures()).toStrictEqual([]);
   });
 
@@ -418,7 +433,7 @@ describe("refund worker", () => {
     const attempts = timestamps.map((timestamp, index) => {
       const requestBody = webhook(`wh-overlap-${index}`, { amount: 500, authorizedAmount: 1500 });
       requestBody.body.id = "wh-overlap";
-      return { timestamp, body: { ...requestBody, createdAt: "2026-01-01T00:00:01.000Z" } };
+      return { timestamp, body: { ...requestBody, refunded: "10000000", createdAt: "2026-01-01T00:00:01.000Z" } };
     });
     await database
       .insert(transactions)
@@ -538,6 +553,22 @@ describe("refund worker", () => {
     });
   });
 
+  it("captures liquidity refresh failures", async () => {
+    webhook("wh-liquidity-error", { amount: 500, authorizedAmount: 1500, status: "pending" });
+    const error = new Error("redis down");
+    remember.mockRejectedValueOnce(error);
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+
+    await jobFinished("wh-liquidity-error");
+
+    await vi.waitUntil(() => captures().some(([captured]) => captured === error));
+    expect(captures()).toStrictEqual([[error, { level: "warning", tags: { chainId: chain.id } }]]);
+    expect(hook.enqueue).toHaveBeenCalledOnce();
+    expect(track).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: account, event: "TransactionRefund" }),
+    );
+  });
+
   it("refunds reversed authorization updates", async () => {
     await database
       .insert(transactions)
@@ -576,7 +607,10 @@ describe("refund worker", () => {
       cardId: "refund-card",
       credentialId: null,
       hashes: [zeroHash, expect.stringMatching(/^0x[0-9a-f]{64}$/) as string],
-      payload: { type: "panda", bodies: [{ ...requestBody, createdAt: "2026-01-01T00:00:00.000Z" }] },
+      payload: {
+        type: "panda",
+        bodies: [{ ...requestBody, refunded: "20000000", createdAt: "2026-01-01T00:00:00.000Z" }],
+      },
     });
     expect(hook.enqueue).toHaveBeenCalledExactlyOnceWith(
       {
@@ -613,7 +647,10 @@ describe("refund worker", () => {
       database.query.transactions.findFirst({ where: eq(transactions.id, "wh-negative") }),
     ).resolves.toStrictEqual(
       expect.objectContaining({
-        payload: { type: "panda", bodies: [{ ...requestBody, createdAt: "2026-01-01T00:00:01.000Z" }] },
+        payload: {
+          type: "panda",
+          bodies: [{ ...requestBody, refunded: "30000000", createdAt: "2026-01-01T00:00:01.000Z" }],
+        },
       }),
     );
     expect(hook.enqueue).toHaveBeenCalledExactlyOnceWith(
@@ -769,12 +806,20 @@ describe("refund worker", () => {
     ]);
   });
 
-  it("fails without retries on amount mismatches", async () => {
-    webhook("wh-mismatch", { amount: 500, authorizedAmount: 2500, status: "pending" });
+  it.each([
+    ["above the authorized difference", 1000, 10_000_000],
+    ["in fractions of a cent", 2500, 10_005_000],
+    ["of nothing", 2500, 0],
+  ])("fails without retries on amount mismatches %s", async (_, authorizedAmount, amount) => {
+    webhook(`wh-mismatch-${amount}`, { amount: 500, authorizedAmount, status: "pending" });
     const track = vi.spyOn(segment, "track").mockReturnValue();
     const scopeSetUser = await spyScopeSetUser();
 
-    const result = jobFinished("wh-mismatch", { attempts: 2, backoff: { type: "fixed", delay: 1 } });
+    const result = jobFinished(
+      `wh-mismatch-${amount}`,
+      { attempts: 2, backoff: { type: "fixed", delay: 1 } },
+      { amount },
+    );
 
     await expect(result).rejects.toThrow("amount mismatch");
     await vi.waitUntil(() => track.mock.calls.length > 0);
@@ -802,11 +847,65 @@ describe("refund worker", () => {
             "panda.reason": "amount mismatch",
             "panda.reasonName": "UnrecoverableError",
           },
-          extra: { attempts: 1, id: "wh-mismatch", recipient: refunderAddress },
+          extra: { attempts: 1, id: `wh-mismatch-${amount}`, recipient: refunderAddress },
         },
       ],
     ]);
     expect(scopeSetUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+  });
+
+  it("refunds a partial settlement below the authorized difference", async () => {
+    const requestBody = webhook("wh-limited", { amount: 500, authorizedAmount: 2500, status: "completed" });
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+
+    await jobFinished("wh-limited");
+
+    expect(mocks.getWithdrawal).toHaveBeenCalledExactlyOnceWith(1000, refunderAddress, refunder.address);
+    expect(mocks.exaSend).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        args: [
+          [
+            { data: await withdrawal(10_000_000n), target: pandaAddress, value: 0n },
+            {
+              data: encodeFunctionData({
+                abi: refunderAbi,
+                args: [account, 10_000_000n, 1_700_000_000n, "0x1234"],
+                functionName: "refund",
+              }),
+              target: refunderAddress,
+              value: 0n,
+            },
+          ],
+        ],
+      }),
+      expect.anything(),
+    );
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, "wh-limited") }),
+    ).resolves.toStrictEqual(
+      expect.objectContaining({
+        payload: {
+          type: "panda",
+          bodies: [{ ...requestBody, refunded: "10000000", createdAt: "2026-01-01T00:00:01.000Z" }],
+        },
+      }),
+    );
+    expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        contents: t("{{refundAmount}} USDC from {{merchantName}} have been refunded to your account", {
+          refundAmount: f(10),
+          merchantName: "merchant",
+        }),
+      }),
+    );
+    expect(track).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        event: "TransactionRefund",
+        properties: expect.objectContaining({ type: "partial", usdAmount: 10 }) as unknown,
+      }),
+    );
+    expect(captures()).toStrictEqual([]);
   });
 
   it("fails without retries on missing controllers", async () => {
@@ -1479,11 +1578,27 @@ vi.mock("../../utils/wallet", async (importOriginal) => {
   };
 });
 
+vi.mock("../../utils/publicClient", async (importOriginal) => {
+  const [original, { default: anvil }] = await Promise.all([importOriginal<typeof PC>(), import("../anvilClient")]);
+  return {
+    ...original,
+    default: anvil,
+    clients: new Map([...original.clients].map(([id, client]) => [id, client === original.default ? anvil : client])),
+  };
+});
+
+vi.mock("../../utils/liquidity", async (importOriginal) => {
+  const original = await importOriginal<typeof L>();
+  remember.mockImplementation(original.default);
+  return { ...original, default: remember };
+});
+
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   const { baseSepolia } = await import("viem/chains");
   return {
     ...original,
+    chains: new Map([...original.chains, [baseSepolia.id, original.chains.get(original.default.id)]]),
     default: Object.assign({ id: 0 }, baseSepolia, {
       rpcUrls: { ...baseSepolia.rpcUrls, alchemy: baseSepolia.rpcUrls.default },
     }),
