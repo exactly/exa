@@ -121,6 +121,7 @@ import authenticate from "../../middleware/auth";
 import createAlchemy from "../../utils/alchemy";
 import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
+import { refresh } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import publicClient, { alchemyClient } from "../../utils/publicClient";
@@ -723,6 +724,7 @@ describe("proposal", () => {
       });
       expect(hasExpectedTransfers(receipts, expected)).toBe(true);
       expect(removals).toStrictEqual([1, 1]);
+      expect(refresh).toHaveBeenCalledWith(database, redis, bobAccount, chain.id);
       expect(setUser).toHaveBeenCalledWith({ id: bobAccount });
     });
 
@@ -1493,7 +1495,13 @@ describe("proposal", () => {
       expect(captureException).toHaveBeenCalledWith(new Error("missing withdraw event"), {
         level: "error",
         contexts: {
-          proposal: { account: redeem.args.account, market: marketUSDCAddress, nonce: Number(redeem.args.nonce), hash },
+          proposal: {
+            account: redeem.args.account,
+            chainId: chain.id,
+            market: marketUSDCAddress,
+            nonce: Number(redeem.args.nonce),
+            hash,
+          },
         },
       });
       expect(removed).toStrictEqual([1]);
@@ -2030,6 +2038,7 @@ describe("proposal", () => {
         );
 
       expect(recoveryCapture).toBeUndefined();
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(database, redis, proposal.args.account, chain.id);
     });
   });
 
@@ -3421,6 +3430,7 @@ describe("legacy withdraw", () => {
       ),
     });
     expect(vi.mocked(captureException).mock.calls.filter((call) => match.capture(call))).toEqual([]);
+    expect(refresh).toHaveBeenCalledWith(database, redis, withdrawAccount, chain.id);
     expect(setUser).toHaveBeenCalledWith({ id: withdrawAccount });
   });
 
@@ -9792,6 +9802,7 @@ afterEach(() => vi.restoreAllMocks());
 
 vi.mock("@sentry/core", { spy: true });
 vi.mock("@sentry/node", { spy: true });
+vi.mock("../../utils/liquidity", { spy: true });
 
 const wrappedErrorAbi = [
   {
