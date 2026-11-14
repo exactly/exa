@@ -76,7 +76,7 @@ import * as indexer from "../database/indexer";
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
-import publicClient, { clients } from "../utils/publicClient";
+import { clients } from "../utils/publicClient";
 import Statement from "../utils/Statement";
 import validatorHook from "../utils/validatorHook";
 
@@ -486,56 +486,104 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
               ),
           ignore("card") || !first
             ? undefined
-            : database
-                .select({ latest: indexer.checkpoints.latest })
-                .from(indexer.checkpoints)
-                .where(eq(indexer.checkpoints.chainId, chain.id))
-                .then(async ([checkpoint]) => {
-                  if (!checkpoint) throw new Error("indexer not ready");
-                  const block = BigInt(checkpoint.latest.slice(26, 42));
-                  const [rows, recent] = await Promise.all([
-                    database
-                      .select()
-                      .from(indexer.borrows)
-                      .where(
-                        and(
-                          eq(indexer.borrows.chainId, chain.id),
-                          eq(indexer.borrows.account, owner),
-                          eq(indexer.borrows.market, marketUSDCAddress.toLowerCase() as Hex),
-                          lt(indexer.borrows.block, block),
-                        ),
-                      )
-                      .orderBy(indexer.borrows.block, indexer.borrows.logIndex),
-                    publicClient
-                      .getContractEvents({
-                        address: marketUSDCAddress,
-                        abi: marketAbi,
-                        eventName: "BorrowAtMaturity",
-                        args: { borrower: account },
-                        fromBlock: block,
-                        strict: true,
-                      })
-                      .then((logs) =>
-                        Promise.all(
-                          Map.groupBy(logs, ({ blockNumber }) => blockNumber)
-                            .entries()
-                            .map(([blockNumber, events]) =>
-                              publicClient
-                                .getBlock({ blockNumber })
-                                .then(({ timestamp }) =>
-                                  events.map(({ transactionHash: hash, args }) => ({ hash, timestamp, ...args })),
-                                ),
-                            ),
+            : Promise.all([
+                database
+                  .select({ chainId: indexer.checkpoints.chainId, latest: indexer.checkpoints.latest })
+                  .from(indexer.checkpoints),
+                database
+                  .select({ chainId: indexer.markets.chainId, address: indexer.markets.address })
+                  .from(indexer.markets)
+                  .where(eq(indexer.markets.symbol, "USDC")),
+                database
+                  .selectDistinct({
+                    chainId: sql<number>`jsonb_path_query(${transactions.payload}, '$.bodies[*].chainId')`.mapWith(
+                      Number,
+                    ),
+                  })
+                  .from(transactions)
+                  .innerJoin(cards, eq(cards.id, transactions.cardId))
+                  .where(and(eq(cards.credentialId, credentialId), eq(cards.tenant, isBase ? "BASE" : "OP"))),
+              ]).then(async ([checkpoints, usdc, spends]) => {
+                const charged = new Set([
+                  chain.id,
+                  ...spends.map(({ chainId }) => chainId).filter((id) => clients.has(id)),
+                ]);
+                const blocks = new Map(
+                  checkpoints
+                    .filter(({ chainId }) => charged.has(chainId))
+                    .map(({ chainId, latest }) => [chainId, BigInt(latest.slice(26, 42))]),
+                );
+                if ([...charged].some((chainId) => !blocks.has(chainId))) throw new Error("indexer not ready");
+                const [rows, recent] = await Promise.all([
+                  database
+                    .select({
+                      hash: indexer.borrows.hash,
+                      timestamp: indexer.borrows.timestamp,
+                      maturity: indexer.borrows.maturity,
+                      assets: indexer.borrows.assets,
+                      fee: indexer.borrows.fee,
+                    })
+                    .from(indexer.borrows)
+                    .innerJoin(
+                      indexer.markets,
+                      and(
+                        eq(indexer.markets.chainId, indexer.borrows.chainId),
+                        eq(indexer.markets.address, indexer.borrows.market),
+                      ),
+                    )
+                    .where(
+                      and(
+                        eq(indexer.borrows.account, owner),
+                        eq(indexer.markets.symbol, "USDC"),
+                        or(
+                          sql`false`,
+                          ...[...blocks].map(([chainId, block]) =>
+                            and(eq(indexer.borrows.chainId, chainId), lt(indexer.borrows.block, block)),
+                          ),
                         ),
                       ),
-                  ]);
-                  return [...rows, ...recent.flat()].reduce((map, { hash, timestamp, maturity: m, assets, fee }) => {
-                    const data = map.get(hash);
-                    if (!data) return map.set(hash, { timestamp, events: [{ maturity: m, assets, fee }] });
-                    data.events.push({ maturity: m, assets, fee });
-                    return map;
-                  }, new Map<Hash, { events: { assets: bigint; fee: bigint; maturity: bigint }[]; timestamp: bigint }>());
-                }),
+                    )
+                    .orderBy(indexer.borrows.chainId, indexer.borrows.block, indexer.borrows.logIndex),
+                  Promise.all(
+                    [...blocks].flatMap(([chainId, block]) => {
+                      const client = clients.get(chainId);
+                      const address = usdc.filter((row) => row.chainId === chainId).map((row) => row.address);
+                      if (!client || address.length === 0) return [];
+                      return [
+                        client
+                          .getContractEvents({
+                            address,
+                            abi: marketAbi,
+                            eventName: "BorrowAtMaturity",
+                            args: { borrower: account },
+                            fromBlock: block,
+                            strict: true,
+                          })
+                          .then((logs) =>
+                            Promise.all(
+                              Map.groupBy(logs, ({ blockNumber }) => blockNumber)
+                                .entries()
+                                .map(([blockNumber, events]) =>
+                                  client
+                                    .getBlock({ blockNumber })
+                                    .then(({ timestamp }) =>
+                                      events.map(({ transactionHash: hash, args }) => ({ hash, timestamp, ...args })),
+                                    ),
+                                ),
+                            ),
+                          )
+                          .then((found) => found.flat()),
+                      ];
+                    }),
+                  ),
+                ]);
+                return [...rows, ...recent.flat()].reduce((map, { hash, timestamp, maturity: m, assets, fee }) => {
+                  const data = map.get(hash);
+                  if (!data) return map.set(hash, { timestamp, events: [{ maturity: m, assets, fee }] });
+                  data.events.push({ maturity: m, assets, fee });
+                  return map;
+                }, new Map<Hash, { events: { assets: bigint; fee: bigint; maturity: bigint }[]; timestamp: bigint }>());
+              }),
           ignore("loan")
             ? []
             : paged(
@@ -928,13 +976,23 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
 
 const Borrow = object({ maturity: bigint(), assets: bigint(), fee: bigint() });
 
-const Attempts = object({ bodies: array(looseObject({ chainId: optional(number()), id: optional(string()) })) });
+const Attempts = object({
+  bodies: array(
+    looseObject({
+      chainId: optional(number()),
+      collected: optional(string()),
+      id: optional(string()),
+      signed: optional(number()),
+      whole: optional(string()),
+    }),
+  ),
+});
 
 function retried(hashes: string[], payload: unknown) {
   const parsed = safeParse(Attempts, payload);
   if (!parsed.success) return [];
   const { bodies } = parsed.output;
-  const keys = bodies.map((body) => attempt(body));
+  const keys = bodies.map((body) => attempt(body, bodies));
   return hashes.flatMap((hash, index) => {
     const key = keys[index];
     const client = clients.get(bodies[index]?.chainId ?? chain.id);
@@ -944,8 +1002,21 @@ function retried(hashes: string[], payload: unknown) {
   });
 }
 
-function attempt(body?: { id?: string }) {
-  return body?.id;
+type Attempt = { chainId?: number; collected?: string; id?: string; signed?: number; whole?: string };
+
+function attempt(body: Attempt | undefined, bodies: readonly Attempt[]) {
+  if (body?.id === undefined) return;
+  const value = body.collected ?? body.whole;
+  if (value === undefined) return body.id;
+  const key = `${body.chainId}:${value}:${body.signed}`;
+  if (body.collected !== undefined) return key;
+  return bodies.some(
+    (other) =>
+      (other.collected !== undefined || other.id !== body.id) &&
+      `${other.chainId}:${other.collected ?? other.whole}:${other.signed}` === key,
+  )
+    ? key
+    : body.id;
 }
 
 export const PandaActivity = pipe(
@@ -957,9 +1028,12 @@ export const PandaActivity = pipe(
           spend: looseObject({ declinedReason: nullish(string()) }),
         }),
         chainId: optional(number()),
+        collected: optional(string()),
         id: optional(string()),
         reason: optional(string()),
+        signed: optional(number()),
         status: optional(string()),
+        whole: optional(string()),
       }),
     ),
     borrows: array(nullable(object({ timestamp: optional(bigint()), events: array(Borrow) }))),
@@ -972,8 +1046,8 @@ export const PandaActivity = pipe(
     const requestedReason = requestedBody?.body.spend.declinedReason ?? requestedBody?.reason;
     const landed = (index: number) => !!borrows[index] || mined[index] === true;
     const attempts = Map.groupBy(
-      hashes.keys().filter((index) => attempt(bodies[index]) !== undefined),
-      (index) => attempt(bodies[index]),
+      hashes.keys().filter((index) => attempt(bodies[index], bodies) !== undefined),
+      (index) => attempt(bodies[index], bodies),
     );
     const kept = new Set(
       attempts.values().flatMap((indexes) => {
@@ -982,10 +1056,8 @@ export const PandaActivity = pipe(
         return picked.filter((index, n) => picked.findIndex((other) => hashes[other] === hashes[index]) === n);
       }),
     );
-    const entries = hashes
-      .map((hash, index) => ({ hash, index }))
-      .filter(({ index }) => attempt(bodies[index]) === undefined || kept.has(index))
-      .map(({ hash, index }) => {
+    const parsed = hashes
+      .map((hash, index) => {
         const borrow = borrows[index];
         const body = bodies[index];
         const declinedReason =
@@ -1017,6 +1089,7 @@ export const PandaActivity = pipe(
         (entry): entry is { index: number; operation: Extract<(typeof entry)["operation"], { provider: "panda" }> } =>
           entry.operation.provider === "panda",
       );
+    const entries = parsed.filter(({ index }) => attempt(bodies[index], bodies) === undefined || kept.has(index));
     const operations = entries.map(({ operation }) => operation);
 
     const declined = (function () {
@@ -1058,8 +1131,9 @@ export const PandaActivity = pipe(
       },
       { created: undefined, updates: [], completed: undefined },
     );
+    const completed = flow.completed ?? parsed.findLast(({ operation }) => operation.action === "completed")?.operation;
 
-    const details = flow.created ?? flow.completed;
+    const details = flow.created ?? completed;
     if (!details) throw new Error("invalid flow");
 
     const {
@@ -1071,11 +1145,12 @@ export const PandaActivity = pipe(
       .filter(
         ({ index, operation }, n) =>
           operation.action !== "requested" &&
-          (attempt(bodies[index]) === undefined ||
-            entries.findIndex((other) => attempt(bodies[other.index]) === attempt(bodies[index])) === n),
+          (attempt(bodies[index], bodies) === undefined ||
+            entries.findIndex((other) => attempt(bodies[other.index], bodies) === attempt(bodies[index], bodies)) ===
+              n),
       )
       .reduce((sum, { operation }) => sum + operation.usdAmount, 0);
-    const latest = flow.completed ?? flow.updates.at(-1) ?? details;
+    const latest = completed ?? flow.updates.at(-1) ?? details;
     return {
       id,
       currency: latest.currency,
@@ -1085,13 +1160,13 @@ export const PandaActivity = pipe(
         city: city?.trim(),
         country: country?.trim(),
         state: state.trim(),
-        icon: flow.completed?.merchant.icon ?? flow.updates.at(-1)?.merchant.icon,
+        icon: completed?.merchant.icon ?? flow.updates.at(-1)?.merchant.icon,
       },
       operations: operations.filter(({ transactionHash }) => transactionHash !== zeroHash),
       timestamp,
       type,
       usdAmount,
-      status: declined ? ("declined" as const) : flow.completed ? ("settled" as const) : ("pending" as const),
+      status: declined ? ("declined" as const) : completed ? ("settled" as const) : ("pending" as const),
       ...(declined && { reason: declined.reason ?? "transaction declined" }),
     };
   }),
@@ -1117,6 +1192,9 @@ const PandaBase = {
   }),
   forceCapture: boolean(),
   hash: Hash,
+  chainId: optional(number()),
+  collected: optional(pipe(string(), digits())),
+  whole: optional(pipe(string(), digits())),
 };
 
 const CardActivity = pipe(
@@ -1169,6 +1247,8 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
   if (activity.type === "panda") {
     const usdAmount =
       (function () {
+        const collected = activity.collected ?? activity.whole;
+        if (collected !== undefined) return Number(collected) / 1e4;
         if (activity.action === "completed") {
           if (activity.forceCapture) return activity.body.spend.amount;
           return activity.body.spend.amount - (activity.body.spend.authorizedAmount ?? 0);
@@ -1183,6 +1263,7 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
       action: activity.action,
       id: activity.body.id,
       transactionHash: activity.hash,
+      ...(activity.chainId !== undefined && { chainId: activity.chainId }),
       timestamp: instant(activity.createdAt),
       currency:
         activity.body.spend.amount < 0 && activity.body.spend.localAmount === activity.body.spend.amount
