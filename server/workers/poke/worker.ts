@@ -25,6 +25,7 @@ import t from "../../i18n";
 import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { emit } from "../../utils/events";
+import remember from "../../utils/liquidity";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
@@ -240,7 +241,14 @@ export default function worker({
             await job.updateData({ ...job.data, credit: true });
           }
         }
-        if (job.data.credit) await queueCredit(job);
+        await Promise.all([
+          poked &&
+            job.data.pandaId &&
+            remember(bullmq, job.data.pandaId, job.data.account, chain.id).catch((error: unknown) =>
+              captureException(error, { level: "warning", tags: { chainId: chain.id } }),
+            ),
+          job.data.credit && queueCredit(job),
+        ]);
         if (job.data.origin === "activity" && pending.length > 0) {
           await job.updateData({ ...job.data, assets: pending });
           throw new Error(NO_BALANCE);
@@ -289,6 +297,7 @@ export default function worker({
             chainId: data.chainId,
             factory: data.factory,
             origin: "activity",
+            pandaId: data.pandaId,
             publicKey: data.publicKey,
             salt: data.salt,
             source: data.source,
