@@ -73,9 +73,9 @@ export default function CardActivity({
               <YStack key={operation.transactionHash} gap="s7">
                 <PurchaseDetails item={operation} />
                 {item.usdAmount > 0 && <PaymentDetails item={operation} />}
+                <TransactionDetails item={operation} />
               </YStack>
             ))}
-            {item.operations[0] && <TransactionDetails item={item.operations[0]} />}
           </>
         ) : (
           <>
