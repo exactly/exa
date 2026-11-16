@@ -1045,6 +1045,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.1.0
         version: link:../common
+      '@google-cloud/secret-manager':
+        specifier: ^7.0.0
+        version: 7.0.0
       hono:
         specifier: 'catalog:'
         version: 4.13.26(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
@@ -19296,7 +19299,6 @@ snapshots:
     dependencies:
       '@grpc/proto-loader': 0.8.1
       '@js-sdsl/ordered-map': 4.4.2
-    optional: true
 
   '@grpc/proto-loader@0.8.1':
     dependencies:
@@ -28978,7 +28980,7 @@ snapshots:
 
   google-gax@6.0.2:
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.8.1
       duplexify: 4.1.3
       google-auth-library: 11.0.2
