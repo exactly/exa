@@ -221,7 +221,21 @@ export default function Card() {
           setUnavailableShown(true);
           return;
         }
-        if (!(error instanceof APIError) || (error.text !== "not started" && error.text !== "no kyc")) {
+        if (error instanceof APIError && error.text === "no card") {
+          const result = await startSpan({ name: "card.details", op: "card.details", parentSpan: root }, () =>
+            refetchCard(),
+          );
+          if (!result.isSuccess) {
+            root?.setStatus({ code: 2, message: "internal_error" }).end();
+            errorToast(result.error, t("An error occurred. Please try again later."), { duration: 1000 });
+            return;
+          }
+          if (result.data) {
+            root?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
+            queryClient.setQueryData(["card-details-open"], true);
+            return;
+          }
+        } else if (!(error instanceof APIError) || (error.text !== "not started" && error.text !== "no kyc")) {
           root?.setStatus({ code: 2, message: "internal_error" }).end();
           withActiveSpan(root ?? null, () => reportError(error));
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
@@ -305,12 +319,7 @@ export default function Card() {
     submittedAt: generateSubmittedAt,
   } = useMutation({
     mutationKey: ["card", "create"],
-    retry: (_, error) =>
-      error instanceof APIError &&
-      error.code !== 409 &&
-      error.code !== 504 &&
-      error.text !== "already created" &&
-      !isOffboarded(error),
+    retry: (_, error) => error instanceof APIError && error.code !== 409 && error.code !== 504 && !isOffboarded(error),
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
       if (!credential) return;
@@ -327,19 +336,18 @@ export default function Card() {
       if (card) queryClient.setQueryData(["card-details-open"], true);
     },
     onError: async (error: Error) => {
-      if (!(error instanceof APIError)) {
-        traceRef.current?.setStatus({ code: 2, message: "internal_error" }).end();
-        withActiveSpan(traceRef.current ?? null, () => reportError(error));
-        errorToast(error, t("Error activating card"), { duration: 1000 });
-        return;
-      }
-      traceRef.current?.setAttribute("card.reason", error.text);
-      if (error.text === "already created") {
-        traceRef.current?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
-        queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
-        await queryClient.refetchQueries({ queryKey: ["card", "details"] });
-        await queryClient.setQueryData(["card-details-open"], true);
-        return;
+      if (error instanceof APIError) traceRef.current?.setAttribute("card.reason", error.text);
+      if (error instanceof APIError && error.text === "card limit reached") {
+        const { data: card } = await startSpan(
+          { name: "card.details", op: "card.details", parentSpan: traceRef.current },
+          () => refetchCard(),
+        );
+        if (card) {
+          traceRef.current?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
+          queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
+          queryClient.setQueryData(["card-details-open"], true);
+          return;
+        }
       }
       if (isOffboarded(error)) {
         traceRef.current
@@ -349,7 +357,7 @@ export default function Card() {
         setUnavailableShown(true);
         return;
       }
-      if (error.text === "card limit reached") {
+      if (error instanceof APIError && error.text === "card limit reached") {
         traceRef.current
           ?.setAttribute("card.exit", "card limit")
           .setStatus({ code: 2, message: "resource_exhausted" })
