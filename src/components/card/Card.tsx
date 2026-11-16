@@ -260,7 +260,21 @@ export default function Card() {
           setUnavailableShown(true);
           return;
         }
-        if (!(error instanceof APIError) || (error.text !== "not started" && error.text !== "no kyc")) {
+        if (error instanceof APIError && error.text === "no card") {
+          const result = await startSpan({ name: "card.details", op: "card.details", parentSpan: root }, () =>
+            refetchCard(),
+          );
+          if (!result.isSuccess) {
+            root?.setStatus({ code: 2, message: "internal_error" }).end();
+            errorToast(result.error, t("An error occurred. Please try again later."), { duration: 1000 });
+            return;
+          }
+          if (result.data) {
+            root?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
+            queryClient.setQueryData(["card-details-open"], true);
+            return;
+          }
+        } else if (!(error instanceof APIError) || (error.text !== "not started" && error.text !== "no kyc")) {
           root?.setStatus({ code: 2, message: "internal_error" }).end();
           withActiveSpan(root ?? null, () => reportError(error));
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
@@ -382,22 +396,8 @@ export default function Card() {
       if (card) queryClient.setQueryData(["card-details-open"], true);
     },
     onError: async (error: Error) => {
-      if (!(error instanceof APIError)) {
-        traceRef.current?.setStatus({ code: 2, message: "internal_error" }).end();
-        withActiveSpan(traceRef.current ?? null, () => reportError(error));
-        errorToast(error, t("Error activating card"), { duration: 1000 });
-        return;
-      }
-      traceRef.current?.setAttribute("card.reason", error.text);
-      if (isUnavailable(error) || error.text === "no panda") {
-        traceRef.current
-          ?.setAttribute("card.exit", error.text === "no panda" ? "no panda" : "offboarded")
-          .setStatus({ code: 2, message: "failed_precondition" })
-          .end();
-        setUnavailableShown(true);
-        return;
-      }
-      if (error.text === "card limit reached") {
+      if (error instanceof APIError) traceRef.current?.setAttribute("card.reason", error.text);
+      if (error instanceof APIError && error.text === "card limit reached") {
         const { data: card } = await startSpan(
           { name: "card.details", op: "card.details", parentSpan: traceRef.current },
           () => refetchCard(),
@@ -408,6 +408,17 @@ export default function Card() {
           queryClient.setQueryData(["card-details-open"], true);
           return;
         }
+      }
+      const missing = error instanceof APIError && error.text === "no panda";
+      if (isUnavailable(error) || missing) {
+        traceRef.current
+          ?.setAttribute("card.exit", missing ? "no panda" : "offboarded")
+          .setStatus({ code: 2, message: "failed_precondition" })
+          .end();
+        setUnavailableShown(true);
+        return;
+      }
+      if (error instanceof APIError && error.text === "card limit reached") {
         traceRef.current
           ?.setAttribute("card.exit", "card limit")
           .setStatus({ code: 2, message: "resource_exhausted" })
@@ -415,7 +426,7 @@ export default function Card() {
         setCardLimitShown(true);
         return;
       }
-      if (error.text === "kyc not approved") {
+      if (error instanceof APIError && error.text === "kyc not approved") {
         const review = queryClient.getQueryData<KYCStatus>(["kyc", "panda"])?.code === "processing";
         traceRef.current
           ?.setAttribute("card.exit", review ? "review" : "kyc")
