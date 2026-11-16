@@ -358,6 +358,7 @@ patchedDependencies:
   expo-router@59.0.5: a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58
   hono@4.13.18: efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035
   nx: c172c800349b5ff79a768314f5b352739f68bb2d5a5199160e72e7f5fc90cb6c
+  ponder@0.18.10: 35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0
   prool@0.2.17: c8576988b7c6649c8f0fa61ec9eef3064a03c2697e3c4ce9f214f76aa8fb565f
   react-native-persona: 2e6cc03b9ceffc7923959269697af249d3b9be582b1c7fbdb30c0bc06b40b90a
   react-native-quick-base64: 37d3a44c8867197fd124c2b3fcce0939dcb2113c7d08ab05063d2701667c06b9
@@ -1055,7 +1056,7 @@ importers:
         version: 8.20.0
       ponder:
         specifier: ^0.18.10
-        version: 0.18.10(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@6.0.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7)
+        version: 0.18.10(patch_hash=35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0)(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@6.0.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7)
       viem:
         specifier: 'catalog:'
         version: 2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7)
@@ -31718,7 +31719,7 @@ snapshots:
       path-data-parser: 0.1.0
       points-on-curve: 0.2.0
 
-  ponder@0.18.10(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@6.0.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7):
+  ponder@0.18.10(patch_hash=35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0)(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@6.0.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7):
     dependencies:
       '@babel/code-frame': 7.29.20
       '@commander-js/extra-typings': 12.1.0(commander@12.1.0)

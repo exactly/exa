@@ -199,6 +199,7 @@ patchedDependencies:
   expo-router@59.0.5: patches/expo-router@59.0.5.patch
   hono@4.13.18: patches/hono@4.13.18.patch
   nx: patches/nx.patch
+  ponder@0.18.10: patches/ponder@0.18.10.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-persona: patches/react-native-persona.patch
   react-native-quick-base64: patches/react-native-quick-base64.patch
