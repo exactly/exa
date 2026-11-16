@@ -203,10 +203,20 @@ export default defineConfig([
                 ...deploy.factory.versions.map((v) => deploy3(v)),
                 ...(create3?.versions ?? []).map((v) => deploy3(v, create3Factory)),
               ],
-              legacy: [
-                ...perChain(deploy.factory.legacy, id).map((address) => getAddress(address)),
-                ...(create3?.legacy ?? []).map((v) => deploy3(v, create3Factory)),
-              ],
+              legacy:
+                id === anvil.id
+                  ? [
+                      deploy3("legacy"),
+                      ...(["factory", "v0Factory"] as const).map((name) => {
+                        const address = loadBroadcast("Legacy", id).returns?.[name]?.value;
+                        if (!address) throw new Error(`missing legacy ${name}`);
+                        return getAddress(address);
+                      }),
+                    ]
+                  : [
+                      ...perChain(deploy.factory.legacy, id).map((address) => getAddress(address)),
+                      ...(create3?.legacy ?? []).map((v) => deploy3(v, create3Factory)),
+                    ],
             };
           }
           const factories = factoriesOf(chainId);
