@@ -93,6 +93,7 @@ export default defineConfig([
           "ProposalManager.sol/ProposalManager.json",
           "Refunder.sol/Refunder.json",
           "UpgradeableModularAccount.sol/UpgradeableModularAccount.json",
+          "WebauthnOwnerPlugin.sol/WebauthnOwnerPlugin.json",
         ],
       }),
       {
@@ -123,6 +124,12 @@ export default defineConfig([
             if (!exaPreviewer) throw new Error(`missing exaPreviewer on ${id}`);
             const proposalManager = loadBroadcast("ProposalManager", id).transactions[0]?.contractAddress;
             if (!proposalManager) throw new Error(`missing proposalManager on ${id}`);
+            const webauthnOwnerPlugin = (
+              id === anvil.id || id === moonbeamDev.id
+                ? loadBroadcast("Account", id)
+                : loadBroadcast("Plugin", id, "@exactly/plugin/node_modules/webauthn-owner-plugin")
+            ).transactions[0]?.contractAddress;
+            if (!webauthnOwnerPlugin) throw new Error(`missing webauthnOwnerPlugin on ${id}`);
             const balancerVault = loadDeployment("Balancer2Vault", false, id)?.address;
             return [
               id,
@@ -138,6 +145,7 @@ export default defineConfig([
                 previewer: getAddress(loadDeployment("Previewer", true, id).address),
                 proposalManager: getAddress(proposalManager),
                 ratePreviewer: getAddress(loadDeployment("RatePreviewer", true, id).address),
+                webauthnOwnerPlugin: getAddress(webauthnOwnerPlugin),
               },
             ] as const;
           });
@@ -380,7 +388,7 @@ export default defineConfig([
               `export const alchemyChains: ReadonlyMap<number, AlchemyChain> = new Map<number, AlchemyChain>([${alchemyChains
                 .map(({ id, source: s }) => `[${id}, ${id === chainId ? "chain" : s}]`)
                 .join(", ")}])`,
-              `export const chains: ReadonlyMap<number, AlchemyChain & { smartAccount: true } & Readonly<Record<"auditor" | "exaPlugin" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "proposalManager" | "ratePreviewer" | "swapper", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\`; factories: Readonly<Record<"legacy" | "versions", readonly \`0x\${string}\`[]>> }>> = ${chainMap(chainContracts)}`,
+              `export const chains: ReadonlyMap<number, AlchemyChain & { smartAccount: true } & Readonly<Record<"auditor" | "exaPlugin" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "proposalManager" | "ratePreviewer" | "swapper" | "webauthnOwnerPlugin", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\`; factories: Readonly<Record<"legacy" | "versions", readonly \`0x\${string}\`[]>> }>> = ${chainMap(chainContracts)}`,
               `export const factoryChains: ReadonlyMap<number, AlchemyChain & Readonly<{ startBlock: number; swapper: \`0x\${string}\` }>> = ${chainMap(factoryChains.map(({ id, startBlock }) => [id, { startBlock }] as const))}`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
               `export const lifiURL: string | undefined = ${JSON.stringify({ [anvil.id]: "http://localhost:3000/e2e/lifi/v1", [base.id]: "https://li.quest/v1", [optimism.id]: "https://li.quest/v1" }[chainId])}`,
