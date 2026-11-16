@@ -13,6 +13,7 @@ import {
   factoryChains,
   marketAbi,
   mockSwapperAbi,
+  peers,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   webauthnOwnerPluginAbi,
@@ -45,6 +46,11 @@ const bridgeSources = [
   ...[...factoryChains]
     .filter(([id]) => !chains.has(id))
     .map(([id, { startBlock, swapper }]) => ({ ...source(id), startBlock, swapper })),
+  ...[...(env.MOCKFI_PRIVATE_KEY ? peers : [])].map(([id, { swapper }]) => ({
+    ...source(id),
+    swapper,
+    startBlock: "latest" as const,
+  })),
 ];
 
 export default createConfig({
