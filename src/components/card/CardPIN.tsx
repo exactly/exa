@@ -16,7 +16,7 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-import type { CardWithPIN } from "../../utils/server";
+import type { CardDetails, CardWithPIN } from "../../utils/server";
 
 export default function CardPIN({
   open,
@@ -34,7 +34,10 @@ export default function CardPIN({
     isFetching,
     error,
     refetch,
-  } = useQuery<CardWithPIN>({ queryKey: ["card", "pin"], enabled: open });
+  } = useQuery<CardWithPIN>({
+    queryKey: ["card", "pin", useQuery<CardDetails>({ queryKey: ["card", "details"] }).data?.cardId],
+    enabled: open,
+  });
   const unavailable = isUnavailable(error);
   useEffect(() => {
     if (open && unavailable && !isFetching) onUnavailable();
