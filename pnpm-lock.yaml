@@ -1013,6 +1013,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.0.33
         version: link:../common
+      '@google-cloud/secret-manager':
+        specifier: ^7.0.0
+        version: 7.0.0
       hono:
         specifier: 'catalog:'
         version: 4.13.18
