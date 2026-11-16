@@ -189,6 +189,7 @@ patchedDependencies:
   eslint-config-universe: patches/eslint-config-universe.patch
   hono@4.13.18: patches/hono@4.13.18.patch
   nx: patches/nx.patch
+  ponder@0.18.9: patches/ponder@0.18.9.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
   viem@2.58.8: patches/viem@2.58.8.patch
