@@ -1,6 +1,6 @@
 import { env } from "node:process";
 import { createConfig, factory } from "ponder";
-import { getAbiItem, http, parseAbi } from "viem";
+import { getAbiItem, http, parseAbi, zeroAddress } from "viem";
 import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
@@ -13,15 +13,22 @@ import {
   marketAbi,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
+  webauthnOwnerPluginAbi,
 } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
+const ownerUpdated = getAbiItem({
+  abi: webauthnOwnerPluginAbi,
+  name: "OwnerUpdated",
+  args: [zeroAddress, [{ x: 0n, y: 0n }], []],
+});
 const sources = [...chains].map(([id, network]) => {
-  const { auditor, factories } = network;
+  const { auditor, factories, webauthnOwnerPlugin } = network;
   return {
     auditor,
     factories: [...factories.versions, ...factories.legacy],
     network,
+    webauthnOwnerPlugin,
     rpc: multicall3(http(`${network.rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)),
     auditorBlock: {
       [optimism.id]: 78_310_663,
@@ -49,14 +56,10 @@ export default createConfig({
     ExaAccount: {
       abi: upgradeableModularAccountAbi,
       chain: Object.fromEntries(
-        sources.map(({ factories, network, startBlock }) => [
+        sources.map(({ network, startBlock, webauthnOwnerPlugin }) => [
           network.name,
           {
-            address: factory({
-              address: factories,
-              event: getAbiItem({ abi: exaAccountFactoryAbi, name: "ExaAccountInitialized" }),
-              parameter: "account",
-            }),
+            address: factory({ address: webauthnOwnerPlugin, event: ownerUpdated, parameter: "account" }),
             startBlock,
           },
         ]),
@@ -86,6 +89,15 @@ export default createConfig({
             }),
             startBlock,
           },
+        ]),
+      ),
+    },
+    WebauthnOwnerPlugin: {
+      abi: webauthnOwnerPluginAbi,
+      chain: Object.fromEntries(
+        sources.map(({ network, startBlock, webauthnOwnerPlugin }) => [
+          network.name,
+          { address: webauthnOwnerPlugin, startBlock },
         ]),
       ),
     },
