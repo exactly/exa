@@ -10462,10 +10462,17 @@ async function factoryEmitters() {
   );
   const managers = await Promise.all(
     plugins.map((address) =>
-      publicClient.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }),
+      publicClient
+        .readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" })
+        .catch((error: unknown) => {
+          if (error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError) {
+            return;
+          }
+          throw error;
+        }),
     ),
   );
-  return { plugins, managers };
+  return { plugins, managers: managers.filter((manager) => manager !== undefined) };
 }
 
 function scheduledFor(zadd: ReturnType<typeof spyZadd>, account: Address) {
