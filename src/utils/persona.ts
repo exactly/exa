@@ -300,6 +300,7 @@ function count(attributes: { outcome?: "cancel" | "complete" | "error"; scope: s
 function handleComplete() {
   queryClient.invalidateQueries({ queryKey: ["kyc", "status"] }).catch(reportError);
   queryClient.invalidateQueries({ queryKey: ["user", "country"] }).catch(reportError);
+  queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "available"] }).catch(reportError);
 }
 
 function handleCancel() {

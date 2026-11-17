@@ -47,6 +47,7 @@ import { Repeat } from "../../generated/icons/Repeat";
 import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
 import { callsResult, callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
+import fundingExit from "../../utils/fundingExit";
 import {
   balancesOptions,
   bridgeSlippage,
@@ -1018,7 +1019,7 @@ export default function Bridge() {
             resetBridgeMutation();
             resetTransferMutation();
           }
-          router.dismissTo("/activity");
+          router.dismissTo(fundingExit("/activity"));
         }}
       />
     );
