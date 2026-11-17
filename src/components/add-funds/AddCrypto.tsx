@@ -20,6 +20,7 @@ import { Copy } from "../../generated/icons/Copy";
 import { Info } from "../../generated/icons/Info";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { X } from "../../generated/icons/X";
+import fundingExit from "../../utils/fundingExit";
 import { lifiChainsOptions } from "../../utils/lifi";
 import networkLogos from "../../utils/networkLogos";
 import reportError from "../../utils/reportError";
@@ -156,7 +157,7 @@ export default function AddCrypto() {
                 icon={X}
                 aria-label={t("Close")}
                 onPress={() => {
-                  router.dismissTo("/(main)/(home)");
+                  router.dismissTo(fundingExit("/(main)/(home)"));
                 }}
               />
             </View>
