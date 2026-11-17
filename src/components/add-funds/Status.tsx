@@ -21,6 +21,7 @@ import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
 import completeOnboarding from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
+import fundingExit from "../../utils/fundingExit";
 import { newMessage } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -150,7 +151,7 @@ export default function Status() {
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
 
   function handleClose() {
-    router.dismissTo("/(main)/(home)");
+    router.dismissTo(fundingExit("/(main)/(home)"));
   }
 
   if (verificationURI) {
