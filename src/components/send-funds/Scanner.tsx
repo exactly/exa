@@ -27,10 +27,12 @@ export default function Scanner({
   children,
   onClose,
   onScan,
+  paused = false,
 }: {
   children?: React.ReactNode;
   onClose: () => void;
   onScan: (data: string) => boolean;
+  paused?: boolean;
 }) {
   const { top, bottom } = useInsets();
   const windowSize = useWindowDimensions();
@@ -120,7 +122,7 @@ export default function Scanner({
         <CameraView
           barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
           onBarcodeScanned={
-            ready
+            ready && !paused
               ? ({ data }) => {
                   if (handledRef.current || lastRef.current === data) return;
                   lastRef.current = data;
