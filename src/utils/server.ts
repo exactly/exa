@@ -1,6 +1,8 @@
 import { AppState, Platform } from "react-native";
 import { get as assert, create } from "react-native-passkeys";
 
+import { getCalendars } from "expo-localization";
+
 import { sdk } from "@farcaster/miniapp-sdk";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
 import { onlineManager } from "@tanstack/react-query";
@@ -22,6 +24,7 @@ import reportError, { classifyError } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
+import type { Hex } from "@exactly/common/validation";
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { InferOutput } from "valibot";
 
@@ -121,6 +124,8 @@ const api = hc<ExaAPI>(base, {
     const headers = new Headers(init?.headers);
     if (Platform.OS !== "web" && i18n.language) headers.set("Accept-Language", i18n.language);
     if (Platform.OS === "ios") headers.set("Client-Platform", Platform.OS);
+    const { timeZone } = getCalendars()[0];
+    if (timeZone) headers.set("time-zone", timeZone);
     if (await sdk.isInMiniApp()) {
       const { client } = await sdk.context;
       headers.set("Client-Fid", String(client.clientFid));
@@ -577,9 +582,61 @@ export async function getBridgeLink(
   return queryClient.fetchQuery({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
 }
 
+export async function getPayAvailability() {
+  await auth();
+  const response = await api.ramp.pay.$get();
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
 export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {
   await auth();
   const response = await api.ramp.quote.$get({ query });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
+export async function lockPayment(pay: string, amount?: string) {
+  await auth();
+  const response = await api.ramp.pay.$post({ json: { pay, amount } });
+  if (response.status === 200) return response.json();
+  if (response.status === 206) return { ...(await response.json()), code: undefined };
+  const body = await response.json();
+  throw Object.assign(
+    new APIError("POST", response, body.code),
+    "asset" in body && { asset: body.asset },
+    "userOpHash" in body && { userOpHash: body.userOpHash },
+  );
+}
+
+export async function getPayQuotes() {
+  const [ars, brl] = await Promise.allSettled([
+    getRampQuote({ provider: "manteca", currency: "ARS", direction: "pay" }),
+    getRampQuote({ provider: "manteca", currency: "BRL", direction: "pay" }),
+  ]);
+  if (ars.status === "rejected" && brl.status === "rejected") throw ars.reason;
+  return {
+    ARS: ars.status === "fulfilled" ? ars.value.quote?.sellRate : undefined,
+    BRL: brl.status === "fulfilled" ? brl.value.quote?.sellRate : undefined,
+    min: [ars, brl]
+      .map((result) => (result.status === "fulfilled" && "min" in result.value ? result.value.min : undefined))
+      .find((min) => min !== undefined),
+  };
+}
+
+export async function getPayment(userOpHash: Hex) {
+  await auth();
+  const response = await api.ramp.pay[":userOpHash"].$get({ param: { userOpHash } });
+  if (response.status === 404) {
+    const { code } = await response.json();
+    return code === "payment not found" ? { status: "NOT_FOUND" as const } : null;
+  }
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
