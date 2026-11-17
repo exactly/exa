@@ -22,6 +22,7 @@ import reportError, { classifyError } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
+import type { Hex } from "@exactly/common/validation";
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { InferOutput } from "valibot";
 
@@ -580,6 +581,44 @@ export async function getBridgeLink(
 export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {
   await auth();
   const response = await api.ramp.quote.$get({ query });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
+export async function lockPayment(pay: string, amount?: string) {
+  await auth();
+  const response = await api.ramp.pay.$post({ json: { pay, amount } });
+  if (response.status === 200) return response.json();
+  if (response.status === 206) return { ...(await response.json()), code: undefined };
+  const { code } = await response.json();
+  throw new APIError("POST", response, code);
+}
+
+export async function getPayQuotes() {
+  const [ars, brl] = await Promise.allSettled([
+    getRampQuote({ provider: "manteca", currency: "ARS", direction: "pay" }),
+    getRampQuote({ provider: "manteca", currency: "BRL", direction: "pay" }),
+  ]);
+  if (ars.status === "rejected" && brl.status === "rejected") throw ars.reason;
+  return {
+    ARS: ars.status === "fulfilled" ? ars.value.quote?.sellRate : undefined,
+    BRL: brl.status === "fulfilled" ? brl.value.quote?.sellRate : undefined,
+    min: [ars, brl]
+      .map((result) => (result.status === "fulfilled" && "min" in result.value ? result.value.min : undefined))
+      .find((min) => min !== undefined),
+  };
+}
+
+export async function getPayment(userOpHash: Hex) {
+  await auth();
+  const response = await api.ramp.pay[":userOpHash"].$get({ param: { userOpHash } });
+  if (response.status === 404) {
+    const { code } = await response.json();
+    return code === "payment not found" ? { status: "NOT_FOUND" as const } : null;
+  }
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
