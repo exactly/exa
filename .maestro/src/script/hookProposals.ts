@@ -1,7 +1,7 @@
 import {
+  decodeEventLog,
   encodeEventTopics,
   erc20Abi,
-  erc4626Abi,
   formatUnits,
   hexToBigInt,
   keccak256,
@@ -16,7 +16,8 @@ import { getAbiItem, isAddress, isHex, toEventSelector } from "viem/utils";
 
 import {
   exaPluginAbi,
-  marketUSDCAddress,
+  marketAbi,
+  marketWETHAddress,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -32,7 +33,7 @@ declare const count: string | undefined;
 declare const market: string | undefined;
 declare const max: string | undefined;
 declare const network: string | undefined;
-declare const output: { proposals?: Record<string, number>; sent?: string };
+declare const output: { proposals?: Record<string, number>; redeemed?: string; sent?: string; shares?: string };
 declare const receiver: string | undefined;
 
 if (!account || !isHex(account)) throw new Error("bad account");
@@ -109,40 +110,32 @@ const executed = () =>
     network,
   ) >= last;
 
-const proposedAt = hexToBigInt(proposed.blockNumber);
-const deposit = max
-  ? readContract(
-      {
-        address: marketUSDCAddress,
-        functionName: "convertToAssets",
-        abi: erc4626Abi,
-        args: [
-          readContract(
-            {
-              address: marketUSDCAddress,
-              functionName: "balanceOf",
-              abi: erc20Abi,
-              args: [account],
-              blockNumber: proposedAt,
-            },
-            network,
-          ),
-        ],
-        blockNumber: proposedAt,
-      },
-      network,
-    )
-  : 0n;
 if (!executed()) anvil("anvil_mine", [1, Number(proposalDelay) + (max ? 86_400 : 0)], network);
 for (const deadline = Date.now() + 60_000; !executed(); ) {
   if (Date.now() >= deadline) throw new Error("timeout waiting for proposals");
 }
 const toBlock = anvil("eth_blockNumber", [], network);
 seen[key] = Number(last);
+let assets = 0n;
+let redeemed: string | undefined;
 if (max) {
+  const withdraw = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
   for (const { market: address } of proposals) {
     const shares = readContract({ address, functionName: "balanceOf", abi: erc20Abi, args: [account] }, network);
     if (shares !== 0n) throw new Error(`expected no shares left in ${address}, got ${shares}`);
+    const decimals = readContract({ address, functionName: "decimals", abi: erc20Abi }, network);
+    for (const log of anvil(
+      "eth_getLogs",
+      [{ address, fromBlock, toBlock, topics: [withdraw, null, null, pad(account)] }],
+      network,
+    )) {
+      const { args } = decodeEventLog({ abi: marketAbi, eventName: "Withdraw", data: log.data, topics: log.topics });
+      const scale = 10n ** BigInt(Math.max(decimals - 8, 0));
+      assets += args.assets;
+      redeemed = formatUnits(((args.assets + scale / 2n) / scale) * scale, decimals);
+      output.redeemed = redeemed;
+      output.shares = formatUnits(((args.shares + scale / 2n) / scale) * scale, decimals);
+    }
   }
 }
 const transfer = toEventSelector(getAbiItem({ abi: erc20Abi, name: "Transfer" }));
@@ -153,15 +146,20 @@ for (const log of logs) {
 }
 const to = receiver ?? (beneficiary && slice(keccak256(toBytes(JSON.stringify(JSON.parse(beneficiary)))), 12));
 if (to) {
-  const received = anvil(
-    "eth_getLogs",
-    [{ address: usdcAddress, fromBlock, toBlock, topics: [transfer, null, pad(to)] }],
-    network,
-  ).reduce((total, { data }) => total + BigInt(data), 0n);
-  const withdrawn = formatUnits(received, 6);
-  if (max ? received < deposit : withdrawn !== amount) {
-    const expected = max ? `at least ${formatUnits(deposit, 6)}` : amount;
-    throw new Error(`expected ${expected} usdc to ${receiver ?? beneficiary}, got ${withdrawn}`);
+  const eth = proposals.every(({ market: address }) => address === marketWETHAddress);
+  const received = eth
+    ? hexToBigInt(anvil("eth_getBalance", [to, toBlock], network)) -
+      hexToBigInt(anvil("eth_getBalance", [to, proposed.blockNumber], network))
+    : anvil(
+        "eth_getLogs",
+        [{ address: usdcAddress, fromBlock, toBlock, topics: [transfer, null, pad(to)] }],
+        network,
+      ).reduce((total, { data }) => total + BigInt(data), 0n);
+  const decimals = eth ? 18 : 6;
+  const withdrawn = formatUnits(received, decimals);
+  if (max ? received !== assets : withdrawn !== amount) {
+    const expected = max ? formatUnits(assets, decimals) : amount;
+    throw new Error(`expected ${expected} ${eth ? "eth" : "usdc"} to ${receiver ?? beneficiary}, got ${withdrawn}`);
   }
-  output.sent = withdrawn;
+  output.sent = redeemed ?? withdrawn;
 }
