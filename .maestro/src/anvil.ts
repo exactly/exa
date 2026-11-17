@@ -107,7 +107,7 @@ export default function anvil(
 ): Hex;
 export default function anvil(
   method: "eth_getBalance",
-  params: readonly [account: Address, block: BlockIdentifier | BlockNumber<number> | BlockTag],
+  params: readonly [account: Address, block: BlockIdentifier | BlockNumber<number> | BlockTag | Hex],
   network?: string,
 ): `0x${string}`;
 export default function anvil(
