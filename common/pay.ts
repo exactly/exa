@@ -1,0 +1,28 @@
+import { parse } from "promptparse";
+
+export default function parsePay(code: string) {
+  if (!code.startsWith("000201")) return;
+  const qr = parse(code, true);
+  if (qr?.getTags().at(-1)?.id !== "63") return;
+  const amount = qr.getTagValue("54");
+  return {
+    currency: currencies.get(qr.getTagValue("53") ?? ""),
+    merchant: qr.getTagValue("59"),
+    amount: amount && /^\d+(?:\.\d+)?$/.test(amount) && Number(amount) > 0 ? amount : undefined,
+  };
+}
+
+const currencies = new Map([
+  ["032", "ARS"],
+  ["068", "BOB"],
+  ["152", "CLP"],
+  ["170", "COP"],
+  ["484", "MXN"],
+  ["600", "PYG"],
+  ["604", "PEN"],
+  ["840", "USD"],
+  ["858", "UYU"],
+  ["926", "VED"],
+  ["928", "VES"],
+  ["986", "BRL"],
+]);
