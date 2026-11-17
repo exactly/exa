@@ -61,8 +61,10 @@ import {
   erc20Abi,
   getAddress,
   hashMessage,
+  hexToBigInt,
   hexToBytes,
   hexToNumber,
+  HttpRequestError,
   isHex,
   maxUint256,
   MethodNotFoundRpcError,
@@ -71,7 +73,9 @@ import {
   parseTransaction,
   RpcRequestError,
   serializeTransaction,
+  size,
   sliceHex,
+  TimeoutError,
   trim,
   UnknownRpcError,
   UnsupportedChainIdError,
@@ -452,6 +456,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               calls: readonly Call[];
               capabilities?: ExtractCapabilities<"sendCalls", "Request"> & {
                 dataSuffix?: { value?: unknown };
+                deadline?: unknown;
+                nonceKey?: unknown;
+                operation?: unknown;
                 retry?: () => void;
                 spend?: Spend;
               };
@@ -462,6 +469,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             if (from && from !== accountAddress) throw new Error("bad account");
             const targetChainId = chainId ? hexToNumber(chainId) : chain.id;
             const suffix = isHex(capabilities?.dataSuffix?.value) ? capabilities.dataSuffix.value : dataSuffix;
+            const nonceKey = isHex(capabilities?.nonceKey) ? hexToBigInt(capabilities.nonceKey) : undefined;
+            const deadline = typeof capabilities?.deadline === "number" ? capabilities.deadline : undefined;
             const uo = calls.map(({ to, data = "0x", value }) => ({ from: accountAddress, target: to, data, value }));
             const execute = {
               to: accountAddress,
@@ -470,6 +479,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               abi: upgradeableModularAccountAbi,
             } as const;
             if (targetChainId !== chain.id) {
+              if (nonceKey !== undefined) throw new Error("bad nonce key");
+              if (deadline !== undefined) throw new Error("bad deadline");
               const targetChain = smartAccountChain(targetChainId);
               const remote = await getCrossChainAccount(targetChain);
               function sendFromOwner() {
@@ -543,7 +554,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 return sendFromOwner();
               }
             }
-            if (isSiwe() && (await account.isAccountDeployed())) {
+            if (nonceKey === undefined && deadline === undefined && isSiwe() && (await account.isAccountDeployed())) {
               const sent = await sendOwnerCalls({
                 id,
                 chainId: chain.id,
@@ -559,19 +570,90 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               });
               if (sent) return sent;
             }
-            const { hash } = await client.sendUserOperation({
-              uo: suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo,
-            });
-            return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
+            const operation = suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo;
+            const overrides = nonceKey === undefined ? undefined : { nonce: nonceKey << 64n };
+            if (deadline === undefined) {
+              const { hash } = await client.sendUserOperation({ uo: operation, overrides });
+              return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
+            }
+            async function submit(uoStruct: UserOperationStruct, until: number) {
+              if (Date.now() >= until) throw new Error("deadline exceeded");
+              const signed = await client.signUserOperation({ uoStruct });
+              if (Date.now() >= until) throw new Error("deadline exceeded");
+              return { signed, hash: await client.sendRawUserOperation(signed, account.getEntryPoint().address) };
+            }
+            function buildOperation() {
+              return client.buildUserOperation({ uo: operation, overrides }).catch((error: unknown) => {
+                if (
+                  error instanceof BaseError &&
+                  error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError) !== null
+                ) {
+                  return client.buildUserOperation({ uo: operation, overrides });
+                }
+                throw error;
+              });
+            }
+            const prebuilt = capabilities?.operation;
+            const reused =
+              overrides &&
+              isPrepared(
+                prebuilt,
+                accountAddress,
+                overrides.nonce,
+                typeof operation === "string" ? operation : await account.encodeBatchExecute(operation),
+              )
+                ? prebuilt
+                : undefined;
+            const expiry = reused && sponsorshipExpiry(reused);
+            const { baseFeePerGas } = reused
+              ? await publicClient.getBlock().catch(() => ({ baseFeePerGas: null }))
+              : { baseFeePerGas: null };
+            const { signed, hash } =
+              reused &&
+              (expiry === undefined || expiry * 1000 >= Date.now() + 30_000) &&
+              reused.maxFeePerGas !== undefined &&
+              reused.maxPriorityFeePerGas !== undefined &&
+              (baseFeePerGas === null ||
+                BigInt(reused.maxFeePerGas) >= (baseFeePerGas * 6n) / 5n + BigInt(reused.maxPriorityFeePerGas))
+                ? await submit(reused, deadline).catch(async (error: unknown) => {
+                    if (!rejected(error) || Date.now() >= deadline) throw error;
+                    reportError(error, { level: "warning" });
+                    return submit(await buildOperation(), deadline);
+                  })
+                : await submit(await buildOperation(), deadline);
+            const sponsorship = "paymasterAndData" in signed ? signed.paymasterAndData : "0x";
+            return {
+              id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]),
+              ...(size(sponsorship) >= 32 && {
+                capabilities: {
+                  validUntil: Math.max(
+                    hexToNumber(sliceHex(sponsorship, 20, 26)),
+                    hexToNumber(sliceHex(sponsorship, 26, 32)),
+                  ),
+                },
+              }),
+            };
           }
           case "wallet_prepareCalls": {
             if (!Array.isArray(params) || params.length !== 1) throw new Error("bad params");
             const { calls, capabilities, chainId } = params[0] as {
               calls: readonly Call[];
-              capabilities?: { spend?: Spend };
+              capabilities?: { nonceKey?: unknown; spend?: Spend };
               chainId?: Hex;
             };
             const targetChainId = chainId ? hexToNumber(chainId) : chain.id;
+            if (capabilities?.nonceKey !== undefined) {
+              if (!isHex(capabilities.nonceKey) || targetChainId !== chain.id) throw new Error("bad nonce key");
+              const uo = calls.map(({ to, data = "0x", value }) => ({ from: accountAddress, target: to, data, value }));
+              return {
+                chainId: numberToHex(targetChainId),
+                data: await client.buildUserOperation({
+                  uo: dataSuffix ? concatHex([await account.encodeBatchExecute(uo), dataSuffix]) : uo,
+                  overrides: { nonce: hexToBigInt(capabilities.nonceKey) << 64n, maxFeePerGas: { multiplier: 2 } },
+                }),
+                type: "user-operation-v060",
+              };
+            }
             const targetChain = targetChainId === chain.id ? chain : smartAccountChain(targetChainId);
             if (await ownerPays(targetChain)) {
               const value = sum([0n, ...calls.map((call) => BigInt(call.value ?? 0))]);
@@ -758,6 +840,44 @@ function webauthn({
       ],
       [{ authenticatorData, clientDataJSON, challengeIndex, typeIndex, r, s }],
     ),
+  );
+}
+
+export async function prepareCalls(config: Config, chainId: number, calls: readonly Call[], nonceKey: Hex) {
+  const client = await getConnectorClient(config);
+  const { data } = await client.request<{ ReturnType: { data: UserOperationStruct } }>({
+    method: "wallet_prepareCalls",
+    params: [
+      {
+        calls: calls.map((call) => ({
+          ...call,
+          value: call.value === undefined ? undefined : numberToHex(call.value),
+        })),
+        chainId: numberToHex(chainId),
+        capabilities: { nonceKey },
+      },
+    ],
+  });
+  return data;
+}
+
+export function sponsorshipExpiry(operation: UserOperationStruct) {
+  const sponsorship =
+    "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
+  if (size(sponsorship) < 32) return;
+  return Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))) || undefined;
+}
+
+function isPrepared(value: unknown, sender: Address, nonce: bigint, callData: Hex): value is UserOperationStruct {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("sender" in value) || !("nonce" in value) || !("callData" in value)) return false;
+  const { sender: from, nonce: sequence, callData: data } = value;
+  return (
+    typeof from === "string" &&
+    from.toLowerCase() === sender.toLowerCase() &&
+    (typeof sequence === "bigint" || isHex(sequence)) &&
+    BigInt(sequence) === nonce &&
+    data === callData
   );
 }
 
