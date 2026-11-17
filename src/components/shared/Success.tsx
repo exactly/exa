@@ -4,7 +4,7 @@ import { Pressable } from "react-native";
 
 import { Square, XStack, YStack } from "tamagui";
 
-import { marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
 
 import GradientScrollView from "./GradientScrollView";
 import IconButton from "./IconButton";
@@ -19,6 +19,8 @@ import type { Hex } from "@exactly/common/validation";
 
 export default function Success({
   amount,
+  chainId = chain.id,
+  fee,
   repayAssets,
   currency,
   maturity,
@@ -28,7 +30,9 @@ export default function Success({
   queued,
 }: {
   amount: number;
+  chainId?: number;
   currency?: string;
+  fee?: string;
   maturity: bigint;
   onClose: () => void;
   queued: boolean;
@@ -106,7 +110,7 @@ export default function Success({
                 )}
               </YStack>
             </YStack>
-            <TransactionDetails />
+            <TransactionDetails chainId={chainId} fee={fee} />
           </YStack>
         </YStack>
         <View flex={2} justifyContent="flex-end">

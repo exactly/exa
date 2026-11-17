@@ -22,15 +22,21 @@ import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
 import View from "../shared/View";
 
-export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: string; onClose: () => void }) {
+export default function RolloverIntroSheet({
+  payment,
+  onClose,
+}: {
+  onClose: () => void;
+  payment?: { chainId: number; maturity: string };
+}) {
   const router = useRouter();
   const { t } = useTranslation();
-  const { checking, check, cancel } = useRolloverCheck(chain.id);
   const [open, setOpen] = useState(false);
-  const [displayMaturity, setDisplayMaturity] = useState(maturity);
+  const [displayPayment, setDisplayPayment] = useState(payment);
+  const { checking, check, cancel } = useRolloverCheck(displayPayment?.chainId ?? chain.id);
 
-  if (maturity) {
-    if (maturity !== displayMaturity) setDisplayMaturity(maturity);
+  if (payment) {
+    if (payment !== displayPayment) setDisplayPayment(payment);
     if (!open) setOpen(true);
   }
 
@@ -40,7 +46,7 @@ export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: s
     onClose();
   }, [cancel, onClose]);
 
-  useEffect(() => cancel, [cancel, displayMaturity]);
+  useEffect(() => cancel, [cancel, displayPayment]);
 
   const navigate = useCallback(() => {
     check()
@@ -48,10 +54,13 @@ export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: s
         if (!ok) return;
         queryClient.setQueryData<boolean>(["settings", "rollover-intro-shown"], true);
         close();
-        router.navigate({ pathname: "/roll-debt", params: { maturity: displayMaturity } });
+        router.navigate({
+          pathname: "/roll-debt",
+          params: { maturity: displayPayment?.maturity, chainId: displayPayment && String(displayPayment.chainId) },
+        });
       })
       .catch(reportError);
-  }, [check, close, router, displayMaturity]);
+  }, [check, close, router, displayPayment]);
 
   return (
     <ModalSheet open={open} onClose={close} backgroundColor="backgroundMild" scrollsUnderInset>
