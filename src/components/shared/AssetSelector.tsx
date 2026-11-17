@@ -17,9 +17,11 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function AssetSelector({
+  chainId,
   onSubmit,
   sortBy = "usdValue",
 }: {
+  chainId?: number;
   onSubmit: (market: Address, isExternalAsset: boolean) => void;
   sortBy?: "usdcFirst" | "usdValue";
 }) {
@@ -28,7 +30,7 @@ export default function AssetSelector({
     i18n: { language },
   } = useTranslation();
   const [selectedMarket, setSelectedMarket] = useState<Address | undefined>();
-  const { assets, externalAssets, markets, isPending, isBalancesPending } = usePortfolio({ sortBy });
+  const { assets, externalAssets, markets, isPending, isBalancesPending } = usePortfolio({ chainId, sortBy });
 
   if (assets.length === 0) {
     if (isPending || isBalancesPending || !markets) {
@@ -100,7 +102,7 @@ export default function AssetSelector({
                 borderRadius="r3"
               >
                 <View flexDirection="row" gap="s3_5" alignItems="center" maxWidth="50%">
-                  <AssetLogo symbol={symbol} width={32} height={32} />
+                  <AssetLogo chainId={asset.chainId} symbol={symbol} width={32} height={32} />
                   <View gap="s2" alignItems="flex-start" flexShrink={1}>
                     <Text fontSize={15} fontWeight="bold" color="uiNeutralPrimary" numberOfLines={1}>
                       {symbol}

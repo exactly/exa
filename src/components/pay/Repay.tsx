@@ -8,16 +8,16 @@ import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { digits, nonEmpty, parse, pipe, safeParse, string, transform } from "valibot";
-import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeFunctionData, erc20Abi } from "viem";
+import {
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  encodeFunctionData,
+  erc20Abi,
+  formatUnits,
+} from "viem";
 import { useBytecode, useReadContract, useSendCalls } from "wagmi";
 
-import chain, {
-  balancerVaultAddress,
-  integrationPreviewerAddress,
-  marketUSDCAddress,
-  swapperAddress,
-  usdcAddress,
-} from "@exactly/common/generated/chain";
+import { alchemyChains } from "@exactly/common/generated/chain";
 import { integrationPreviewerAbi, marketAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
@@ -33,12 +33,16 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
-import { getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
+import { estimateCalls } from "../../utils/accountClient";
+import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
+import { network } from "../../utils/marketsOptions";
+import paidFee from "../../utils/paidFee";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useInsets from "../../utils/useInsets";
+import useNetwork from "../../utils/useNetwork";
 import usePortfolio from "../../utils/usePortfolio";
 import useProposalManager from "../../utils/useProposalManager";
 import useSimulateProposal, { useProposalPreview } from "../../utils/useSimulateProposal";
@@ -60,9 +64,13 @@ export default function Repay() {
   } = useTranslation();
   const { address: account } = useAccount();
   const router = useRouter();
-  const { assets } = usePortfolio({ sortBy: "usdcFirst" });
-  const { market: exaUSDC, timestamp } = useAsset(marketUSDCAddress);
+  const chainId = useNetwork();
+  const { balancerVault, integrationPreviewer, marketUSDC, swapper } = network(chainId);
+  const { assets } = usePortfolio({ chainId, sortBy: "usdcFirst" });
+  const { market: exaUSDC, timestamp } = useAsset(marketUSDC, chainId);
+  const usdc = exaUSDC?.asset;
   const [enableSimulations, setEnableSimulations] = useState(true);
+  const [fee, setFee] = useState<Awaited<ReturnType<typeof paidFee>>>();
   const [assetSelectionOpen, setAssetSelectionOpen] = useState(false);
   const [denyExchanges, addDeniedExchange] = useReducer(
     (state: Record<string, boolean>, tool: string) => (state[tool] ? state : { ...state, [tool]: true }),
@@ -87,7 +95,7 @@ export default function Repay() {
     available: externalAssetAvailable,
     isFetching: isFetchingAsset,
     queryKey: assetQueryKey,
-  } = useAsset(selectedAsset.address);
+  } = useAsset(selectedAsset.address, chainId);
   const [displayValues, setDisplayValues] = useState<{
     amount: number;
     asset?: Address;
@@ -96,8 +104,8 @@ export default function Repay() {
     usdAmount: number;
   }>({ amount: 0, repayAssets: 0n, usdAmount: 0 });
   const { mutateAsync: mutateSendCalls } = useSendCalls();
-  const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
-  const withUSDC = selectedAsset.address === (marketUSDCAddress as Address);
+  const { data: bytecode } = useBytecode({ address: account, chainId, query: { enabled: !!account } });
+  const withUSDC = selectedAsset.address === marketUSDC;
   const mode = selectedAsset.address
     ? selectedAsset.external
       ? "external"
@@ -116,16 +124,16 @@ export default function Repay() {
   }, [maturityQuery]);
 
   const { data: fixedRepaySnapshot } = useReadContract({
-    address: integrationPreviewerAddress,
-    chainId: chain.id,
+    address: integrationPreviewer,
+    chainId,
     abi: integrationPreviewerAbi,
     functionName: "fixedRepaySnapshot",
-    args: account ? [account, marketUSDCAddress, maturity ?? 0n] : undefined,
+    args: account ? [account, marketUSDC, maturity ?? 0n] : undefined,
     query: { enabled: !!account && !!bytecode && !!maturity },
   });
 
-  const proposalManager = useProposalManager(chain.id);
-  const proposalPreview = useProposalPreview({ account, chainId: chain.id });
+  const proposalManager = useProposalManager(chainId);
+  const proposalPreview = useProposalPreview({ account, chainId });
   const proposalPreviewFailed = !!proposalPreview.error && proposalPreview.delay === undefined;
   const proposalPreviewToastedRef = useRef(false);
   const [retryingProposalPreview, setRetryingProposalPreview] = useState(false);
@@ -161,13 +169,13 @@ export default function Repay() {
     repayMarket && selectedAsset.address && !selectedAsset.external ? repayMarket.floatingDepositAssets : 0n;
 
   const { data: balancerUSDCBalance } = useReadContract({
-    address: usdcAddress,
-    chainId: chain.id,
+    address: usdc,
+    chainId,
     abi: erc20Abi,
     functionName: "balanceOf",
-    args: balancerVaultAddress ? [balancerVaultAddress] : undefined,
+    args: balancerVault ? [balancerVault] : undefined,
     query: {
-      enabled: !!account && !!bytecode && !!balancerVaultAddress,
+      enabled: !!account && !!bytecode && !!balancerVault,
       select: (data) => (data * (WAD * 990n)) / 1000n / WAD,
       refetchInterval: 20_000,
     },
@@ -177,6 +185,8 @@ export default function Repay() {
     queryKey: [
       "lifi",
       "routeFrom",
+      chainId,
+      usdc,
       mode,
       account,
       selectedAsset.address,
@@ -187,10 +197,12 @@ export default function Repay() {
     queryFn: () => {
       switch (mode) {
         case "crossRepay":
-          if (!account || !repayMarket || !repayMarketAvailable) throw new Error("implementation error");
+          if (!account || !usdc || !repayMarket || !repayMarketAvailable) throw new Error("implementation error");
           return getRouteFrom({
+            fromChainId: chainId,
+            toChainId: chainId,
             fromTokenAddress: repayMarket.asset,
-            toTokenAddress: usdcAddress,
+            toTokenAddress: usdc,
             fromAmount: repayMarketAvailable,
             fromAddress: account,
             toAddress: account,
@@ -198,11 +210,13 @@ export default function Repay() {
           });
         case "external":
           if (!externalAssetAvailable) throw new Error("no external asset available");
-          if (!account || !selectedAsset.address) throw new Error("implementation error");
+          if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
           if (!externalAsset) throw new Error("not external asset");
           return getRouteFrom({
+            fromChainId: chainId,
+            toChainId: chainId,
             fromTokenAddress: selectedAsset.address,
-            toTokenAddress: usdcAddress,
+            toTokenAddress: usdc,
             fromAmount: externalAssetAvailable,
             fromAddress: account,
             toAddress: account,
@@ -250,16 +264,27 @@ export default function Repay() {
     isPending: isRoutePending,
     isFetching: isRouteFetching,
   } = useQuery({
-    queryKey: ["lifi", "route", mode, account, selectedAsset.address, repayMarket, denyExchanges, maxRepay],
+    queryKey: [
+      "lifi",
+      "route",
+      chainId,
+      usdc,
+      mode,
+      account,
+      selectedAsset.address,
+      repayMarket,
+      denyExchanges,
+      maxRepay,
+    ],
     queryFn: () => {
       if (!maxRepay) throw new Error("no max repay");
       switch (mode) {
         case "crossRepay":
-          if (!account || !repayMarket) throw new Error("implementation error");
-          return getRoute(repayMarket.asset, usdcAddress, maxRepay, account, account, denyExchanges);
+          if (!account || !usdc || !repayMarket) throw new Error("implementation error");
+          return getRoute(chainId, repayMarket.asset, usdc, maxRepay, account, account, denyExchanges);
         case "external":
-          if (!account || !selectedAsset.address) throw new Error("implementation error");
-          return getRoute(selectedAsset.address, usdcAddress, maxRepay, account, account, denyExchanges);
+          if (!account || !usdc || !selectedAsset.address) throw new Error("implementation error");
+          return getRoute(chainId, selectedAsset.address, usdc, maxRepay, account, account, denyExchanges);
         default:
           throw new Error("implementation error");
       }
@@ -281,13 +306,79 @@ export default function Repay() {
 
   const maxAmountIn = route?.fromAmount ? pad(route.fromAmount, SLIPPAGE_DIVISOR) + 69n : undefined; // HACK try to avoid ZERO_SHARES on dust deposit
 
+  const externalCalls =
+    mode === "external" && account && maturity && selectedAsset.address && usdc && route?.fromAmount && maxRepay
+      ? [
+          {
+            to: selectedAsset.address,
+            data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [swapper, route.fromAmount] }),
+          },
+          { to: swapper, data: route.data },
+          {
+            to: usdc,
+            data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [marketUSDC, maxRepay] }),
+          },
+          {
+            to: marketUSDC,
+            data: encodeFunctionData({
+              abi: marketAbi,
+              functionName: "repayAtMaturity",
+              args: [maturity, positionAssets, maxRepay, account],
+            }),
+          },
+        ]
+      : undefined;
+  const { data: balances } = useQuery(balancesOptions(account));
+  const {
+    data: estimate,
+    error: estimateError,
+    isPlaceholderData: isEstimateStale,
+  } = useQuery({
+    queryKey: [
+      "estimateCalls",
+      chainId,
+      externalCalls,
+      route?.fromAmount,
+      selectedAsset.address,
+      balances?.[chainId]?.map((token) => [token.address, token.amount]),
+    ],
+    queryFn: () => {
+      if (!externalCalls || !route?.fromAmount || !selectedAsset.address) throw new Error("no calls ready");
+      return estimateCalls(exa, chainId, externalCalls, { amount: route.fromAmount, token: selectedAsset.address });
+    },
+    enabled: enableSimulations && !!externalCalls && positionAssets > 0n,
+    placeholderData: keepPreviousData,
+  });
+  const deficit = isEstimateStale ? undefined : estimate?.shortfall;
+  useQuery({
+    ...balancesOptions(account),
+    refetchInterval: deficit ? quoteValidity / 3 : false,
+    notifyOnChangeProps: [],
+  });
+  const shortfall = deficit
+    ? t(
+        deficit.native
+          ? "You need ~{{amount}} {{symbol}} on {{network}} for network fees."
+          : "Keep ~{{amount}} {{symbol}} for network fees.",
+        {
+          amount: Number(formatUnits(deficit.amount, deficit.token.decimals)).toLocaleString(language, {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: deficit.token.decimals,
+            useGrouping: false,
+          }),
+          symbol: deficit.token.symbol,
+          network: alchemyChains.get(chainId)?.name ?? String(chainId),
+        },
+      )
+    : undefined;
+
   const {
     request: repayPropose,
     error: repayExecuteProposalError,
     isPending: isSimulatingRepay,
   } = useSimulateProposal({
     account,
-    chainId: chain.id,
+    chainId,
     amount: maxRepay,
     market: selectedAsset.address,
     proposalType: ProposalType.RepayAtMaturity,
@@ -302,11 +393,11 @@ export default function Repay() {
     isPending: isSimulatingCrossRepay,
   } = useSimulateProposal({
     account,
-    chainId: chain.id,
+    chainId,
     amount: maxAmountIn,
     market: selectedAsset.address,
     proposalType: ProposalType.CrossRepayAtMaturity,
-    marketOut: marketUSDCAddress,
+    marketOut: marketUSDC,
     maturity,
     positionAssets,
     maxRepay,
@@ -345,14 +436,19 @@ export default function Repay() {
         }
       })();
       const { id } = await mutateSendCalls({
-        chainId: chain.id,
+        chainId,
         calls: [call],
+        capabilities: { spend: { amount, token: repayMarket.market } },
       });
-      const { status } = await waitForCalls(exa, id);
+      const { receipts, status } = await waitForCalls(exa, id);
       if (status === "failure") throw new Error("failed to repay");
+      paidFee(chainId, account, receipts?.flatMap(({ logs }) => logs) ?? [])
+        .then(setFee)
+        .catch(reportError);
     },
     onMutate() {
       setEnableSimulations(false);
+      setFee(undefined);
       if (!repayMarket) return;
       const amount = withUSDC ? repayAssets : route?.fromAmount;
       if (!amount) return;
@@ -385,43 +481,26 @@ export default function Repay() {
   } = useSingleMutation({
     async mutationFn() {
       if (!account) throw new Error("no account");
-      if (!maturity) throw new Error("no maturity");
       if (!externalAsset) throw new Error("no external asset");
       if (!selectedAsset.address) throw new Error("no selected asset");
       if (!selectedAsset.external) throw new Error("not external asset");
-      if (!route) throw new Error("no route");
-      if (!route.fromAmount) throw new Error("no route from amount");
+      if (!route?.fromAmount) throw new Error("no route from amount");
       if (!positionAssets) throw new Error("no position assets");
-      if (!maxRepay) throw new Error("no max repay");
+      if (!externalCalls) throw new Error("no calls");
       const { id } = await mutateSendCalls({
-        chainId: chain.id,
-        calls: [
-          {
-            to: selectedAsset.address,
-            abi: erc20Abi,
-            functionName: "approve",
-            args: [swapperAddress, route.fromAmount],
-          },
-          { to: swapperAddress, data: route.data },
-          {
-            to: usdcAddress,
-            abi: erc20Abi,
-            functionName: "approve",
-            args: [marketUSDCAddress, maxRepay],
-          },
-          {
-            to: marketUSDCAddress,
-            functionName: "repayAtMaturity",
-            abi: marketAbi,
-            args: [maturity, positionAssets, maxRepay, account],
-          },
-        ],
+        chainId,
+        calls: externalCalls,
+        capabilities: { spend: { amount: route.fromAmount, token: selectedAsset.address } },
       });
-      const { status } = await waitForCalls(exa, id);
+      const { receipts, status } = await waitForCalls(exa, id);
       if (status === "failure") throw new Error("failed to repay with external asset");
+      paidFee(chainId, account, receipts?.flatMap(({ logs }) => logs) ?? [])
+        .then(setFee)
+        .catch(reportError);
     },
     onMutate() {
       setEnableSimulations(false);
+      setFee(undefined);
       if (!externalAsset) return;
       if (!route?.fromAmount) return;
       setDisplayValues({
@@ -450,13 +529,14 @@ export default function Repay() {
     crossRepay: crossRepayExecuteProposalError ?? routeError,
     external:
       routeError ??
-      (route?.fromAmount && route.fromAmount > externalAssetAvailable ? new Error("insufficient funds") : undefined), // TODO simulate with [eth_simulateV1](https://viem.sh/docs/actions/public/simulateCalls)
+      (route?.fromAmount && route.fromAmount > externalAssetAvailable ? new Error("insufficient funds") : undefined) ?? // TODO simulate with [eth_simulateV1](https://viem.sh/docs/actions/public/simulateCalls)
+      estimateError,
     none: null,
   }[mode];
   const isSimulating = {
     repay: isSimulatingRepay,
     crossRepay: isSimulatingCrossRepay,
-    external: false,
+    external: !estimateError && (!estimate || isEstimateStale),
     none: false,
   }[mode];
 
@@ -490,6 +570,7 @@ export default function Repay() {
     isSimulating ||
     !!simulationError ||
     (needsRoute && (!route || quoteExpired)) ||
+    !!shortfall ||
     repayAssets > maxRepayInput;
   const loading =
     isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
@@ -507,7 +588,7 @@ export default function Repay() {
 
   const handleButtonText = () => {
     if (repayAssets === 0n) return t("Enter amount");
-    if (simulationError || repayAssets > maxRepayInput) return t("Cannot proceed");
+    if (simulationError || shortfall || repayAssets > maxRepayInput) return t("Cannot proceed");
     if (loading) return t("Please wait...");
     return t("Confirm payment");
   };
@@ -798,6 +879,11 @@ export default function Repay() {
                 </YStack>
               </XStack>
 
+              {shortfall && (
+                <Text caption2 color="uiErrorSecondary" textAlign="center">
+                  {shortfall}
+                </Text>
+              )}
               <Button
                 primary
                 loading={loading && positionAssets > 0n}
@@ -812,6 +898,7 @@ export default function Repay() {
             </YStack>
           </View>
           <AssetSelectionSheet
+            chainId={chainId}
             onAssetSelected={handleAssetSelect}
             open={assetSelectionOpen}
             onClose={() => {
@@ -843,6 +930,16 @@ export default function Repay() {
     return (
       <Success
         queued={mode !== "external" && !!proposalManager}
+        chainId={chainId}
+        fee={
+          fee === null
+            ? undefined
+            : fee === undefined
+              ? "—"
+              : fee.price
+                ? `$${(fee.amount * Number(fee.price)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : `${fee.amount.toLocaleString(language, { maximumSignificantDigits: 4 })} ${fee.symbol}`
+        }
         maturity={maturity}
         timestamp={timestamp}
         amount={displayValues.amount}

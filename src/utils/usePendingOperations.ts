@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from "react";
 
-import { useMutationState } from "@tanstack/react-query";
+import { skipToken, useMutationState, useQueries } from "@tanstack/react-query";
+import { readContract } from "@wagmi/core/actions";
 import { zeroAddress } from "viem";
-import { useBytecode, useReadContract } from "wagmi";
 
-import chain, { appPreviewerAbi, appPreviewerCode } from "@exactly/common/generated/chain";
+import chain, { appPreviewerAbi, appPreviewerCode, chains } from "@exactly/common/generated/chain";
 import ProposalType, {
   decodeCrossRepayAtMaturity,
   decodeRepayAtMaturity,
@@ -15,26 +15,37 @@ import useAccount from "./useAccount";
 import exa from "./wagmi/exa";
 
 import type { RouteFrom } from "./lifi";
-import type { MutationState } from "@tanstack/react-query";
+import type { MutationState, UseQueryResult } from "@tanstack/react-query";
 
 export default function usePendingOperations() {
   const { address: exaAccount } = useAccount({ config: exa });
-  const { data: bytecode } = useBytecode({ address: exaAccount, chainId: chain.id, query: { enabled: !!exaAccount } });
-
-  const proposals = useReadContract({
-    abi: appPreviewerAbi,
-    functionName: "preview",
-    code: appPreviewerCode,
-    chainId: chain.id,
-    args: exaAccount
-      ? [exaAccount, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }]
-      : undefined,
-    query: {
-      enabled: !!exaAccount && !!bytecode,
+  const proposals = useQueries({
+    queries: chainIds.map((chainId) => ({
+      queryKey: ["proposals", exaAccount, chainId],
+      queryFn: exaAccount
+        ? async () => {
+            const { wallet } = await readContract(exa, {
+              chainId,
+              abi: appPreviewerAbi,
+              functionName: "preview",
+              code: appPreviewerCode,
+              args: [exaAccount, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }],
+            });
+            return wallet.proposals.map((proposal) => ({ ...proposal, chainId }));
+          }
+        : skipToken,
       gcTime: 0,
       refetchInterval: 30_000,
-      select: ({ wallet }) => wallet.proposals,
-    },
+    })),
+    combine: useCallback(
+      <T>(results: UseQueryResult<T[]>[]) => ({
+        data: results.flatMap(({ data }) => data ?? []),
+        isFetching: results[0]?.isFetching ?? false,
+        isPendingOn: (chainId: number) => results[chainIds.indexOf(chainId)]?.isPending ?? false,
+        refetch: () => Promise.all(results.map(({ refetch }) => refetch())),
+      }),
+      [],
+    ),
   });
 
   const [bridgeMutation] = useMutationState<MutationState<unknown, Error, RouteFrom> & { id: number }>({
@@ -50,9 +61,9 @@ export default function usePendingOperations() {
   }, [bridgeMutation]);
 
   const isProcessing = useCallback(
-    (maturity: bigint) => {
-      if (!proposals.data) return false;
-      return proposals.data.some(({ proposal }) => {
+    (maturity: bigint, chainId = chain.id) => {
+      return proposals.data.some(({ chainId: proposalChainId, proposal }) => {
+        if (proposalChainId !== chainId) return false;
         const { proposalType: type, data } = proposal;
         if (
           type === (ProposalType.RepayAtMaturity as number) ||
@@ -71,5 +82,7 @@ export default function usePendingOperations() {
     [proposals.data],
   );
 
-  return { count: (proposals.data?.length ?? 0) + mutations.length, isProcessing, mutations, proposals };
+  return { count: proposals.data.length + mutations.length, isProcessing, mutations, proposals };
 }
+
+const chainIds = [chain.id, ...[...chains.keys()].filter((id) => id !== chain.id)];
