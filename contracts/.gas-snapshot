@@ -265,7 +265,7 @@ IssuerCheckerTest:test_setPrevIssuerWindow_emits_PrevIssuerWindowSet() (gas: 526
 IssuerCheckerTest:test_setPrevIssuerWindow_reverts_whenNotAdmin() (gas: 45606)
 MockSwapperTest:test_swapExactAmountIn_swaps() (gas: 269500)
 MockSwapperTest:test_swapExactAmountOut_swaps() (gas: 269453)
-PricePreviewerTest:test_feeds_returnsAssetAndFeedOfEachMarket() (gas: 105230888)
+PricePreviewerTest:test_feeds_returnsAssetAndFeedOfEachMarket() (gas: 105263200)
 PricePreviewerTest:test_prices_fallsBackToPreviousPhase_whenLatestPhaseIsHidden() (gas: 255774)
 PricePreviewerTest:test_prices_ignoresRoundsAfterLatest() (gas: 73138)
 PricePreviewerTest:test_prices_matchesReference(uint256,uint256,uint256) (runs: 64, μ: 1704097, ~: 1510474)
