@@ -53,7 +53,6 @@ import useCardLimit from "../../utils/useCardLimit";
 import useExaPlugin from "../../utils/useExaPlugin";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
-import useMarkets from "../../utils/useMarkets";
 import useTabPress from "../../utils/useTabPress";
 import Banner from "../business/Banner";
 import TabBarContext from "../context/TabBarContext";
@@ -120,7 +119,6 @@ export default function Card() {
   const { approved: isKYCApproved, review: isKYCInReview, isFetched: isKYCFetched } = useKYC();
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
 
-  const { refetch: refetchMarkets } = useMarkets();
   const { card: step, approved: companyApproved, locked, profile, requirement } = useBusiness();
   const application = locked ? profile : step;
 
@@ -133,7 +131,6 @@ export default function Card() {
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
       business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
       address ? refetchBytecode() : undefined,
-      address ? refetchMarkets() : undefined,
       address && credential ? refetchPlugin() : undefined,
       queryClient.refetchQueries({ queryKey }),
     ]);
