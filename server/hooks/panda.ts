@@ -11,7 +11,7 @@ import {
 } from "@sentry/node";
 import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { setTimeout } from "node:timers/promises";
 import { v5 } from "uuid";
@@ -53,6 +53,7 @@ import { MATURITY_INTERVAL, splitInstallments } from "@exactly/lib";
 
 import { cards, credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
+import { heldSince, hold } from "../utils/hold";
 import {
   acquireMutex,
   claimMutex,
@@ -186,7 +187,7 @@ export default function hook({
             const [deleted] = await database
               .update(cards)
               .set({ status: "DELETED" })
-              .where(and(eq(cards.id, card.id), ne(cards.status, "DELETED")))
+              .where(and(eq(cards.id, card.id), inArray(cards.status, ["ACTIVE", "FROZEN"])))
               .returning({ id: cards.id });
             if (deleted) {
               segment.track({
@@ -205,6 +206,7 @@ export default function hook({
 
       switch (payload.action) {
         case "requested": {
+          const readAt = performance.now();
           const card = await database.query.cards.findFirst({
             columns: { mode: true, status: true },
             where: eq(cards.id, payload.body.spend.cardId),
@@ -217,8 +219,15 @@ export default function hook({
           const account = v.parse(Address, card.credential.account);
           setUser({ id: account });
 
-          if (card.status === "FROZEN") {
-            trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "frozen-card", segment);
+          if (card.status === "FROZEN" || card.status === "HELD") {
+            trackAuthorizationRejected(
+              account,
+              payload,
+              card.mode,
+              card.credential.source,
+              card.status === "HELD" ? "held-card" : "frozen-card",
+              segment,
+            );
 
             await reject(payload, jsonBody, "frozenCard");
 
@@ -329,6 +338,13 @@ export default function hook({
             throw error;
           }
           setContext("mutex", { locked: mutex.isLocked() });
+          if (heldSince(card.credential.id, readAt)) {
+            release();
+            setContext("mutex", { locked: mutex.isLocked() });
+            trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "held-card", segment);
+            await reject(payload, jsonBody, "frozenCard");
+            return c.json({ code: "frozen card", rejectionCode: "NOT_PERMITTED" }, 403 as UnofficialStatusCode);
+          }
 
           try {
             const { amount, call, transaction } = await prepareCollection(
@@ -360,6 +376,7 @@ export default function hook({
                 if (assessment.level === "high" || assessment.level === "very_high") {
                   captureException(new Error("high risk verification"), { level: "error" });
                 }
+                if (assessment.level === "very_high") await hold({ database, segment }, card.credential.id);
               }).catch((error: unknown) => captureException(error, { level: "error" }));
               release();
               return await authorize();
@@ -376,6 +393,7 @@ export default function hook({
               if (assessment.level === "high" || assessment.level === "very_high") {
                 captureException(new Error("high risk authorization"), { level: "error" });
               }
+              if (assessment.level === "very_high") await hold({ database, segment }, card.credential.id);
             }).catch((error: unknown) => captureException(error, { level: "error" }));
             try {
               const trace = await startSpan({ name: "debug_traceCall", op: "tx.trace" }, () =>
