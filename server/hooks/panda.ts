@@ -70,6 +70,7 @@ import {
 } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import revertFingerprint from "../utils/revertFingerprint";
+import { session } from "../utils/sardine";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -231,7 +232,15 @@ export default function hook({
           const assess = async () => {
             try {
               return await sardine.risk({
-                sessionKey: payload.body.id ?? payload.id,
+                sessionKey:
+                  (await within(redis.get(session(card.credential.id)), "session read timeout").catch(
+                    (error: unknown) => {
+                      captureException(error, { level: "error" });
+                      return null;
+                    },
+                  )) ??
+                  payload.body.id ??
+                  payload.id,
                 customerId: card.credential.id,
                 transaction: {
                   id: payload.body.id ?? payload.id,
