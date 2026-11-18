@@ -1,6 +1,7 @@
 import { captureException, setUser } from "@sentry/node";
 import { eq, inArray, or } from "drizzle-orm";
 import { setSignedCookie } from "hono/cookie";
+import crypto from "node:crypto";
 import { parse } from "valibot";
 import { hexToBytes, isAddress, zeroAddress } from "viem";
 
@@ -11,6 +12,7 @@ import { exaAccountFactoryAddress, factories } from "@exactly/common/generated/c
 import { Address } from "@exactly/common/validation";
 
 import decodePublicKey from "./decodePublicKey";
+import { session, SESSION_TTL, signals } from "./sardine";
 import { credentials } from "../database/schema";
 
 import type { IPAddress } from "./clientIP";
@@ -21,16 +23,19 @@ import type createSubscribe from "../workers/subscribe/queue";
 import type { WebAuthnCredential } from "@simplewebauthn/server";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Context } from "hono";
+import type { Redis } from "ioredis";
 
 export default function createCredential({
   authSecret,
   database,
+  redis,
   sardine,
   segment,
   subscribe,
 }: {
   authSecret: string;
   database: NodePgDatabase<typeof schema>;
+  redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
   subscribe: ReturnType<typeof createSubscribe>;
@@ -75,39 +80,33 @@ export default function createCredential({
       },
     ]);
 
-    const userAgent = c.req.header("user-agent");
-    const language = c.req.header("accept-language");
-    const device =
-      options?.ip || userAgent || language
-        ? {
-            ...(options?.ip && { ip: options.ip }),
-            ...(userAgent && { userAgent }),
-            ...(language && { language }),
-          }
-        : undefined;
-    await Promise.all([
-      setSignedCookie(c, "credential_id", `${id}.${expires.getTime()}`, authSecret, {
-        expires,
-        httpOnly: true,
-        ...(domain === "localhost"
-          ? { sameSite: "lax", secure: false }
-          : { sameSite: "none", secure: true, partitioned: true }),
-      }),
-      sardine
-        .customer({
-          flow: { name: "signup", type: "signup" },
-          checkpoints: ["customer"],
-          customer: {
-            id,
-            tags: [
-              { name: "source", value: options?.source ?? "EXA", type: "string" },
-              { name: "auth_method", value: isAddress(credentialId) ? "siwe" : "webauthn", type: "string" },
-            ],
-          },
-          ...(device && { device }),
-        })
-        .catch((error: unknown) => captureException(error, { level: "error" })),
-    ]);
+    const device = signals(c, options?.ip);
+    const sessionKey = crypto.randomUUID();
+    await setSignedCookie(c, "credential_id", `${id}.${expires.getTime()}`, authSecret, {
+      expires,
+      httpOnly: true,
+      ...(domain === "localhost"
+        ? { sameSite: "lax", secure: false }
+        : { sameSite: "none", secure: true, partitioned: true }),
+    });
+    sardine
+      .customer({
+        flow: { name: "signup", type: "signup" },
+        sessionKey,
+        checkpoints: ["customer"],
+        customer: {
+          id,
+          tags: [
+            { name: "source", value: options?.source ?? "EXA", type: "string" },
+            { name: "auth_method", value: isAddress(credentialId) ? "siwe" : "webauthn", type: "string" },
+          ],
+        },
+        ...(device && { device }),
+      })
+      .catch((error: unknown) => captureException(error, { level: "error" }));
+    redis
+      .set(session(id), sessionKey, "EX", SESSION_TTL)
+      .catch((error: unknown) => captureException(error, { level: "error" }));
 
     await subscribe.enqueue(account).catch(() => undefined);
 
