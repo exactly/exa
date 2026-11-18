@@ -1,11 +1,11 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
-- runFlow: { when: { platform: ios }, commands: [{ tapOn: Add Passkey }] }
-- runFlow: { when: { platform: android }, commands: [{ tapOn: Continue }] }
-- matchBiometrics
+- runFlow: { when: { platform: ios }, commands: [{ tapOn: Add Passkey }, matchBiometrics] }
 - runFlow:
     when: { platform: android }
     commands:
+      - tapOn: Continue
+      - runFlow: userVerification.yaml
       - runFlow:
           when: { true: "${!overwrite}" }
           commands:

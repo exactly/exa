@@ -38,7 +38,8 @@ appId: ${APP_ID ?? "app.exactly"}
             - tapOn: "(?!For ).*(${passkey}).*"
             - runFlow: { when: { visible: Use Selected Passkey }, commands: [{ tapOn: Use Selected Passkey }] }
             - runFlow: { when: { visible: Continue }, commands: [{ tapOn: Continue }] }
-            - matchBiometrics
+            - runFlow: { when: { platform: ios }, commands: [matchBiometrics] }
+            - runFlow: { when: { platform: android }, commands: [{ runFlow: userVerification.yaml }] }
 - runFlow:
     when: { true: "${method === 'metamask'}" }
     commands:

@@ -1,0 +1,4 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- extendedWaitUntil: { visible: User Verification, timeout: 20000, optional: true, label: keepassdx user verification }
+- runFlow: { when: { visible: User Verification }, commands: [matchBiometrics] }
