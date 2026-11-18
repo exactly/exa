@@ -18,7 +18,7 @@ import type { TokenAmount } from "@lifi/sdk";
 export type ProtocolAsset = {
   asset: Hex;
   assetName: string;
-  balance?: bigint;
+  balance: bigint;
   chainId: number;
   decimals: number;
   floatingDepositAssets: bigint;

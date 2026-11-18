@@ -35,7 +35,7 @@ import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { estimateCalls } from "../../utils/accountClient";
 import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
-import { network } from "../../utils/marketsOptions";
+import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
