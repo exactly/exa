@@ -36,12 +36,14 @@ import {
   UserStatus,
   WithdrawStatus,
 } from "../utils/ramps/manteca";
+import { eventTime, ramp } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createManteca from "../utils/ramps/manteca";
+import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
@@ -118,6 +120,7 @@ const Payload = variant("event", [
       effectivePrice: string(),
       exchange: string(),
       status: picklist(OrderStatus),
+      updatedAt: optional(unknown()),
       userExternalId: string(),
       userNumberId: string(),
     }),
@@ -179,12 +182,14 @@ export default function hook({
   manteca,
   mantecaWebhookKey,
   onesignal,
+  sardine,
   segment,
 }: {
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
+  sardine?: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
@@ -271,7 +276,7 @@ export default function hook({
       setUser({ id: account });
 
       const credential = await database.query.credentials.findFirst({
-        columns: { account: true, source: true },
+        columns: { id: true, account: true, source: true },
         where: eq(credentials.account, account),
       });
       if (!credential) {
@@ -290,6 +295,21 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "COMPLETED") {
+            sardine
+              ?.customer(
+                ramp("manteca", "onramp", {
+                  account,
+                  credentialId: credential.id,
+                  id: payload.data.id,
+                  usdc: Number(payload.data.assetAmount),
+                  fiat: {
+                    amount: Number(payload.data.assetAmount) * Number(payload.data.effectivePrice),
+                    currency: payload.data.against,
+                  },
+                  at: eventTime(payload.data.updatedAt),
+                }),
+              )
+              .catch((error: unknown) => captureException(error, { level: "error" }));
             segment.track({
               userId: account,
               event: "Onramp",

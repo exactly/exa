@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { v5 } from "uuid";
 import {
   array,
   boolean,
@@ -91,6 +92,50 @@ export function signals(c: Context, address?: IPAddress) {
   return address || userAgent || language
     ? { ...(address && { ip: address }), ...(userAgent && { userAgent }), ...(language && { language }) }
     : undefined;
+}
+
+export function ramp(
+  provider: "bridge" | "manteca",
+  kind: "offramp" | "onramp",
+  {
+    account,
+    at,
+    credentialId,
+    fiat,
+    id,
+    usdc,
+  }: {
+    account: string;
+    at?: number;
+    credentialId: string;
+    fiat: { amount: number; currency: string };
+    id: string;
+    usdc: number;
+  },
+) {
+  const key = v5(`https://exact.ly/sardine/${provider}-${kind}/${id}`, v5.URL);
+  const usd = { amount: usdc, currencyCode: "USD" };
+  const local = /^[a-z]{3}$/i.test(fiat.currency)
+    ? { amount: fiat.amount, currencyCode: fiat.currency.toUpperCase() }
+    : undefined;
+  const [sent, received] = kind === "onramp" ? [local, usd] : [usd, local];
+  return {
+    flow: { id: key, name: `${provider} ${kind}`, type: "transaction" },
+    sessionKey: key,
+    checkpoints: ["aml"],
+    customer: { id: credentialId },
+    transaction: {
+      id,
+      ...(at !== undefined && { createdAtMillis: at }),
+      actionType: kind === "onramp" ? "buy" : "sell",
+      amount: usdc,
+      currencyCode: "USD",
+      ...(sent && { sentAmount: sent.amount, sentCurrencyCode: sent.currencyCode }),
+      ...(received && { receivedAmount: received.amount, receivedCurrencyCode: received.currencyCode }),
+      itemCategory: "USDC",
+      paymentMethod: { type: "crypto", crypto: { assetSymbol: "USDC", address: account } },
+    },
+  } satisfies InferInput<typeof CustomerRequest>;
 }
 
 const networks = {

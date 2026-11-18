@@ -1,5 +1,6 @@
 import "../mocks/manteca";
 import sendPushNotificationMock from "../mocks/onesignal";
+import sardineCustomer from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
@@ -21,6 +22,7 @@ import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
+import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
@@ -30,6 +32,7 @@ const mantecaHook = createMantecaHook({
   manteca,
   mantecaWebhookKey: "manteca",
   onesignal: createOnesignal("onesignal"),
+  sardine: createSardine("sardine", "https://sardine.test"),
   segment: createSegment("segment"),
 });
 const appClient = testClient(mantecaHook.app);
@@ -760,6 +763,7 @@ describe("manteca hook", () => {
           effectivePrice: "1000",
           exchange: "ARGENTINA",
           status: "COMPLETED",
+          updatedAt: "2026-02-21T15:26:45.000-03:00",
           userExternalId,
           userNumberId: "456",
         },
@@ -776,6 +780,129 @@ describe("manteca hook", () => {
         event: "Onramp",
         properties: { currency: "ARS", amount: 100_000, provider: "manteca", source: null, usdcAmount: 100 },
       });
+      expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account);
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+        flow: {
+          id: v5("https://exact.ly/sardine/manteca-onramp/order123", v5.URL),
+          name: "manteca onramp",
+          type: "transaction",
+        },
+        sessionKey: v5("https://exact.ly/sardine/manteca-onramp/order123", v5.URL),
+        checkpoints: ["aml"],
+        customer: { id: "manteca-test" },
+        transaction: {
+          id: "order123",
+          createdAtMillis: Date.parse("2026-02-21T18:26:45.000Z"), //cspell:ignore createdAtMillis
+          actionType: "buy",
+          amount: 100,
+          currencyCode: "USD",
+          sentAmount: 100_000,
+          sentCurrencyCode: "ARS",
+          receivedAmount: 100,
+          receivedCurrencyCode: "USD",
+          itemCategory: "USDC",
+          paymentMethod: { type: "crypto", crypto: { assetSymbol: "USDC", address: account } },
+        },
+      });
+    });
+
+    it("withdraws a completed order with a null update time", async () => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          updatedAt: null,
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account);
+      expect(sardineCustomer.mock.calls[0]?.[0].transaction).not.toHaveProperty("createdAtMillis");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("skips sardine without a client on completed orders", async () => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const unmonitored = testClient(
+        createMantecaHook({
+          database,
+          manteca,
+          mantecaWebhookKey: "manteca",
+          onesignal: createOnesignal("onesignal"),
+          segment: createSegment("segment"),
+        }).app,
+      );
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await unmonitored.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account);
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("captures sardine errors on completed orders", async () => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const error = new Error("sardine failed");
+      sardineCustomer.mockRejectedValueOnce(error);
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
+
+      expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
       expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account);
     });
 
