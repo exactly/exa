@@ -76,6 +76,11 @@ export default function sardine(key: string, url: string) {
 
 export const SESSION_TTL = AUTH_EXPIRY / 1000;
 
+export function eventTime(value: unknown) {
+  const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
 export function session(credentialId: string) {
   return `sardine:session:${credentialId}`;
 }
