@@ -2975,6 +2975,51 @@ describe("card operations", () => {
       expect(response.status).toBe(200);
     });
 
+    it("fails refunds of programs without an issuer checker", async () => {
+      const amount = 2000;
+      const createdAt = new Date().toISOString();
+      await database
+        .insert(cards)
+        .values([{ id: "base-no-checker", credentialId: "cred", tenant: "BASE", lastFour: "7778", mode: 0 }]);
+      onTestFinished(async () => {
+        await database.delete(cards).where(eq(cards.id, "base-no-checker"));
+      });
+      const { get } = chains; // eslint-disable-line @typescript-eslint/unbound-method
+      vi.spyOn(chains, "get").mockImplementation((chainId) =>
+        chainId === moonbeamDev.id ? undefined : get.call(chains, chainId),
+      );
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          body: {
+            ...authorization.json.body,
+            id: "refund-no-checker",
+            spend: {
+              ...authorization.json.body.spend,
+              cardId: "base-no-checker",
+              amount: -amount,
+              localAmount: -amount,
+              authorizedAmount: -amount,
+              authorizedAt: createdAt,
+              postedAt: new Date(new Date(createdAt).getTime() + 1000 * 30).toISOString(),
+              status: "completed",
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(569);
+      await expect(response.json()).resolves.toStrictEqual({ code: `no issuer checker on ${moonbeamDev.id}` });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: `no issuer checker on ${moonbeamDev.id}` }),
+        { level: "error", tags: { queue: "refund", job: "refund" }, extra: { id: authorization.json.id } },
+      );
+      expect(refund.enqueue).not.toHaveBeenCalled();
+    });
+
     describe("with the shared refund queue", () => {
       const queued = createRefund(redis);
       const hook = createPandaHook({ ...dependencies, refund: queued });
