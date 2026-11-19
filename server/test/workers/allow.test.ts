@@ -29,7 +29,18 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { moonbeamDev } from "viem/chains";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
@@ -130,7 +141,12 @@ async function jobFinished(current: Address, options?: JobsOptions, data?: Parti
   return job;
 }
 
-async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.id, options?: JobsOptions) {
+async function batchFinished(
+  accounts: Address[],
+  chainId: number = moonbeamDev.id,
+  options?: JobsOptions,
+  data?: Pick<Allow, "otherPandaId" | "pandaId">,
+) {
   const id = [chainId, keccak256(concatHex(accounts))].join("-");
   const result = finished(events, id);
   if (options) {
@@ -146,7 +162,7 @@ async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.
     traces.add(span.spanContext().traceId);
     return allow.backfill(
       chainId,
-      accounts.map((current) => ({ ...request, account: current })),
+      accounts.map((current) => ({ ...request, account: current, ...data })),
     );
   });
   await result.catch(async (error: unknown) => {
@@ -182,6 +198,10 @@ function walletCalls() {
 
 function pokes() {
   return mocks.enqueuePoke.mock.calls.filter(([data]) => own.has(data.account));
+}
+
+function promotes() {
+  return mocks.promotePoke.mock.calls.filter(([data]) => own.has(data.account));
 }
 
 function backfills() {
@@ -430,8 +450,9 @@ describe("allow backfill", () => {
   const done = owned();
   const partner = owned();
   const pending = owned();
+  const represented = owned();
   const orphan = owned(parse(Address, padHex("0xfac", { size: 20 })));
-  const accounts = [persona, sourced, done, partner, pending, orphan];
+  const accounts = [persona, sourced, done, partner, pending, orphan, represented];
 
   function owned(from = factory) {
     const owner = toHex(hexToBytes(privateKeyToAddress(generatePrivateKey())));
@@ -452,7 +473,8 @@ describe("allow backfill", () => {
         account: current,
         factory: current === orphan ? padHex("0xfac", { size: 20 }) : factory,
         publicKey: new Uint8Array(hexToBytes(owners.get(current) ?? "0x")),
-        pandaId: current === pending ? null : `panda-${current}`,
+        pandaId: current === pending || current === represented ? null : `panda-${current}`,
+        otherPandaId: current === represented ? `other-${current}` : null,
         source: current === partner ? "allow-partner" : current === sourced ? "allow-client" : null,
       })),
     ]);
@@ -486,6 +508,7 @@ describe("allow backfill", () => {
       zeroAddress,
       zeroAddress,
       zeroAddress,
+      allower.address,
     ]);
     await expect(anvil2Client.getDelegation({ address: allower.address })).resolves.toBe(simple7702AccountAddress);
     const jobs = backfilled(addBulk);
@@ -494,8 +517,33 @@ describe("allow backfill", () => {
     const batched = jobs.flatMap(({ data }) => data.accounts);
     expect(batched).toStrictEqual(
       expect.arrayContaining([
-        { account: persona, factory, publicKey: owners.get(persona), salt, source: null },
-        { account: sourced, factory, publicKey: owners.get(sourced), salt, source: "allow-client" },
+        {
+          account: persona,
+          factory,
+          otherPandaId: undefined,
+          pandaId: `panda-${persona}`,
+          publicKey: owners.get(persona),
+          salt,
+          source: null,
+        },
+        {
+          account: sourced,
+          factory,
+          otherPandaId: undefined,
+          pandaId: `panda-${sourced}`,
+          publicKey: owners.get(sourced),
+          salt,
+          source: "allow-client",
+        },
+        {
+          account: represented,
+          factory,
+          otherPandaId: `other-${represented}`,
+          pandaId: undefined,
+          publicKey: owners.get(represented),
+          salt,
+          source: null,
+        },
       ]),
     );
     expect(batched.filter(({ account: current }) => [done, partner, pending].includes(current))).toStrictEqual([]);
@@ -504,20 +552,33 @@ describe("allow backfill", () => {
       expect.arrayContaining(
         (
           [
-            [persona, null],
-            [sourced, "allow-client"],
+            [persona, null, undefined, `panda-${persona}`],
+            [sourced, "allow-client", undefined, `panda-${sourced}`],
+            [represented, null, `other-${represented}`, undefined],
           ] as const
-        ).map(([current, source]) => ({
+        ).map(([current, source, otherPandaId, pandaId]) => ({
           account: current,
           chainId: moonbeamDev.id,
           factory,
           origin: "allow",
+          otherPandaId,
+          pandaId,
           publicKey: owners.get(current),
           salt,
           source,
         })),
       ),
     );
+    const backlog = new Queue<{ otherPandaId?: string; pandaId?: string }>(poke, { connection: bullmq });
+    const queued = await Promise.all(
+      [persona, sourced, represented].map((current) => backlog.getJob(`${moonbeamDev.id}-${current}`)),
+    );
+    await backlog.close();
+    expect(queued.map((job) => [job?.data.pandaId, job?.data.otherPandaId])).toStrictEqual([
+      [`panda-${persona}`, undefined],
+      [`panda-${sourced}`, undefined],
+      [undefined, `other-${represented}`],
+    ]);
     expect(pokes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
   });
@@ -760,6 +821,8 @@ describe("allow worker", () => {
           account: current,
           chainId: moonbeamDev.id,
           origin: "allow",
+          otherPandaId: undefined,
+          pandaId: undefined,
         },
       ],
     ]);
@@ -800,6 +863,71 @@ describe("allow worker", () => {
     expect(captures()).toStrictEqual([]);
   });
 
+  it("promotes the queued backfill poke with the live panda ids", async () => {
+    const current = random();
+    const backlog = new Queue(poke, { connection: bullmq });
+    await batchFinished([current]);
+
+    await jobFinished(current, undefined, {
+      chainId: moonbeamDev.id,
+      otherPandaId: "other-live",
+      pandaId: "panda-live",
+    });
+
+    const job = await backlog.getJob(`${moonbeamDev.id}-${current}`);
+    await backlog.close();
+    expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
+    expect(job?.priority ?? 0).toBe(0);
+    expect(promotes()).toStrictEqual([
+      [
+        {
+          assets: undefined,
+          ...request,
+          account: current,
+          chainId: moonbeamDev.id,
+          origin: "allow",
+          otherPandaId: "other-live",
+          pandaId: "panda-live",
+        },
+      ],
+    ]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("pokes with the credential panda ids when the live allow has none", async () => {
+    const current = random();
+    await database.insert(credentials).values({
+      id: `allow-${current}`,
+      account: current,
+      factory,
+      publicKey: new Uint8Array(hexToBytes("0x1234")),
+      pandaId: "panda-credential",
+      otherPandaId: "other-credential",
+    });
+    onTestFinished(async () => {
+      await database.delete(credentials).where(eq(credentials.id, `allow-${current}`));
+    });
+    await batchFinished([current], moonbeamDev.id, undefined, {
+      otherPandaId: "other-credential",
+      pandaId: "panda-credential",
+    });
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    const poked = {
+      assets: undefined,
+      ...request,
+      account: current,
+      chainId: moonbeamDev.id,
+      origin: "allow",
+      otherPandaId: "other-credential",
+      pandaId: "panda-credential",
+    };
+    expect(pokes()).toStrictEqual([[poked]]);
+    expect(promotes()).toStrictEqual([[poked]]);
+    expect(captures()).toStrictEqual([]);
+  });
+
   it("pokes accounts already allowed", async () => {
     const current = random();
     await allowOnChain(current);
@@ -814,6 +942,8 @@ describe("allow worker", () => {
           account: current,
           chainId: moonbeamDev.id,
           origin: "allow",
+          otherPandaId: undefined,
+          pandaId: undefined,
         },
       ],
     ]);
@@ -947,6 +1077,17 @@ describe("allow worker", () => {
         },
       ],
     ]);
+  });
+
+  it("fails batches on unsupported chains", async () => {
+    const current = random();
+
+    await expect(batchFinished([current], 0, { attempts: 2, backoff: { type: "fixed", delay: 1 } })).rejects.toThrow(
+      "unsupported chain 0",
+    );
+
+    await expect(allowlist(current)).resolves.toBe(zeroAddress);
+    expect(backfills()).toStrictEqual([]);
   });
 
   it("queues the poke only after allow settles", async () => {
