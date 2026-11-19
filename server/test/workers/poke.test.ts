@@ -291,15 +291,6 @@ afterAll(async () => {
 });
 
 describe("poke queue", () => {
-  it("publishes panda ids", async () => {
-    await poke.enqueue({ ...request, origin: "activity", pandaId: `queue-${account}` });
-
-    const job = await queue.getJob(`${request.chainId}-${account}`);
-    if (!job) throw new Error("job not found");
-    expect(job.data).toMatchObject({ pandaId: `queue-${account}` });
-    await job.remove();
-  });
-
   it("publishes account poke jobs", async () => {
     await expect(poke.enqueue(request)).resolves.toBeUndefined();
 
@@ -909,18 +900,45 @@ describe("poke worker", () => {
     expect(await getWETHMarket(account)).toMatchObject({ deposited: parseEther("5"), isCollateral: true });
   });
 
-  it("refreshes liquidity after pokes", async () => {
+  it("refreshes liquidity of a base program user without a home program user", async () => {
     const deposit = parseEther("5");
+    const user = `poke-base-${account}`;
     await anvilClient.setBalance({ address: account, value: deposit });
 
-    await jobFinished({ ...request, assets: [eth], origin: "activity", pandaId: `poke-${account}` });
+    await jobFinished({ ...request, assets: [eth], origin: "activity", otherPandaId: user });
 
     const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
-      (await bullmq.hget(key(`poke-${account}`), String(chain.id))) ?? "[]",
+      (await bullmq.hget(key(user), String(chain.id))) ?? "[]",
     );
     expect(
       Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
     ).toBeCloseTo(Number(deposit) / 1e18, 9);
+    await expect(bullmq.exists(key(`poke-${account}`))).resolves.toBe(0);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("refreshes liquidity after pokes", async () => {
+    const deposit = parseEther("5");
+    await anvilClient.setBalance({ address: account, value: deposit });
+
+    const refreshed = finished(events, `${request.chainId}-${account}-${eth}`);
+    await poke.enqueue({
+      ...request,
+      assets: [eth],
+      origin: "activity",
+      otherPandaId: `poke-base-${account}`,
+      pandaId: `poke-${account}`,
+    });
+    await refreshed;
+
+    for (const user of [`poke-${account}`, `poke-base-${account}`]) {
+      const positions = deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(user), String(chain.id))) ?? "[]",
+      );
+      expect(
+        Number(positions.find(({ market }) => market === marketWETHAddress)?.floatingDepositAssets) / 1e18,
+      ).toBeCloseTo(Number(deposit) / 1e18, 9);
+    }
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -1289,11 +1307,12 @@ describe("poke worker", () => {
   it("pokes funds that land while a poke completes", async () => {
     const deposit = parseEther("2");
     const usdcDeposit = 2_000_000n;
-    const holders = [`poke-${account}`];
+    const holders = [`poke-${account}`, `poke-base-${account}`];
     const current = {
       ...request,
       assets: [token, token2],
       origin: "activity" as const,
+      otherPandaId: `poke-base-${account}`,
       pandaId: `poke-${account}`,
     };
     const id = `${current.chainId}-${account}-${token}-${token2}`;

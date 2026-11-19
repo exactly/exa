@@ -259,10 +259,11 @@ export default function worker({
             });
           }
         }
+        const users = [job.data.pandaId, job.data.otherPandaId].flatMap((user) => (user ? [user] : []));
         await Promise.all([
           poked &&
-            job.data.pandaId &&
-            remember(bullmq, job.data.pandaId, job.data.account, chain.id).catch((error: unknown) =>
+            users.length > 0 &&
+            remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
               captureException(error, { level: "warning", tags: { chainId: chain.id } }),
             ),
           job.data.credit && queueCredit(job),
@@ -315,6 +316,7 @@ export default function worker({
             chainId: data.chainId,
             factory: data.factory,
             origin: "activity",
+            otherPandaId: data.otherPandaId,
             pandaId: data.pandaId,
             publicKey: data.publicKey,
             salt: data.salt,
