@@ -218,6 +218,8 @@ describe("hook bin", () => {
         "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
+        "panda-panda-base-api-key",
+        "panda-base-api-url",
         "panda-webhooks-key",
         "redis-url",
         "panda-sardine-api-key",
