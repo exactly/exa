@@ -16490,6 +16490,7 @@ describe("webhooks", () => {
 
   it("publishes kyc events and tracks the application of updated companies", async () => {
     const events = await listen(account);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
     const getCompanyUsers = vi
       .spyOn(panda, "getCompanyUsers")
       .mockResolvedValueOnce([
@@ -16504,6 +16505,7 @@ describe("webhooks", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
     expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
@@ -16528,6 +16530,7 @@ describe("webhooks", () => {
         salt: business,
       },
     ]);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([
       { id: "holder", walletAddress: account },
       { id: "member", walletAddress: member },
@@ -16558,6 +16561,7 @@ describe("webhooks", () => {
     { ...company.json.body, applicationStatus: 1 },
   ])("publishes kyc events without tracking company application status $applicationStatus", async (body) => {
     const events = await listen(account);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder", walletAddress: account }]);
     const response = await appClient.index.$post({ ...company, json: { ...company.json, body } as never });
 
@@ -16576,6 +16580,7 @@ describe("webhooks", () => {
     new ServiceError("Panda", 408),
   ])("retries company webhooks when their users cannot be listed ($message)", async (error) => {
     const events = await listen(account);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
     const response = await appClient.index.$post(company);
 
@@ -16591,6 +16596,7 @@ describe("webhooks", () => {
   it("retries company webhooks when their credentials cannot be read", async () => {
     const events = await listen(account);
     const error = new Error("database down");
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder", walletAddress: account }]);
     vi.spyOn(database.query.credentials, "findMany").mockRejectedValueOnce(error);
     const response = await appClient.index.$post(company);
@@ -16605,6 +16611,7 @@ describe("webhooks", () => {
 
   it("acknowledges company webhooks without tracking when no user has a wallet", async () => {
     const events = await listen(account);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder" }]);
     const findMany = vi.spyOn(database.query.credentials, "findMany");
     const response = await appClient.index.$post(company);
@@ -16625,6 +16632,7 @@ describe("webhooks", () => {
     { error: new ValiError(safeParse(string(), null).issues as [StringIssue]), body: company.json.body },
   ])("acknowledges company webhooks a retry cannot fix ($error.name)", async ({ error, body }) => {
     const events = await listen(account);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
     const response = await appClient.index.$post({ ...company, json: { ...company.json, body } as never });
 
@@ -17084,6 +17092,7 @@ describe("sentry events", () => {
   });
 
   it("redacts postal addresses and phones and keeps onchain addresses", async () => {
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([]);
     const payload = {
       ...company.json,
