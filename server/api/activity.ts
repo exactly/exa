@@ -63,7 +63,6 @@ import { bytesToString, hexToBigInt, hexToBytes, TransactionReceiptNotFoundError
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
   debtManagerAddress,
-  isBase,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -75,7 +74,7 @@ import { effectiveRate, WAD } from "@exactly/lib";
 import * as indexer from "../database/indexer";
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
-import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
+import { declineKey, declineMessage, collectors as pandaCollectors, programChain, served } from "../utils/panda";
 import { clients } from "../utils/publicClient";
 import Statement from "../utils/Statement";
 import validatorHook from "../utils/validatorHook";
@@ -155,8 +154,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         columns: { account: true },
         with: {
           cards: {
-            columns: { id: true, lastFour: true },
-            where: eq(cards.tenant, isBase ? "BASE" : "OP"),
+            columns: { id: true, lastFour: true, tenant: true },
+            where: inArray(cards.tenant, served()),
             with: { transactions: { columns: { hashes: true, payload: true } } },
             limit: ignore("card") || maturity !== undefined ? 0 : undefined,
           },
@@ -170,20 +169,21 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       const charged = new Set([
         chain.id,
         ...(maturity === undefined || ignore("card")
-          ? credential.cards.flatMap(({ transactions: txs }) =>
+          ? credential.cards.flatMap(({ tenant, transactions: txs }) =>
               txs.flatMap(({ payload }) => {
                 const parsed = safeParse(Attempts, payload);
-                return parsed.success ? parsed.output.bodies.map(({ chainId = chain.id }) => chainId) : [];
+                return parsed.success ? parsed.output.bodies.map(({ chainId = programChain(tenant) }) => chainId) : [];
               }),
             )
           : await database
               .selectDistinct({
-                chainId: sql<number>`jsonb_path_query(${transactions.payload}, '$.bodies[*].chainId')`.mapWith(Number),
+                tenant: cards.tenant,
+                chainId: sql<null | number>`jsonb_path_query(${transactions.payload}, '$.bodies[*]')->'chainId'`,
               })
               .from(transactions)
               .innerJoin(cards, eq(cards.id, transactions.cardId))
-              .where(and(eq(cards.credentialId, credentialId), eq(cards.tenant, isBase ? "BASE" : "OP")))
-              .then((rows) => rows.map(({ chainId }) => chainId))
+              .where(and(eq(cards.credentialId, credentialId), inArray(cards.tenant, served())))
+              .then((rows) => rows.map(({ tenant, chainId }) => chainId ?? programChain(tenant)))
         ).filter((id) => clients.has(id)),
       ]);
       const deployed = database.selectDistinct({ chainId: indexer.markets.chainId }).from(indexer.markets);
@@ -809,8 +809,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                 .toArray();
               if (hashes.length === 0) return [];
               return database.query.cards.findMany({
-                where: and(eq(cards.credentialId, credentialId), eq(cards.tenant, isBase ? "BASE" : "OP")),
-                columns: { id: true, lastFour: true },
+                where: and(eq(cards.credentialId, credentialId), inArray(cards.tenant, served())),
+                columns: { id: true, lastFour: true, tenant: true },
                 with: {
                   transactions: {
                     columns: { hashes: true, payload: true },
@@ -828,8 +828,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ? await Promise.all(
               [
                 ...new Map(
-                  purchases.flatMap(({ transactions: txs }) =>
-                    txs.flatMap(({ hashes, payload }) => retried(hashes, payload)),
+                  purchases.flatMap(({ tenant, transactions: txs }) =>
+                    txs.flatMap(({ hashes, payload }) => retried(hashes, payload, programChain(tenant))),
                   ),
                 ),
               ]
@@ -853,10 +853,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       );
 
       const purchased = purchases
-        .flatMap(({ id: cardId, lastFour, transactions: txs }) =>
+        .flatMap(({ id: cardId, lastFour, tenant, transactions: txs }) =>
           txs.map(({ hashes, payload }) => {
             const panda = safeParse(PandaActivity, {
               ...(payload as object),
+              fallback: programChain(tenant),
               hashes,
               mined: hashes.map((h) => !!borrows?.has(h as Hash) || landed.has(h as Hash)),
               borrows: hashes.map((h) => {
@@ -1097,14 +1098,14 @@ const Attempts = object({
   ),
 });
 
-function retried(hashes: string[], payload: unknown) {
+function retried(hashes: string[], payload: unknown, fallback: number) {
   const parsed = safeParse(Attempts, payload);
   if (!parsed.success) return [];
   const { bodies } = parsed.output;
   const keys = bodies.map((body) => attempt(body, bodies));
   return hashes.flatMap((hash, index) => {
     const key = keys[index];
-    const client = clients.get(bodies[index]?.chainId ?? chain.id);
+    const client = clients.get(bodies[index]?.chainId ?? fallback);
     return key !== undefined && client && keys.indexOf(key) !== keys.lastIndexOf(key)
       ? [[hash as Hash, client] as const]
       : [];
@@ -1146,11 +1147,12 @@ export const PandaActivity = pipe(
       }),
     ),
     borrows: array(nullable(object({ timestamp: optional(bigint()), events: array(Borrow) }))),
+    fallback: optional(number(), chain.id),
     hashes: array(Hash),
     mined: optional(array(boolean()), []),
     type: literal("panda"),
   }),
-  transform(({ bodies, borrows, hashes, mined, type }) => {
+  transform(({ bodies, borrows, fallback, hashes, mined, type }) => {
     const requestedBody = bodies.findLast((body) => body.action === "requested" && body.status === "declined");
     const requestedReason = requestedBody?.body.spend.declinedReason ?? requestedBody?.reason;
     const landed = (index: number) => !!borrows[index] || mined[index] === true;
@@ -1177,6 +1179,7 @@ export const PandaActivity = pipe(
           { 0: DebitActivity, 1: CreditActivity }[borrow?.events.length ?? 0] ?? InstallmentsActivity,
           {
             ...body,
+            ...(body?.chainId === undefined && fallback !== chain.id && { chainId: fallback }),
             ...(body?.status === "declined" && {
               reason:
                 declineMessage(declinedReason) ??
