@@ -227,10 +227,11 @@ export default function worker({
             });
           }
         }
+        const users = [job.data.pandaId, job.data.otherPandaId].flatMap((user) => (user ? [user] : []));
         if (poked) {
           await Promise.all([
-            job.data.pandaId &&
-              remember(bullmq, job.data.pandaId, job.data.account, chain.id).catch((error: unknown) =>
+            users.length > 0 &&
+              remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
                 captureException(error, { level: "warning", tags: { chainId: chain.id } }),
               ),
             chain.id === exaChain.id && credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`),
