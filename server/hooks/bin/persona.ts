@@ -18,9 +18,12 @@ supervise(
   "persona",
   Promise.all([
     secret("persona-postgres-url", secrets).then((url) => drizzle(url, { schema })),
-    Promise.all([secret("persona-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
-      createPanda({ key, url }),
-    ),
+    Promise.all([
+      secret("persona-panda-api-key", secrets),
+      secret("panda-api-url", secrets),
+      secret("persona-panda-base-api-key", secrets),
+      secret("panda-base-api-url", secrets),
+    ]).then(([key, url, baseKey, baseUrl]) => createPanda({ key, url }, { key: baseKey, url: baseUrl })),
     disabled().has("pax")
       ? undefined
       : Promise.all([

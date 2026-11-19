@@ -15787,6 +15787,7 @@ describe("webhooks", () => {
 
   it("publishes kyc events to the users of updated companies", async () => {
     const events = await listen(account);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
     const getCompanyUsers = vi
       .spyOn(panda, "getCompanyUsers")
       .mockResolvedValueOnce([{ id: "holder", walletAddress: account }, { id: "member" }]);
@@ -15794,6 +15795,7 @@ describe("webhooks", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
     expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
@@ -15803,6 +15805,7 @@ describe("webhooks", () => {
   it("acknowledges company webhooks when their users cannot be listed", async () => {
     const events = await listen(account);
     const error = new Error("panda down");
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
     const response = await appClient.index.$post(company);
 
@@ -16260,6 +16263,7 @@ describe("sentry events", () => {
   });
 
   it("redacts postal addresses and phones and keeps onchain addresses", async () => {
+    vi.spyOn(panda, "program").mockReturnValue(panda);
     vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([]);
     const payload = {
       ...company.json,
