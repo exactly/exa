@@ -225,12 +225,16 @@ describe("credit worker", () => {
       { id: "credit-frozen", mode: 1 },
       { id: "credit-installments", mode: 3 },
     ]);
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: holder,
-      headings: t("Credit mode activated"),
-      contents: t("Your card is now in credit mode", { count: 2 }),
-      idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
-    });
+    expect(pushes(holder)).toStrictEqual([
+      [
+        {
+          userId: holder,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode", { count: 2 }),
+          idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
+        },
+      ],
+    ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
       ["exa.autoCredit", true],
       ["exa.cards", expect.arrayContaining(["credit-active", "credit-frozen"])],
@@ -507,8 +511,8 @@ function users(setUser: ReturnType<typeof vi.fn>) {
   return setUser.mock.calls.filter(([user]) => [account, debit, empty, unknown].includes((user as { id: Address }).id));
 }
 
-function pushes(current: Address) {
-  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === current);
+function pushes(user: Address) {
+  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === user);
 }
 
 function reads(spy: MockInstance<typeof publicClient.readContract>) {
