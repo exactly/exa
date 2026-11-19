@@ -49,7 +49,7 @@ import {
 import { recoverTypedDataAddress, withRetry, type LocalAccount } from "viem";
 import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
 
-import chain, { isBase, issuerCheckerAddress, usdcAddress } from "@exactly/common/generated/chain";
+import chain, { isBase, issuerCheckerAddress } from "@exactly/common/generated/chain";
 import {
   BASE_PRODUCT_ID,
   CLASSIC_PRODUCT_ID,
@@ -377,10 +377,10 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       `/issuing/webhooks/${id}`,
     );
   }
-  async function getWithdrawal(amount: number, recipient: Address, admin: Address) {
+  async function getWithdrawal(amount: number, recipient: Address, admin: Address, chainId: number, token: Address) {
     return await request(
       Withdrawal,
-      `/issuing/tenants/signatures/withdrawals?token=${parse(Address, chain.testnet ? "0x29684075a3C86ea11D9964BcAf0F956e801396bD" : usdcAddress)}&amount=${amount}&recipientAddress=${recipient}&adminAddress=${admin}&chainId=${chain.id}`,
+      `/issuing/tenants/signatures/withdrawals?token=${token}&amount=${amount}&recipientAddress=${recipient}&adminAddress=${admin}&chainId=${chainId}`,
     );
   }
   async function request<TInput, TOutput, TIssue extends BaseIssue<unknown>>(
