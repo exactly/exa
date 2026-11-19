@@ -32,15 +32,17 @@ import type { ReadContractReturnType } from "viem";
 
 export default async function remember(
   redis: Redis,
-  user: string,
+  users: readonly string[] | string,
   account: Address,
   chainId: number,
   markets?: Promise<Markets>,
 ) {
   const positions = await read(account, chainId, markets);
-  await store(redis, user, chainId, positions).catch((error: unknown) =>
-    captureException(error, { level: "warning", tags: { chainId } }),
-  );
+  await (
+    typeof users === "string"
+      ? store(redis, users, chainId, positions)
+      : Promise.all(users.map((user) => store(redis, user, chainId, positions)))
+  ).catch((error: unknown) => captureException(error, { level: "warning", tags: { chainId } }));
   return positions;
 }
 
@@ -121,16 +123,18 @@ export function refresh(
   redis: Redis,
   account: Address,
   chainIds: readonly number[],
-  { markets }: { markets?: ReadonlyMap<number, Promise<Markets>> } = {},
+  { holder, markets }: { holder?: string; markets?: ReadonlyMap<number, Promise<Markets>> } = {},
 ) {
   database.query.credentials
-    .findFirst({ columns: { pandaId: true }, where: eq(credentials.account, account) })
+    .findFirst({ columns: { otherPandaId: true, pandaId: true }, where: eq(credentials.account, account) })
     .then(async (credential) => {
-      const user = credential?.pandaId;
-      if (!user) return;
+      const users = [...new Set([credential?.pandaId, credential?.otherPandaId, holder])].flatMap((user) =>
+        user ? [user] : [],
+      );
+      if (users.length === 0) return;
       await Promise.all(
         chainIds.map((chainId) =>
-          remember(redis, user, account, chainId, markets?.get(chainId)).catch((error: unknown) =>
+          remember(redis, users, account, chainId, markets?.get(chainId)).catch((error: unknown) =>
             captureException(error, { level: "warning", tags: { chainId } }),
           ),
         ),

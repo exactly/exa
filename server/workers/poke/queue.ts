@@ -14,13 +14,17 @@ export default function queue(bullmq: Redis) {
       chainId,
       factory,
       origin,
+      otherPandaId,
       pandaId,
       publicKey,
       salt,
       source,
     }: Omit<Job, "sentryBaggage" | "sentryTrace">) {
       const id = [chainId, account, ...(assets ?? [])].join("-");
-      await instance.enqueue({ account, assets, chainId, factory, origin, pandaId, publicKey, salt, source }, id);
+      await instance.enqueue(
+        { account, assets, chainId, factory, origin, otherPandaId, pandaId, publicKey, salt, source },
+        id,
+      );
       const job = await instance.getJob(id);
       if (!job || !(await job.isDelayed())) return;
       await job.promote().catch(async (error: unknown) => {
