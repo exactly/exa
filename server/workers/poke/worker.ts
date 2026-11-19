@@ -26,6 +26,7 @@ import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { emit } from "../../utils/events";
 import remember from "../../utils/liquidity";
+import { programChain, served } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
@@ -91,6 +92,7 @@ export default function worker({
         const isDeployed = !!(await wallet.getCode({ address: job.data.account }));
         span.setAttribute("exa.new", !isDeployed);
         const exaPreviewer = chains.get(chain.id)?.exaPreviewer;
+        const credited = served().some((tenant) => programChain(tenant) === chain.id);
         const client = chain.id === exaChain.id ? publicClient : wallet;
         const marketsByAsset = new Map<Address, Address>(
           exaPreviewer
@@ -234,10 +236,10 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
-              ...(chain.id === exaChain.id && { credit: true as const }),
+              ...(credited && { credit: true as const }),
               poked: [...(job.data.poked ?? []), asset],
             });
-          } else if (chain.id === exaChain.id && !job.data.credit) {
+          } else if (credited && !job.data.credit) {
             await job.updateData({ ...job.data, credit: true });
           }
         }

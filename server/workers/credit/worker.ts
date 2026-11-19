@@ -2,13 +2,14 @@ import { captureException, withScope } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { v5 } from "uuid";
 
-import { chains, isBase, marketUSDCAddress, previewerAbi, previewerAddress } from "@exactly/common/generated/chain";
+import { chains, previewerAbi } from "@exactly/common/generated/chain";
 
 import { attempts, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
 import { refresh } from "../../utils/liquidity";
-import publicClient from "../../utils/publicClient";
+import { programChain, served } from "../../utils/panda";
+import { clients } from "../../utils/publicClient";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
@@ -41,23 +42,31 @@ export default function worker({
     name,
     async process(job, span) {
       for (const chainId of chains.keys()) refresh(database, bullmq, job.data.account, chainId);
-      const markets = await publicClient.readContract({
-        address: previewerAddress,
-        functionName: "exactly",
-        abi: previewerAbi,
-        args: [job.data.account],
-      });
-      let auto = false;
-      for (const { floatingDepositAssets, market } of markets) {
-        if (floatingDepositAssets <= 0n) continue;
-        if (market === marketUSDCAddress) {
-          auto = false;
-          break;
-        }
-        auto = true;
-      }
-      span.setAttribute("exa.autoCredit", auto);
-      if (auto) {
+      const tenants = await Promise.all(
+        served().map(async (tenant) => {
+          const network = chains.get(programChain(tenant));
+          const client = clients.get(programChain(tenant));
+          if (!network || !client) return [];
+          const markets = await client.readContract({
+            address: network.previewer,
+            functionName: "exactly",
+            abi: previewerAbi,
+            args: [job.data.account],
+          });
+          let auto = false;
+          for (const { floatingDepositAssets, market } of markets) {
+            if (floatingDepositAssets <= 0n) continue;
+            if (market === network.marketUSDC) {
+              auto = false;
+              break;
+            }
+            auto = true;
+          }
+          return auto ? [tenant] : [];
+        }),
+      ).then((results) => results.flat());
+      span.setAttribute("exa.autoCredit", tenants.length > 0);
+      if (tenants.length > 0) {
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.account, job.data.account),
           columns: {},
@@ -67,7 +76,7 @@ export default function worker({
               where: and(
                 inArray(cards.status, ["ACTIVE", "FROZEN"]),
                 eq(cards.mode, 0),
-                eq(cards.tenant, isBase ? "BASE" : "OP"),
+                inArray(cards.tenant, tenants),
               ),
             },
           },

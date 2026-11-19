@@ -1411,14 +1411,14 @@ describe("poke worker", () => {
     expect(pushes()).toStrictEqual([]);
   });
 
-  it("deploys and pokes other chains without queuing credit", async () => {
+  it("deploys and pokes the other program network and queues credit", async () => {
     const deposit = parseEther("5");
     await anvil2Client.setBalance({ address: account, value: deposit });
     await allow(account);
     const readContract = vi.spyOn(publicClient, "readContract");
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, chainId: moonbeamDev.id });
+    const job = await jobFinished({ ...request, chainId: moonbeamDev.id });
 
     expect(reads(readContract)).toStrictEqual([]);
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
@@ -1426,7 +1426,13 @@ describe("poke worker", () => {
       isCollateral: true,
     });
     expect(walletCalls()).toStrictEqual([[poker, anvil2]]);
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(pushes()).toHaveLength(1);
     expect(captures()).toStrictEqual([]);
   });
@@ -1513,7 +1519,7 @@ describe("poke worker", () => {
     await mint(token, account, deposit, anvil2Client);
     const add = vi.spyOn(Queue.prototype, "add");
 
-    await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
+    const job = await jobFinished({ ...request, assets: [asset, token], chainId: moonbeamDev.id, origin: "activity" });
 
     await expect(getAnvil2Market(account, frozen)).resolves.toStrictEqual({
       floatingDepositAssets: 0n,
@@ -1523,7 +1529,13 @@ describe("poke worker", () => {
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
-    expect(credits(add)).toStrictEqual([]);
+    expect(credits(add)).toStrictEqual([
+      [
+        "credit",
+        { account, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+        { jobId: `poke-${job.id}-1` },
+      ],
+    ]);
     expect(captures()).toStrictEqual([]);
   });
 
