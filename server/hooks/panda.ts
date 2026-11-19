@@ -271,10 +271,13 @@ export default function hook({
       if (payload.resource !== "transaction") {
         if (payload.resource === "dispute") return c.json({ code: "ok" });
         if (payload.resource === "company") {
-          const users = await panda.getCompanyUsers(payload.body.id).catch((error: unknown) => {
-            captureException(error, { level: "error" });
-            return [];
-          });
+          const users = await panda
+            .program("BASE")
+            .getCompanyUsers(payload.body.id)
+            .catch((error: unknown) => {
+              captureException(error, { level: "error" });
+              return [];
+            });
           for (const { walletAddress } of users) {
             const account = v.safeParse(Address, walletAddress);
             if (account.success) emit(redis, account.output, "kyc");
