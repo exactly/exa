@@ -86,6 +86,7 @@ import {
   markup,
   other,
   Payload,
+  programChain,
   signIssuerOp,
   TransactionPayload,
   type Tenant,
@@ -885,12 +886,20 @@ export default function hook({
             }
 
             try {
+              const chainId = programChain(card.tenant);
+              const checker = chains.get(chainId)?.issuerChecker;
+              if (!checker) throw new Error(`no issuer checker on ${chainId}`);
               await refund.enqueue(
                 {
                   account,
                   amount: refundAmount,
                   tenant: card.tenant,
-                  signature: await signIssuerOp({ account, amount: -BigInt(refundAmount), timestamp }, issuer), // TODO replace with payload signature
+                  signature: await signIssuerOp(
+                    { account, amount: -BigInt(refundAmount), timestamp },
+                    issuer,
+                    checker,
+                    chainId,
+                  ), // TODO replace with payload signature
                   timestamp,
                 },
                 payload.id,
