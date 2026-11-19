@@ -3,6 +3,6 @@ config:
   gcp:project: exa-dev
   exa:alertChannel: "#monitoring"
   exa:blockMinimum: 1
-  exa:disabled: [activity, api, block, bridge, chat, panda, pay]
+  exa:disabled: [activity, api, block, bridge, business, chat, panda, pay]
   exa:mockfiMinimum: 1
   exa:whatsappPhoneNumberId: "1287864854409817"
