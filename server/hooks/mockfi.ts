@@ -28,7 +28,10 @@ import {
   formatUnits,
   getAbiItem,
   getAddress,
+  hexToBigInt,
+  isAddress,
   isAddressEqual,
+  isHex,
   parseAbi,
   parseEventLogs,
   toHex,
@@ -43,6 +46,7 @@ import chain, {
   mockSwapperAbi,
   peers,
 } from "@exactly/common/generated/chain";
+import nonEVMAddress from "@exactly/common/nonEVMAddress";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 import { accounts } from "@exactly/plugin/deploy.json";
 
@@ -58,32 +62,45 @@ const logoURI = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www
 
 export default function hook({ database, testnets }: { database: NodePgDatabase<typeof schema>; testnets?: boolean }) {
   if (!chain.testnet) throw new Error("mockfi outside testnets");
-  const sources = new Map(
+  const listing = new Map(
     [...alchemyChains.values()].flatMap((network) => {
-      const contracts = chains.get(network.id) ?? (testnets ? peers.get(network.id) : undefined);
-      return network.smartAccount && contracts
-        ? [[network.id, { ...contracts, chain: network, client: alchemyClient(network) }] as const]
-        : [];
+      const contracts = network.smartAccount
+        ? (chains.get(network.id) ?? (testnets ? peers.get(network.id) : undefined))
+        : undefined;
+      const swapper = contracts?.swapper ?? (network.mockfi && network.swapper);
+      if (!swapper) return [];
+      return [
+        [
+          network.id,
+          {
+            chain: network,
+            client: alchemyClient({ ...network, nativeCurrency: currency({ chain: network }) }),
+            exaPreviewer: contracts?.exaPreviewer,
+            swapper,
+          },
+        ] as const,
+      ];
     }),
   );
-  type Source = typeof sources extends ReadonlyMap<number, infer S> ? S : never;
-  const Network = pipe(
-    union([string(), number()]),
-    transform((id) => sources.get(Number(id))),
-    custom<Source>((source) => source !== undefined, "unsupported chain"),
+  type Listed = typeof listing extends ReadonlyMap<number, infer L> ? L : never;
+  type Destination = Listed & { exaPreviewer: `0x${string}` };
+  const destinations = new Map(
+    [...listing].filter((entry): entry is [number, Destination] => entry[1].exaPreviewer !== undefined),
   );
+  const Listed = supported(listing);
+  const Destination = supported(destinations);
   const Quote = {
     fromAddress: Address,
-    fromChain: Network,
+    fromChain: Listed,
     fromToken: Address,
     denyBridges: Denied,
     denyExchanges: Denied,
     fee: optional(pipe(Fraction, maxValue(0.1)), "0"),
     integrator: optional(string(), "exa_app"),
     slippage: optional(Fraction, "0.005"),
-    toAddress: optional(Address),
-    toChain: Network,
-    toToken: Address,
+    toAddress: optional(union([Address, SolanaAddress])),
+    toChain: union([Destination, Solana]),
+    toToken: union([Address, SolanaAddress]),
   };
   const invalid = validatorHook({ code: "bad mockfi" });
   return {
@@ -91,56 +108,74 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       .use(cors())
       .get("/v1/chains", async (c) =>
         c.json({
-          chains: await Promise.all(
-            [...sources.values()].map(async (source) => ({
-              key: `mock${source.chain.id}`,
-              chainType: "EVM",
-              name: source.chain.name,
-              coin: "ETH",
-              id: source.chain.id,
-              mainnet: true,
-              multicallAddress: "0xcA11bde05977b3631167028862bE2a173976CA11",
-              diamondAddress: source.swapper,
-              nativeToken: await tokens(source).then((list) => list.find(({ address }) => address === zeroAddress)),
-              metamask: {
-                chainId: toHex(source.chain.id),
-                blockExplorerUrls: [],
-                chainName: source.chain.name,
-                nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-                rpcUrls: source.chain.rpcUrls.default.http,
-              },
-            })),
-          ),
+          chains: [
+            ...(await Promise.all(
+              [...listing.values()].map(async (entry) => ({
+                key: `mock${entry.chain.id}`,
+                chainType: "EVM",
+                name: entry.chain.name,
+                coin: currency(entry).symbol,
+                id: entry.chain.id,
+                mainnet: true,
+                multicallAddress: entry.chain.contracts?.multicall3?.address ?? "",
+                diamondAddress: entry.swapper,
+                nativeToken: await nativeToken(entry),
+                metamask: {
+                  chainId: toHex(entry.chain.id),
+                  blockExplorerUrls: [],
+                  chainName: entry.chain.name,
+                  nativeCurrency: currency(entry),
+                  rpcUrls: entry.chain.rpcUrls.default.http,
+                },
+              })),
+            )),
+            solana,
+          ],
         }),
       )
       .get("/v1/tokens", vValidator("query", object({ chains: optional(string()) }), invalid), async (c) => {
         const requested = c.req.valid("query").chains?.split(",");
         return c.json({
-          tokens: Object.fromEntries(
-            await Promise.all(
-              [...sources]
+          tokens: Object.fromEntries<Awaited<ReturnType<typeof solanaTokens | typeof tokens>>>(
+            await Promise.all([
+              ...[...listing]
                 .filter(([id]) => !requested || requested.includes(String(id)) || requested.includes(`mock${id}`))
-                .map(async ([id, source]) => [id, await tokens(source)] as const),
-            ),
+                .map(async ([id, entry]) => [id, await tokens(entry)] as const),
+              ...(!requested || requested.includes(String(solana.id)) || requested.includes(solana.key)
+                ? [solanaTokens().then((list) => [solana.id, list] as const)]
+                : []),
+            ]),
           ),
         });
       })
-      .get("/v1/token", vValidator("query", object({ chain: Network, token: Address }), invalid), async (c) => {
-        const { chain: source, token } = c.req.valid("query");
-        const found = await tokens(source).then((list) => list.find(({ address }) => address === token));
-        return found ? c.json(found) : c.json({ code: 1003, message: "token not found" }, 404);
-      })
+      .get(
+        "/v1/token",
+        vValidator(
+          "query",
+          object({ chain: union([Listed, Solana]), token: union([Address, SolanaAddress]) }),
+          invalid,
+        ),
+        async (c) => {
+          const { chain: entry, token } = c.req.valid("query");
+          const found = await (entry === solana.id ? solanaTokens() : tokens(entry)).then((list) =>
+            list.find(({ address }) => address === token),
+          );
+          return found ? c.json(found) : c.json({ code: 1003, message: "token not found" }, 404);
+        },
+      )
       .get("/v1/tools", (c) =>
         c.json({
           bridges: [
             {
               ...tool,
-              supportedChains: [...sources.keys()].flatMap((fromChainId) =>
-                [...sources.keys()].filter((id) => id !== fromChainId).map((toChainId) => ({ fromChainId, toChainId })),
+              supportedChains: [...listing.keys()].flatMap((fromChainId) =>
+                [...destinations.keys(), solana.id]
+                  .filter((toChainId) => relayed(fromChainId, toChainId))
+                  .map((toChainId) => ({ fromChainId, toChainId })),
               ),
             },
           ],
-          exchanges: [{ ...tool, supportedChains: [...sources.keys()] }],
+          exchanges: [{ ...tool, supportedChains: [...destinations.keys()] }],
         }),
       )
       .get("/v1/quote", vValidator("query", object({ ...Quote, fromAmount: Amount }), invalid), (c) => {
@@ -174,7 +209,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
               minLength(1),
             ),
             fromAddress: Address,
-            fromChain: Network,
+            fromChain: Listed,
             fromToken: Address,
             denyBridges: optional(array(string()), []),
             denyExchanges: optional(array(string()), []),
@@ -182,7 +217,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
             integrator: optional(string(), "exa_app"),
             slippage: optional(pipe(number(), minValue(0), maxValue(1)), 0.005),
             toAmount: Amount,
-            toChain: Network,
+            toChain: Destination,
             toFallbackAddress: optional(Address),
             toToken: Address,
           }),
@@ -207,7 +242,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
           ).then((result) => ("code" in result ? c.json(result, 404) : c.json(result)));
         },
       )
-      .get("/v1/status", vValidator("query", object({ fromChain: Network, txHash: Hash }), invalid), async (c) => {
+      .get("/v1/status", vValidator("query", object({ fromChain: Listed, txHash: Hash }), invalid), async (c) => {
         const { fromChain, txHash } = c.req.valid("query");
         const sending = { txHash, chainId: fromChain.chain.id };
         const receipt = await fromChain.client.getTransactionReceipt({ hash: txHash }).catch(() => undefined);
@@ -260,9 +295,29 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
             },
           });
         }
-        const { transactionId, destinationChainId, integrator, receiver } = started.args.bridgeData;
+        const { transactionId, destinationChainId, integrator, minAmount, receiver } = started.args.bridgeData;
+        if (Number(destinationChainId) === solana.id) {
+          return c.json({
+            transactionId,
+            status: "DONE",
+            substatus: "COMPLETED",
+            substatusMessage: "The transfer is complete.",
+            tool: tool.key,
+            fromAddress: receipt?.from,
+            toAddress: solanaAddress(transactionId),
+            metadata: { integrator },
+            feeCosts,
+            sending,
+            receiving: { chainId: solana.id },
+          });
+        }
         const [completion] = await database
-          .select({ hash: bridgeCompletions.hash, asset: bridgeCompletions.asset, amount: bridgeCompletions.amount })
+          .select({
+            hash: bridgeCompletions.hash,
+            asset: bridgeCompletions.asset,
+            amount: bridgeCompletions.amount,
+            receiver: bridgeCompletions.receiver,
+          })
           .from(bridgeCompletions)
           .where(
             and(
@@ -271,6 +326,21 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
             ),
           )
           .limit(1);
+        const arrival =
+          completion?.amount === minAmount &&
+          isAddressEqual(completion.receiver, receiver) &&
+          parse(Listed, String(destinationChainId));
+        const recovered =
+          completion &&
+          arrival &&
+          parseEventLogs({
+            abi: mockSwapperAbi,
+            eventName: "LiFiTransferRecovered",
+            args: { transactionId },
+            logs: await arrival.client
+              .getTransactionReceipt({ hash: completion.hash })
+              .then((arrived) => arrived.logs.filter(({ address }) => isAddressEqual(address, arrival.swapper))),
+          }).length > 0;
         return c.json({
           transactionId,
           tool: tool.key,
@@ -279,16 +349,20 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
           metadata: { integrator },
           feeCosts,
           sending,
-          ...(completion
+          ...(completion && arrival
             ? {
                 status: "DONE",
-                substatus: "COMPLETED",
-                substatusMessage: "The transfer is complete.",
+                ...(recovered
+                  ? {
+                      substatus: "PARTIAL",
+                      substatusMessage: "The destination call failed, so the receiver got the bridged tokens.",
+                    }
+                  : { substatus: "COMPLETED", substatusMessage: "The transfer is complete." }),
                 receiving: {
                   txHash: completion.hash,
                   chainId: Number(destinationChainId),
                   amount: String(completion.amount),
-                  token: await tokens(parse(Network, String(destinationChainId))).then((list) =>
+                  token: await tokens(arrival).then((list) =>
                     list.find(({ address }) => address === getAddress(completion.asset)),
                   ),
                 },
@@ -303,7 +377,48 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
     ready: Promise.resolve(),
   };
 
-  async function tokens({ chain: { id }, client, exaPreviewer, swapper }: Source) {
+  function supported<T extends Listed>(entries: ReadonlyMap<number, T>) {
+    return pipe(
+      union([string(), number()]),
+      transform((id) => entries.get(Number(id))),
+      custom<T>((entry) => entry !== undefined, "unsupported chain"),
+    );
+  }
+
+  async function tokens(entry: Listed) {
+    const { exaPreviewer, swapper } = entry;
+    if (exaPreviewer) return marketTokens({ ...entry, exaPreviewer, swapper });
+    return [await nativeToken(entry)];
+  }
+
+  async function solanaTokens() {
+    const home = destinations.get(chain.id);
+    const usdc = home && (await tokens(home).then((list) => list.find(({ symbol }) => symbol === "USDC")));
+    return usdc ? [{ ...usdc, address: solanaUSDC, chainId: solana.id }] : [];
+  }
+
+  async function nativeToken(entry: Listed) {
+    const { decimals, name, symbol } = currency(entry);
+    const priced = symbol === "ETH" ? (destinations.get(entry.chain.id) ?? destinations.get(chain.id)) : undefined;
+    const usdPrice = await priced?.client
+      .readContract({ address: priced.exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" })
+      .then(
+        (markets) => markets.find((market) => market.symbol === "WETH")?.usdPrice,
+        () => undefined,
+      );
+    return {
+      address: zeroAddress,
+      chainId: entry.chain.id,
+      decimals,
+      name,
+      symbol,
+      coinKey: symbol,
+      logoURI,
+      priceUSD: usdPrice === undefined ? "0" : formatUnits(usdPrice, 18),
+    };
+  }
+
+  async function marketTokens({ chain: { id }, client, exaPreviewer, swapper }: Destination) {
     const markets = await client.readContract({ address: exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" });
     const listed = markets.flatMap(({ asset, decimals, symbol, usdPrice }) => {
       const token = {
@@ -382,13 +497,13 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       denyExchanges: readonly string[];
       fee: number;
       fromAddress: Address;
-      fromChain: Source;
+      fromChain: Listed;
       fromToken: Address;
       integrator: string;
       slippage: number;
-      toAddress?: Address;
-      toChain: Source;
-      toToken: Address;
+      toAddress?: string;
+      toChain: Destination | typeof solana.id;
+      toToken: string;
     },
     { amount, exact }: { amount: bigint; exact: "in" | "out" },
     calls?: readonly {
@@ -402,21 +517,35 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
     }[],
   ) {
     const { chain: source, client, swapper } = fromChain;
-    const destination = toChain.chain;
-    const [fromTokens, toTokens, price] = await Promise.all([tokens(fromChain), tokens(toChain), client.getGasPrice()]);
+    const svm = toChain === solana.id;
+    const destination = svm ? solana : toChain.chain;
+    const [fromTokens, toTokens, price] = await Promise.all([
+      tokens(fromChain),
+      svm ? solanaTokens() : tokens(toChain),
+      client.getGasPrice(),
+    ]);
     const from = fromTokens.find(({ address }) => address === fromToken);
     const to = toTokens.find(({ address }) => address === toToken);
     if (!from || !to) return { code: 1003, message: "token not found" } as const;
+    const key = svm && !isAddress(toAddress) ? solanaKey(toAddress) : undefined;
+    const receiver = svm ? key && nonEVMAddress : isAddress(toAddress) ? getAddress(toAddress) : undefined;
+    if (!receiver) return noQuote;
     const native = fromTokens.find(({ address }) => address === zeroAddress);
     const cross = source.id !== destination.id;
     if ((cross ? denyBridges : denyExchanges).includes(tool.key)) return noQuote;
-    const qualifies = ({ symbol }: { symbol: string }) => symbol === to.symbol || symbol === counterparts[to.symbol];
+    const qualifies = ({ symbol }: { symbol: string }) =>
+      symbol === to.symbol || (!svm && symbol === counterparts[to.symbol]);
+    const sendable =
+      to.address === zeroAddress ? fromTokens.filter(({ address }) => address === zeroAddress) : fromTokens;
     const via = cross
-      ? qualifies(from)
+      ? sendable.includes(from) && qualifies(from)
         ? from
-        : (fromTokens.find(({ symbol }) => symbol === to.symbol) ?? fromTokens.find((token) => qualifies(token)))
-      : to;
+        : (sendable.find(({ symbol }) => symbol === to.symbol) ?? sendable.find((token) => qualifies(token)))
+      : fromTokens.find(({ address }) => address === to.address);
     if (!via || (calls && (!cross || to.address === zeroAddress))) return noQuote;
+    if (cross && !(relayed(source.id, destination.id) && (svm || deliverable(destination.id, to.address)))) {
+      return noQuote;
+    }
     const swap = via.address !== fromToken;
     const tolerance = BigInt(Math.round(slippage * 1e6));
     const integratorRate = BigInt(Math.round(fee * 1e6));
@@ -456,31 +585,24 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
     if (!limits || limits.toAmount === 0n || limits.lifiFee === 0n) return noQuote;
     const { fromAmount, integratorFee, lifiFee, net, toAmount, toAmountMin } = limits;
     const feeData = { integratorFee, lifiFee, integrator: collector(source.id) };
-    const transactionId = cross
-      ? concatHex([to.address, toHex(crypto.getRandomValues(new Uint8Array(12)))])
-      : toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const transactionId =
+      key ??
+      (cross && isHex(to.address)
+        ? concatHex([to.address, toHex(crypto.getRandomValues(new Uint8Array(12)))])
+        : toHex(crypto.getRandomValues(new Uint8Array(32))));
     const bridgeData = {
       transactionId,
       bridge: tool.key,
       integrator,
       referrer: zeroAddress,
       sendingAssetId: via.address,
-      receiver: toAddress,
+      receiver,
       minAmount: toAmountMin,
       destinationChainId: BigInt(destination.id),
       hasSourceSwaps: true,
       hasDestinationCall: calls !== undefined,
     };
-    const message =
-      calls &&
-      encodeAbiParameters(
-        [
-          { type: "bytes32" },
-          getAbiItem({ abi: mockSwapperAbi, name: "executeViaMock" }).inputs[2],
-          { type: "address" },
-        ],
-        [bridgeData.transactionId, calls, toAddress],
-      );
+    const message = calls && encodeAbiParameters(bridgeMessage, [bridgeData.transactionId, calls, receiver]);
     const data = cross
       ? message
         ? encodeFunctionData({
@@ -496,7 +618,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       : encodeFunctionData({
           abi: mockSwapperAbi,
           functionName: "swapTokensViaMock",
-          args: [transactionId, integrator, toAddress, fromToken, fromAmount, toToken, toAmountMin, feeData],
+          args: [transactionId, integrator, receiver, fromToken, fromAmount, via.address, toAmountMin, feeData],
         });
     const action = {
       fromChainId: source.id,
@@ -505,7 +627,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       toToken: to,
       fromAmount: String(fromAmount),
       fromAddress,
-      toAddress,
+      toAddress: receiver,
       slippage,
     };
     const feeCosts = [cost(from, integratorFee, lifiFee)];
@@ -583,6 +705,20 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
   }
 }
 
+export const bridgeMessage = [
+  { type: "bytes32" },
+  getAbiItem({ abi: mockSwapperAbi, name: "executeViaMock" }).inputs[2],
+  { type: "address" },
+] as const;
+
+function currency({
+  chain: { nativeCurrency },
+}: {
+  chain: { nativeCurrency?: { decimals: number; name: string; symbol: string } };
+}) {
+  return nativeCurrency ?? { decimals: 18, name: "ETH", symbol: "ETH" };
+}
+
 function collector(chainId: number) {
   return getAddress(
     (accounts.collector as Readonly<Record<string, string | undefined>>)[String(chainId)] ?? accounts.collector.default,
@@ -609,6 +745,57 @@ function usd(amount: bigint, { decimals, priceUSD }: { decimals: number; priceUS
 }
 
 const Amount = pipe(string(), regex(/^\d+$/, "bad amount"), toBigint());
+function relayed(fromChainId: number, toChainId: number) {
+  return fromChainId !== toChainId && (chains.has(fromChainId) || chains.has(toChainId));
+}
+
+function deliverable(chainId: number, asset: string) {
+  return (
+    chains.has(chainId) ||
+    asset === zeroAddress ||
+    (allowlists[String(chainId)] ?? []).some((address) => address.toLowerCase() === asset.toLowerCase())
+  );
+}
+
+const solanaUSDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"; // cspell:ignore EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+const solana = {
+  key: "sol",
+  chainType: "SVM",
+  name: "Solana",
+  coin: "SOL",
+  id: 1_151_111_081_099_710,
+  mainnet: true,
+  logoURI,
+  nativeToken: {
+    address: "11111111111111111111111111111111",
+    chainId: 1_151_111_081_099_710,
+    symbol: "SOL",
+    decimals: 9,
+    name: "SOL",
+    coinKey: "SOL",
+    priceUSD: "0",
+    logoURI,
+  },
+} as const;
+const Solana = pipe(
+  union([string(), number()]),
+  transform(Number),
+  custom<typeof solana.id>((id) => id === solana.id, "unsupported chain"),
+);
+const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"; // cspell:ignore ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz
+function solanaKey(address: string) {
+  let value = 0n;
+  for (const character of address) value = value * 58n + BigInt(base58.indexOf(character));
+  if (value >= 2n ** 256n) return;
+  const key = toHex(value, { size: 32 });
+  return solanaAddress(key) === address ? key : undefined;
+}
+function solanaAddress(key: Hex) {
+  let address = "";
+  for (let value = hexToBigInt(key); value > 0n; value /= 58n) address = `${base58[Number(value % 58n)]}${address}`;
+  return `${"1".repeat((key.length - key.replace(/^0x(?:00)*/, "0x").length) / 2)}${address}`;
+}
+const SolanaAddress = pipe(string(), regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "bad solana address"));
 const noQuote = { code: 1002, message: "No available quotes for the requested transfer", errors: {} } as const;
 const Fraction = pipe(string(), toNumber(), minValue(0), maxValue(1));
 const Denied = optional(

@@ -57,6 +57,7 @@ import exaChain, {
   marketAbi,
   proposalManagerAbi,
 } from "@exactly/common/generated/chain";
+import nonEVMAddress from "@exactly/common/nonEVMAddress";
 
 const executeProposalAbi = [getAbiItem({ abi: exaPluginAbi, name: "executeProposal" })] as const;
 const executeProposal = toFunctionSelector(executeProposalAbi[0]);
@@ -65,7 +66,6 @@ const proposalNonceSet = toEventSelector(getAbiItem({ abi: proposalManagerAbi, n
 const collectCollateral = toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "collectCollateral" }));
 const legacyWithdraw = toFunctionSelector("withdraw()");
 const integrator = "exa_app";
-const nonEVMAddress = "0x11f111f111f111F111f111F111F111f111f111F1";
 const nonEVMAbi = parseAbi([
   "event BridgeToNonEVMChain(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes receiver)",
   "event BridgeToNonEVMChainBytes32(bytes32 indexed transactionId, uint256 indexed destinationChainId, bytes32 receiver)",
