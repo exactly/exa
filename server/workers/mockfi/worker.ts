@@ -1,16 +1,29 @@
 import { captureException } from "@sentry/node";
 import { UnrecoverableError } from "bullmq";
-import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { parse } from "valibot";
-import { erc20Abi, isAddressEqual, parseAbi, parseEventLogs, zeroAddress, type LocalAccount } from "viem";
+import {
+  decodeAbiParameters,
+  erc20Abi,
+  isAddressEqual,
+  parseAbi,
+  parseEventLogs,
+  zeroAddress,
+  type Hash,
+  type Hex,
+  type LocalAccount,
+  type Log,
+} from "viem";
 
 import chain, { alchemyChains, allowlists, chains, mockSwapperAbi, peers } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { attempts, name, type Job } from "./job";
 import { bridgeCompletions, bridges, markets } from "../../database/indexer";
+import { bridgeMessage } from "../../hooks/mockfi";
 import { own } from "../../supervise";
 import listen from "../../utils/listen";
+import { alchemyClient } from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet from "../../utils/wallet";
 import createQueue from "../queue";
@@ -41,6 +54,22 @@ export default function worker({
         : [];
     }),
   );
+  const origins = new Map<
+    number,
+    { client: { getTransactionReceipt: (args: { hash: Hash }) => Promise<{ logs: Log[] }> }; swapper: `0x${string}` }
+  >([
+    ...[...destinations].map(([id, { swapper, wallet }]) => [id, { client: wallet, swapper }] as const),
+    ...[...alchemyChains.values()].flatMap(({ swapper, ...network }) =>
+      network.mockfi && swapper && !destinations.has(network.id)
+        ? [
+            [
+              network.id,
+              { client: alchemyClient({ nativeCurrency: chain.nativeCurrency, ...network }), swapper },
+            ] as const,
+          ]
+        : [],
+    ),
+  ]);
   const home = [...chains.keys()];
   const deliverable = [
     ...[...destinations.keys()].map((id) => `${id}:${zeroAddress}`),
@@ -64,7 +93,7 @@ export default function worker({
       async process({ data: { amount, asset, chainId, receiver, source, transactionId } }) {
         const destination = destinations.get(chainId);
         if (!destination) throw new UnrecoverableError(`unsupported chain ${chainId}`);
-        const origin = destinations.get(source.chainId);
+        const origin = origins.get(source.chainId);
         if (!origin) throw new UnrecoverableError(`unsupported chain ${source.chainId}`);
         const { swapper, wallet } = destination;
         if (
@@ -92,16 +121,22 @@ export default function worker({
           abi: mockSwapperAbi,
           eventName: "BridgeMessage",
           args: { transactionId },
-          logs: await origin.wallet.getTransactionReceipt({ hash: source.hash }).then(({ logs }) => logs),
+          logs: await origin.client
+            .getTransactionReceipt({ hash: source.hash })
+            .then(({ logs }) => logs.filter(({ address }) => isAddressEqual(address, origin.swapper))),
         });
+        const message =
+          call && !native && (await confined(chainId, swapper, asset, BigInt(amount), call.args.message))
+            ? call.args.message
+            : undefined;
         await wallet.exaSend(
           { name: "complete bridge", op: "exa.bridge", attributes: { account: receiver, transactionId } },
-          call
+          message
             ? {
                 address: swapper,
                 abi: mockSwapperAbi,
                 functionName: "completeBridgeTokensAndCallViaMock",
-                args: [transactionId, asset, BigInt(amount), call.args.message],
+                args: [transactionId, asset, BigInt(amount), message],
               }
             : {
                 address: swapper,
@@ -146,6 +181,7 @@ export default function worker({
           inArray(bridges.destinationChainId, [...destinations.keys()].map(BigInt)),
           or(inArray(bridges.destinationChainId, home.map(BigInt)), inArray(bridges.chainId, home)),
           or(isNotNull(markets.asset), inArray(sql`${bridges.destinationChainId} || ':' || ${delivered}`, deliverable)),
+          or(ne(delivered, zeroAddress), eq(bridges.asset, zeroAddress)),
         ),
       );
     await queue.bulk(
@@ -161,6 +197,33 @@ export default function worker({
         id: `${chainId}-${transactionId}`,
       })),
     );
+  }
+
+  async function confined(chainId: number, swapper: Hex, asset: Hex, amount: bigint, message: Hex) {
+    let calls: ReturnType<typeof decodeAbiParameters<typeof bridgeMessage>>[1];
+    try {
+      [, calls] = decodeAbiParameters(bridgeMessage, message);
+    } catch {
+      return false;
+    }
+    const listed = await database.select({ asset: markets.asset }).from(markets).where(eq(markets.chainId, chainId));
+    const tokens = new Set(
+      [swapper, asset, ...(allowlists[String(chainId)] ?? []), ...listed.map((market) => market.asset)].map((address) =>
+        address.toLowerCase(),
+      ),
+    );
+    let total = 0n;
+    for (const { approveTo, callTo, fromAmount, sendingAssetId } of calls) {
+      total += fromAmount;
+      if (
+        !isAddressEqual(sendingAssetId, asset) ||
+        tokens.has(callTo.toLowerCase()) ||
+        tokens.has(approveTo.toLowerCase())
+      ) {
+        return false;
+      }
+    }
+    return total <= amount;
   }
 }
 

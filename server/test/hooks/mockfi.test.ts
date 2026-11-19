@@ -29,7 +29,7 @@ import {
   type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil, baseSepolia, moonbeamDev, optimismSepolia } from "viem/chains";
+import { anvil, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -54,6 +54,8 @@ const feeCollectorAbi = parseAbi([
   "event FeesCollected(address indexed token, address indexed integrator, uint256 integratorFee, uint256 lifiFee)",
 ]);
 const account = privateKeyToAccount(generatePrivateKey());
+const solana = 1_151_111_081_099_710;
+const solanaReceiver = "1nc1nerator11111111111111111111111111111111"; // cspell:ignore nerator
 const clients = new Map(
   [anvil, { ...moonbeamDev, name: "Anvil2" }].map(
     (chain) =>
@@ -200,22 +202,38 @@ beforeAll(async () => {
 
 describe("chains", () => {
   it("lists every network with its diamond", async () => {
-    const { status, body } = await get<{ chains: { diamondAddress: Address; id: number; nativeToken: Token }[] }>(
-      "/v1/chains",
-    );
+    const { status, body } = await get<{
+      chains: {
+        chainType: string;
+        diamondAddress: Address;
+        id: number;
+        multicallAddress: string;
+        nativeToken: Token;
+      }[];
+    }>("/v1/chains");
+    const evm = body.chains.filter(({ chainType }) => chainType === "EVM");
 
     expect(status).toBe(200);
-    expect(body.chains.map(({ id, diamondAddress }) => [id, diamondAddress])).toStrictEqual([
+    expect(body.chains.map(({ id, chainType }) => [id, chainType])).toStrictEqual([
+      [anvil.id, "EVM"],
+      [moonbeamDev.id, "EVM"],
+      [solana, "SVM"],
+    ]);
+    expect(evm.map(({ id, diamondAddress }) => [id, diamondAddress])).toStrictEqual([
       [anvil.id, swapperAddress],
       [moonbeamDev.id, swapperAddress],
     ]);
-    expect(body.chains.map(({ nativeToken }) => nativeToken.address)).toStrictEqual([zeroAddress, zeroAddress]);
+    expect(evm.map(({ multicallAddress }) => multicallAddress)).toStrictEqual([
+      optimism.contracts.multicall3.address,
+      optimism.contracts.multicall3.address,
+    ]);
+    expect(evm.map(({ nativeToken }) => nativeToken.address)).toStrictEqual([zeroAddress, zeroAddress]);
   });
 });
 
 describe("tokens", () => {
   it("lists market tokens, native eth and allowlisted tokens with prices", () => {
-    expect(Object.keys(tokens)).toStrictEqual([String(moonbeamDev.id), String(anvil.id)]);
+    expect(Object.keys(tokens)).toStrictEqual([String(moonbeamDev.id), String(anvil.id), String(solana)]);
     expect(token(anvil.id, "ETH").address).toBe(zeroAddress);
     expect(Number(token(anvil.id, "USDT").priceUSD)).toBeGreaterThan(0);
     expect(token(anvil.id, "USDC").priceUSD).toBe("1");
@@ -234,6 +252,22 @@ describe("tokens", () => {
     await expect(get(`/v1/tokens?chains=mock${moonbeamDev.id},10`)).resolves.toStrictEqual({
       status: 200,
       body: { tokens: { [moonbeamDev.id]: tokens[moonbeamDev.id] } },
+    });
+  });
+
+  it("lists usdc on solana", async () => {
+    const [usdc] = tokens[solana] ?? [];
+
+    expect(tokens[solana]).toStrictEqual([
+      { ...token(anvil.id, "USDC"), address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", chainId: solana }, // cspell:ignore EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+    ]);
+    await expect(get(`/v1/token?chain=${solana}&token=${usdc?.address}`)).resolves.toStrictEqual({
+      status: 200,
+      body: usdc,
+    });
+    await expect(get(`/v1/tokens?chains=${solana}`)).resolves.toStrictEqual({
+      status: 200,
+      body: { tokens: { [solana]: tokens[solana] } },
     });
   });
 
@@ -272,7 +306,9 @@ describe("tools", () => {
             key: "mock",
             supportedChains: [
               { fromChainId: anvil.id, toChainId: moonbeamDev.id },
+              { fromChainId: anvil.id, toChainId: solana },
               { fromChainId: moonbeamDev.id, toChainId: anvil.id },
+              { fromChainId: moonbeamDev.id, toChainId: solana },
             ],
           },
         ],
@@ -615,6 +651,76 @@ describe("quote", () => {
     expect(pending.transactionId.slice(0, 42)).toBe(destination.address.toLowerCase());
   });
 
+  it("bridges to a solana address and reports it done", async () => {
+    const usdc = token(anvil.id, "USDC");
+    const [destination] = tokens[solana] ?? [];
+    const amount = parseUnits("5", 6);
+    const { status, body } = await quote({
+      fromChain: anvil.id,
+      toChain: solana,
+      fromToken: usdc.address,
+      toToken: destination?.address ?? "",
+      toAddress: solanaReceiver,
+      fromAmount: amount,
+    });
+
+    expect(status).toBe(200);
+    expect(body.action.toAddress).toBe("0x11f111f111f111F111f111f111F111f111f111F1");
+    expect(body.estimate).toMatchObject({ fromAmount: String(amount), toAmount: String(amount - lifiFee(amount)) });
+    const hash = await execute(body, usdc.address);
+
+    const restarted = await createMockfi({ database }).app.request(`/v1/status?fromChain=${anvil.id}&txHash=${hash}`);
+
+    expect(restarted.status).toBe(200);
+    await expect(restarted.json()).resolves.toMatchObject({
+      status: "DONE",
+      fromAddress: account.address.toLowerCase(),
+      toAddress: solanaReceiver,
+      sending: { txHash: hash, chainId: anvil.id },
+      receiving: { chainId: solana },
+    });
+  });
+
+  it("returns no quotes between solana and evm receivers or to bad solana keys", async () => {
+    const usdc = token(anvil.id, "USDC");
+    const [destination] = tokens[solana] ?? [];
+    const noQuotes = {
+      status: 404,
+      body: { code: 1002, message: "No available quotes for the requested transfer", errors: {} },
+    };
+
+    await expect(
+      quote({
+        fromChain: anvil.id,
+        toChain: solana,
+        fromToken: usdc.address,
+        toToken: destination?.address ?? "",
+        toAddress: fresh(),
+        fromAmount: parseUnits("5", 6),
+      }),
+    ).resolves.toStrictEqual(noQuotes);
+    await expect(
+      quote({
+        fromChain: anvil.id,
+        toChain: solana,
+        fromToken: usdc.address,
+        toToken: destination?.address ?? "",
+        toAddress: "z".repeat(44),
+        fromAmount: parseUnits("5", 6),
+      }),
+    ).resolves.toStrictEqual(noQuotes);
+    await expect(
+      quote({
+        fromChain: anvil.id,
+        toChain: moonbeamDev.id,
+        fromToken: usdc.address,
+        toToken: token(moonbeamDev.id, "USDC").address,
+        toAddress: solanaReceiver,
+        fromAmount: parseUnits("5", 6),
+      }),
+    ).resolves.toStrictEqual(noQuotes);
+  });
+
   it("bridges native ether", async () => {
     const amount = parseUnits("0.001", 18);
     const { status, body } = await quote({
@@ -635,6 +741,24 @@ describe("quote", () => {
     );
     expect(pending).toMatchObject({ tool: "mock", sending: { txHash: hash, chainId: anvil.id } });
     expect(pending.transactionId.slice(0, 42)).toBe(zeroAddress);
+  });
+
+  it("bridges native ether only as native ether", async () => {
+    const weth = token(anvil.id, "WETH");
+    const amount = parseUnits("0.001", 18);
+    const { status, body } = await quote({
+      fromChain: anvil.id,
+      toChain: moonbeamDev.id,
+      fromToken: weth.address,
+      toToken: zeroAddress,
+      fromAmount: amount,
+    });
+
+    expect(status).toBe(200);
+    const { functionName, args } = decodeFunctionData({ abi: mockSwapperAbi, data: body.transactionRequest.data });
+    expect(functionName).toBe("swapAndStartBridgeTokensViaMock");
+    expect(args[0]).toMatchObject({ sendingAssetId: zeroAddress });
+    expect(args[1]).toBe(weth.address);
   });
 
   it("swaps before bridging an exact input", async () => {
@@ -1167,6 +1291,177 @@ describe("codegen", () => {
     expect(listed.tokens[anvil.id]?.map(({ address }) => address)).not.toContain(marketWETHAddress);
   });
 
+  it("lists mock swapper testnets and bridges them into exa networks", async () => {
+    const foreign = 4242;
+    vi.resetModules();
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof Chain>();
+      const anvil2 = original.chains.get(moonbeamDev.id);
+      if (!anvil2) throw new Error("missing anvil2");
+      return {
+        ...original,
+        alchemyChains: new Map([
+          ...original.alchemyChains,
+          [
+            foreign,
+            {
+              id: foreign,
+              name: "Foreign",
+              nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+              rpcUrls: anvil2.rpcUrls,
+              alchemyNetwork: "FOREIGN",
+              testnet: true,
+              mockfi: { startBlock: 0 },
+              swapper: anvil2.swapper,
+            },
+          ],
+          [
+            foreign + 1,
+            {
+              id: foreign + 1,
+              name: "Bare",
+              rpcUrls: anvil2.rpcUrls,
+              alchemyNetwork: "BARE",
+              testnet: true,
+              mockfi: { startBlock: 0 },
+              swapper: anvil2.swapper,
+            },
+          ],
+          [
+            foreign + 2,
+            {
+              id: foreign + 2,
+              name: "Other",
+              nativeCurrency: { name: "Other", symbol: "OTH", decimals: 18 },
+              rpcUrls: anvil2.rpcUrls,
+              alchemyNetwork: "OTHER",
+              testnet: true,
+              mockfi: { startBlock: 0 },
+              swapper: anvil2.swapper,
+            },
+          ],
+        ]),
+      };
+    });
+    const { default: create } = await import("../../hooks/mockfi");
+    const mockfi = create({ database }).app;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- response shape per endpoint
+    const request = async <T>(path: string) => {
+      const response = await mockfi.request(path);
+      return { status: response.status, body: (await response.json()) as T };
+    };
+
+    const { body: listed } = await request<{
+      chains: { diamondAddress: Address; id: number; multicallAddress: string; nativeToken: Token }[];
+    }>("/v1/chains");
+    expect(listed.chains.find(({ id }) => id === foreign)).toMatchObject({
+      diamondAddress: swapperAddress,
+      multicallAddress: "",
+      nativeToken: { address: zeroAddress, symbol: "ETH", priceUSD: token(anvil.id, "ETH").priceUSD },
+    });
+    expect(listed.chains.find(({ id }) => id === foreign + 1)).toMatchObject({
+      nativeToken: { symbol: "ETH", decimals: 18, priceUSD: token(anvil.id, "ETH").priceUSD },
+    });
+    expect(listed.chains.find(({ id }) => id === foreign + 2)).toMatchObject({
+      nativeToken: { symbol: "OTH", priceUSD: "0" },
+    });
+
+    const { body: tools } = await request<{
+      bridges: { supportedChains: { fromChainId: number; toChainId: number }[] }[];
+      exchanges: { supportedChains: number[] }[];
+    }>("/v1/tools");
+    expect(tools.bridges[0]?.supportedChains).toContainEqual({ fromChainId: foreign, toChainId: anvil.id });
+    expect(tools.bridges[0]?.supportedChains.map(({ toChainId }) => toChainId)).not.toContain(foreign);
+    expect(tools.exchanges[0]?.supportedChains).not.toContain(foreign);
+
+    const amount = parseUnits("0.001", 18);
+    const params = (fromChain: number, toChain: number) =>
+      String(
+        new URLSearchParams({
+          fromAddress: account.address,
+          fromChain: String(fromChain),
+          toChain: String(toChain),
+          fromToken: zeroAddress,
+          toToken: zeroAddress,
+          fromAmount: String(amount),
+        }),
+      );
+    const { status, body } = await request<Quote>(`/v1/quote?${params(foreign, anvil.id)}`);
+    expect(status).toBe(200);
+    expect(body.transactionRequest).toMatchObject({ chainId: foreign, to: swapperAddress, value: toHex(amount) });
+    const { functionName, args } = decodeFunctionData({ abi: mockSwapperAbi, data: body.transactionRequest.data });
+    expect(functionName).toBe("swapAndStartBridgeTokensViaMock");
+    expect(args[0]).toMatchObject({ sendingAssetId: zeroAddress, destinationChainId: BigInt(anvil.id) });
+
+    await expect(request(`/v1/quote?${params(anvil.id, foreign)}`)).resolves.toMatchObject({ status: 400 });
+  });
+
+  it("quotes only the bridges the relay delivers", async () => {
+    const [left, right] = [4343, 4444];
+    vi.resetModules();
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof Chain>();
+      const anvil2 = original.chains.get(moonbeamDev.id);
+      if (!anvil2) throw new Error("missing anvil2");
+      const peer = (id: number) => [id, { ...anvil2, id, name: `Peer ${id}`, alchemyNetwork: `PEER_${id}` }] as const;
+      return {
+        ...original,
+        alchemyChains: new Map([...original.alchemyChains, peer(left), peer(right)]),
+        peers: new Map([peer(left), peer(right)]),
+        allowlists: { ...original.allowlists, [left]: [token(moonbeamDev.id, "WETH").address] },
+      };
+    });
+    const { default: create } = await import("../../hooks/mockfi");
+    const mockfi = create({ database, testnets: true }).app;
+    const status = async (path: string) => {
+      const response = await mockfi.request(path);
+      return response.status;
+    };
+    const usdc = token(anvil.id, "USDC");
+    const peerUSDC = token(moonbeamDev.id, "USDC");
+
+    const response = await mockfi.request("/v1/tools");
+    const { bridges } = (await response.json()) as {
+      bridges: { supportedChains: { fromChainId: number; toChainId: number }[] }[];
+    };
+    expect(bridges[0]?.supportedChains).toContainEqual({ fromChainId: anvil.id, toChainId: left });
+    expect(bridges[0]?.supportedChains).not.toContainEqual({ fromChainId: left, toChainId: right });
+    await expect(status(`/v1/quote?${relayParameters(left, right, zeroAddress, zeroAddress)}`)).resolves.toBe(404);
+    await expect(status(`/v1/quote?${relayParameters(anvil.id, left, usdc.address, peerUSDC.address)}`)).resolves.toBe(
+      404,
+    );
+    await expect(status(`/v1/quote?${relayParameters(anvil.id, right, usdc.address, peerUSDC.address)}`)).resolves.toBe(
+      404,
+    );
+    await expect(status(`/v1/quote?${relayParameters(anvil.id, left, zeroAddress, zeroAddress)}`)).resolves.toBe(200);
+  });
+
+  it("keeps a network listed when its price read fails", async () => {
+    vi.resetModules();
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof Chain>();
+      return {
+        ...original,
+        chains: new Map(
+          [...original.chains].map(([id, contracts]) => [
+            id,
+            id === anvil.id ? { ...contracts, exaPreviewer: padHex("0xdead", { size: 20 }) } : contracts,
+          ]),
+        ),
+      };
+    });
+    const { default: create } = await import("../../hooks/mockfi");
+    const response = await create({ database }).app.request("/v1/chains");
+    const { chains } = (await response.json()) as { chains: { id: number; nativeToken: Token }[] };
+
+    expect(response.status).toBe(200);
+    expect(chains.map(({ id, nativeToken: { address, priceUSD } }) => [id, address, priceUSD])).toStrictEqual([
+      [anvil.id, zeroAddress, "0"],
+      [moonbeamDev.id, zeroAddress, "0"],
+      [solana, "11111111111111111111111111111111", "0"],
+    ]);
+  });
+
   it("refuses to run outside testnets", async () => {
     vi.resetModules();
     vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
@@ -1178,3 +1473,16 @@ describe("codegen", () => {
     expect(() => create({ database })).toThrow("mockfi outside testnets");
   });
 });
+
+function relayParameters(fromChain: number, toChain: number, fromToken: Address, toToken: Address) {
+  return String(
+    new URLSearchParams({
+      fromAddress: account.address,
+      fromChain: String(fromChain),
+      toChain: String(toChain),
+      fromToken,
+      toToken,
+      fromAmount: String(parseUnits("10", 6)),
+    }),
+  );
+}
