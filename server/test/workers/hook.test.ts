@@ -121,6 +121,8 @@ describe("hook queue", () => {
   });
 });
 
+const panda = createPanda({ key: "panda", url: "https://panda.test" }, { key: "base", url: "https://base.panda.test" });
+
 describe("hook worker", () => {
   beforeAll(async () => {
     await database.transaction(async (tx) => {
@@ -188,11 +190,7 @@ describe("hook worker", () => {
       ]);
     });
     connection = connect(redisUrl);
-    worker = hookWorker({
-      bullmq: connection,
-      database,
-      panda: createPanda({ key: "panda", url: "https://panda.test" }),
-    });
+    worker = hookWorker({ bullmq: connection, database, panda });
     await worker.ready;
   });
 
@@ -206,6 +204,7 @@ describe("hook worker", () => {
     webhooks.clear();
     own.clear();
     mocks.getWebhook.mockReset().mockImplementation((id) => Promise.resolve(webhooks.get(id)));
+    mocks.getBaseWebhook.mockReset().mockImplementation((id) => Promise.resolve(webhooks.get(id)));
   });
 
   it("delivers transaction created webhooks", async () => {
@@ -443,6 +442,32 @@ describe("hook worker", () => {
       resource: "user",
       action: "updated",
       body: { credentialId: "webhook-cred", applicationReason: "", applicationStatus: "approved", isActive: true },
+    });
+  });
+
+  it("reads base program webhooks from the base program", async () => {
+    await database.insert(credentials).values({
+      id: "webhook-cred-base",
+      publicKey: new Uint8Array(),
+      account: parse(Address, padHex("0xfab5", { size: 20 })),
+      factory: zeroAddress,
+      otherPandaId: "webhook-user-base",
+      source: "webhook-source",
+    });
+    user("wk-user-base", "webhook-user-base");
+    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+
+    await jobFinished("wk-user-base", undefined, { tenant: "BASE" });
+
+    expect(mocks.getBaseWebhook.mock.calls.filter(([id]) => own.has(id))).toStrictEqual([["wk-user-base"]]);
+    expect(mocks.getWebhook.mock.calls.filter(([id]) => own.has(id))).toStrictEqual([]);
+    const body = parse(string(), mockFetch.mock.calls[0]?.[1]?.body);
+    expect(JSON.parse(body)).toStrictEqual({
+      id: "wk-user-base",
+      timestamp: expect.any(String) as string,
+      resource: "user",
+      action: "updated",
+      body: { credentialId: "webhook-cred-base", applicationReason: "", applicationStatus: "approved", isActive: true },
     });
   });
 
@@ -866,13 +891,20 @@ const spend = {
   status: "pending",
 };
 
-const mocks = vi.hoisted(() => ({ getWebhook: vi.fn<(id: string) => Promise<unknown>>() }));
+const mocks = vi.hoisted(() => ({
+  getBaseWebhook: vi.fn<(id: string) => Promise<unknown>>(),
+  getWebhook: vi.fn<(id: string) => Promise<unknown>>(),
+}));
 
 vi.mock("../../utils/panda", async (importOriginal) => {
   const original = await importOriginal<typeof P>();
   return {
     ...original,
-    default: ((options) => ({ ...original.default(options), getWebhook: mocks.getWebhook })) as typeof original.default,
+    default: ((...options) => {
+      const programs = original.default(...options);
+      Object.assign(programs.program("BASE"), { getWebhook: mocks.getBaseWebhook });
+      return { ...programs, getWebhook: mocks.getWebhook };
+    }) as typeof original.default,
   };
 });
 

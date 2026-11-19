@@ -29,11 +29,18 @@ import type * as schema from "../database/schema";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
-export default async function remember(redis: Redis, user: string, account: Address, chainId: number) {
+export default async function remember(
+  redis: Redis,
+  users: readonly string[] | string,
+  account: Address,
+  chainId: number,
+) {
   const positions = await read(account, chainId);
-  await store(redis, user, chainId, positions).catch((error: unknown) =>
-    captureException(error, { level: "warning", tags: { chainId } }),
-  );
+  await (
+    typeof users === "string"
+      ? store(redis, users, chainId, positions)
+      : Promise.all(users.map((user) => store(redis, user, chainId, positions)))
+  ).catch((error: unknown) => captureException(error, { level: "warning", tags: { chainId } }));
   return positions;
 }
 
@@ -108,11 +115,20 @@ function store(redis: Redis, user: string, chainId: number, positions: Positions
 
 export const key = (user: string) => `liquidity:${user}`;
 
-export function refresh(database: NodePgDatabase<typeof schema>, redis: Redis, account: Address, chainId: number) {
+export function refresh(
+  database: NodePgDatabase<typeof schema>,
+  redis: Redis,
+  account: Address,
+  chainId: number,
+  holder?: string,
+) {
   database.query.credentials
-    .findFirst({ columns: { pandaId: true }, where: eq(credentials.account, account) })
+    .findFirst({ columns: { otherPandaId: true, pandaId: true }, where: eq(credentials.account, account) })
     .then(async (credential) => {
-      if (credential?.pandaId) await remember(redis, credential.pandaId, account, chainId);
+      const users = [...new Set([credential?.pandaId, credential?.otherPandaId, holder])].flatMap((user) =>
+        user ? [user] : [],
+      );
+      if (users.length > 0) await remember(redis, users, account, chainId);
     })
     .catch((error: unknown) => captureException(error, { level: "warning", tags: { chainId } }));
 }
