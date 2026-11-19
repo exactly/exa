@@ -25,12 +25,34 @@ export default function queue(bullmq: Redis) {
         [chainId, account, ...(assets ?? [])].join("-"),
       );
     },
-    promote: ({ account, assets, chainId }: Pick<Job, "account" | "assets" | "chainId">) =>
-      instance.promote([chainId, account, ...(assets ?? [])].join("-")),
+    promote: ({
+      account,
+      assets,
+      chainId,
+      factory,
+      origin,
+      otherPandaId,
+      pandaId,
+      publicKey,
+      salt,
+      source,
+    }: Omit<Job, "sentryBaggage" | "sentryTrace">) =>
+      instance.promote([chainId, account, ...(assets ?? [])].join("-"), {
+        account,
+        assets,
+        chainId,
+        factory,
+        origin,
+        ...(otherPandaId && { otherPandaId }),
+        ...(pandaId && { pandaId }),
+        publicKey,
+        salt,
+        source,
+      }),
     async backfill(jobs: Omit<Job, "sentryBaggage" | "sentryTrace">[]) {
       await instance.bulk(
-        jobs.map(({ account, assets, chainId, factory, origin, publicKey, salt, source }) => ({
-          data: { account, assets, chainId, factory, origin, publicKey, salt, source },
+        jobs.map(({ account, assets, chainId, factory, origin, otherPandaId, pandaId, publicKey, salt, source }) => ({
+          data: { account, assets, chainId, factory, origin, otherPandaId, pandaId, publicKey, salt, source },
           id: [chainId, account, ...(assets ?? [])].join("-"),
         })),
         1,
