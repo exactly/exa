@@ -45,7 +45,7 @@ import {
   type InferOutput,
 } from "valibot";
 import { recoverTypedDataAddress, withRetry, type LocalAccount } from "viem";
-import { base, baseSepolia, optimismSepolia } from "viem/chains";
+import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
 
 import chain, { isBase, issuerCheckerAddress, usdcAddress } from "@exactly/common/generated/chain";
 import {
@@ -1374,3 +1374,12 @@ export type Tenant = InferOutput<typeof Tenant>;
 export const home = (): Tenant => (isBase ? "BASE" : "OP");
 
 export const other = (): Tenant => (isBase ? "OP" : "BASE");
+
+export const served = (): Tenant[] => (isBase ? [home()] : [home(), other()]);
+
+export function programChain(tenant: Tenant) {
+  if (tenant === home()) return chain.id;
+  if (chain.id === anvil.id) return moonbeamDev.id;
+  if (tenant === "BASE") return chain.testnet ? baseSepolia.id : base.id;
+  return chain.testnet ? optimismSepolia.id : optimism.id;
+}

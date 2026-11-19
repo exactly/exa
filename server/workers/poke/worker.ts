@@ -26,6 +26,7 @@ import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import { emit } from "../../utils/events";
 import remember from "../../utils/liquidity";
+import { programChain, served } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
@@ -236,7 +237,8 @@ export default function worker({
               remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
                 captureException(error, { level: "warning", tags: { chainId: chain.id } }),
               ),
-            chain.id === exaChain.id && credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`),
+            served().some((tenant) => programChain(tenant) === chain.id) &&
+              credit.enqueue(job.data.account, `poke-${job.id}-${job.attemptsStarted}`),
           ]);
         }
         if (job.data.origin === "activity" && pending.length > 0) {
