@@ -31,14 +31,14 @@ import {
 import { bytesToHex } from "viem";
 
 import domain from "@exactly/common/domain";
-import { chains, isBase } from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID, PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
-import { home, pandaUser } from "../utils/panda";
+import { home, homeFirst, pandaUser } from "../utils/panda";
 import {
   ADDRESS_TEMPLATE,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -330,13 +330,12 @@ export default function hook({
           .getInquiryById(inquiryId)
           .then((r) => r.data.attributes);
         const credential = await database.query.credentials.findFirst({
-          columns: { pandaId: true },
+          columns: { otherPandaId: true, pandaId: true },
           where: eq(credentials.id, referenceId),
           with: {
             cards: {
-              columns: { id: true, productId: true },
-              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
-              limit: 3,
+              columns: { id: true, productId: true, tenant: true },
+              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), inArray(cards.tenant, panda.tenants())),
             },
           },
         });
@@ -346,12 +345,22 @@ export default function hook({
           return c.json({ code: "ok" }, 200);
         }
         if (
-          new Set(credential.cards.map(({ productId }) => productId === PHYSICAL_SIGNATURE_PRODUCT_ID)).size <
-          credential.cards.length
+          credential.cards.some(
+            (card, index, all) =>
+              all.findIndex(
+                ({ productId, tenant }) =>
+                  tenant === card.tenant &&
+                  (productId === PHYSICAL_SIGNATURE_PRODUCT_ID) === (card.productId === PHYSICAL_SIGNATURE_PRODUCT_ID),
+              ) !== index,
+          )
         ) {
           captureException(new Error("multiple cards"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "multiple cards" }, 200);
         }
+        const owned = homeFirst(credential.cards).flatMap((card) => {
+          const pandaId = pandaUser(credential, card.tenant);
+          return pandaId ? [{ ...card, pandaId }] : [];
+        });
         await persona.updateCardLimit(referenceId, limitUsd).catch((error: unknown) => {
           captureException(error, {
             level: "error",
@@ -359,28 +368,37 @@ export default function hook({
               cardLimitDrift: {
                 referenceId,
                 limitUsd,
-                pandaId: credential.pandaId ?? null,
-                cardId: credential.cards[0]?.id ?? null,
+                pandaId: owned[0]?.pandaId ?? null,
+                cardId: owned[0]?.id ?? null,
               },
             },
           });
           throw error;
         });
-        if (credential.pandaId) {
-          await Promise.all(
-            credential.cards.map(({ id }) =>
-              panda
-                .updateCard({ id, limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" } })
-                .catch((error: unknown) => {
-                  captureException(error, {
-                    level: "error",
-                    contexts: { cardLimitDrift: { referenceId, limitUsd, pandaId: credential.pandaId, cardId: id } },
-                  });
-                  throw error;
-                }),
-            ),
-          );
-        }
+        await Promise.all(
+          owned.map((card) =>
+            panda
+              .program(card.tenant)
+              .updateCard({
+                id: card.id,
+                limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" },
+              })
+              .catch((error: unknown) => {
+                captureException(error, {
+                  level: "error",
+                  contexts: {
+                    cardLimitDrift: {
+                      referenceId,
+                      limitUsd,
+                      pandaId: card.pandaId,
+                      cardId: card.id,
+                    },
+                  },
+                });
+                throw error;
+              }),
+          ),
+        );
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "manteca") {
