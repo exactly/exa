@@ -802,6 +802,44 @@ describe("every network", () => {
     ]);
   });
 
+  it("trusts the configured issuer checker of the second network", async () => {
+    const publish = vi.spyOn(redis, "publish").mockResolvedValue(0);
+    const remote = clients.get(network.id);
+    if (!remote) throw new Error("missing client");
+    const { readContract } = remote;
+    vi.spyOn(remote, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "ISSUER_CHECKER"
+        ? Promise.reject(revertError("ISSUER_CHECKER"))
+        : readContract(parameters),
+    );
+    const hook = createBlockHook(defaults);
+    await hook.ready;
+    const block = Number(await target.getBlockNumber({ cacheTime: 0 }));
+
+    const response = await testClient(hook.app).index.$post({
+      ...blockPayloadWith(
+        [
+          {
+            topics: encodeEventTopics({
+              abi: issuerCheckerAbi,
+              eventName: "IssuerSet",
+              args: { issuer: bobAccount, account: bobAccount },
+            }) as [Hash, ...Hash[]],
+            data: "0x",
+            account: { address: network.issuerChecker },
+          },
+        ],
+        block,
+      ),
+      query: { chain: String(network.id) },
+    });
+
+    expect(response.status).toBe(200);
+    expect(publish.mock.calls).toStrictEqual([
+      ["issuer", JSON.stringify({ address: network.issuerChecker, block, chainId: network.id })],
+    ]);
+  });
+
   it("publishes proposal events of the second network without its block", async () => {
     const published = await listen(payer.account);
 

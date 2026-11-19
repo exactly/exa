@@ -27,9 +27,12 @@ supervise(
     ), // cspell:ignore millis
     signer("issuer", kms),
     secret("panda-onesignal-api-keys", secrets).then(createOnesignal),
-    Promise.all([secret("panda-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
-      createPanda({ key, url }),
-    ),
+    Promise.all([
+      secret("panda-panda-api-key", secrets),
+      secret("panda-api-url", secrets),
+      secret("panda-panda-base-api-key", secrets),
+      secret("panda-base-api-url", secrets),
+    ]).then(([key, url, baseKey, baseUrl]) => createPanda({ key, url }, { key: baseKey, url: baseUrl })),
     secret("panda-webhooks-key", secrets),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
