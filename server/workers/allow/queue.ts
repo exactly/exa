@@ -15,12 +15,14 @@ export default function queue(redis: Redis) {
       assets,
       chainId,
       factory,
+      otherPandaId,
+      pandaId,
       publicKey,
       salt,
       source,
     }: Omit<Job, "sentryBaggage" | "sentryTrace">) {
       await instance.enqueue(
-        { account, assets, chainId, factory, publicKey, salt, source },
+        { account, assets, chainId, factory, otherPandaId, pandaId, publicKey, salt, source },
         [chainId, account].join("-"),
       );
     },
@@ -30,10 +32,12 @@ export default function queue(redis: Redis) {
           accounts.slice(index * 100, (index + 1) * 100),
         ).map((batch) => ({
           data: {
-            accounts: batch.map(({ account, assets, factory, publicKey, salt, source }) => ({
+            accounts: batch.map(({ account, assets, factory, otherPandaId, pandaId, publicKey, salt, source }) => ({
               account,
               assets,
               factory,
+              otherPandaId,
+              pandaId,
               publicKey,
               salt,
               source,
