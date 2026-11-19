@@ -3795,6 +3795,117 @@ describe("authenticated", () => {
           );
         });
 
+        it("submits partner applications to the base program", async () => {
+          const { default: createPrograms } = await vi.importActual<typeof Panda>("../../utils/panda");
+          const programs = createPrograms(
+            { key: "panda", url: "https://panda.test" },
+            { key: "base", url: "https://base.panda.test" },
+          );
+          const baseProgram = programs.program("BASE");
+          const issuing = vi.spyOn(programs, "issuing").mockReturnValue("BASE");
+          const submitApplication = vi
+            .spyOn(baseProgram, "submitApplication")
+            .mockResolvedValueOnce({ id: "basePandaId", applicationStatus: "approved" });
+          const homeSubmit = vi.spyOn(programs, "submitApplication");
+          await database
+            .update(credentials)
+            .set({ pandaId: null, otherPandaId: null })
+            .where(eq(credentials.id, account));
+          const credential = await database.query.credentials.findFirst({ where: eq(credentials.id, account) });
+          const statement = `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`;
+          const message = createSiweMessage({
+            statement,
+            resources: ["https://exactly.github.io/exa"],
+            nonce: generateSiweNonce(),
+            uri: `https://${domain}`,
+            address: owner.address,
+            chainId: chain.id,
+            scheme: "https",
+            version: "1",
+            domain,
+          });
+          const verify = {
+            message,
+            signature: await owner.signMessage({ message }),
+            walletAddress: owner.address,
+            chainId: chain.id,
+          };
+
+          const response = await testClient(
+            route({ auth: authenticate(""), business: true, database, panda: programs, persona, redis }),
+          ).application.$post(
+            { json: { ...applicationPayload, verify } },
+            { headers: { "test-credential-id": account, SessionID: "fakeSession" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ status: "approved" });
+          expect(issuing.mock.calls).toStrictEqual([[organizationId], [organizationId]]);
+          expect(submitApplication).toHaveBeenCalledExactlyOnceWith(applicationPayload);
+          expect(homeSubmit).not.toHaveBeenCalled();
+          await expect(
+            database.query.credentials.findFirst({
+              columns: { pandaId: true, otherPandaId: true, source: true },
+              where: eq(credentials.id, account),
+            }),
+          ).resolves.toStrictEqual({ pandaId: null, otherPandaId: "basePandaId", source: organizationId });
+          await database.update(credentials).set({ otherPandaId: null }).where(eq(credentials.id, account));
+        });
+
+        it.each([
+          { name: "home", otherPandaId: null, expected: "homePandaId" },
+          { name: "base", otherPandaId: "basePandaId", expected: "basePandaId" },
+        ] as const)(
+          "reads and updates partner applications on the $name program",
+          async ({ otherPandaId, expected }) => {
+            const { default: createPrograms } = await vi.importActual<typeof Panda>("../../utils/panda");
+            const programs = createPrograms(
+              { key: "panda", url: "https://panda.test" },
+              { key: "base", url: "https://base.panda.test" },
+            );
+            const baseProgram = programs.program("BASE");
+            const issuing = vi.spyOn(programs, "issuing").mockReturnValue("BASE");
+            const [target, other] = otherPandaId ? [baseProgram, programs] : [programs, baseProgram];
+            const getApplicationStatus = vi
+              .spyOn(target, "getApplicationStatus")
+              .mockResolvedValueOnce({ id: expected, applicationStatus: "approved", applicationReason: "" });
+            const updateApplication = vi.spyOn(target, "updateApplication").mockResolvedValueOnce({});
+            const otherStatus = vi.spyOn(other, "getApplicationStatus");
+            const otherUpdate = vi.spyOn(other, "updateApplication");
+            await database
+              .update(credentials)
+              .set({ pandaId: "homePandaId", otherPandaId, source: organizationId })
+              .where(eq(credentials.id, account));
+            const client = testClient(
+              route({ auth: authenticate(""), business: true, database, panda: programs, persona, redis }),
+            );
+            const headers = { headers: { "test-credential-id": account, SessionID: "fakeSession" } };
+
+            const status = await client.application.$get({ query: {} }, headers);
+            const update = await client.application.$patch({ json: { firstName: "john-updated" } }, headers);
+
+            expect(status.status).toBe(200);
+            await expect(status.json()).resolves.toStrictEqual({
+              code: "ok",
+              legacy: "ok",
+              status: "approved",
+              reason: "",
+            });
+            expect(update.status).toBe(200);
+            await expect(update.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+            expect(issuing.mock.calls).toStrictEqual([[organizationId], [organizationId]]);
+            expect(getApplicationStatus).toHaveBeenCalledExactlyOnceWith(expected);
+            expect(updateApplication).toHaveBeenCalledExactlyOnceWith(expected, { firstName: "john-updated" });
+            expect(otherStatus).not.toHaveBeenCalled();
+            expect(otherUpdate).not.toHaveBeenCalled();
+            expect(captureException).not.toHaveBeenCalled();
+            await database
+              .update(credentials)
+              .set({ pandaId: null, otherPandaId: null })
+              .where(eq(credentials.id, account));
+          },
+        );
+
         it("returns 409 when kyc is already started", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
           const credential = await database.query.credentials.findFirst({
