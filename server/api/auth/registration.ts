@@ -17,12 +17,14 @@ import {
   array,
   boolean,
   description,
+  fallback,
   literal,
   maxLength,
   nullish,
   number,
   object,
   optional,
+  picklist,
   pipe,
   record,
   string,
@@ -48,6 +50,7 @@ import { origin, origins } from "../../utils/appOrigin";
 import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
+import { passkey } from "../../utils/sardine";
 import validatorHook from "../../utils/validatorHook";
 
 import type createCredentialFactory from "../../utils/createCredential";
@@ -338,6 +341,11 @@ export default function route({
                   array(pipe(string(), title("Transport methods"), description("How the authenticator can be used."))),
                 ),
               }),
+              authenticatorAttachment: pipe(
+                fallback(optional(picklist(["platform", "cross-platform"])), () => undefined),
+                title("Authenticator attachment"),
+                description("Whether the authenticator is built into the device or roams from another one."),
+              ),
               clientExtensionResults: pipe(
                 any(),
                 title("Extension results"),
@@ -366,6 +374,7 @@ export default function route({
         if (!challenge) return c.json({ code: "no registration", legacy: "no registration" }, 400);
 
         let webauthn: undefined | WebAuthnCredential;
+        let tags: ReturnType<typeof passkey> = [];
         try {
           switch (attestation.method) {
             case "siwe": {
@@ -421,6 +430,12 @@ export default function route({
                 return c.json({ code: "backup eligibility required", legacy: "backup eligibility required" }, 400);
               }
               webauthn = credential;
+              tags = passkey({
+                ...registrationInfo,
+                attachment: attestation.authenticatorAttachment,
+                platform: headers?.["client-platform"],
+                transports: credential.transports,
+              });
             }
           }
         } catch (error) {
@@ -434,6 +449,7 @@ export default function route({
             webauthn,
             source: headers?.["client-fid"],
             ip: headers?.ip,
+            tags,
             ...(business &&
               headers?.origin &&
               Object.hasOwn(tenants, headers.origin) && { salt: tenants[headers.origin] }),
