@@ -1,8 +1,8 @@
 import { captureException } from "@sentry/node";
 
-import { isBase } from "@exactly/common/generated/chain";
 import { PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 
+import { home } from "./panda";
 import { cards } from "../database/schema";
 
 import type createPanda from "./panda";
@@ -62,7 +62,7 @@ export default async function issueCard({
     {
       id: card.id,
       credentialId,
-      tenant: isBase ? "BASE" : "OP",
+      tenant: home(),
       lastFour: card.last4,
       status: productId === PHYSICAL_SIGNATURE_PRODUCT_ID ? "FROZEN" : "ACTIVE",
       productId,
