@@ -64,7 +64,7 @@ import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
 import publicClient from "../utils/publicClient";
-import { pay } from "../utils/ramps/manteca";
+import { decodeNonceKey, pay } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -75,6 +75,7 @@ import type createAlchemy from "../utils/alchemy";
 import type createOnesignal from "../utils/onesignal";
 import type createPersona from "../utils/persona";
 import type createManteca from "../utils/ramps/manteca";
+import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -90,11 +91,13 @@ export default function hook({
   manteca,
   onesignal,
   persona,
+  checks,
   redis,
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   blockKey?: string;
   chainId?: number;
+  checks: ReturnType<typeof createPay>;
   database: NodePgDatabase<typeof schema>;
   executor: LocalAccount;
   manteca: ReturnType<typeof createManteca>;
@@ -189,14 +192,17 @@ export default function hook({
           transaction,
           ...decodeEventLog({ abi: marketAbi, eventName: "Withdraw", topics, data }),
         }));
-      async function settle() {
-        const settlements: Record<string, Address> = outflows.length > 0 ? await manteca.getSettlements() : {};
-        return {
-          settlements,
-          settled: outflows.filter(({ args }) =>
-            Object.values(settlements).some((settlement) => isAddressEqual(settlement, args.receiver)),
-          ),
-        };
+      function settle() {
+        return (outflows.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
+          (settlements: Record<string, Address>) => ({
+            failure: undefined,
+            settlements,
+            settled: outflows.filter(({ args }) =>
+              Object.values(settlements).some((settlement) => isAddressEqual(settlement, args.receiver)),
+            ),
+          }),
+          (error: unknown) => ({ failure: error, settlements: undefined, settled: outflows }),
+        );
       }
       const payments = logs.every(({ topics }) => topics[0] === withdrawTopic) ? await settle() : undefined;
       if (payments?.settled.length === 0) {
@@ -309,7 +315,7 @@ export default function hook({
             },
           );
         }),
-        Promise.resolve(payments ?? settle()).then(({ settlements, settled }) =>
+        Promise.resolve(payments ?? settle()).then(({ failure, settlements, settled }) =>
           Promise.all(
             new Set(settled.map(({ transaction }) => transaction?.hash)).values().map(async (hash) => {
               const payers = new Set<string>();
@@ -332,20 +338,88 @@ export default function hook({
                   if (!credential) continue;
                   payers.add(args.sender);
                   const start = operations[index - 1]?.logIndex ?? -1;
-                  await pay(manteca, persona, credential.id, {
-                    ...args,
-                    sender,
-                    settlements,
-                    logs: receipt.logs.filter((log) => log.logIndex > start && log.logIndex < logIndex),
-                  }).catch((error: unknown) => {
-                    failures.push(error);
-                    captureException(error, {
-                      level: "error",
-                      contexts: { payment: { account: args.sender, userOpHash: args.userOpHash } },
+                  const events = receipt.logs.filter((log) => log.logIndex > start && log.logIndex < logIndex);
+                  const code = decodeNonceKey(args.nonce);
+                  if (code && failure && !failures.includes(failure)) {
+                    failures.push(failure);
+                    captureException(failure, { level: "error" });
+                  }
+                  const sent = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: events })
+                    .filter(
+                      ({ address, args: { owner } }) =>
+                        isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, sender),
+                    )
+                    .map(({ args: { receiver, assets } }) => ({
+                      receiver: v.parse(Address, receiver),
+                      assets: String(assets),
+                    }));
+                  let queued = false;
+                  let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
+                  if (args.success && code) {
+                    lock = manteca.getPaymentLock(code);
+                    queued = await checks
+                      .enqueue(
+                        {
+                          account: sender,
+                          ...(await lock.then(
+                            (current) => ({ expireAt: current?.expireAt ?? null }),
+                            () => undefined,
+                          )),
+                          ...(settlements?.ARS && {
+                            amount: String(
+                              sent
+                                .filter(({ receiver }) => receiver === settlements.ARS)
+                                .reduce((total, { assets }) => total + BigInt(assets), 0n),
+                            ),
+                          }),
+                          code,
+                          timestamp,
+                          withdraws: sent,
+                        },
+                        args.userOpHash,
+                        Math.max(0, (timestamp + 900) * 1000 - Date.now()),
+                      )
+                      .then(
+                        () => true,
+                        (error: unknown) => {
+                          failures.push(error);
+                          captureException(error, {
+                            tags: { userOpHash: args.userOpHash },
+                            level: "error",
+                            contexts: { payment: { account: sender, userOpHash: args.userOpHash } },
+                          });
+                          return false;
+                        },
+                      );
+                  }
+                  if (!settlements) continue;
+                  await Promise.resolve(lock)
+                    .then((current) =>
+                      pay(manteca, persona, credential.id, {
+                        ...args,
+                        lock: current,
+                        sender,
+                        settlements,
+                        logs: events,
+                        refund: queued && sent.some(({ receiver }) => receiver === settlements.ARS),
+                      }),
+                    )
+                    .then(async (result) => {
+                      if (!("id" in result)) return;
+                      const job = await checks.getJob(args.userOpHash);
+                      await job?.updateData({ ...job.data, synthetic: result.id });
+                    })
+                    .catch((error: unknown) => {
+                      failures.push(error);
+                      captureException(error, {
+                        tags: { userOpHash: args.userOpHash },
+                        level: "error",
+                        contexts: { payment: { account: args.sender, userOpHash: args.userOpHash, code } },
+                      });
                     });
-                  });
                 }
               }
+              if (!settlements) return;
               for (const { transaction, args } of settled) {
                 if (transaction?.hash !== hash || payers.has(args.owner)) continue;
                 captureException(new Error("usdc sent to settlement without pay lock"), {

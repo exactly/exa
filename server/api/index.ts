@@ -28,6 +28,7 @@ import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createWalletExtension from "../utils/walletExtension";
 import type createCredit from "../workers/credit/queue";
+import type createPay from "../workers/pay/queue";
 import type createSubscribe from "../workers/subscribe/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -43,6 +44,7 @@ export default function api({
   panda,
   pax,
   persona,
+  pay,
   redis,
   sardine,
   segment,
@@ -58,6 +60,7 @@ export default function api({
   manteca: ReturnType<typeof createManteca>;
   panda: ReturnType<typeof createPanda>;
   pax?: ReturnType<typeof createPax>;
+  pay: ReturnType<typeof createPay>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
@@ -103,7 +106,7 @@ export default function api({
     .route("/kyc", kyc({ auth, business, database, panda, persona, redis }))
     .route("/passkey", passkey({ auth, database })) // eslint-disable-line @typescript-eslint/no-deprecated -- // TODO remove
     .route("/pax", paxRoute({ auth, database, pax }))
-    .route("/ramp", ramp({ auth, bridge, database, manteca, persona }))
+    .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay }))
     .route("/webhook", webhook({ betterAuth, database, org }))
     .on(["POST", "GET"], "/auth/*", (c) => betterAuth.handler(c.req.raw));
   return { app, ready: Promise.resolve() };

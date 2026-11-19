@@ -27,6 +27,7 @@ const mock = vi.hoisted(() => {
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
       getProvider: (...parameters: Parameters<Manteca["getProvider"]>) => current().getProvider(...parameters),
+      getRefund: (...parameters: Parameters<Manteca["getRefund"]>) => current().getRefund(...parameters),
       getQuote: (...parameters: Parameters<Manteca["getQuote"]>) => current().getQuote(...parameters),
       getSettlement: (...parameters: Parameters<Manteca["getSettlement"]>) => current().getSettlement(...parameters),
       getSettlements: (...parameters: Parameters<Manteca["getSettlements"]>) => current().getSettlements(...parameters),
@@ -36,6 +37,7 @@ const mock = vi.hoisted(() => {
         current().initiateOnboarding(...parameters),
       lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
       onboarding: (...parameters: Parameters<Manteca["onboarding"]>) => current().onboarding(...parameters),
+      refundPayment: (...parameters: Parameters<Manteca["refundPayment"]>) => current().refundPayment(...parameters),
       uploadIdentityFile: (...parameters: Parameters<Manteca["uploadIdentityFile"]>) =>
         current().uploadIdentityFile(...parameters),
       withdrawBalance: (...parameters: Parameters<Manteca["withdrawBalance"]>) =>

@@ -7,15 +7,18 @@ import {
   parse,
   picklist,
   pipe,
+  record,
   safeParse,
   string,
   uuid,
   type BaseIssue,
   type BaseSchema,
   type InferInput,
+  type InferOutput,
 } from "valibot";
 import {
   concat,
+  formatUnits,
   InvalidParamsRpcError,
   isAddressEqual,
   isHash,
@@ -51,6 +54,7 @@ export default function manteca(key: string, url: string) {
     getLimits,
     getPaymentLock,
     getProvider,
+    getRefund,
     getQuote,
     getSettlement,
     getSettlements,
@@ -59,6 +63,7 @@ export default function manteca(key: string, url: string) {
     initiateOnboarding,
     lockPayment,
     onboarding,
+    refundPayment,
     uploadIdentityFile,
     withdrawBalance,
     withdrawOrder,
@@ -264,6 +269,25 @@ export default function manteca(key: string, url: string) {
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
+  async function getRefund(userOpHash: string) {
+    return await request(
+      WithdrawResponse,
+      `/crypto/v2/withdraws/refund-${userOpHash}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).catch((error: unknown) => {
+      if (
+        error instanceof ServiceError &&
+        typeof error.cause === "string" &&
+        error.cause.includes(MantecaApiErrorCodes.WITHDRAW_NOT_FOUND)
+      ) {
+        return null;
+      }
+      throw error;
+    });
+  }
   async function getQuote(coinPair: string) {
     const quote = await request(
       QuoteResponse,
@@ -446,6 +470,66 @@ export default function manteca(key: string, url: string) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
   }
+  async function refundPayment(userOpHash: string, address: Address, amount: bigint) {
+    const network = Supported[chain.id];
+    if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+    const destination = { address, network };
+    const { [network]: lock } = await request(
+      WithdrawLocks,
+      "/crypto/v2/withdraw-locks",
+      {},
+      { userAnyId: "Exactly-argentina", asset: "USDC", destination },
+      "POST",
+      10_000,
+    );
+    if (!lock) throw new Error("missing withdraw lock");
+    const withdraw = await withdrawOrder({
+      externalId: `refund-${userOpHash}`,
+      userAnyId: "Exactly-argentina",
+      legalEntity: "WALLET_ARG",
+      asset: "USDC",
+      amount: formatUnits(amount, 6),
+      withdrawLockCode: lock.code,
+      destination,
+    }).catch(async (error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string") {
+        if (error.cause.includes(MantecaApiErrorCodes.WITHDRAW_EXISTS)) {
+          const existing = await getRefund(userOpHash);
+          if (existing) return { ...existing, created: false };
+        }
+        if (error.cause.includes(MantecaApiErrorCodes.NO_FUNDS)) throw new Error(ErrorCodes.NO_FUNDS, { cause: error });
+      }
+      throw error;
+    });
+    if (parseUnits(withdraw.amount, 6) !== amount) {
+      captureException(new Error("pay refund amount mismatch"), {
+        level: "warning",
+        contexts: {
+          refund: { userOpHash, address, amount: String(amount), withdraw: withdraw.id, withdrawn: withdraw.amount },
+        },
+      });
+    }
+    await balances("Exactly-argentina")
+      .then(
+        ({
+          balances: {
+            WALLET_ARG: { USDC: balance },
+          },
+        }) => {
+          // TODO size the refund cash with the team
+          if (parseUnits(balance, 6) < 1_000_000_000n) {
+            captureException(new Error("pay refund balance low"), {
+              level: "warning",
+              contexts: { refund: { balance, userOpHash, withdraw: withdraw.id } },
+            });
+          }
+        },
+      )
+      .catch((error: unknown) => {
+        captureException(error, { level: "error", contexts: { refund: { userOpHash, withdraw: withdraw.id } } });
+      });
+    return { created: true, ...withdraw };
+  }
   async function request<TInput, TOutput, TIssue extends BaseIssue<unknown>>(
     schema: BaseSchema<TInput, TOutput, TIssue>,
     path: `/${string}`,
@@ -600,16 +684,22 @@ const Supported: Record<number, (typeof Network)[number] | undefined> = {
 
 export const WithdrawStatus = ["PENDING", "EXECUTED", "CANCELLED"] as const;
 export const Withdraw = object({
+  externalId: optional(string()),
   userAnyId: string(),
+  legalEntity: optional(string()),
   asset: string(),
   amount: string(),
+  withdrawLockCode: optional(string()),
   destination: object({ address: Address, network: picklist(Network) }),
 });
+
+const WithdrawLocks = record(string(), object({ code: string(), cost: string() }));
 
 export const WithdrawResponse = object({
   id: string(),
   numberId: string(),
   userExternalId: optional(string()),
+  amount: string(),
   status: picklist(WithdrawStatus),
 });
 
@@ -727,6 +817,7 @@ export const BalancesResponse = object({
 
     USDC: optional(string()),
   }),
+  balances: optional(object({ WALLET_ARG: optional(object({ USDC: optional(string(), "0") }), {}) }), {}),
   updatedAt: string(),
 });
 
@@ -888,11 +979,15 @@ export async function pay(
     sender,
     nonce,
     success,
+    lock,
     logs,
+    refund,
     settlements,
   }: {
+    lock: InferOutput<typeof PaymentLockResponse> | null | undefined;
     logs: Log[];
     nonce: bigint;
+    refund: boolean;
     sender: Address;
     settlements: Record<string, Address>;
     success: boolean;
@@ -908,20 +1003,33 @@ export async function pay(
   );
   const paid = withdraws.reduce((total, { args }) => total + args.assets, 0n);
   const contexts = { payment: { account: sender, userOpHash, amount: String(paid) } };
+  const tags = { refund: refund ? "automatic" : "manual", userOpHash };
   const code = decodeNonceKey(nonce);
   if (!code) {
-    if (paid > 0n)
-      captureException(new Error("usdc sent to settlement without pay lock"), { level: "error", contexts });
+    if (paid > 0n) {
+      captureException(new Error("usdc sent to settlement without pay lock"), {
+        level: "error",
+        tags: { userOpHash },
+        contexts,
+      });
+    }
     return { code: ErrorCodes.INVALID_PAYMENT };
   }
-  const lock = await ramp.getPaymentLock(code);
   if (!lock) {
     const synthetic = await ramp.getSynthetic(userOpHash);
     if (synthetic) return synthetic;
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
-        level: "error",
-        contexts: { payment: { ...contexts.payment, cause: lock === null ? "expired" : "lock" } },
+        level: refund ? "info" : "error",
+        fingerprint: ["pay-not-executed", tags.refund],
+        tags: { ...tags, cause: lock === null ? "expired" : "lock" },
+        contexts: {
+          payment: {
+            ...contexts.payment,
+            cause: lock === null ? "expired" : "lock",
+            ...(refund && { refund: "automatic" }),
+          },
+        },
       });
     }
     return { code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT };
@@ -933,8 +1041,17 @@ export async function pay(
   if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
-        level: "error",
-        contexts: { payment: { ...contexts.payment, cause: "payer", persona: personaAccount?.id } },
+        level: refund ? "info" : "error",
+        fingerprint: ["pay-not-executed", tags.refund],
+        tags: { ...tags, cause: "payer" },
+        contexts: {
+          payment: {
+            ...contexts.payment,
+            cause: "payer",
+            persona: personaAccount?.id,
+            ...(refund && { refund: "automatic" }),
+          },
+        },
       });
     }
     return { code: ErrorCodes.INVALID_PAYMENT };
@@ -947,9 +1064,17 @@ export async function pay(
   if (assets * 100n < parseUnits(lock.paymentAgainstAmount, 8)) {
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
-        level: "error",
+        level: refund ? "info" : "error",
+        fingerprint: ["pay-not-executed", tags.refund],
+        tags: { ...tags, cause: "amount" },
         contexts: {
-          payment: { ...contexts.payment, cause: "amount", assets: String(assets), lock: lock.paymentAgainstAmount },
+          payment: {
+            ...contexts.payment,
+            cause: "amount",
+            assets: String(assets),
+            lock: lock.paymentAgainstAmount,
+            ...(refund && { refund: "automatic" }),
+          },
         },
       });
     }
@@ -994,6 +1119,7 @@ export const ErrorCodes = {
   INVALID_ORDER_SIZE: "invalid order size",
   INVALID_PAYMENT: "invalid payment",
   INVALID_PAY: "invalid pay",
+  NO_FUNDS: "no funds",
   NO_PERSONA_ACCOUNT: "no persona account",
   NO_DOCUMENT: "no document",
 };
@@ -1005,9 +1131,12 @@ const MantecaApiErrorCodes = {
   INVALID_LEGAL_ID: "legalId has wrong value",
   INVALID_ORDER_SIZE: "MIN_SIZE",
   INVALID_QR: "PAYMENT_DESTINATION",
+  NO_FUNDS: "NO_FUNDS",
   SYNTHETIC_EXISTS: "SYNTHETIC_EXISTS",
   SYNTHETIC_NOT_FOUND: "SYNTHETIC_NF",
   USER_NOT_FOUND: "USER_NF",
+  WITHDRAW_EXISTS: "WITHDRAW_EXISTS",
+  WITHDRAW_NOT_FOUND: "WITHDRAW_NF",
 } as const;
 
 type PersonaService = Pick<ReturnType<typeof createPersona>, "getAccount" | "getDocument" | "getDocumentForManteca">;

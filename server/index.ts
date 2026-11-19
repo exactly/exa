@@ -42,6 +42,8 @@ import createAllow from "./workers/allow/queue";
 import createCredit from "./workers/credit/queue";
 import createHook from "./workers/hook/queue";
 import createHookWorker from "./workers/hook/worker";
+import createPay from "./workers/pay/queue";
+import createPayWorker from "./workers/pay/worker";
 import createPoke from "./workers/poke/queue";
 import createRefund from "./workers/refund/queue";
 import createSubscribe from "./workers/subscribe/queue";
@@ -70,6 +72,7 @@ const persona = createPersona(
 const allow = createAllow(redis);
 const credit = createCredit(redis);
 const poke = createPoke(redis);
+const pay = createPay(redis);
 const refund = createRefund(redis);
 const webhook = createHook(redis);
 const sardine = createSardine(
@@ -92,6 +95,7 @@ const hooks = {
       manteca,
       onesignal,
       persona,
+      checks: pay,
       redis,
     }),
   bridge: () =>
@@ -139,6 +143,7 @@ const hooks = {
 const workers = {
   hook: () => createHookWorker({ bullmq, database, panda }),
   maturity: () => createMaturity(onesignal),
+  pay: () => createPayWorker({ bullmq, manteca }),
 };
 const disabled = new Set<string>(
   parse(
@@ -168,6 +173,7 @@ const api = createApi({
   panda,
   pax,
   persona,
+  pay,
   redis,
   sardine,
   segment,
@@ -504,6 +510,7 @@ export const close = supervise(
             allow.ready(),
             credit.ready(),
             poke.ready(),
+            pay.ready(),
             refund.ready(),
             subscribe.ready(),
             webhook.ready(),
@@ -515,6 +522,7 @@ export const close = supervise(
         () => credit.close(),
         ...enabledWorkers.map((worker) => () => worker.close()),
         () => poke.close(),
+        () => pay.close(),
         () => refund.close(),
         () => segment.close(),
         () => subscribe.close(),

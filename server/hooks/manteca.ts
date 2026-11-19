@@ -82,6 +82,7 @@ const Payload = variant("event", [
     event: literal("WITHDRAW_STATUS_UPDATE"),
     data: object({
       id: string(),
+      externalId: optional(string()),
       asset: string(),
       amount: string(),
       userExternalId: string(),
@@ -213,7 +214,7 @@ export default function hook({
           captureException(error, { level: "warning" });
         });
         if (operation) setUser({ id: operation.sender });
-        captureEvent({ message: "MantecaPaymentRefund", level: "warning", contexts: { details: payload.data } });
+        captureEvent({ message: "MantecaPaymentRefund", level: "error", contexts: { details: payload.data } });
         return c.json({ code: "ok" }, 200);
       }
 
@@ -223,6 +224,29 @@ export default function hook({
         });
         if (operation) setUser({ id: operation.sender });
         captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: payload.data } });
+        return c.json({ code: "ok" }, 200);
+      }
+
+      if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
+        if (payload.data.status === "CANCELLED") {
+          const userOpHash = payload.data.externalId.slice("refund-".length);
+          const operation = await findOperation(userOpHash).catch((error: unknown) => {
+            captureException(error, { level: "warning" });
+          });
+          if (operation) setUser({ id: operation.sender });
+          captureEvent({
+            message: "pay refund cancelled",
+            level: "error",
+            tags: { userOpHash },
+            contexts: {
+              refund: {
+                userOpHash,
+                withdraw: payload.data.id,
+                amount: payload.data.amount,
+              },
+            },
+          });
+        }
         return c.json({ code: "ok" }, 200);
       }
 

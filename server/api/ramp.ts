@@ -5,6 +5,7 @@ import { describeRoute } from "hono-openapi";
 import { resolver, validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
+  digits,
   is,
   literal,
   nonEmpty,
@@ -52,6 +53,7 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
+import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 const ErrorCodes = {
@@ -79,11 +81,13 @@ export default function route({
   database,
   manteca,
   persona,
+  pay,
 }: {
   auth: Auth;
   bridge: ReturnType<typeof createBridge>;
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
+  pay: ReturnType<typeof createPay>;
   persona: ReturnType<typeof createPersona>;
 }) {
   return new Hono()
@@ -661,7 +665,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
         description: `
 Retrieve the status of the QR payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, \`FAILED\` when the user operation reverted, or \`EXPIRED\` when the lock expired before the execution.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired.
         `,
         tags: ["QR"],
         security: [{ credentialAuth: [] }],
@@ -715,10 +719,24 @@ Returns the synthetic of the payment once the server executed it, \`FAILED\` whe
         if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
         const lock = await manteca.getPaymentLock(code);
         const synthetic = await manteca.getSynthetic(userOpHash);
-        if (synthetic) {
+        if (synthetic && synthetic.status !== "CANCELLED") {
           return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
         }
-        if (lock === null) return c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
+        if (!lock || synthetic) {
+          const refund = await manteca.getRefund(userOpHash);
+          if (refund) {
+            return c.json({ status: RefundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
+          }
+          const check = await pay.getJob(userOpHash);
+          const pending =
+            check &&
+            !check.finishedOn &&
+            (!is(object({ amount: pipe(string(), digits()) }), check.data) || BigInt(check.data.amount) > 0n);
+          if (synthetic && !pending) {
+            return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
+          }
+          return c.json({ status: pending ? "REFUNDING" : "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
+        }
         return c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404);
       },
     )
@@ -876,8 +894,10 @@ const PayLock = object({
 
 const Payment = union([
   object({ id: string(), status: picklist(Manteca.SyntheticStatus) }),
-  object({ status: picklist(["EXPIRED", "FAILED"]) }),
+  object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]) }),
 ]);
+
+const RefundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const RampResponse = object({

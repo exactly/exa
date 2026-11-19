@@ -207,7 +207,7 @@ describe("manteca hook", () => {
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "MantecaPaymentRefund",
-        level: "warning",
+        level: "error",
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         contexts: expect.objectContaining({
           details: {
@@ -269,7 +269,7 @@ describe("manteca hook", () => {
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "MantecaPaymentRefund",
-        level: "warning",
+        level: "error",
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         contexts: expect.objectContaining({
           details: {
@@ -321,7 +321,7 @@ describe("manteca hook", () => {
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "MantecaPaymentRefund",
-        level: "warning",
+        level: "error",
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         contexts: expect.objectContaining({ details: payload.data }),
       }),
@@ -933,6 +933,84 @@ describe("manteca hook", () => {
         },
       });
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["with the account of its operation", operation(account), { id: account }],
+      ["without an operation", null, undefined],
+      ["when the operation lookup fails", new Error("bundler down"), undefined],
+    ] as const)("reports a cancelled pay refund once %s", async (_, result, user) => {
+      const request = vi.spyOn(publicClient, "request");
+      if (result instanceof Error) request.mockRejectedValueOnce(result);
+      else request.mockResolvedValueOnce(result);
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          amount: "1.0",
+          asset: "USDC",
+          creationTime: "2026-11-24T10:04:20.034-03:00",
+          destination: account,
+          externalId: `refund-${userOpHash}`,
+          filledAmount: "0.0",
+          id: "6b058b534f2bf5256e10c47f",
+          legalEntity: "WALLET_ARG",
+          network: "BASE",
+          numberId: "100071577",
+          status: "CANCELLED",
+          updatedAt: "2026-11-24T10:04:36.172-03:00",
+          userExternalId: "Exactly-argentina",
+          userId: "6adff39f0ee31861fc20cdaf",
+          userNumberId: "100114168",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "pay refund cancelled",
+          level: "error",
+          tags: { userOpHash },
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            refund: { userOpHash, withdraw: "6b058b534f2bf5256e10c47f", amount: "1.0" },
+          }),
+        }),
+      );
+      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual(user ? [[user]] : []);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        result instanceof Error ? [[result, { level: "warning" }]] : [],
+      );
+    });
+
+    it.each(["PENDING", "EXECUTED"] as const)("doesn't report a %s pay refund", async (status) => {
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          amount: "1.0",
+          asset: "USDC",
+          destination: account,
+          externalId: `refund-${userOpHash}`,
+          id: "6b058b534f2bf5256e10c47f",
+          status,
+          userExternalId: "Exactly-argentina",
+          userNumberId: "100114168",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
