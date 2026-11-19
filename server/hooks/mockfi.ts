@@ -58,23 +58,36 @@ const logoURI = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www
 
 export default function hook({ database, testnets }: { database: NodePgDatabase<typeof schema>; testnets?: boolean }) {
   if (!chain.testnet) throw new Error("mockfi outside testnets");
-  const sources = new Map(
+  const listing = new Map(
     [...alchemyChains.values()].flatMap((network) => {
-      const contracts = chains.get(network.id) ?? (testnets ? peers.get(network.id) : undefined);
-      return network.smartAccount && contracts
-        ? [[network.id, { ...contracts, chain: network, client: alchemyClient(network) }] as const]
-        : [];
+      const contracts = network.smartAccount
+        ? (chains.get(network.id) ?? (testnets ? peers.get(network.id) : undefined))
+        : undefined;
+      const swapper = contracts?.swapper ?? (network.mockfi && network.swapper);
+      if (!swapper) return [];
+      return [
+        [
+          network.id,
+          {
+            chain: network,
+            client: alchemyClient({ ...network, nativeCurrency: currency({ chain: network }) }),
+            exaPreviewer: contracts?.exaPreviewer,
+            swapper,
+          },
+        ] as const,
+      ];
     }),
   );
-  type Source = typeof sources extends ReadonlyMap<number, infer S> ? S : never;
-  const Network = pipe(
-    union([string(), number()]),
-    transform((id) => sources.get(Number(id))),
-    custom<Source>((source) => source !== undefined, "unsupported chain"),
+  type Listed = typeof listing extends ReadonlyMap<number, infer L> ? L : never;
+  type Destination = Listed & { exaPreviewer: `0x${string}` };
+  const destinations = new Map(
+    [...listing].filter((entry): entry is [number, Destination] => entry[1].exaPreviewer !== undefined),
   );
+  const Listed = supported(listing);
+  const Destination = supported(destinations);
   const Quote = {
     fromAddress: Address,
-    fromChain: Network,
+    fromChain: Listed,
     fromToken: Address,
     denyBridges: Denied,
     denyExchanges: Denied,
@@ -82,7 +95,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
     integrator: optional(string(), "exa_app"),
     slippage: optional(Fraction, "0.005"),
     toAddress: optional(Address),
-    toChain: Network,
+    toChain: Destination,
     toToken: Address,
   };
   const invalid = validatorHook({ code: "bad mockfi" });
@@ -92,22 +105,22 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       .get("/v1/chains", async (c) =>
         c.json({
           chains: await Promise.all(
-            [...sources.values()].map(async (source) => ({
-              key: `mock${source.chain.id}`,
+            [...listing.values()].map(async (entry) => ({
+              key: `mock${entry.chain.id}`,
               chainType: "EVM",
-              name: source.chain.name,
-              coin: "ETH",
-              id: source.chain.id,
+              name: entry.chain.name,
+              coin: currency(entry).symbol,
+              id: entry.chain.id,
               mainnet: true,
-              multicallAddress: "0xcA11bde05977b3631167028862bE2a173976CA11",
-              diamondAddress: source.swapper,
-              nativeToken: await tokens(source).then((list) => list.find(({ address }) => address === zeroAddress)),
+              multicallAddress: entry.chain.contracts?.multicall3?.address ?? "",
+              diamondAddress: entry.swapper,
+              nativeToken: await nativeToken(entry),
               metamask: {
-                chainId: toHex(source.chain.id),
+                chainId: toHex(entry.chain.id),
                 blockExplorerUrls: [],
-                chainName: source.chain.name,
-                nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-                rpcUrls: source.chain.rpcUrls.default.http,
+                chainName: entry.chain.name,
+                nativeCurrency: currency(entry),
+                rpcUrls: entry.chain.rpcUrls.default.http,
               },
             })),
           ),
@@ -118,16 +131,16 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
         return c.json({
           tokens: Object.fromEntries(
             await Promise.all(
-              [...sources]
+              [...listing]
                 .filter(([id]) => !requested || requested.includes(String(id)) || requested.includes(`mock${id}`))
-                .map(async ([id, source]) => [id, await tokens(source)] as const),
+                .map(async ([id, entry]) => [id, await tokens(entry)] as const),
             ),
           ),
         });
       })
-      .get("/v1/token", vValidator("query", object({ chain: Network, token: Address }), invalid), async (c) => {
-        const { chain: source, token } = c.req.valid("query");
-        const found = await tokens(source).then((list) => list.find(({ address }) => address === token));
+      .get("/v1/token", vValidator("query", object({ chain: Listed, token: Address }), invalid), async (c) => {
+        const { chain: entry, token } = c.req.valid("query");
+        const found = await tokens(entry).then((list) => list.find(({ address }) => address === token));
         return found ? c.json(found) : c.json({ code: 1003, message: "token not found" }, 404);
       })
       .get("/v1/tools", (c) =>
@@ -135,12 +148,14 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
           bridges: [
             {
               ...tool,
-              supportedChains: [...sources.keys()].flatMap((fromChainId) =>
-                [...sources.keys()].filter((id) => id !== fromChainId).map((toChainId) => ({ fromChainId, toChainId })),
+              supportedChains: [...listing.keys()].flatMap((fromChainId) =>
+                [...destinations.keys()]
+                  .filter((toChainId) => relayed(fromChainId, toChainId))
+                  .map((toChainId) => ({ fromChainId, toChainId })),
               ),
             },
           ],
-          exchanges: [{ ...tool, supportedChains: [...sources.keys()] }],
+          exchanges: [{ ...tool, supportedChains: [...destinations.keys()] }],
         }),
       )
       .get("/v1/quote", vValidator("query", object({ ...Quote, fromAmount: Amount }), invalid), (c) => {
@@ -174,7 +189,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
               minLength(1),
             ),
             fromAddress: Address,
-            fromChain: Network,
+            fromChain: Listed,
             fromToken: Address,
             denyBridges: optional(array(string()), []),
             denyExchanges: optional(array(string()), []),
@@ -182,7 +197,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
             integrator: optional(string(), "exa_app"),
             slippage: optional(pipe(number(), minValue(0), maxValue(1)), 0.005),
             toAmount: Amount,
-            toChain: Network,
+            toChain: Destination,
             toFallbackAddress: optional(Address),
             toToken: Address,
           }),
@@ -207,7 +222,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
           ).then((result) => ("code" in result ? c.json(result, 404) : c.json(result)));
         },
       )
-      .get("/v1/status", vValidator("query", object({ fromChain: Network, txHash: Hash }), invalid), async (c) => {
+      .get("/v1/status", vValidator("query", object({ fromChain: Listed, txHash: Hash }), invalid), async (c) => {
         const { fromChain, txHash } = c.req.valid("query");
         const sending = { txHash, chainId: fromChain.chain.id };
         const receipt = await fromChain.client.getTransactionReceipt({ hash: txHash }).catch(() => undefined);
@@ -271,6 +286,18 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
             ),
           )
           .limit(1);
+        const arrival = completion && parse(Listed, String(destinationChainId));
+        const recovered =
+          completion &&
+          arrival &&
+          parseEventLogs({
+            abi: mockSwapperAbi,
+            eventName: "LiFiTransferRecovered",
+            args: { transactionId },
+            logs: await arrival.client
+              .getTransactionReceipt({ hash: completion.hash })
+              .then((arrived) => arrived.logs.filter(({ address }) => isAddressEqual(address, arrival.swapper))),
+          }).length > 0;
         return c.json({
           transactionId,
           tool: tool.key,
@@ -279,16 +306,20 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
           metadata: { integrator },
           feeCosts,
           sending,
-          ...(completion
+          ...(completion && arrival
             ? {
                 status: "DONE",
-                substatus: "COMPLETED",
-                substatusMessage: "The transfer is complete.",
+                ...(recovered
+                  ? {
+                      substatus: "PARTIAL",
+                      substatusMessage: "The destination call failed, so the receiver got the bridged tokens.",
+                    }
+                  : { substatus: "COMPLETED", substatusMessage: "The transfer is complete." }),
                 receiving: {
                   txHash: completion.hash,
                   chainId: Number(destinationChainId),
                   amount: String(completion.amount),
-                  token: await tokens(parse(Network, String(destinationChainId))).then((list) =>
+                  token: await tokens(arrival).then((list) =>
                     list.find(({ address }) => address === getAddress(completion.asset)),
                   ),
                 },
@@ -303,7 +334,42 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
     ready: Promise.resolve(),
   };
 
-  async function tokens({ chain: { id }, client, exaPreviewer, swapper }: Source) {
+  function supported<T extends Listed>(entries: ReadonlyMap<number, T>) {
+    return pipe(
+      union([string(), number()]),
+      transform((id) => entries.get(Number(id))),
+      custom<T>((entry) => entry !== undefined, "unsupported chain"),
+    );
+  }
+
+  async function tokens(entry: Listed) {
+    const { exaPreviewer, swapper } = entry;
+    if (exaPreviewer) return marketTokens({ ...entry, exaPreviewer, swapper });
+    return [await nativeToken(entry)];
+  }
+
+  async function nativeToken(entry: Listed) {
+    const { decimals, name, symbol } = currency(entry);
+    const priced = symbol === "ETH" ? (destinations.get(entry.chain.id) ?? destinations.get(chain.id)) : undefined;
+    const usdPrice = await priced?.client
+      .readContract({ address: priced.exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" })
+      .then(
+        (markets) => markets.find((market) => market.symbol === "WETH")?.usdPrice,
+        () => undefined,
+      );
+    return {
+      address: zeroAddress,
+      chainId: entry.chain.id,
+      decimals,
+      name,
+      symbol,
+      coinKey: symbol,
+      logoURI,
+      priceUSD: usdPrice === undefined ? "0" : formatUnits(usdPrice, 18),
+    };
+  }
+
+  async function marketTokens({ chain: { id }, client, exaPreviewer, swapper }: Destination) {
     const markets = await client.readContract({ address: exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" });
     const listed = markets.flatMap(({ asset, decimals, symbol, usdPrice }) => {
       const token = {
@@ -382,12 +448,12 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
       denyExchanges: readonly string[];
       fee: number;
       fromAddress: Address;
-      fromChain: Source;
+      fromChain: Listed;
       fromToken: Address;
       integrator: string;
       slippage: number;
       toAddress?: Address;
-      toChain: Source;
+      toChain: Destination;
       toToken: Address;
     },
     { amount, exact }: { amount: bigint; exact: "in" | "out" },
@@ -417,6 +483,7 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
         : (fromTokens.find(({ symbol }) => symbol === to.symbol) ?? fromTokens.find((token) => qualifies(token)))
       : to;
     if (!via || (calls && (!cross || to.address === zeroAddress))) return noQuote;
+    if (cross && !(relayed(source.id, destination.id) && deliverable(destination.id, to.address))) return noQuote;
     const swap = via.address !== fromToken;
     const tolerance = BigInt(Math.round(slippage * 1e6));
     const integratorRate = BigInt(Math.round(fee * 1e6));
@@ -583,6 +650,14 @@ export default function hook({ database, testnets }: { database: NodePgDatabase<
   }
 }
 
+function currency({
+  chain: { nativeCurrency },
+}: {
+  chain: { nativeCurrency?: { decimals: number; name: string; symbol: string } };
+}) {
+  return nativeCurrency ?? { decimals: 18, name: "ETH", symbol: "ETH" };
+}
+
 function collector(chainId: number) {
   return getAddress(
     (accounts.collector as Readonly<Record<string, string | undefined>>)[String(chainId)] ?? accounts.collector.default,
@@ -609,6 +684,18 @@ function usd(amount: bigint, { decimals, priceUSD }: { decimals: number; priceUS
 }
 
 const Amount = pipe(string(), regex(/^\d+$/, "bad amount"), toBigint());
+function relayed(fromChainId: number, toChainId: number) {
+  return fromChainId !== toChainId && (chains.has(fromChainId) || chains.has(toChainId));
+}
+
+function deliverable(chainId: number, asset: `0x${string}`) {
+  return (
+    chains.has(chainId) ||
+    asset === zeroAddress ||
+    (allowlists[String(chainId)] ?? []).some((address) => address.toLowerCase() === asset.toLowerCase())
+  );
+}
+
 const noQuote = { code: 1002, message: "No available quotes for the requested transfer", errors: {} } as const;
 const Fraction = pipe(string(), toNumber(), minValue(0), maxValue(1));
 const Denied = optional(

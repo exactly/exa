@@ -9,9 +9,13 @@ import {
   concatHex,
   createTestClient,
   createWalletClient,
+  decodeAbiParameters,
+  decodeFunctionData,
   encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
+  getAbiItem,
   hexToBigInt,
   http,
   maxUint256,
@@ -63,6 +67,7 @@ import { bullmq } from "../../utils/redis";
 import wallet from "../../utils/wallet";
 import { attempts, type Job } from "../../workers/mockfi/job";
 import mockfiWorker from "../../workers/mockfi/worker";
+import logger from "../logger";
 import { finished, tip } from "../redis";
 
 import type * as Chain from "@exactly/common/generated/chain";
@@ -378,6 +383,33 @@ describe("mockfi", () => {
     await expect(completion(transactionId)).resolves.toMatchObject({ hash });
   });
 
+  it("ignores bridge messages from other contracts", async () => {
+    const receiver = parse(Address, privateKeyToAccount(generatePrivateKey()).address);
+    const emitter = privateKeyToAccount(generatePrivateKey()).address;
+    const transactionId = concatHex([asset.toLowerCase() as Hex, toHex(crypto.getRandomValues(new Uint8Array(12)))]);
+    const topics = encodeEventTopics({
+      abi: mockSwapperAbi,
+      eventName: "BridgeMessage",
+      args: { transactionId },
+    }) as Hex[];
+    await source.setCode({ address: emitter, bytecode: logger(topics.length) });
+    const hash = await source.sendTransaction({
+      to: emitter,
+      data: concatHex([...topics.map((topic) => padHex(topic)), encodeAbiParameters([{ type: "bytes" }], ["0xdead"])]),
+    });
+    await source.waitForTransactionReceipt({ hash });
+    const result = finished(events, "foreign-message");
+
+    await queue.add(
+      "mockfi",
+      { amount: "1", asset, chainId: anvil.id, receiver, source: { chainId: moonbeamDev.id, hash }, transactionId },
+      { jobId: "foreign-message", attempts, removeOnComplete: true, removeOnFail: true },
+    );
+
+    await expect(result).resolves.toBeUndefined();
+    await expect(balance(receiver)).resolves.toBe(1n);
+  });
+
   it("delivers allowlisted tokens", async () => {
     const listed = await tokens(anvil.id);
     const usdt = parse(Address, listed.find(({ symbol }) => symbol === "USDT")?.address);
@@ -456,9 +488,63 @@ describe("mockfi", () => {
     ).resolves.toMatchObject([1_000_000n, expect.any(BigInt)]);
     await expect(arrived(receiver)).resolves.toBe(0n);
     await expect(status(hash, "DONE", anvil.id)).resolves.toMatchObject({
+      substatus: "COMPLETED",
       receiving: { chainId: moonbeamDev.id, amount: "1000000", token: { symbol: "USDC" } },
     });
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores recovered events from other contracts on arrival", async () => {
+    const receiver = parse(Address, privateKeyToAccount(generatePrivateKey()).address);
+    const emitter = parse(Address, privateKeyToAccount(generatePrivateKey()).address);
+    await source.setCode({ address: emitter, bytecode: logger(2) });
+    const route = await deposit(receiver, await nextMaturity(), 1_000_000n, { to: emitter, data: "0x" });
+    const call = decodeFunctionData({ abi: mockSwapperAbi, data: route.transactionRequest.data });
+    if (call.functionName !== "swapAndStartBridgeTokensAndCallViaMock") throw new Error("missing destination call");
+    const [bridgeData, fromToken, fromAmount, feeData, message] = call.args;
+    const parameters = [
+      { type: "bytes32" },
+      getAbiItem({ abi: mockSwapperAbi, name: "executeViaMock" }).inputs[2],
+      { type: "address" },
+    ] as const;
+    const [transactionId, calls, fallback] = decodeAbiParameters(parameters, message);
+    const recovered = concatHex([
+      ...(
+        encodeEventTopics({ abi: mockSwapperAbi, eventName: "LiFiTransferRecovered", args: { transactionId } }) as Hex[]
+      ).map((topic) => padHex(topic)),
+      encodeAbiParameters(
+        [{ type: "address" }, { type: "address" }, { type: "uint256" }, { type: "uint256" }],
+        [usdcAddress, receiver, 1_000_000n, 0n],
+      ),
+    ]);
+    const hash = await send(
+      {
+        ...route,
+        transactionRequest: {
+          ...route.transactionRequest,
+          data: encodeFunctionData({
+            abi: mockSwapperAbi,
+            functionName: "swapAndStartBridgeTokensAndCallViaMock",
+            args: [
+              bridgeData,
+              fromToken,
+              fromAmount,
+              feeData,
+              encodeAbiParameters(parameters, [
+                transactionId,
+                calls.map((entry) => ({ ...entry, callData: recovered })),
+                fallback,
+              ]),
+            ],
+          }),
+        },
+      },
+      BigInt(route.estimate.fromAmount),
+      target,
+    );
+
+    await expect(completion(transactionId, moonbeamDev.id)).resolves.toMatchObject({ amount: 1_000_000n });
+    await expect(status(hash, "DONE", anvil.id)).resolves.toMatchObject({ substatus: "COMPLETED" });
   });
 
   it("delivers the tokens when the firewall rejects a direct deposit", async () => {
@@ -477,6 +563,10 @@ describe("mockfi", () => {
 
     await expect(completion(transactionId, moonbeamDev.id)).resolves.toMatchObject({ amount: 1_000_000n });
     await expect(arrived(receiver)).resolves.toBe(1_000_000n);
+    await expect(status(hash, "DONE", anvil.id)).resolves.toMatchObject({
+      substatus: "PARTIAL",
+      receiving: { chainId: moonbeamDev.id, amount: "1000000", token: { symbol: "USDC" } },
+    });
     await expect(
       source.readContract({
         address: marketUSDCAddress,
