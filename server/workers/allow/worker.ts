@@ -1,5 +1,5 @@
 import { captureException, withScope } from "@sentry/node";
-import { and, eq, isNotNull, notExists } from "drizzle-orm";
+import { and, eq, isNotNull, notExists, or } from "drizzle-orm";
 import { parse, safeParse } from "valibot";
 import { bytesToHex, encodeFunctionData, keccak256, parseAbi, toHex, zeroAddress } from "viem";
 
@@ -57,6 +57,8 @@ export default function worker({
           .select({
             account: credentials.account,
             factory: credentials.factory,
+            otherPandaId: credentials.otherPandaId,
+            pandaId: credentials.pandaId,
             publicKey: credentials.publicKey,
             salt: credentials.salt,
             source: credentials.source,
@@ -64,7 +66,7 @@ export default function worker({
           .from(credentials)
           .where(
             and(
-              isNotNull(credentials.pandaId),
+              or(isNotNull(credentials.pandaId), isNotNull(credentials.otherPandaId)),
               notExists(
                 database
                   .select({ id: organizations.id })
@@ -118,6 +120,8 @@ export default function worker({
                     accounts.map((credential) => ({
                       account: credential.account,
                       factory: parse(Address, credential.factory),
+                      otherPandaId: credential.otherPandaId ?? undefined,
+                      pandaId: credential.pandaId ?? undefined,
                       publicKey: bytesToHex(credential.publicKey),
                       salt: parse(Address, credential.salt),
                       source: credential.source,
@@ -209,17 +213,20 @@ export default function worker({
             ...(job.data.chainId !== chain.id && { fees: "auto" as const }),
           },
         );
-        await poke.enqueue({
+        const data = {
           account: job.data.account,
           assets: job.data.assets,
           chainId: job.data.chainId,
           factory: job.data.factory,
-          origin: "allow",
+          origin: "allow" as const,
+          otherPandaId: job.data.otherPandaId,
+          pandaId: job.data.pandaId,
           publicKey: job.data.publicKey,
           salt: job.data.salt,
           source: job.data.source,
-        });
-        await poke.promote(job.data);
+        };
+        await poke.enqueue(data);
+        await poke.promote(data);
       },
     }),
     () => allow.close(),
