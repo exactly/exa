@@ -240,7 +240,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         setContext("exa", { credential });
 
         if (scope === "panda-business") {
-          const application = await panda.getCompanyApplication(credentialId);
+          const application = await panda.program("BASE").getCompanyApplication(credentialId);
           if (!application) return c.json({ code: "not started" }, 400);
           const status = application.applicationStatus ?? "unknown";
           const code =
@@ -505,7 +505,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           const ip = c.req.valid("header")?.ip;
           if (!ip) return c.json({ code: "bad request" }, 400);
           try {
-            let application = await panda.getCompanyApplication(credentialId);
+            let application = await panda.program("BASE").getCompanyApplication(credentialId);
             if (!application) {
               const inquiry = await persona.getInquiry(credentialId, BUSINESS_TEMPLATE);
               if (!inquiry) return c.json({ code: "not started" }, 400);
@@ -601,7 +601,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
               }
               const [owner] = owners;
               if (!owner) return c.json({ code: "processing" }, 400);
-              application = await panda.createCompanyApplication(credentialId, {
+              application = await panda.program("BASE").createCompanyApplication(credentialId, {
                 name: fields.business_name,
                 address: {
                   line1: fields.street_1_2,
