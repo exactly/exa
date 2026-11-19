@@ -3,8 +3,8 @@ import "../mocks/sentry";
 import { captureException } from "@sentry/node";
 import { parse, ValiError } from "valibot";
 import { padHex } from "viem";
-import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { usdcAddress } from "@exactly/common/generated/chain";
 import {
@@ -50,6 +50,30 @@ describe("programs", () => {
   afterEach(() => {
     chainMock.isBase = false;
   });
+
+  it.each([
+    { id: optimism.id, isBase: false, testnet: false, tenant: "OP", network: optimism.id },
+    { id: optimism.id, isBase: false, testnet: false, tenant: "BASE", network: base.id },
+    { id: optimismSepolia.id, isBase: false, testnet: true, tenant: "OP", network: optimismSepolia.id },
+    { id: optimismSepolia.id, isBase: false, testnet: true, tenant: "BASE", network: baseSepolia.id },
+    { id: base.id, isBase: true, testnet: false, tenant: "BASE", network: base.id },
+    { id: base.id, isBase: true, testnet: false, tenant: "OP", network: optimism.id },
+    { id: baseSepolia.id, isBase: true, testnet: true, tenant: "BASE", network: baseSepolia.id },
+    { id: baseSepolia.id, isBase: true, testnet: true, tenant: "OP", network: optimismSepolia.id },
+    { id: anvil.id, isBase: false, testnet: undefined, tenant: "OP", network: anvil.id },
+    { id: anvil.id, isBase: false, testnet: undefined, tenant: "BASE", network: moonbeamDev.id },
+  ] as const)(
+    "runs $tenant cards on $network when the server runs on $id",
+    ({ id, isBase, testnet, tenant, network }) => {
+      const { id: previous, testnet: wasTestnet } = chainMock;
+      onTestFinished(() => {
+        Object.assign(chainMock, { id: previous, testnet: wasTestnet });
+      });
+      Object.assign(chainMock, { id, isBase, testnet });
+
+      expect(Panda.programChain(tenant)).toBe(network);
+    },
+  );
 
   it("serves only the home program without a base config", () => {
     const client = createPanda({ key: "panda", url: "https://panda.test" });
