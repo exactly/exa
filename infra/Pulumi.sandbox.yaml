@@ -9,7 +9,7 @@ config:
   exa:databases:
     database: { connections: 200, tier: db-custom-1-3840 }
     indexer: { connections: 80, tier: db-g1-small }
-  exa:disabled: [bridge, chat, pax]
+  exa:disabled: [bridge, business, chat, pax]
   exa:mockfiMinimum: 1
   exa:pandaMinimum: 1
   exa:pandaSources: [34.29.33.187, 34.46.88.124, 34.66.230.233]
