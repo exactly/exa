@@ -94,6 +94,7 @@ export default define({
       cpuIdle: false,
       secrets: [
         "panda-api-key",
+        "panda-base-api-key",
         "pax-associate-id-key",
         "pax-api-key",
         "persona-api-key",
@@ -101,7 +102,7 @@ export default define({
         "postgres-url",
         "sardine-api-key",
       ],
-      shared: ["panda-api-url", "pax-api-url", "persona-api-url", "redis-url", "sardine-api-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "pax-api-url", "persona-api-url", "redis-url", "sardine-api-url"],
     },
     sponsor: { secrets: ["postgres-url", "token"] },
   },
@@ -113,7 +114,10 @@ export default define({
       shared: ["redis-url"],
     },
     credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
-    hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
+    hook: {
+      secrets: ["panda-api-key", "panda-base-api-key", "postgres-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "redis-url"],
+    },
     mockfi: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["bridger"] },
     poke: {
       secrets: ["onesignal-api-key", "onesignal-api-keys", "segment-write-key"],
@@ -123,13 +127,14 @@ export default define({
     refund: {
       secrets: [
         "panda-api-key",
+        "panda-base-api-key",
         "onesignal-api-key",
         "onesignal-api-keys",
         "postgres-url",
         "sardine-api-key",
         "segment-write-key",
       ],
-      shared: ["panda-api-url", "redis-url", "sardine-api-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "redis-url", "sardine-api-url"],
       signers: ["refunder"],
     },
     subscribe: { secrets: ["alchemy-webhooks-key", "postgres-url"], shared: ["redis-url"], timeout: "1800s" },
