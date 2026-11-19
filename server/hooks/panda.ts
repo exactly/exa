@@ -262,12 +262,15 @@ export default function hook({
         if (payload.resource === "company") {
           const { applicationStatus } = payload.body;
           try {
-            const accounts = await panda.getCompanyUsers(payload.body.id).then((users) =>
-              users.flatMap(({ walletAddress }) => {
-                const account = v.safeParse(Address, walletAddress);
-                return account.success ? [account.output] : [];
-              }),
-            );
+            const accounts = await panda
+              .program("BASE")
+              .getCompanyUsers(payload.body.id)
+              .then((users) =>
+                users.flatMap(({ walletAddress }) => {
+                  const account = v.safeParse(Address, walletAddress);
+                  return account.success ? [account.output] : [];
+                }),
+              );
             for (const account of accounts) emit(redis, account, "kyc");
             if (applicationStatus && accounts.length > 0) {
               for (const credential of await database.query.credentials.findMany({
