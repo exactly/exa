@@ -13,7 +13,7 @@ import { useBytecode } from "wagmi";
 
 import chain, { alchemyChains, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
-import { borrowLimit, healthFactor, WAD, withdrawLimit } from "@exactly/lib";
+import { healthFactor, WAD } from "@exactly/lib";
 
 import ArrivalSheet from "./ArrivalSheet";
 import CardStatus from "./CardStatus";
@@ -43,6 +43,7 @@ import { check } from "../../utils/update";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useBusiness from "../../utils/useBusiness";
+import useCardFunds from "../../utils/useCardFunds";
 import useCardInstallments from "../../utils/useCardInstallments";
 import useCardLimit from "../../utils/useCardLimit";
 import useDebts from "../../utils/useDebts";
@@ -111,7 +112,7 @@ export default function Home() {
   });
   const { deployed } = useDeployments(account);
   const deposits = useDeposits();
-  const { portfolio, averageRate, allAssets, totalBalanceUSD, isPending } = usePortfolio({ deposits: deposits.data });
+  const { averageRate, allAssets, totalBalanceUSD, isPending } = usePortfolio({ deposits: deposits.data });
   const remoteChains = useMemo(
     () => [
       ...new Set(
@@ -140,6 +141,7 @@ export default function Home() {
     proposals: { refetch: refetchPendingProposals },
   } = usePendingOperations();
   const { markets } = useMarkets();
+  const funds = useCardFunds();
   const { approved: isKYCApproved, status: kycStatus, isFetched: isKYCFetched } = useKYC();
   const { mutate: beginKYC, isPending: beginning } = useBeginKYC();
   const {
@@ -330,8 +332,9 @@ export default function Home() {
               <View paddingHorizontal="s4" gap="s5">
                 {card && (
                   <CardStatus
-                    collateral={portfolio.collateralUSD}
-                    creditLimit={markets ? borrowLimit(markets, marketUSDCAddress) : 0n}
+                    collateral={funds.collateral}
+                    creditLimit={funds.credit}
+                    pending={funds.isPending}
                     mode={card.mode}
                     onCardPress={() => {
                       router.push("/card");
@@ -372,7 +375,7 @@ export default function Home() {
                     onSpendingLimitInfoPress={() => {
                       setSpendingLimitSheetOpen(true);
                     }}
-                    spendingLimit={markets ? withdrawLimit(markets, marketUSDCAddress) : 0n}
+                    spendingLimit={funds.spending}
                   />
                 )}
                 {card?.productId === PLATINUM_PRODUCT_ID && (
