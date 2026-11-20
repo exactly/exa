@@ -143,11 +143,9 @@ export default function GettingStarted() {
                         icon: <ArrowDownToLine size={20} strokeWidth={2} color="uiBrandSecondary" />,
                         description:
                           kyc === "approved"
-                            ? t("Transfer from your bank, or deposit digital assets on {{chain}}.", {
-                                chain: chain.name,
-                              })
+                            ? t("Transfer from your bank, or deposit digital assets on any supported network.")
                             : t(
-                                "Your Exa Card only works with funds on this network. Deposits on other networks won’t count until they’re bridged.",
+                                "Your Exa Card works with collateral on every supported network. Deposits on unsupported networks won’t count until they’re bridged.",
                               ),
                         action: t("Learn more about collateral"),
                         onPress: () => {
@@ -185,7 +183,7 @@ function CurrentStep({ id, approved }: { approved: boolean; id: "add-funds" | "c
           {addFunds
             ? approved
               ? t("Add funds to activate your Exa Card")
-              : t("Add funds on {{chain}}", { chain: chain.name })
+              : t("Add funds")
             : t("Verify your identity")}
         </Text>
       </YStack>
@@ -194,11 +192,10 @@ function CurrentStep({ id, approved }: { approved: boolean; id: "add-funds" | "c
           {addFunds
             ? approved
               ? t(
-                  "Bank transfers arrive as USDC automatically. Digital assets need to be sent on {{chain}}. Deposits on other networks won’t count until they’re bridged.",
-                  { chain: chain.name },
+                  "Bank transfers arrive as USDC automatically. Digital assets can be sent on any supported network. Deposits on unsupported networks won’t count until they’re bridged.",
                 )
               : t(
-                  "Your Exa Card only works with funds on this network. Deposits on other networks won’t count until they’re bridged.",
+                  "Your Exa Card works with collateral on every supported network. Deposits on unsupported networks won’t count until they’re bridged.",
                 )
             : t(
                 "Verifying your identity grants you access to our onchain Exa Card, enabling you to easily spend your digital assets. You must be 18 or older to get the card.",
