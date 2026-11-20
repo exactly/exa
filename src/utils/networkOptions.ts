@@ -21,6 +21,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     queryKey: ["network", chainId, account],
     queryFn: account
       ? async () => {
+          const received = Date.now();
           const tokens = queryClient.getQueryData(lifiTokensOptions.queryKey);
           const contracts = chains.get(chainId);
           const { wallet, protocol } = await readContract(exaConfig, {
@@ -61,9 +62,12 @@ export default function networkOptions(account: Address | undefined, chainId: nu
               ]),
             lifi: tokens !== undefined,
             proposalManager: wallet.proposalManager.proposalManager,
-            received: Date.now(),
+            received,
             timestamp: wallet.timestamp,
-            balance: wallet.balance,
+            balances: Object.fromEntries([
+              [zeroAddress, wallet.balance],
+              ...protocol.markets.map(({ market: { asset }, balance }) => [asset.toLowerCase(), balance] as const),
+            ]) as Record<Address, bigint>,
             ...(contracts && {
               markets: protocol.markets.map(({ market, isFrozen, nonCollateral, balance }) => ({
                 ...market,
