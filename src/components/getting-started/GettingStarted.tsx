@@ -32,6 +32,7 @@ export default function GettingStarted() {
   const { address } = useAccount();
   const { deployed } = useDeployments(address);
   const { status: kyc, error, isFetched } = useKYC();
+  const beginKYC = useBeginKYC();
   const steps = useOnboardingSteps({ kyc, isDeployed: deployed });
   const currentStep = steps.find(({ status }) => status === "pending");
   const done = !currentStep && kyc === "approved";
@@ -64,7 +65,7 @@ export default function GettingStarted() {
           </View>
         </View>
         <ScrollView flex={1} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
-          {header && <CurrentStep id={header.id} approved={kyc === "approved"} />}
+          {header && <CurrentStep id={header.id} approved={kyc === "approved"} beginKYC={beginKYC} />}
           <YStack
             backgroundColor="backgroundSoft"
             paddingHorizontal="s5"
@@ -163,10 +164,17 @@ export default function GettingStarted() {
   );
 }
 
-function CurrentStep({ id, approved }: { approved: boolean; id: "add-funds" | "create-account" | "verify-identity" }) {
+function CurrentStep({
+  id,
+  approved,
+  beginKYC,
+}: {
+  approved: boolean;
+  beginKYC: ReturnType<typeof useBeginKYC>;
+  id: "add-funds" | "create-account" | "verify-identity";
+}) {
   const { t } = useTranslation();
   const router = useRouter();
-  const beginKYC = useBeginKYC();
   const addFunds = id === "add-funds";
   return (
     <YStack gap="s6" borderBottomWidth={1} borderBottomColor="borderBrandSoft" padding="s4">

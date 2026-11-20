@@ -8,7 +8,19 @@ import { getConnection, signMessage } from "@wagmi/core";
 import { getCalendars } from "expo-localization";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
-import { check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
+import {
+  check,
+  literal,
+  number,
+  object,
+  parse,
+  parseJson,
+  picklist,
+  pipe,
+  safeParse,
+  string,
+  ValiError,
+} from "valibot";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -138,25 +150,14 @@ const api = hc<ExaAPI>(base, {
       throw new NetworkError(method, input instanceof Request ? input.url : String(input), error);
     });
     answered();
-    if (
-      response.status === 401 &&
-      expires !== undefined &&
-      (expires !== issued?.expires || Date.now() - issued.at > 5 * 60_000)
-    ) {
-      const body = (await response
-        .clone()
-        .json()
-        .catch(() => undefined)) as undefined | { code?: unknown };
-      if (
-        body?.code === "unauthorized" &&
-        queryClient.getQueryData<number>(["auth"]) === expires &&
-        queryClient.isFetching({ queryKey: ["auth"], exact: true }) === 0
-      ) {
-        queryClient.removeQueries({ queryKey: ["auth"], exact: true });
-        if (Platform.OS === "web") {
-          queryClient.setQueryData<Session>(["intercom"], (saved) => saved && { ...saved, expires: 0 });
-        }
-      }
+    if (response.status === 401 && stale(expires)) {
+      expire(
+        expires,
+        await response
+          .clone()
+          .text()
+          .catch(() => ""),
+      );
     }
     if (!response.ok && !response.headers.get("content-type")?.startsWith("application/json")) {
       throw new APIError(method, response, response.statusText);
@@ -164,6 +165,26 @@ const api = hc<ExaAPI>(base, {
     return response;
   },
 });
+
+export function stale(expires: number | undefined): expires is number {
+  return expires !== undefined && (expires !== issued?.expires || Date.now() - issued.at > 5 * 60_000);
+}
+
+export function expire(expires: number, body: string) {
+  if (
+    !safeParse(Unauthorized, body).success ||
+    queryClient.getQueryData<number>(["auth"]) !== expires ||
+    queryClient.isFetching({ queryKey: ["auth"], exact: true }) !== 0
+  ) {
+    return;
+  }
+  queryClient.removeQueries({ queryKey: ["auth"], exact: true });
+  if (Platform.OS === "web") {
+    queryClient.setQueryData<Session>(["intercom"], (saved) => saved && { ...saved, expires: 0 });
+  }
+}
+
+const Unauthorized = pipe(string(), parseJson(), object({ code: literal("unauthorized") }));
 
 export function isOffboarded(error: unknown) {
   return error instanceof APIError && error.text === "offboarded";
@@ -624,9 +645,13 @@ export async function getStatementActivity(maturity: number) {
 }
 
 let authenticating: Promise<void> | undefined;
+export function authenticated() {
+  return safeParse(Auth, queryClient.getQueryData(["auth"])).success;
+}
+
 export async function auth() {
   if (authenticating) return authenticating;
-  if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
+  if (authenticated()) return;
   await (authenticating = queryClient
     .fetchQuery({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
     .finally(() => {
