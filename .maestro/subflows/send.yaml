@@ -4,7 +4,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: ../subflows/readPortfolio.yaml
 - evalScript: ${output.portfolioBefore = output.portfolio}
 - runFlow: { file: scrollTo.yaml, env: { element: Send, center: true } }
-- tapOn: Send
+- tapOn: { text: Send, enabled: true }
 - tapOn: Digital assets
 - runFlow:
     when: { true: "${!output.introSheet}" }
@@ -148,9 +148,7 @@ appId: ${APP_ID ?? "app.exactly"}
     commands:
       - assertVisible: ${asset} on ${destination}
       - runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- runFlow:
-    file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending proposals, tap: Home }
+- runFlow: { file: waitWhileAria.yaml, env: { aria: Pending proposals } }
 - evalScript: ${output.deadline = Date.now() + 15000; output.settled = false}
 - repeat:
     while: { true: "${!output.settled && Date.now() < output.deadline}" }
