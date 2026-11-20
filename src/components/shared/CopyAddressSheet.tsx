@@ -11,6 +11,7 @@ import ChainLogo from "./ChainLogo";
 import IconButton from "./IconButton";
 import ModalSheet, { Inset } from "./ModalSheet";
 import SafeView from "./SafeView";
+import Skeleton from "./Skeleton";
 import Text from "./Text";
 import Logo from "../../assets/images/logo.svg";
 import { AlertTriangle } from "../../generated/icons/AlertTriangle";
@@ -22,7 +23,7 @@ import networkNames from "../../utils/networkNames";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
-import useReceiveNetworks, { cardNetworks as cards } from "../../utils/useReceiveNetworks";
+import useReceiveNetworks, { useCardNetworks } from "../../utils/useReceiveNetworks";
 import QR from "../add-funds/QR";
 
 export default function CopyAddressSheet({
@@ -75,10 +76,11 @@ function Networks({ address, onClose }: { address?: string; onClose: () => void 
   const [othersShown, setOthersShown] = useState(false);
   const allowlists = useAllowlists();
   const ids = useMemo(
-    () => new Set(allowedChains.filter((id) => !cards.has(id) && allowlists[String(id)]?.size)),
+    () => new Set(allowedChains.filter((id) => !chains.has(id) && allowlists[String(id)]?.size)),
     [allowlists],
   );
   const { networks: others, isPending } = useReceiveNetworks(ids);
+  const { networks: cards, isPending: checking } = useCardNetworks();
   const cardNetworks = [...chains.values()].filter(({ id }) => cards.has(id));
   if (othersShown) {
     return (
@@ -144,16 +146,20 @@ function Networks({ address, onClose }: { address?: string; onClose: () => void 
           <Text emphasized footnote primary centered>
             {t("Exa Card works with assets on")}
           </Text>
-          <XStack flexWrap="wrap" gap="s4" justifyContent="center">
-            {cardNetworks.map(({ id, name }) => (
-              <XStack key={id} gap="s2" alignItems="center">
-                <ChainLogo chainId={id} size={32} />
-                <Text headline secondary>
-                  {name}
-                </Text>
-              </XStack>
-            ))}
-          </XStack>
+          {checking ? (
+            <Skeleton height={32} width="100%" />
+          ) : (
+            <XStack flexWrap="wrap" gap="s4" justifyContent="center">
+              {cardNetworks.map(({ id, name }) => (
+                <XStack key={id} gap="s2" alignItems="center">
+                  <ChainLogo chainId={id} size={32} />
+                  <Text headline secondary>
+                    {name}
+                  </Text>
+                </XStack>
+              ))}
+            </XStack>
+          )}
         </YStack>
         {!isPending && others.length > 0 && (
           <Pressable role="button" onPress={() => setOthersShown(true)} hitSlop={20}>
