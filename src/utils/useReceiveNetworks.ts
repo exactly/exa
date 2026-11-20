@@ -4,7 +4,7 @@ import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-q
 import { getBytecode } from "@wagmi/core/actions";
 import { arbitrum, base, bsc, mainnet, polygon } from "viem/chains";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
 
 import { lifiChainsOptions } from "./lifi";
 import exaConfig from "./wagmi/exa";
@@ -55,6 +55,11 @@ export function useDeployable(ids: readonly number[]) {
   });
 }
 
-export const cardNetworks: ReadonlySet<number> = new Set([chain.id]);
+export function useCardNetworks() {
+  const { deployable, isPending } = useDeployable(remotes);
+  return { networks: new Set([chain.id, ...deployable]), isPending };
+}
+
+const remotes = [...chains.keys()].filter((id) => id !== chain.id);
 
 const pinned: number[] = [mainnet.id, base.id, arbitrum.id, polygon.id, bsc.id];

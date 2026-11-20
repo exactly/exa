@@ -14,11 +14,7 @@ export default function useOnboardingSteps({ kyc, isDeployed }: { isDeployed: bo
       {
         id: "add-funds",
         status: isDeployed ? "completed" : "pending",
-        title: isDeployed
-          ? "Funds added"
-          : kyc === "approved"
-            ? "Add funds to activate your Exa Card"
-            : "Add funds on {{chain}}",
+        title: isDeployed ? "Funds added" : kyc === "approved" ? "Add funds to activate your Exa Card" : "Add funds",
       },
     ] as const;
     return [...steps].sort((a, b) => precedence[a.status] - precedence[b.status]);
