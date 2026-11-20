@@ -3,7 +3,7 @@ import { Keyboard, Modal, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { FullWindowOverlay } from "react-native-screens";
 
-import { getTokens, Sheet, View } from "tamagui";
+import { getTokens, ScrollView, Sheet, useWindowDimensions, View } from "tamagui";
 
 import { cover } from "../../utils/update";
 import useInsets from "../../utils/useInsets";
@@ -114,4 +114,15 @@ export function Inset({
   const inset =
     Platform.OS === "android" ? bottom + space.s6.val : height ? space.s6.val : Math.max(bottom, space.s6.val);
   return <View height={(keyboard ? inset + height : inset) - space[offset].val} />;
+}
+
+export function Scroll({ children }: { children: React.ReactNode }) {
+  const { height } = useWindowDimensions();
+  const { top } = useInsets();
+  return (
+    <ScrollView alwaysBounceVertical={false} maxHeight={height - top}>
+      {children}
+      <Inset />
+    </ScrollView>
+  );
 }
