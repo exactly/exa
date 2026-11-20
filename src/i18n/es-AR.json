@@ -122,7 +122,7 @@
   "Only send on supported networks. Assets sent on any other network may be lost permanently.": "Solo enviá en redes compatibles. Los activos enviados en cualquier otra red podrían perderse de forma permanente.",
   "Only send assets on {{chain}}. Sending funds from other networks may cause permanent loss.": "Solo enviá activos en {{chain}}. Enviar fondos desde otras redes puede causar pérdida permanente.",
   "Only send {{crypto}} on {{network}}. Sending other assets or using other networks may cause permanent loss.": "Solo enviá {{crypto}} en {{network}}. Enviar otros activos o usar otras redes puede causar una pérdida permanente.",
-  "Only {{assets}} on {{chain}} serve as collateral, earn yield while held, and increase your Exa Card credit limit.": "Solo {{assets}} en {{chain}} sirven como colateral, generan rendimiento mientras los mantenés y aumentan el límite de crédito de tu Exa Card.",
+  "Only {{assets}} serve as collateral, earn yield while held, and increase your Exa Card credit limit.": "Solo {{assets}} sirven como colateral, generan rendimiento mientras los mantenés y aumentan el límite de crédito de tu Exa Card.",
   "Open your {{provider}} virtual account": "Abrí tu cuenta virtual de {{provider}}",
   "Pay for ads, software, and cloud services worldwide.": "Pagá anuncios, software y servicios en la nube en todo el mundo.",
   "Pay later and hold your digital assets": "Pagá después y conservá tus activos digitales",
