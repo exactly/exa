@@ -110,8 +110,7 @@ export default function Assets() {
                 </Text>
                 <Text footnote secondary>
                   {t(
-                    "Assets on {{chain}} that can be used with your Exa Card. They serve as collateral, earn yield and increase your credit limit.",
-                    { chain: chain.name },
+                    "Assets that can be used with your Exa Card. They serve as collateral, earn yield and increase your credit limit.",
                   )}
                 </Text>
               </YStack>
