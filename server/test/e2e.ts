@@ -34,11 +34,24 @@ import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
-import { formatUnits, getAddress, keccak256, padHex, parseUnits, slice, toBytes, type Address } from "viem";
+import {
+  erc20Abi,
+  formatUnits,
+  getAddress,
+  keccak256,
+  padHex,
+  parseUnits,
+  slice,
+  toBytes,
+  toHex,
+  zeroAddress,
+  type Address,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
+import { activityChains, chains, exaPreviewerAbi } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 import parsePay from "@exactly/common/pay";
 import { Hash } from "@exactly/common/validation";
@@ -59,6 +72,7 @@ import {
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../utils/persona";
+import { clients } from "../utils/publicClient";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
@@ -96,10 +110,55 @@ describe("e2e", () => {
       const panda = createPanda({ key: "panda", url: "https://panda.test" });
       const sardine = createSardine("sardine", "https://sardine.test");
       const segment = createSegment("segment");
+      const poke = pokeWorker({ bullmq, onesignal, poker: privateKeyToAccount(padHex("0xb0b")), segment });
+      poke.queue.on("completed", ({ data: { account: poked, chainId } }) => {
+        const client = clients.get(chainId);
+        const network = chains.get(chainId);
+        const alchemyNetwork = activityChains.get(chainId)?.alchemyNetwork;
+        if (!client || !network || !alchemyNetwork) return;
+        client
+          .readContract({ address: network.exaPreviewer, functionName: "assets", abi: exaPreviewerAbi })
+          .then((assets) =>
+            client.getContractEvents({
+              address: assets.map(({ market }) => market),
+              abi: erc20Abi,
+              eventName: "Transfer",
+              args: { from: zeroAddress, to: poked },
+              fromBlock: "earliest",
+            }),
+          )
+          .then(async (logs) => {
+            if (logs.length === 0) return;
+            const body = JSON.stringify({
+              type: "ADDRESS_ACTIVITY",
+              webhookId: alchemyNetwork === "ANVIL" ? "activity" : alchemyNetwork,
+              event: {
+                network: alchemyNetwork,
+                activity: logs.map(({ address, args: { value }, blockNumber, transactionHash }) => ({
+                  blockNum: toHex(blockNumber),
+                  category: "erc20",
+                  fromAddress: zeroAddress,
+                  toAddress: poked,
+                  hash: transactionHash,
+                  rawContract: { address, rawValue: toHex(value ?? 0n) },
+                })),
+              },
+            });
+            await app.request("/hooks/activity", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-alchemy-signature": crypto.createHmac("sha256", "activity").update(body).digest("hex"),
+              },
+              body,
+            });
+          })
+          .catch(() => undefined);
+      });
       const workers = [
         allowWorker({ allower: privateKeyToAccount(padHex("0xa11")), bullmq, database }),
         creditWorker({ bullmq, database, onesignal }),
-        pokeWorker({ bullmq, onesignal, poker: privateKeyToAccount(padHex("0xb0b")), segment }),
+        poke,
         refundWorker({
           bullmq,
           database,
