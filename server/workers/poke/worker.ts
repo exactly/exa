@@ -189,6 +189,7 @@ export default function worker({
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
         let poked = false;
+        let moved = false;
         const unfunded =
           !job.data.credit &&
           balances.some(({ balance }) => balance > 0n) &&
@@ -247,6 +248,7 @@ export default function worker({
           }
           if (reason === MARKET_FROZEN) continue;
           if (!receipt) {
+            if (reason === NO_BALANCE) moved = true;
             pending.push(asset);
             continue;
           }
@@ -268,7 +270,7 @@ export default function worker({
         }
         const users = [job.data.pandaId, job.data.otherPandaId].flatMap((user) => (user ? [user] : []));
         await Promise.all([
-          poked &&
+          (poked || moved) &&
             users.length > 0 &&
             remember(bullmq, users, job.data.account, chain.id).catch((error: unknown) =>
               captureException(error, { level: "warning", tags: { chainId: chain.id } }),
