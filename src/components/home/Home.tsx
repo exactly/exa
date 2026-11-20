@@ -41,6 +41,7 @@ import reportError from "../../utils/reportError";
 import { activityOptions, cardModeMutationOptions, isOffboarded, refreshActivity } from "../../utils/server";
 import { check } from "../../utils/update";
 import useAccount from "../../utils/useAccount";
+import useBeginKYC from "../../utils/useBeginKYC";
 import useBusiness from "../../utils/useBusiness";
 import useCardFunds from "../../utils/useCardFunds";
 import useCardInstallments from "../../utils/useCardInstallments";
@@ -145,6 +146,7 @@ export default function Home() {
   const { markets } = useMarkets();
   const funds = useCardFunds();
   const { approved: isKYCApproved, status: kycStatus, isFetched: isKYCFetched } = useKYC();
+  const beginKYC = useBeginKYC();
   const {
     data: card,
     error: cardError,
@@ -398,7 +400,7 @@ export default function Home() {
                   />
                 )}
                 {!business && isKYCFetched && (!isKYCApproved || !deployed) && (
-                  <GettingStarted isDeployed={deployed} kyc={kycStatus} />
+                  <GettingStarted beginKYC={beginKYC} isDeployed={deployed} kyc={kycStatus} />
                 )}
               </View>
             )}
