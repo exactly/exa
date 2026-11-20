@@ -35,7 +35,6 @@ export default function usePendingOperations() {
           }
         : skipToken,
       gcTime: 0,
-      refetchInterval: 30_000,
     })),
     combine: useCallback(
       <T>(results: UseQueryResult<T[]>[]) => ({
