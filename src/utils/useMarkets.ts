@@ -30,10 +30,10 @@ export default function useMarkets(
   const nextMaturity = now - (now % MATURITY_INTERVAL) + MATURITY_INTERVAL;
   return {
     markets,
+    balances: result.data?.balances,
     supportedAssets,
     rateSnapshot: result.data?.snapshot,
     floatingAssetsAverage: result.data?.floatingAssetsAverage,
-    balance: result.data?.balance,
     received: result.data?.received,
     timestamp,
     firstMaturity: nextMaturity + MATURITY_INTERVAL * Number(nextMaturity - now < MIN_BORROW_INTERVAL),
