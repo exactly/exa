@@ -9,16 +9,16 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import errorToast from "../../utils/errorToast";
 import { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import useBeginKYC from "../../utils/useBeginKYC";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-export default function Intro() {
+import type useBeginKYC from "../../utils/useBeginKYC";
+
+export default function Intro({ beginKYC: { mutate, isPending } }: { beginKYC: ReturnType<typeof useBeginKYC> }) {
   const { t } = useTranslation();
-  const { mutate, isPending } = useBeginKYC();
   return (
     <SafeView fullScreen backgroundColor="backgroundSoft">
       <View fullScreen padded gap="s7">
