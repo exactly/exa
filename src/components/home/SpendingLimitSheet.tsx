@@ -4,8 +4,6 @@ import { Pressable } from "react-native";
 
 import { XStack, YStack } from "tamagui";
 
-import chain from "@exactly/common/generated/chain";
-
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
@@ -32,13 +30,12 @@ export default function SpendingLimitSheet({ onClose, open }: { onClose: () => v
               <YStack gap="s4">
                 <Text subHeadline secondary>
                   <Trans
-                    i18nKey="The maximum amount you can spend using <highlight>Pay Now</highlight>. Each purchase is deducted from your USDC balance on {{chain}} immediately."
-                    values={{ chain: chain.name }}
+                    i18nKey="The maximum amount you can spend using <highlight>Pay Now</highlight>. Each purchase is deducted from your USDC balance immediately."
                     components={{ highlight: <Text subHeadline emphasized color="cardDebitInteractive" /> }}
                   />
                 </Text>
                 <Text subHeadline secondary>
-                  {t("Other assets and USDC on other networks don’t count toward this limit.")}
+                  {t("Your USDC on every network counts toward this limit. Other assets don’t.")}
                 </Text>
                 <Text subHeadline secondary>
                   {t("Any outstanding Pay Later balance also reduces your available spending limit.")}
