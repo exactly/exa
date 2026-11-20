@@ -133,7 +133,6 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
       - scrollUntilVisible: { element: Done }
       - tapOn: { text: Done, below: Congratulations.* }
-      - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow:
     when: { visible: Getting Started, true: "${persona != 'sandbox'}" }
     commands:
@@ -141,6 +140,5 @@ appId: ${APP_ID ?? "app.exactly"}
       - runScript:
           file: ../dist/approveKYC.js
           env: { credentialId: "${output.credential}" }
-- tapOn: Home
-- assertNotVisible: Getting Started
+- extendedWaitUntil: { notVisible: Getting Started, timeout: 30000 }
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
