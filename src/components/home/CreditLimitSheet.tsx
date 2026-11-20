@@ -4,8 +4,6 @@ import { Pressable } from "react-native";
 
 import { YStack } from "tamagui";
 
-import chain from "@exactly/common/generated/chain";
-
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
@@ -27,8 +25,7 @@ export default function CreditLimitSheet({ onClose, open }: { onClose: () => voi
               <YStack gap="s4">
                 <Text subHeadline secondary>
                   <Trans
-                    i18nKey="The maximum amount you can spend using <highlight>Pay Later</highlight>. It’s based on the value of your collateral assets on {{chain}} and updates as their value changes."
-                    values={{ chain: chain.name }}
+                    i18nKey="The maximum amount you can spend using <highlight>Pay Later</highlight>. It’s based on the value of your collateral assets on every network and updates as their value changes."
                     components={{ highlight: <Text subHeadline emphasized color="cardCreditInteractive" /> }}
                   />
                 </Text>
@@ -39,8 +36,7 @@ export default function CreditLimitSheet({ onClose, open }: { onClose: () => voi
                 </Text>
                 <Text subHeadline secondary>
                   {t(
-                    "Your limit adds up the borrowing power of each collateral asset on {{chain}}. Deposits on other networks don’t count toward it. Any outstanding Pay Later balance also reduces your available credit limit.",
-                    { chain: chain.name },
+                    "Your limit adds up the borrowing power of each collateral asset on every network. Any outstanding Pay Later balance also reduces your available credit limit.",
                   )}
                 </Text>
               </YStack>
