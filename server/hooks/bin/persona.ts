@@ -4,6 +4,7 @@ import { Redis } from "ioredis";
 
 import * as schema from "../../database/schema";
 import supervise, { disabled, own } from "../../supervise";
+import { publisher } from "../../utils/events";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
@@ -36,7 +37,7 @@ supervise(
     ),
     secret("persona-persona-webhook-secret", secrets),
     secret("redis-url", secrets)
-      .then((url) => new Redis(url))
+      .then((url) => publisher(new Redis(url)))
       .then((redis) => [redis, createAllow(redis)] as const),
     Promise.all([secret("persona-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),

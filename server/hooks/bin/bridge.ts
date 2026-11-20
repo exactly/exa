@@ -1,8 +1,10 @@
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { Redis } from "ioredis";
 
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
+import { publisher } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import createBridge from "../../utils/ramps/bridge";
@@ -27,12 +29,14 @@ supervise(
     Promise.all([secret("bridge-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
+    secret("redis-url", secrets).then((url) => publisher(new Redis(url))),
     secret("bridge-segment-write-key", secrets).then((key) => createSegment(key)),
     secret("bridge-webhook-public-key", secrets),
-  ]).then(([provider, database, onesignal, persona, sardine, segment, bridgeWebhookKey]) =>
+  ]).then(([provider, database, onesignal, persona, sardine, redis, segment, bridgeWebhookKey]) =>
     own(
       bridge({ bridge: provider, bridgeWebhookKey, database, onesignal, persona, sardine, segment }),
       () => database.$client.end(),
+      () => redis.quit(),
       () => secrets.close(),
       () => segment.close(),
     ),
