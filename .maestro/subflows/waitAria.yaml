@@ -1,0 +1,9 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+# HACK https://github.com/mobile-dev-inc/Maestro/issues/2914
+- runFlow:
+    when: { true: "${maestro.platform != 'web'}" }
+    commands: [{ extendedWaitUntil: { visible: "${aria}", timeout: 60000 } }]
+- runFlow:
+    when: { platform: web }
+    commands: [{ extendedWaitUntil: { visible: { id: "${aria}" }, timeout: 60000 } }]
