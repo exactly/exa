@@ -37,6 +37,7 @@ import chain, {
   chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
+  exaPluginAbi,
   exaPreviewerAbi,
   firewallAbi,
   marketAbi,
@@ -841,6 +842,52 @@ describe("poke worker", () => {
       ).toBeCloseTo(Number(deposit) / 1e18, 9);
     }
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("refreshes liquidity when another poker deposits first", async () => {
+    const pandaId = `poke-${account}`;
+    await mint(token, account, parseEther("1"));
+    await jobFinished({ ...request, assets: [token], pandaId });
+    await bullmq.del(key(pandaId));
+    await mint(token, account, parseEther("2"));
+    const readContract = publicClient.readContract;
+    async function live() {
+      return floatingWETH(
+        await readContract({ address: previewerAddress, abi: previewerAbi, functionName: "exactly", args: [account] }),
+      );
+    }
+    let before: bigint | undefined;
+    vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
+      const result = await readContract(parameters as never);
+      if (before === undefined && parameters.functionName === "balanceOf" && parameters.args?.includes(account)) {
+        await publicClient.waitForTransactionReceipt({
+          hash: await walletClient.writeContract({
+            address: account,
+            abi: exaPluginAbi,
+            functionName: "poke",
+            args: [marketWETHAddress],
+          }),
+        });
+        before = await live();
+      }
+      return result;
+    });
+    const add = vi.spyOn(Queue.prototype, "add");
+
+    const job = await jobFinished({ ...request, assets: [token], pandaId });
+
+    expect(before).toBeGreaterThan(0n);
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+    ]);
+    const stored = floatingWETH(
+      deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(pandaId), String(chain.id))) ?? "[]",
+      ),
+    );
+    expect(stored).toBeGreaterThanOrEqual(before ?? 0n);
+    expect(stored).toBeLessThanOrEqual(await live());
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures liquidity refresh failures", async () => {
@@ -2285,6 +2332,12 @@ async function getMarket(address: Address, asset: Address) {
 }
 
 const getWETHMarket = (address: Address) => getMarket(address, token);
+
+function floatingWETH(positions: readonly { floatingDepositAssets: bigint; market: string }[]) {
+  const position = positions.find(({ market }) => market === marketWETHAddress);
+  if (!position) throw new Error("missing weth position");
+  return position.floatingDepositAssets;
+}
 
 async function getAnvil2Market(address: Address, market: `0x${string}`) {
   const [shares, listing, entered] = await Promise.all([
