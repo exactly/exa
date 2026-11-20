@@ -617,6 +617,10 @@ export async function getStatementActivity(maturity: number) {
 }
 
 let authenticating: Promise<void> | undefined;
+export function authenticated() {
+  return safeParse(Auth, queryClient.getQueryData(["auth"])).success;
+}
+
 export async function auth() {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
