@@ -39,6 +39,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { setCardStatus, type CardDetails } from "../../utils/server";
 import AnimatedView from "../shared/AnimatedView";
+import Skeleton from "../shared/Skeleton";
 import Switch from "../shared/Switch";
 import Text from "../shared/Text";
 
@@ -54,6 +55,7 @@ export default function CardStatus({
   onLearnMorePress,
   onModeChange,
   onSpendingLimitInfoPress,
+  pending,
   spendingLimit,
 }: {
   collateral: bigint;
@@ -66,6 +68,7 @@ export default function CardStatus({
   onLearnMorePress: () => void;
   onModeChange: (mode: number) => void;
   onSpendingLimitInfoPress: () => void;
+  pending: boolean;
   spendingLimit: bigint;
   spotlightRef?: React.RefObject<null | RNView>;
 }) {
@@ -260,6 +263,7 @@ export default function CardStatus({
             mode={mode}
             onCreditLimitInfoPress={onCreditLimitInfoPress}
             onSpendingLimitInfoPress={onSpendingLimitInfoPress}
+            pending={pending}
             spendingLimit={spendingLimit}
           />
         </AnimatedView>
@@ -411,6 +415,7 @@ function LimitPaginator({
   mode,
   onCreditLimitInfoPress,
   onSpendingLimitInfoPress,
+  pending,
   spendingLimit,
 }: {
   collateral: bigint;
@@ -418,6 +423,7 @@ function LimitPaginator({
   mode: number;
   onCreditLimitInfoPress: () => void;
   onSpendingLimitInfoPress: () => void;
+  pending: boolean;
   spendingLimit: bigint;
 }) {
   const {
@@ -460,14 +466,18 @@ function LimitPaginator({
               </Text>
               <Info size={16} color="uiInfoSecondary" />
             </XStack>
-            <Text title3 aria-label={hidden ? "***" : `$${spending}`}>
-              <Text aria-hidden secondary>
-                $
+            {pending ? (
+              <Skeleton height={24} width={100} />
+            ) : (
+              <Text title3 aria-label={hidden ? "***" : `$${spending}`}>
+                <Text aria-hidden secondary>
+                  $
+                </Text>
+                <Text aria-hidden sensitive emphasized>
+                  {spending}
+                </Text>
               </Text>
-              <Text aria-hidden sensitive emphasized>
-                {spending}
-              </Text>
-            </Text>
+            )}
           </XStack>
           <XStack
             width={width}
@@ -487,20 +497,28 @@ function LimitPaginator({
                 </Text>
                 <Info size={16} color="uiInfoSecondary" />
               </XStack>
-              <Text sensitive footnote secondary>
-                {t("Collateral {{value}}", {
-                  value: `$${(Number(collateral) / 1e18).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                })}
-              </Text>
+              {pending ? (
+                <Skeleton height={16} width={120} />
+              ) : (
+                <Text sensitive footnote secondary>
+                  {t("Collateral {{value}}", {
+                    value: `$${(Number(collateral) / 1e18).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                  })}
+                </Text>
+              )}
             </YStack>
-            <Text title3 aria-label={hidden ? "***" : `$${credit}`}>
-              <Text aria-hidden secondary>
-                $
+            {pending ? (
+              <Skeleton height={24} width={100} />
+            ) : (
+              <Text title3 aria-label={hidden ? "***" : `$${credit}`}>
+                <Text aria-hidden secondary>
+                  $
+                </Text>
+                <Text aria-hidden sensitive emphasized>
+                  {credit}
+                </Text>
               </Text>
-              <Text aria-hidden sensitive emphasized>
-                {credit}
-              </Text>
-            </Text>
+            )}
           </XStack>
         </XStack>
       )}
