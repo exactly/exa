@@ -137,6 +137,7 @@ import { attempts, type Job as Check } from "../../workers/pay/job";
 import createPay from "../../workers/pay/queue";
 import createPayWorker from "../../workers/pay/worker";
 import anvilClient from "../anvilClient";
+import listen from "../events";
 import { finished, tip } from "../redis";
 
 import type * as sentry from "@sentry/node";
@@ -175,7 +176,7 @@ beforeAll(async () => {
   keeper = wallet(privateKeyToAccount(padHex("0x69")));
 });
 
-afterAll(() => Promise.all([checks.close(), results.close(), pay.close()]));
+afterAll(() => Promise.all([checks.close(), results.close(), pay.close(), blockHook.close()]));
 
 describe("initialization", () => {
   const existing: Awaited<ReturnType<typeof getWebhooks>>[number] = {
@@ -197,7 +198,7 @@ describe("initialization", () => {
     onTestFinished(() => {
       vi.mocked(createWebhook).mockImplementation(create);
     });
-    const currentHook = createBlockHook(defaults);
+    const currentHook = testHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
@@ -213,7 +214,7 @@ describe("initialization", () => {
     onTestFinished(() => {
       vi.mocked(createWebhook).mockImplementation(create);
     });
-    const currentHook = createBlockHook(defaults);
+    const currentHook = testHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
@@ -229,7 +230,7 @@ describe("initialization", () => {
         ? Promise.resolve(new Response("unavailable", { status: 503 }))
         : fetch(input, init),
     );
-    const currentHook = createBlockHook(defaults);
+    const currentHook = testHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(created()).toHaveLength(1);
@@ -241,7 +242,7 @@ describe("initialization", () => {
   });
 
   it("keeps a webhook whose url carries its query hash and retires the others", async () => {
-    await createBlockHook(defaults).ready;
+    await testHook(defaults).ready;
     const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
     vi.mocked(createWebhook).mockClear();
@@ -261,7 +262,7 @@ describe("initialization", () => {
         ? Promise.resolve(new Response())
         : fetch(input, init),
     );
-    const currentHook = createBlockHook(defaults);
+    const currentHook = testHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(options.webhook_url).toBe(
@@ -301,7 +302,7 @@ describe("initialization", () => {
         ? Promise.reject(new ExecutionRevertedError())
         : readContract(parameters),
     );
-    await createBlockHook(defaults).ready;
+    await testHook(defaults).ready;
     const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
@@ -356,7 +357,7 @@ describe("initialization", () => {
       ) as Hex,
     });
     onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
-    await createBlockHook({ ...defaults, chainId: optimism.id }).ready;
+    await testHook({ ...defaults, chainId: optimism.id }).ready;
     const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
@@ -400,7 +401,7 @@ describe("initialization", () => {
         ? Promise.resolve(new Response())
         : fetch(input, init),
     );
-    await createBlockHook(defaults).ready;
+    await testHook(defaults).ready;
     const options = created(network.alchemyNetwork).at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
@@ -430,7 +431,7 @@ describe("initialization", () => {
   it("fails without a signing key when initialization fails", async () => {
     const error = new Error("discovery failed");
     vi.mocked(getWebhooks).mockRejectedValueOnce(error);
-    const currentHook = createBlockHook(defaults);
+    const currentHook = testHook(defaults);
 
     await expect(currentHook.ready).rejects.toBe(error);
   });
@@ -977,7 +978,7 @@ describe("proposal", () => {
           parameters.functionName === "EXA_PLUGIN" ? Promise.reject(error) : readContract(parameters),
         );
       const zadd = spyZadd();
-      const currentHook = createBlockHook(defaults);
+      const currentHook = testHook(defaults);
       const currentClient = testClient(currentHook.app);
       await currentHook.ready.catch(() => undefined);
 
@@ -1198,6 +1199,7 @@ describe("proposal", () => {
     afterEach(() => vi.useRealTimers());
 
     it("executes the proposal", async () => {
+      const events = listen(bobAccount);
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValueOnce({ WALLET_ARG: [settlement] });
@@ -1222,6 +1224,8 @@ describe("proposal", () => {
         hasExpectedTransfers(receipts, [{ receiver: getAddress(padHex("0x69", { size: 20 })), amount: 3_000_000n }]),
       ).toBe(true);
       expect(removed).toStrictEqual([1]);
+      await vi.waitFor(() => expect(events.mock.calls.filter(([kind]) => kind === "proposals")).toHaveLength(2));
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith("activity"), { timeout: 10_000 });
       expect(getSettlements).toHaveBeenCalledOnce();
       expect(getPaymentLock).not.toHaveBeenCalled();
       expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
@@ -3402,6 +3406,7 @@ describe("legacy withdraw", () => {
 
   it("sends withdraw notification when keeper returns receipt", async () => {
     const setUser = await spyScopeSetUser();
+    const events = listen(withdrawAccount);
     const amount = 1_375_000n;
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const removals = waitForRemovals([match]);
@@ -3409,9 +3414,10 @@ describe("legacy withdraw", () => {
     vi.spyOn(ensClient, "getEnsName").mockResolvedValue("alice.eth");
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    const blockNumber = await anvilClient.getBlockNumber();
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
-        ? Promise.resolve({ status: "success" } as TransactionReceipt)
+        ? Promise.resolve({ status: "success", blockNumber } as TransactionReceipt)
         : exaSend(span, call, options),
     );
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
@@ -3440,6 +3446,9 @@ describe("legacy withdraw", () => {
     expect(vi.mocked(captureException).mock.calls.filter((call) => match.capture(call))).toEqual([]);
     expect(refresh).toHaveBeenCalledWith(database, redis, withdrawAccount, chain.id);
     expect(setUser).toHaveBeenCalledWith({ id: withdrawAccount });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    expect(events).toHaveBeenCalledWith("proposals");
+    expect(events).toHaveBeenCalledWith("activity");
   });
 
   it("sends withdraw notification with shortened receiver when ens is missing", async () => {
@@ -4923,7 +4932,7 @@ describe("pay", () => {
       const response = await deliver(receipt, withdraw);
 
       expect(response.status).toBe(200);
-      expect(select).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalledWith({ rejected: expect.anything() }); // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -4952,9 +4961,11 @@ describe("pay", () => {
       vi.mocked(captureException).mockClear();
       vi.mocked(core.captureException).mockClear();
       const error = new Error("database down");
-      vi.spyOn(database, "select").mockReturnValueOnce({
-        from: () => ({ where: () => Promise.reject(error) }),
-      } as never);
+      const select = database.select.bind(database);
+      vi.spyOn(database, "select").mockImplementation(((fields?: object) =>
+        fields && "rejected" in fields
+          ? { from: () => ({ where: () => Promise.reject(error) }) }
+          : select(fields as never)) as never);
 
       const redelivered = await deliver(receipt, withdraw);
 
@@ -10043,4 +10054,10 @@ function mockCredit(respond: () => Promise<Response>) {
     typeof input === "string" && input.includes("/accounting/net-balance") ? reads() : fetch(input, init),
   );
   return reads;
+}
+
+function testHook(options: Parameters<typeof createBlockHook>[0]) {
+  const hook = createBlockHook(options);
+  onTestFinished(() => hook.close());
+  return hook;
 }
