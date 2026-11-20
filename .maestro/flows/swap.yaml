@@ -16,9 +16,13 @@ env:
 - tapOn: I already have an account
 - assertVisible: Good (morning|afternoon|evening)!
 - assertTrue: '${http.post("http://localhost:3000/e2e/hold", { body: output.credential }).ok}'
-- runFlow:
-    file: ../subflows/poll.yaml
-    env: { until: 'http.get("http://localhost:3000/e2e/hold?credential=" + encodeURIComponent(output.credential)).ok' }
+- evalScript: ${output.deadline = Date.now() + 60000; output.held = false}
+- repeat:
+    while: { true: "${!output.held && Date.now() < output.deadline}" }
+    commands:
+      - tapOn: Home
+      - evalScript: ${output.held = http.get("http://localhost:3000/e2e/hold?credential=" + encodeURIComponent(output.credential)).ok}
+- assertTrue: ${output.held}
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Settings } }
 - tapOn: Logout
 - runFlow: ../subflows/signIn.yaml
@@ -55,9 +59,8 @@ env:
     env: { network: Anvil2, after: "${output.block}", to: "${output.account}", amount: "4", asset: USDC }
 - assertVisible: completed
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
-- runFlow:
-    file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending operations, tap: Home }
+- tapOn: Home
+- runFlow: { file: ../subflows/waitWhileAria.yaml, env: { aria: Pending operations } }
 - extendedWaitUntil: { notVisible: ".+ arrived on Anvil", timeout: 15000 }
 - tapOn: Activity
 - tapOn: Moved to Anvil
