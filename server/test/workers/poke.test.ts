@@ -758,6 +758,40 @@ describe("poke worker", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("refreshes liquidity when another poker deposits first", async () => {
+    const deposit = parseEther("2");
+    const pandaId = `poke-${account}`;
+    await mint(token, account, deposit);
+    await jobFinished({ ...request, assets: [token], pandaId });
+    await bullmq.del(key(pandaId));
+    const readContract = publicClient.readContract;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "balanceOf" && parameters.args?.includes(account)
+        ? Promise.resolve(deposit)
+        : readContract(parameters as never),
+    );
+    const live = async () =>
+      floatingWETH(
+        await readContract({ address: previewerAddress, abi: previewerAbi, functionName: "exactly", args: [account] }),
+      );
+    const add = vi.spyOn(Queue.prototype, "add");
+    const before = await live();
+
+    const job = await jobFinished({ ...request, assets: [token], pandaId });
+
+    expect(credits(add)).toStrictEqual([
+      ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
+    ]);
+    const stored = floatingWETH(
+      deserialize<{ floatingDepositAssets: bigint; market: string }[]>(
+        (await bullmq.hget(key(pandaId), String(chain.id))) ?? "[]",
+      ),
+    );
+    expect(stored).toBeGreaterThanOrEqual(before);
+    expect(stored).toBeLessThanOrEqual(await live());
+    expect(captures()).toStrictEqual([]);
+  });
+
   it("captures liquidity refresh failures", async () => {
     const error = new Error("redis down");
     await anvilClient.setBalance({ address: account, value: parseEther("5") });
@@ -1670,6 +1704,12 @@ async function getMarket(address: Address, asset: Address) {
 }
 
 const getWETHMarket = (address: Address) => getMarket(address, token);
+
+function floatingWETH(positions: readonly { floatingDepositAssets: bigint; market: string }[]) {
+  const position = positions.find(({ market }) => market === marketWETHAddress);
+  if (!position) throw new Error("missing weth position");
+  return position.floatingDepositAssets;
+}
 
 async function getAnvil2Market(address: Address, market: `0x${string}`) {
   const [shares, listing, entered] = await Promise.all([
