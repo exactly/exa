@@ -24,7 +24,7 @@ import { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
-import useReceiveNetworks, { cardNetworks as cards } from "../../utils/useReceiveNetworks";
+import useReceiveNetworks, { useCardNetworks } from "../../utils/useReceiveNetworks";
 import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -84,11 +84,9 @@ export default function Network() {
       ),
     [networkMarkets, asset],
   );
-  const others = useMemo(
-    () => new Set([...matches.keys()].filter((id) => !remotes.has(id) || !cards.has(id))),
-    [matches, remotes],
-  );
+  const others = useMemo(() => new Set([...matches.keys()].filter((id) => !remotes.has(id))), [matches, remotes]);
   const { networks: deployable } = useReceiveNetworks(others);
+  const { networks: cards, isPending: checking } = useCardNetworks();
   if (!asset) return <Redirect href="/add-funds/assets" />;
   const collateral = supportedAssets.includes(asset);
   const receivable = isPending || !tokens || collateral || matches.has(chain.id);
@@ -102,7 +100,7 @@ export default function Network() {
   );
   const receiving = usable.length > 0 && receivable && !usable.some(({ id }) => id === chain.id) ? [chain] : [];
   const listed = [...receiving, ...deployable];
-  const settled = !isPending && [...cards].every((id) => id === chain.id || !loading.has(id));
+  const settled = !isPending && !checking && [...cards].every((id) => id === chain.id || !loading.has(id));
   function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {
     const target = variant === "bridge" ? { target: names } : {};
     router.push({
