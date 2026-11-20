@@ -173,7 +173,9 @@ export function isRestricted(
   return restrictedCountries.has(country ?? "") && isStock(allowlists, token);
 }
 
-export type HeldToken = TokenAmount & { at: number };
+export function scansOptions(account: Address | undefined) {
+  return queryOptions<Record<number, number>>({ queryKey: ["lifi", "scans", account] });
+}
 
 export function balancesOptions(account: Address | undefined) {
   return queryOptions({
@@ -184,8 +186,8 @@ export function balancesOptions(account: Address | undefined) {
     meta: { events: ["activity", "card"] },
     queryFn: streamedQuery({
       refetchMode: "append",
-      initialValue: {} as Record<number, HeldToken[]>,
-      reducer: (balances, chunk: Record<number, HeldToken[]>) =>
+      initialValue: {} as Record<number, TokenAmount[]>,
+      reducer: (balances, chunk: Record<number, TokenAmount[]>) =>
         Object.fromEntries(Object.entries({ ...balances, ...chunk }).filter(([, tokens]) => tokens.length > 0)),
       async *streamFn({ signal }) {
         if (!account) return;
@@ -195,12 +197,16 @@ export function balancesOptions(account: Address | undefined) {
           knownTokens.get(lifiTokens) ??
           new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
         knownTokens.set(lifiTokens, known);
-        const balances: Record<number, HeldToken[]> = {};
-        for await (const [id, holdings, at] of getWalletBalances(account, lifiTokens, chains, signal)) {
+        const balances: Record<number, TokenAmount[]> = {};
+        for await (const [id, holdings, at, failed] of getWalletBalances(account, lifiTokens, chains, signal)) {
           balances[id] = holdings.flatMap(({ address, amount }) => {
             const token = known.get(`${id}:${address.toLowerCase()}`);
-            return token ? [{ ...token, amount, at }] : [];
+            return token ? [{ ...token, amount }] : [];
           });
+          queryClient.setQueryData(
+            scansOptions(account).queryKey,
+            ({ [id]: _, ...scans }: Record<number, number> = {}) => (failed ? scans : { ...scans, [id]: at }),
+          );
           yield balances;
         }
       },
@@ -668,7 +674,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
                   if (amount > 0n) held.push({ address: contractAddress, amount });
                 }
               }
-              return [id, held, at] as const;
+              return [id, held, at, false] as const;
             }
           } catch (error) {
             if (id !== chain.id) throw error;
@@ -704,7 +710,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
               return amount > 0n ? [{ address, amount }] : [];
             });
           }),
-        ).then((results) => [id, results.flat(), at] as const);
+        ).then((results) => [id, results.flat(), at, false] as const);
       } catch (error) {
         if (id === chain.id) throw error;
         failures.push({ active: AppState.currentState === "active", error, id });

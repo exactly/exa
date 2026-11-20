@@ -171,7 +171,7 @@ const dehydrateOptions = {
     ].includes(queryKey[0] as string) &&
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
-    !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
+    !(queryKey[0] === "lifi" && queryKey[1] !== "balances" && queryKey[1] !== "scans") &&
     !(
       queryKey[0] === "ramp" &&
       (queryKey[1] === "kyc-tokens" ||
@@ -227,6 +227,7 @@ queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.sta
 queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["sheets"], { gcTime: Infinity, queryFn: skipToken });
+queryClient.setQueryDefaults(["lifi", "scans"], { gcTime: Infinity, queryFn: skipToken, staleTime: Infinity });
 queryClient.setQueryDefaults(["update"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["readContract"], {
   queryFn: () => {
