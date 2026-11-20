@@ -38,6 +38,5 @@ appId: ${APP_ID ?? "app.exactly"}
       amount: "${amount}"
       receiver: "${receiver ?? output.account}"
 - tapOn: { text: Close, below: Funding request sent }
-- runFlow:
-    file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending operations, tap: Home }
+- tapOn: Home
+- runFlow: { file: ../subflows/waitWhileAria.yaml, env: { aria: Pending operations } }

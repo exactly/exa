@@ -155,9 +155,7 @@ appId: ${APP_ID ?? "app.exactly"}
     commands:
       - assertVisible: ${asset} on ${destination}
       - runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- runFlow:
-    file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending operations, tap: Home }
+- runFlow: { file: waitWhileAria.yaml, env: { aria: Pending operations } }
 - runFlow:
     when: { true: "${!!destination}" }
     commands: [{ extendedWaitUntil: { notVisible: ".+ arrived on .+", timeout: 15000 } }]
