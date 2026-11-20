@@ -39,6 +39,7 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
+import listen from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
@@ -3878,6 +3879,7 @@ describe("manteca hook", () => {
     };
 
     it("tracks and notifies when the crypto platform becomes active", async () => {
+      const events = listen(account);
       vi.spyOn(segment, "track").mockReturnValue();
 
       await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
@@ -3888,6 +3890,7 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(captureException).not.toHaveBeenCalled();
+      expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {

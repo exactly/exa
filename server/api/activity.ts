@@ -69,6 +69,7 @@ import { effectiveRate, WAD } from "@exactly/lib";
 import * as indexer from "../database/indexer";
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
+import { checkpointBlock } from "../utils/indexed";
 import { declineKey, declineMessage, collectors as pandaCollectors, programChain, served } from "../utils/panda";
 import { clients } from "../utils/publicClient";
 import Statement from "../utils/Statement";
@@ -629,7 +630,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                 const blocks = new Map(
                   checkpoints
                     .filter(({ chainId }) => charged.has(chainId))
-                    .map(({ chainId, latest }) => [chainId, BigInt(latest.slice(26, 42))]),
+                    .map(({ chainId, latest }) => [chainId, checkpointBlock(latest)]),
                 );
                 if ([...charged].some((chainId) => !blocks.has(chainId))) throw new Error("indexer not ready");
                 const [rows, recent] = await Promise.all([
