@@ -21,8 +21,7 @@ const mock = vi.hoisted(() => {
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
         current().convertBalanceToUsdc(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
-      executeQrPayment: (...parameters: Parameters<Manteca["executeQrPayment"]>) =>
-        current().executeQrPayment(...parameters),
+      executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
         current().getDepositDetails(...parameters),
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
@@ -35,7 +34,7 @@ const mock = vi.hoisted(() => {
       getUser: (...parameters: Parameters<Manteca["getUser"]>) => current().getUser(...parameters),
       initiateOnboarding: (...parameters: Parameters<Manteca["initiateOnboarding"]>) =>
         current().initiateOnboarding(...parameters),
-      lockQrPayment: (...parameters: Parameters<Manteca["lockQrPayment"]>) => current().lockQrPayment(...parameters),
+      lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
       onboarding: (...parameters: Parameters<Manteca["onboarding"]>) => current().onboarding(...parameters),
       uploadIdentityFile: (...parameters: Parameters<Manteca["uploadIdentityFile"]>) =>
         current().uploadIdentityFile(...parameters),
