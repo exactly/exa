@@ -19,7 +19,7 @@ supervise(
   Promise.all([
     secret("activity-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
     postgres("activity", secrets).then((client) => drizzle({ client, schema })),
-    secret("activity-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("activity-onesignal-api-keys", secrets).then(createOnesignal),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
       .then((redis) => [redis, createPoke(redis)] as const),

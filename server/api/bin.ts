@@ -49,7 +49,7 @@ supervise(
       ? undefined
       : Promise.all([
           redisUrl.then((url) => connect(url)),
-          secret("api-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+          secret("api-onesignal-api-keys", secrets).then(createOnesignal),
         ]).then(([bullmq, onesignal]) => ({ bullmq, onesignal })),
     Promise.all([secret("api-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),

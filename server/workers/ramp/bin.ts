@@ -21,7 +21,7 @@ supervise(
       createManteca(key, url),
     ),
     postgres("ramp", secrets).then((client) => drizzle({ client, schema })),
-    secret("ramp-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("ramp-onesignal-api-keys", secrets).then(createOnesignal),
   ]).then(([bullmq, manteca, database, onesignal]) =>
     own(
       worker({ bullmq, database, manteca, onesignal }),

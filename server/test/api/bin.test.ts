@@ -111,7 +111,7 @@ describe("api bin", () => {
       "api-intercom-identity-key",
       "api-manteca-api-key",
       "manteca-api-url",
-      "api-onesignal-api-key",
+      "api-onesignal-api-keys",
       "api-panda-api-key",
       "panda-api-url",
       "pax-associate-id-key",
@@ -125,7 +125,9 @@ describe("api bin", () => {
       "api-wallet-extension-secret",
     ]);
     expect(new Set(mocks.secret.mock.calls.map(([secret]) => secret))).toStrictEqual(
-      new Set(modules.services.api.secrets.filter((secret) => secret !== "sentry-dsn")),
+      new Set(
+        modules.services.api.secrets.filter((secret) => secret !== "sentry-dsn" && secret !== "api-onesignal-api-key"),
+      ),
     );
     expect(new Set(mocks.secret.mock.calls.map(([, secrets]) => secrets)).size).toBe(1);
     const queue = expect.objectContaining({
@@ -156,7 +158,7 @@ describe("api bin", () => {
     const { database: server } = mocks.api.mock.calls[0]?.[0] as { database: { $client: Pool } };
     const { rows } = await server.$client.query("select current_database()");
     expect(rows).toStrictEqual([{ current_database: "postgres" }]);
-    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("api-onesignal-api-key");
+    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("api-onesignal-api-keys");
     expect(mocks.maturity).toHaveBeenCalledExactlyOnceWith({ bullmq: expect.any(Redis) as Redis, database, onesignal });
     expect(mocks.maturity.mock.calls[0]?.[0].database.$client).toBe(server.$client);
     const bullmq = mocks.maturity.mock.calls[0]?.[0].bullmq;
@@ -308,7 +310,7 @@ describe("api bin", () => {
       "api-intercom-identity-key",
       "api-manteca-api-key",
       "manteca-api-url",
-      "api-onesignal-api-key",
+      "api-onesignal-api-keys",
       "api-panda-api-key",
       "panda-api-url",
       "api-persona-api-key",
