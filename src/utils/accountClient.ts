@@ -74,6 +74,7 @@ import {
   sliceHex,
   trim,
   UnknownRpcError,
+  UnsupportedChainIdError,
   UnsupportedProviderMethodError,
   zeroAddress,
   type Address,
@@ -803,7 +804,8 @@ export async function sendOwnerCalls(parameters: OwnerCalls & { experimental_fal
 export async function sendOwnerCalls(parameters: OwnerCalls): Promise<undefined | { id: string }>;
 export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback, ...parameters }: OwnerCalls) {
   if (getConnection(ownerConfig).chainId !== chainId) await switchChain(ownerConfig, { chainId });
-  const key = `${getConnection(ownerConfig).connector?.uid}:${chainId}`;
+  const { connector } = getConnection(ownerConfig);
+  const key = `${connector?.uid}:${chainId}`;
   try {
     const remembered = unsupported.get(key);
     if (remembered) throw remembered;
@@ -819,7 +821,10 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
             request: (args: { method: string }) =>
               args.method === "wallet_sendCalls"
                 ? Promise.reject(
-                    error.walk((cause) => cause instanceof UnsupportedProviderMethodError)
+                    error.walk(
+                      (cause) =>
+                        cause instanceof UnsupportedProviderMethodError || cause instanceof UnsupportedChainIdError,
+                    )
                       ? new MethodNotSupportedRpcError(error)
                       : error.walk(),
                   )
@@ -830,7 +835,7 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
           account: zeroAddress,
           calls: parameters.calls.map(() => ({ to: zeroAddress })),
           capabilities: parameters.capabilities,
-          forceAtomic: parameters.forceAtomic,
+          forceAtomic: parameters.forceAtomic && !error.walk((cause) => cause instanceof UnsupportedChainIdError),
           experimental_fallback: true,
           experimental_fallbackDelay: 0,
         },
@@ -848,7 +853,10 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
           cause instanceof MethodNotFoundRpcError ||
           cause instanceof MethodNotSupportedRpcError ||
           cause instanceof UnsupportedProviderMethodError,
-      )
+      ) ||
+      (!unsupported.has(key) &&
+        error.walk((cause) => cause instanceof UnsupportedChainIdError) &&
+        (await connector?.getChainId().catch(() => undefined)) === chainId)
     ) {
       unsupported.set(key, error);
     }
