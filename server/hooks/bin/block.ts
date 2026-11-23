@@ -27,7 +27,7 @@ supervise(
     Promise.all([secret("block-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
     ),
-    secret("block-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("block-onesignal-api-keys", secrets).then((key) => createOnesignal(key)),
     Promise.all([secret("block-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
       createPersona(key, url),
     ),
