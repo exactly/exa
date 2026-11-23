@@ -22,7 +22,7 @@ supervise(
       createManteca(key, url),
     ),
     secret("manteca-webhooks-key", secrets),
-    secret("manteca-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("manteca-onesignal-api-keys", secrets).then(createOnesignal),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
       .then((redis) => [redis, createPay(redis)] as const),

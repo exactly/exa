@@ -22,7 +22,7 @@ supervise(
     Promise.all([secret("activity-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
     ),
-    secret("activity-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("activity-onesignal-api-keys", secrets).then(createOnesignal),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
       .then((redis) => [redis, createPoke(redis)] as const),
