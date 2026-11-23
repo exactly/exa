@@ -73,7 +73,7 @@ import listen from "../events";
 import type * as C from "@exactly/common/generated/chain";
 
 const alchemy = createAlchemy("webhooks");
-const onesignal = createOnesignal("onesignal");
+const onesignal = createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}');
 const queue = createPoke(redis);
 const poke = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 
