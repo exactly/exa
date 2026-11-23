@@ -127,7 +127,7 @@ describe("hook bin", () => {
       secrets: [
         "activity-alchemy-webhooks-key",
         "activity-postgres-url",
-        "activity-onesignal-api-key",
+        "activity-onesignal-api-keys",
         "redis-url",
         "activity-sardine-api-key",
         "sardine-api-url",
@@ -153,7 +153,7 @@ describe("hook bin", () => {
         "block-postgres-url",
         "block-manteca-api-key",
         "manteca-api-url",
-        "block-onesignal-api-key",
+        "block-onesignal-api-keys",
         "block-persona-api-key",
         "persona-api-url",
         "redis-url",
@@ -178,7 +178,7 @@ describe("hook bin", () => {
         "bridge-bridge-api-key",
         "bridge-api-url",
         "bridge-postgres-url",
-        "bridge-onesignal-api-key",
+        "bridge-onesignal-api-keys",
         "bridge-persona-api-key",
         "persona-api-url",
         "bridge-sardine-api-key",
@@ -207,7 +207,7 @@ describe("hook bin", () => {
         "manteca-manteca-api-key",
         "manteca-api-url",
         "manteca-webhooks-key",
-        "manteca-onesignal-api-key",
+        "manteca-onesignal-api-keys",
         "redis-url",
         "manteca-sardine-api-key",
         "sardine-api-url",
@@ -233,7 +233,7 @@ describe("hook bin", () => {
       name: "panda",
       secrets: [
         "panda-postgres-url",
-        "panda-onesignal-api-key",
+        "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
         "panda-webhooks-key",
@@ -300,7 +300,9 @@ describe("hook bin", () => {
       expect(new Set(mocks.secret.mock.calls.map(([, client]) => client)).size).toBe(1);
       expect(mocks.signer.mock.calls.map(([role]) => role)).toStrictEqual(accounts);
       const grants = modules.services[name as keyof typeof modules.services];
-      expect(new Set(secrets)).toStrictEqual(new Set(grants.secrets.filter((secret) => secret !== "sentry-dsn")));
+      expect(new Set(secrets)).toStrictEqual(
+        new Set(grants.secrets.filter((secret) => secret !== "sentry-dsn" && secret !== `${name}-onesignal-api-key`)),
+      );
       expect(new Set(accounts)).toStrictEqual(new Set(grants.signers));
       const response = await handle.app.request("/");
       expect(response.status).toBe(200);

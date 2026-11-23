@@ -22,7 +22,7 @@ supervise(
       createBridge(key, url),
     ),
     postgres("bridge", secrets).then((client) => drizzle({ client, schema })),
-    secret("bridge-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("bridge-onesignal-api-keys", secrets).then(createOnesignal),
     Promise.all([secret("bridge-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
       createPersona(key, url),
     ),

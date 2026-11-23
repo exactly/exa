@@ -24,7 +24,7 @@ supervise(
   Promise.all([
     postgres("panda", secrets).then((client) => drizzle({ client, schema })),
     signer("issuer", kms),
-    secret("panda-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("panda-onesignal-api-keys", secrets).then(createOnesignal),
     Promise.all([secret("panda-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),
     ),

@@ -23,7 +23,7 @@ supervise(
   Promise.all([
     secret("redis-url", secrets).then((url) => connect(url)),
     postgres("refund", secrets).then((client) => drizzle({ client, schema })),
-    secret("refund-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("refund-onesignal-api-keys", secrets).then(createOnesignal),
     Promise.all([secret("refund-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),
     ),

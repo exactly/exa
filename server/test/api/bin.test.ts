@@ -4,7 +4,6 @@ import { env } from "node:process";
 import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import appId from "@exactly/common/onesignalAppId.web";
 import modules from "@exactly/infra/utils/modules";
 
 import type * as Supervise from "../../supervise";
@@ -31,7 +30,7 @@ const mocks = {
   intercom: vi.fn<(key: string) => typeof intercom>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
   maturity: vi.fn<(clients: { bullmq: Redis; database: { $client: Pool }; onesignal: object }) => typeof maturity>(),
-  onesignal: vi.fn<(key: string) => object>(),
+  onesignal: vi.fn<(keys: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
   pax: vi.fn<(config: { associateKey: string; key: string; url: string }) => object>(),
   persona: vi.fn<(key: string, url: string) => object>(),
@@ -66,7 +65,6 @@ beforeEach(() => {
   mocks.sardine.mockReset().mockReturnValue(sardine);
   mocks.secret.mockReset().mockImplementation((name) => {
     if (name === "api-events-redis-urls") return Promise.resolve(JSON.stringify([redisUrl]));
-    if (name === "api-onesignal-api-keys") return Promise.resolve(JSON.stringify({ [appId]: "onesignal" }));
     if (name.endsWith("-postgres-url")) return Promise.resolve(postgresUrl);
     return Promise.resolve(name === "redis-url" ? redisUrl : name);
   });
@@ -160,7 +158,7 @@ describe("api bin", () => {
     const { database: server } = mocks.api.mock.calls[0]?.[0] as { database: { $client: Pool } };
     const { rows } = await server.$client.query("select current_database()");
     expect(rows).toStrictEqual([{ current_database: "postgres" }]);
-    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("onesignal");
+    expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("api-onesignal-api-keys");
     expect(mocks.maturity).toHaveBeenCalledExactlyOnceWith({ bullmq: expect.any(Redis) as Redis, database, onesignal });
     expect(mocks.maturity.mock.calls[0]?.[0].database.$client).toBe(server.$client);
     const bullmq = mocks.maturity.mock.calls[0]?.[0].bullmq;
@@ -197,21 +195,6 @@ describe("api bin", () => {
     await expect(redis.ping()).rejects.toThrow("Connection is closed.");
     await expect(bullmq.ping()).rejects.toThrow("Connection is closed.");
   });
-
-  it.each(["onesignal", "[]", JSON.stringify({ other: "onesignal" }), JSON.stringify({ [appId]: "" })])(
-    "rejects invalid onesignal api keys %s",
-    async (keys) => {
-      mocks.secret.mockImplementation((name) => {
-        if (name === "api-events-redis-urls") return Promise.resolve(JSON.stringify([redisUrl]));
-        return Promise.resolve(name === "api-onesignal-api-keys" ? keys : name === "redis-url" ? redisUrl : name);
-      });
-
-      await import("../../api/bin");
-
-      await expect(mocks.supervise.mock.calls[0]?.[1]).rejects.toThrow(new Error("invalid onesignal api keys"));
-      expect(mocks.onesignal).not.toHaveBeenCalled();
-    },
-  );
 
   it("fails ready when maturity fails to start", async () => {
     const quit = vi.spyOn(Redis.prototype, "quit");

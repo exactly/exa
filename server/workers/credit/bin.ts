@@ -17,7 +17,7 @@ supervise(
   Promise.all([
     secret("redis-url", secrets).then((url) => connect(url)),
     postgres("credit", secrets).then((client) => drizzle({ client, schema })),
-    secret("credit-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("credit-onesignal-api-keys", secrets).then(createOnesignal),
   ]).then(([bullmq, database, onesignal]) =>
     own(
       worker({ bullmq, database, onesignal }),
