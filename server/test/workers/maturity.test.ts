@@ -58,7 +58,7 @@ const coordinatorEvents = new QueueEvents("maturity", { connection: bullmq, last
 const worker = maturityWorker({
   bullmq,
   database,
-  onesignal: createOnesignal("onesignal"),
+  onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
 });
 await worker.ready;
 const USDC = 1_000_000n;
@@ -359,7 +359,7 @@ describe("worker", () => {
     const started = maturityWorker({
       bullmq,
       database,
-      onesignal: createOnesignal("onesignal"),
+      onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
     });
     try {
       await started.ready;
@@ -380,7 +380,7 @@ describe("worker", () => {
     const started = maturityWorker({
       bullmq,
       database,
-      onesignal: createOnesignal("onesignal"),
+      onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
     });
     try {
       await expect(started.ready).rejects.toThrow("redis down");
@@ -394,7 +394,11 @@ describe("worker", () => {
 
   it("limits reminder jobs to three across workers", async () => {
     await notificationQueue.removeGlobalConcurrency();
-    const started = maturityWorker({ bullmq, database, onesignal: createOnesignal("onesignal") });
+    const started = maturityWorker({
+      bullmq,
+      database,
+      onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+    });
     try {
       await started.ready;
     } finally {
