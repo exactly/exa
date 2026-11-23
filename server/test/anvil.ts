@@ -376,6 +376,14 @@ async function start(dump = false) {
   }
 
   await verified;
+  const height = await anvilClient.getBlockNumber();
+  await Promise.all(
+    chains.slice(1).map(async (chain) => {
+      const client = createTestClient({ chain, mode: "anvil", transport: http() }).extend(publicActions);
+      const behind = height - (await client.getBlockNumber());
+      if (behind > 0n) await client.mine({ blocks: Number(behind) });
+    }),
+  );
   await started;
 
   if (docker) {
