@@ -114,10 +114,10 @@ export default define({
       secrets: ["anthropic-api-key", "whatsapp-access-token"],
       shared: ["redis-url"],
     },
-    credit: { secrets: ["onesignal-api-key", "postgres-url"], shared: ["redis-url"] },
+    credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
     poke: {
-      secrets: ["onesignal-api-key", "segment-write-key"],
+      secrets: ["onesignal-api-key", "onesignal-api-keys", "segment-write-key"],
       shared: ["redis-url"],
       signers: ["poker"],
     },
@@ -126,7 +126,14 @@ export default define({
       shared: ["manteca-api-url", "redis-url"],
     },
     refund: {
-      secrets: ["panda-api-key", "onesignal-api-key", "postgres-url", "sardine-api-key", "segment-write-key"],
+      secrets: [
+        "panda-api-key",
+        "onesignal-api-key",
+        "onesignal-api-keys",
+        "postgres-url",
+        "sardine-api-key",
+        "segment-write-key",
+      ],
       shared: ["panda-api-url", "redis-url", "sardine-api-url"],
       signers: ["refunder"],
     },
