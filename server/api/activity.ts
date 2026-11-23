@@ -61,12 +61,7 @@ import {
 import { bytesToString, hexToBigInt, hexToBytes, TransactionReceiptNotFoundError, zeroHash } from "viem";
 
 import fixedRate from "@exactly/common/fixedRate";
-import chain, {
-  debtManagerAddress,
-  marketAbi,
-  marketUSDCAddress,
-  marketWETHAddress,
-} from "@exactly/common/generated/chain";
+import chain, { debtManagerAddress, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 import { effectiveRate, WAD } from "@exactly/lib";
@@ -98,8 +93,6 @@ const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received
 
 const fromToken = alias(indexer.tokens, "from_token");
 const toToken = alias(indexer.tokens, "to_token");
-
-const collectors = new Set([...cryptomateCollectors, ...pandaCollectors()].map((a) => a.toLowerCase() as Hex));
 
 export default function route({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
   return new Hono().get(
@@ -401,7 +394,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                   and(eq(toToken.chainId, indexer.swaps.chainId), eq(toToken.address, indexer.swaps.toAsset)),
                 )
                 .where(
-                  and(eq(indexer.swaps.chainId, chain.id), eq(indexer.swaps.account, owner), beyond(indexer.swaps)),
+                  and(
+                    inArray(indexer.swaps.chainId, [...networks.keys()]),
+                    eq(indexer.swaps.account, owner),
+                    beyond(indexer.swaps),
+                  ),
                 )
                 .$dynamic(),
               indexer.swaps,
@@ -512,16 +509,39 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                     .from(indexer.withdraws)
                     .where(
                       and(
-                        eq(indexer.withdraws.chainId, chain.id),
                         eq(indexer.withdraws.account, owner),
                         eq(indexer.withdraws.caller, owner),
-                        inArray(indexer.withdraws.market, [...markets.keys()]),
                         or(
-                          notInArray(indexer.withdraws.receiver, [...collectors, ...plugins, owner]),
-                          and(
-                            inArray(indexer.withdraws.receiver, [...plugins]),
-                            eq(indexer.withdraws.market, marketWETHAddress.toLowerCase() as Hex),
-                          ),
+                          sql`false`,
+                          ...[...networks].flatMap(([chainId, assets]) => {
+                            if (legacy && chainId !== chain.id) return [];
+                            const trusted = [...(installed?.get(chainId) ?? [])];
+                            return and(
+                              eq(indexer.withdraws.chainId, chainId),
+                              inArray(indexer.withdraws.market, [...assets.keys()]),
+                              or(
+                                notInArray(indexer.withdraws.receiver, [...collectors(chainId), ...trusted, owner]),
+                                and(
+                                  inArray(indexer.withdraws.receiver, trusted),
+                                  inArray(indexer.withdraws.market, weth(assets)),
+                                ),
+                              ),
+                              notExists(
+                                database
+                                  .select({ address: indexer.collectors.address })
+                                  .from(indexer.collectors)
+                                  .where(
+                                    and(
+                                      eq(indexer.collectors.chainId, chainId),
+                                      eq(indexer.collectors.address, indexer.withdraws.receiver),
+                                      inArray(indexer.collectors.plugin, trusted),
+                                      sql`(${indexer.collectors.block}, ${indexer.collectors.logIndex}) < (${indexer.withdraws.block}, ${indexer.withdraws.logIndex})`,
+                                      sql`not exists (select 1 from ${indexer.collectors} next where next.chain_id = ${indexer.collectors.chainId} and next.plugin = ${indexer.collectors.plugin} and (next.block, next.log_index) > (${indexer.collectors.block}, ${indexer.collectors.logIndex}) and (next.block, next.log_index) < (${indexer.withdraws.block}, ${indexer.withdraws.logIndex}))`,
+                                    ),
+                                  ),
+                              ),
+                            );
+                          }),
                         ),
                         beyond(indexer.withdraws),
                       ),
@@ -534,10 +554,14 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                   .from(indexer.proposals)
                   .where(
                     and(
-                      eq(indexer.proposals.chainId, chain.id),
                       eq(indexer.proposals.account, owner),
-                      eq(indexer.proposals.market, marketWETHAddress.toLowerCase() as Hex),
                       inArray(indexer.proposals.proposalType, [ProposalType.Withdraw, ProposalType.Redeem]),
+                      or(
+                        sql`false`,
+                        ...[...networks].map(([chainId, assets]) =>
+                          and(eq(indexer.proposals.chainId, chainId), inArray(indexer.proposals.market, weth(assets))),
+                        ),
+                      ),
                     ),
                   ),
                 database
@@ -545,36 +569,52 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                   .from(indexer.legacyProposals)
                   .where(
                     and(
-                      eq(indexer.legacyProposals.chainId, chain.id),
                       eq(indexer.legacyProposals.account, owner),
-                      eq(indexer.legacyProposals.market, marketWETHAddress.toLowerCase() as Hex),
+                      or(
+                        sql`false`,
+                        ...[...networks].map(([chainId, assets]) =>
+                          and(
+                            eq(indexer.legacyProposals.chainId, chainId),
+                            inArray(indexer.legacyProposals.market, weth(assets)),
+                          ),
+                        ),
+                      ),
                     ),
                   )
                   .orderBy(indexer.legacyProposals.block, indexer.legacyProposals.logIndex),
-              ]).then(([withdraw, proposed, legacyProposals]) =>
-                withdraw
+              ]).then(([withdraw, proposed, legacyProposals]) => {
+                const internal = new Set(
+                  [...networks.keys()].flatMap((chainId) =>
+                    [...collectors(chainId), ...(installed?.get(chainId) ?? []), owner].map(
+                      (address) => `${chainId}:${address}`,
+                    ),
+                  ),
+                );
+                return withdraw
                   .map((row) => {
-                    if (!collectors.has(row.receiver) && !plugins.has(row.receiver) && row.receiver !== owner)
-                      return row;
-                    if (row.market !== marketWETHAddress.toLowerCase() || !plugins.has(row.receiver)) return;
+                    if (!internal.has(`${row.chainId}:${row.receiver}`)) return row;
                     if (row.proposalManager === row.receiver) {
                       const proposal = legacyProposals.findLast(
-                        ({ plugin, block, logIndex }) =>
+                        ({ chainId, plugin, block, logIndex }) =>
+                          chainId === row.chainId &&
                           plugin === row.receiver &&
                           (block < row.block || (block === row.block && logIndex < row.logIndex)),
                       );
                       return { ...row, receiver: proposal?.receiver ?? row.receiver };
                     }
                     const proposal = proposed.find(
-                      ({ proposalManager, nonce }) => proposalManager === row.proposalManager && nonce === row.nonce,
+                      ({ chainId, proposalManager, nonce }) =>
+                        chainId === row.chainId && proposalManager === row.proposalManager && nonce === row.nonce,
                     );
                     if (!proposal) return;
                     return { ...row, receiver: decodeWithdraw(proposal.data) };
                   })
                   .filter((row) => !!row)
                   .filter(({ usdPrice }) => !legacy || usdPrice !== null)
-                  .map((row) => parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice) })),
-              ),
+                  .map((row) =>
+                    parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice, row.chainId) }),
+                  );
+              }),
           ignore("card") || !first
             ? undefined
             : Promise.all([
@@ -678,13 +718,13 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                     and(
                       eq(indexer.borrows.account, owner),
                       eq(indexer.borrows.caller, owner),
-                      notInArray(indexer.borrows.receiver, [...collectors]),
                       or(
                         sql`false`,
                         ...[...networks].map(([chainId, assets]) =>
                           and(
                             eq(indexer.borrows.chainId, chainId),
                             inArray(indexer.borrows.market, [...assets.keys()]),
+                            notInArray(indexer.borrows.receiver, collectors(chainId)),
                             notExists(
                               database
                                 .select({ address: indexer.collectors.address })
@@ -1629,6 +1669,14 @@ function nonEVM(chainId: bigint, receiver: Hex) {
 }
 
 const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"; // cspell:ignore ABCDEFGHJKLMNPQRSTUVWXY Zabcdefghijkmnopqrstuvwxyz
+
+function collectors(chainId: number) {
+  return [...cryptomateCollectors, ...pandaCollectors(chainId)].map((address) => address.toLowerCase() as Hex);
+}
+
+function weth(assets: ReadonlyMap<Hex, { symbol: string }>) {
+  return [...assets].flatMap(([address, { symbol }]) => (symbol === "WETH" ? [address] : []));
+}
 
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
