@@ -20,7 +20,7 @@ supervise(
       createManteca(key, url),
     ),
     secret("manteca-webhooks-key", secrets),
-    secret("manteca-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
+    secret("manteca-onesignal-api-keys", secrets).then((key) => createOnesignal(key)),
     Promise.all([secret("manteca-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
