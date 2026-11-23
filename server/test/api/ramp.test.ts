@@ -2118,6 +2118,7 @@ describe("ramp api", () => {
       it("locks with the persona dni as sender", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
         const response = await appClient.pay.$post(
@@ -2142,6 +2143,89 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
         });
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
+        expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
+      });
+
+      it("locks at the minimum order", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.10000000" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "0.10000000",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 when the lock is below the minimum order", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.05839416" });
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(Response.json({ order: { min: "0.1", currency: "USD" } }));
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+        expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+          `${env.MANTECA_API_URL}/crypto/v2/info/operation-limits`,
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 503 when the operation limits fail", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.05839416" });
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("internal", { status: 500 }));
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      });
+
+      it("returns 503 when the minimum is in another currency", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.05839416" });
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ order: { min: "100", currency: "ARS" } }));
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unsupported pay minimum currency"), {
+          level: "warning",
+          contexts: { order: { currency: "ARS", min: "100" } },
+        });
       });
 
       it("returns 206 when the qr has no amount", async () => {
@@ -2153,6 +2237,7 @@ describe("ramp api", () => {
           paymentAssetAmount: "0",
           paymentAgainstAmount: "0",
         });
+        const getMinimum = vi.spyOn(manteca, "getMinimum");
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3manualamount" } }, // cspell:ignore manualamount
@@ -2161,6 +2246,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(206);
         await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+        expect(getMinimum).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a qr without settlement currency", async () => {

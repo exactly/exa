@@ -3842,6 +3842,7 @@ describe("pay", () => {
       opHash = padHex(numberToHex(0x44_00 + count), { size: 32 });
       mockReceipt([receiptLog({ receiver: settlement, owner: payer })]);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement });
+      vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
       mockOperation({ success: true });
     });
 
@@ -4423,6 +4424,51 @@ describe("pay", () => {
       await run();
 
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
+    });
+
+    it.each([
+      ["below", "2.449219", false],
+      ["at", "2.449218", true],
+    ])("refunds a payment %s the minimum order only", async (_, min, refunds) => {
+      vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+
+      await appClient.index.$post(withLogs([payment]));
+      await run();
+
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      expect(refundPayment).toHaveBeenCalledTimes(refunds ? 1 : 0);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        refunds
+          ? []
+          : [
+              [
+                new Error("pay refund below minimum"),
+                {
+                  level: "warning",
+                  contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", min } },
+                },
+              ],
+            ],
+      );
+    });
+
+    it("checks again while the minimum order is unavailable", async () => {
+      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no minimum
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
+
+      await appClient.index.$post(withLogs([payment]));
+      const job = await retry();
+
+      expect(job?.failedReason).toBeUndefined();
+      expect(job?.delay).toBe(600_000);
+      expect(getMinimum).toHaveBeenCalledOnce();
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("doesn't refund an operation that sent nothing to the settlement", async () => {

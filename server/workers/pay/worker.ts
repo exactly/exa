@@ -1,7 +1,7 @@
 import { captureEvent, captureException, setTag, setUser, withScope } from "@sentry/node";
 import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
-import { isAddressEqual, parseEventLogs } from "viem";
+import { isAddressEqual, parseEventLogs, parseUnits } from "viem";
 
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
@@ -105,6 +105,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
       }
       if (amount > 0n) {
+        const min = await manteca.getMinimum();
+        if (min === undefined) return later("pay minimum unavailable");
         if (
           job.timestamp - timestamp * 1000 > 24 * 60 * 60_000 ||
           timestamp * 1000 < Date.parse("2026-12-01T00:00:00Z")
@@ -112,6 +114,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           captureException(new Error("pay refund out of window"), {
             level: "error",
             contexts: { refund: { account, userOpHash, amount: String(amount), queued: job.timestamp, timestamp } },
+          });
+        } else if (amount < parseUnits(min, 6)) {
+          captureException(new Error("pay refund below minimum"), {
+            level: "warning",
+            contexts: { refund: { account, userOpHash, amount: String(amount), min } },
           });
         } else {
           const withdraw = await manteca.refundPayment(userOpHash, account, amount).catch(async (error: unknown) => {

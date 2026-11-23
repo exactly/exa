@@ -24,7 +24,7 @@ import {
   type InferInput,
   type InferOutput,
 } from "valibot";
-import { isAddressEqual } from "viem";
+import { isAddressEqual, parseUnits } from "viem";
 
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
@@ -547,6 +547,8 @@ Lock the payment of a merchant QR code for the authenticated user, with the nati
 Send the \`amount\` in the currency of the QR when the QR has none. Without it, such a QR returns \`206\` with the recipient and the currency of the QR as \`asset\`. A QR in a currency without settlement returns \`400\`.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the QR. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
+
+A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
         `,
         tags: ["QR"],
         security: [{ credentialAuth: [] }],
@@ -576,6 +578,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
                       "bad pay",
                       ErrorCodes.NO_CREDENTIAL,
                       Manteca.ErrorCodes.INVALID_AMOUNT,
+                      Manteca.ErrorCodes.INVALID_ORDER_SIZE,
                       Manteca.ErrorCodes.INVALID_PAY,
                       Manteca.ErrorCodes.NO_DOCUMENT,
                       Manteca.ErrorCodes.NO_PERSONA_ACCOUNT,
@@ -584,6 +587,14 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
                   }),
                   { errorMode: "ignore" },
                 ),
+              },
+            },
+          },
+          503: {
+            description: "Minimum order unavailable",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal(ErrorCodes.NO_QUOTE) }), { errorMode: "ignore" }),
               },
             },
           },
@@ -633,6 +644,11 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
+          const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
+          if (!min) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
+          if (parseUnits(lock.paymentAgainstAmount, 8) < parseUnits(min, 8)) {
+            return c.json({ code: Manteca.ErrorCodes.INVALID_ORDER_SIZE }, 400);
+          }
           return c.json(
             {
               code: lock.code,
@@ -640,7 +656,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
               amount: lock.paymentAgainstAmount,
               expireAt: lock.expireAt,
               recipient: lock.paymentRecipientName,
-              receiver: await manteca.getSettlement(asset),
+              receiver,
               asset,
               assetAmount: lock.paymentAssetAmount,
             } satisfies InferOutput<typeof PayLock>,
@@ -665,7 +681,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
         description: `
 Retrieve the status of the QR payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement or one below the minimum order, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired.
         `,
         tags: ["QR"],
         security: [{ credentialAuth: [] }],
