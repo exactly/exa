@@ -29,7 +29,7 @@ export default define({
       ],
     },
     activity: {
-      secrets: ["alchemy-webhooks-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
+      secrets: ["alchemy-webhooks-key", "onesignal-api-key", "onesignal-api-keys", "postgres-url", "sardine-api-key"],
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
@@ -37,6 +37,7 @@ export default define({
         "alchemy-webhooks-key",
         "manteca-api-key",
         "onesignal-api-key",
+        "onesignal-api-keys",
         "persona-api-key",
         "postgres-url",
         "segment-write-key",
@@ -48,6 +49,7 @@ export default define({
       secrets: [
         "bridge-api-key",
         "onesignal-api-key",
+        "onesignal-api-keys",
         "persona-api-key",
         "postgres-url",
         "sardine-api-key",
@@ -65,6 +67,7 @@ export default define({
       secrets: [
         "manteca-api-key",
         "onesignal-api-key",
+        "onesignal-api-keys",
         "postgres-url",
         "sardine-api-key",
         "segment-write-key",
@@ -75,6 +78,7 @@ export default define({
     panda: {
       secrets: [
         "onesignal-api-key",
+        "onesignal-api-keys",
         "panda-api-key",
         "postgres-url",
         "sardine-api-key",
@@ -110,16 +114,23 @@ export default define({
       secrets: ["anthropic-api-key", "whatsapp-access-token"],
       shared: ["redis-url"],
     },
-    credit: { secrets: ["onesignal-api-key", "postgres-url"], shared: ["redis-url"] },
+    credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
     hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
     pay: { secrets: ["manteca-api-key"], shared: ["manteca-api-url", "redis-url"] },
     poke: {
-      secrets: ["onesignal-api-key", "segment-write-key"],
+      secrets: ["onesignal-api-key", "onesignal-api-keys", "segment-write-key"],
       shared: ["redis-url"],
       signers: ["poker"],
     },
     refund: {
-      secrets: ["panda-api-key", "onesignal-api-key", "postgres-url", "sardine-api-key", "segment-write-key"],
+      secrets: [
+        "panda-api-key",
+        "onesignal-api-key",
+        "onesignal-api-keys",
+        "postgres-url",
+        "sardine-api-key",
+        "segment-write-key",
+      ],
       shared: ["panda-api-url", "redis-url", "sardine-api-url"],
       signers: ["refunder"],
     },
