@@ -386,7 +386,7 @@ export default function hook({
                           captureException(error, {
                             tags: { userOpHash: args.userOpHash },
                             level: "error",
-                            contexts: { payment: { account: sender, userOpHash: args.userOpHash } },
+                            contexts: { payment: { account: sender, userOpHash: args.userOpHash, code } },
                           });
                           return false;
                         },

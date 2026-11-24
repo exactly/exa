@@ -3341,7 +3341,7 @@ describe("pay", () => {
       level: "info",
       fingerprint: ["pay-not-executed", "automatic"],
       tags: { refund: "automatic", userOpHash, cause: details.cause },
-      contexts: { payment: { account: payer, userOpHash, amount: "2449218", ...details, refund: "automatic" } },
+      contexts: { payment: { account: payer, userOpHash, amount: "2449218", code, ...details, refund: "automatic" } },
     });
   });
 
@@ -3391,7 +3391,7 @@ describe("pay", () => {
       level: "error",
       fingerprint: ["pay-not-executed", "manual"],
       tags: { refund: "manual", userOpHash, cause: details.cause },
-      contexts: { payment: { account: payer, userOpHash, amount: "2449218", ...details } },
+      contexts: { payment: { account: payer, userOpHash, amount: "2449218", code, ...details } },
     });
   });
 
@@ -3753,7 +3753,9 @@ describe("pay", () => {
       level: "info",
       fingerprint: ["pay-not-executed", "automatic"],
       tags: { refund: "automatic", userOpHash, cause: "expired" },
-      contexts: { payment: { account: payer, userOpHash, amount: "2449218", cause: "expired", refund: "automatic" } },
+      contexts: {
+        payment: { account: payer, userOpHash, amount: "2449218", code, cause: "expired", refund: "automatic" },
+      },
     });
   });
 
@@ -3779,7 +3781,9 @@ describe("pay", () => {
       level: "info",
       fingerprint: ["pay-not-executed", "automatic"],
       tags: { refund: "automatic", userOpHash, cause: "lock" },
-      contexts: { payment: { account: payer, userOpHash, amount: "2449218", cause: "lock", refund: "automatic" } },
+      contexts: {
+        payment: { account: payer, userOpHash, amount: "2449218", code, cause: "lock", refund: "automatic" },
+      },
     });
   });
 
@@ -3954,7 +3958,16 @@ describe("pay", () => {
         level: "info",
         fingerprint: ["pay-not-executed", "automatic"],
         tags: { refund: "automatic", userOpHash: opHash, cause },
-        contexts: { payment: { account: payer, userOpHash: opHash, amount: "2449218", cause, refund: "automatic" } },
+        contexts: {
+          payment: {
+            account: payer,
+            userOpHash: opHash,
+            amount: "2449218",
+            code: recorded,
+            cause,
+            refund: "automatic",
+          },
+        },
       });
     });
 
@@ -4780,7 +4793,9 @@ describe("pay", () => {
         level: "error",
         fingerprint: ["pay-not-executed", "manual"],
         tags: { refund: "manual", userOpHash: opHash, cause: "expired" },
-        contexts: { payment: { account: payer, userOpHash: opHash, amount: "2449218", cause: "expired" } },
+        contexts: {
+          payment: { account: payer, userOpHash: opHash, amount: "2449218", code: recorded, cause: "expired" },
+        },
       });
     });
 
@@ -4869,7 +4884,7 @@ describe("pay", () => {
       expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, {
         tags: { userOpHash: opHash },
         level: "error",
-        contexts: { payment: { account: payer, userOpHash: opHash } },
+        contexts: { payment: { account: payer, userOpHash: opHash, code: recorded } },
       });
       expect(core.captureException).not.toHaveBeenCalled();
       await expect(checks.getJob(opHash)).resolves.toBeUndefined();
