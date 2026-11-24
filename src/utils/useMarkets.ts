@@ -33,6 +33,8 @@ export default function useMarkets(
     supportedAssets,
     rateSnapshot: result.data?.snapshot,
     floatingAssetsAverage: result.data?.floatingAssetsAverage,
+    balance: result.data?.balance,
+    received: result.data?.received,
     timestamp,
     firstMaturity: nextMaturity + MATURITY_INTERVAL * Number(nextMaturity - now < MIN_BORROW_INTERVAL),
     queryKey: options.queryKey,

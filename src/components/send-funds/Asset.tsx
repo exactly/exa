@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
@@ -9,8 +9,9 @@ import { ChainType } from "@lifi/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { zeroAddress } from "viem";
 import { base } from "viem/chains";
+import { useReadContract } from "wagmi";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, auditorAbi, auditorAddress, firewallAbi } from "@exactly/common/generated/chain";
 import { withdrawLimit } from "@exactly/lib";
 
 import NetworkSheet from "./NetworkSheet";
@@ -25,6 +26,7 @@ import { isUnsupported, requestDeployment } from "../../utils/deployedOptions";
 import { presentArticle } from "../../utils/intercom";
 import { isSendable, isStock, lifiChainsOptions, lifiTokensOptions, reachOptions } from "../../utils/lifi";
 import { marketWETH } from "../../utils/networkOptions";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
@@ -32,6 +34,7 @@ import useDeployments from "../../utils/useDeployments";
 import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDestinations from "../../utils/useDestinations";
 import useInsets from "../../utils/useInsets";
+import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
@@ -47,6 +50,7 @@ import View from "../shared/View";
 
 export default function AssetSelection() {
   const router = useRouter();
+  const focused = useIsFocused();
   const insets = useInsets();
   const {
     t,
@@ -73,6 +77,56 @@ export default function AssetSelection() {
     isError: isTokensError,
     refetch: refetchTokens,
   } = useQuery(lifiTokensOptions);
+
+  const { hidden, pending } = useMemo(() => {
+    const weth = marketWETH(chain.id);
+    const deposited = new Map(
+      networkMarkets
+        .get(chain.id)
+        ?.filter(({ isFrozen }) => !isFrozen)
+        .flatMap((market) => [
+          [market.asset.toLowerCase(), market] as const,
+          ...(market.market === weth ? [[zeroAddress, market] as const] : []),
+        ]),
+    );
+    const assets = allAssets.flatMap((asset) => {
+      if (asset.type !== "external" || asset.chainId !== chain.id) return [];
+      const market = deposited.get(asset.address.toLowerCase());
+      if (!market) return [];
+      const { totalFloatingDepositAssets: total, totalFloatingDepositShares: shares } = market;
+      return (asset.amount ?? 0n) * (total > 0n ? shares : 1n) >= (total > 0n ? total : 1n)
+        ? [{ asset, held: market.floatingDepositShares }]
+        : [];
+    });
+    return {
+      hidden: new Set<PortfolioAsset>(assets.map(({ asset }) => asset)),
+      pending: assets.map(({ asset: { address: token, amount }, held }) => `${token}:${amount}:${held}`).join(","),
+    };
+  }, [allAssets, networkMarkets]);
+  const { data: fresh = true } = useQuery({
+    queryKey: ["deposits", address, pending],
+    queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) === undefined,
+    enabled: !advanced && !!pending,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchInterval: ({ state }) => (state.data ? 30_000 : false),
+    refetchIntervalInBackground: true,
+  });
+  const { data: firewall } = useReadContract({
+    address: auditorAddress,
+    abi: auditorAbi,
+    functionName: "firewall",
+    query: { enabled: !advanced && !!pending, retry: false },
+  });
+  const { data: allowed } = useReadContract({
+    address: firewall,
+    abi: firewallAbi,
+    functionName: "isAllowed",
+    args: address ? [address] : undefined,
+    query: { enabled: !advanced && !!pending && !!address && !!firewall && firewall !== zeroAddress },
+  });
+  const waiting = !advanced && !!pending && fresh && !(firewall && firewall !== zeroAddress && allowed === false);
+  useMarkets({ refetchInterval: focused && waiting ? 3000 : undefined });
 
   const crossChainIds = useMemo(
     () => [
@@ -162,8 +216,8 @@ export default function AssetSelection() {
 
   const search = query.trim().toLowerCase();
 
-  const owned = useMemo(
-    () =>
+  const { owned, masked } = useMemo(() => {
+    const matching =
       filter === "stocks"
         ? []
         : allAssets.filter((asset) => {
@@ -174,9 +228,13 @@ export default function AssetSelection() {
               (asset.type === "external" || asset.usdValue > 0) &&
               (!search || asset.symbol.toLowerCase().includes(search))
             );
-          }),
-    [allAssets, compatible, filter, search],
-  );
+          });
+    if (!waiting) return { owned: matching, masked: false };
+    return {
+      owned: matching.filter((asset) => !hidden.has(asset)),
+      masked: matching.some((asset) => hidden.has(asset)),
+    };
+  }, [allAssets, compatible, filter, hidden, search, waiting]);
 
   const trending = useMemo(() => {
     if (!advanced) return [];
@@ -369,7 +427,7 @@ export default function AssetSelection() {
           contentContainerStyle={{ paddingBottom: insets.bottom + getTokens().space.s4.val }}
         >
           <YStack flex={1} gap="s6">
-            {(owned.length > 0 || isPending || isBalancesPending) && (
+            {(owned.length > 0 || isPending || isBalancesPending || masked) && (
               <YStack gap="s5">
                 <XStack gap="s3" alignItems="center">
                   <BriefcaseBusiness size={16} color="uiNeutralPlaceholder" />
@@ -474,7 +532,7 @@ export default function AssetSelection() {
                     />
                   );
                 })}
-                {(isPending || isBalancesPending) && <Skeleton width="100%" height={40} />}
+                {(isPending || isBalancesPending || masked) && <Skeleton width="100%" height={40} />}
               </YStack>
             )}
             {advanced && (

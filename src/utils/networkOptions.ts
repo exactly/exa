@@ -60,6 +60,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
                 ...(symbol === "exaWETH" ? [zeroAddress] : []),
               ]),
             lifi: tokens !== undefined,
+            received: Date.now(),
             timestamp: wallet.timestamp,
             balance: wallet.balance,
             ...(contracts && {

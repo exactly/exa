@@ -141,6 +141,7 @@ const dehydrateOptions = {
       "externalAssets",
       "capabilities",
       "deeplink",
+      "deposits",
       "ens",
       "prices",
       "send",

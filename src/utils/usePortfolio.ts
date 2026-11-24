@@ -2,13 +2,14 @@ import { useCallback, useMemo } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
-import { formatUnits } from "viem";
+import { formatUnits, zeroAddress } from "viem";
 
 import chain from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { floatingDepositRates, WAD, withdrawLimit } from "@exactly/lib";
 
 import { balancesOptions } from "./lifi";
+import { marketWETH } from "./networkOptions";
 import useAccount from "./useAccount";
 import useMarkets from "./useMarkets";
 
@@ -60,6 +61,8 @@ export default function usePortfolio(options?: {
     supportedAssets,
     rateSnapshot,
     timestamp,
+    balance,
+    received,
     isPending: isMarketsPending,
   } = useMarkets(undefined, network);
 
@@ -133,13 +136,25 @@ export default function usePortfolio(options?: {
     const tokens = balances?.[network] ?? [];
     if (!markets || tokens.length === 0) return [];
     const marketAddresses = new Set(markets.map(({ market }) => market.toLowerCase()));
+    const weth = marketWETH(network);
+    const amounts = new Map<string, bigint>(
+      markets.flatMap(({ asset, balance: held, market }) => [
+        [asset.toLowerCase(), held] as const,
+        ...(market === weth && balance !== undefined ? [[zeroAddress, balance] as const] : []),
+      ]),
+    );
     return tokens
       .filter((token) => !marketAddresses.has(token.address.toLowerCase()))
       .flatMap((token) => {
-        const asset = toExternalAsset(token);
+        const asset = toExternalAsset({
+          ...token,
+          amount:
+            (received !== undefined && token.at < received ? amounts.get(token.address.toLowerCase()) : undefined) ??
+            token.amount,
+        });
         return asset ? [asset] : [];
       });
-  }, [balances, markets, network]);
+  }, [balance, balances, markets, network, received]);
 
   const crossChainAssets = useMemo<ExternalAsset[]>(() => {
     if (!balances) return [];
