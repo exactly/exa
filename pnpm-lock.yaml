@@ -550,6 +550,9 @@ importers:
       expo-localization:
         specifier: ~59.0.0
         version: 59.0.0(expo@59.0.3)(react@19.3.0)
+      expo-network:
+        specifier: ~59.0.0
+        version: 59.0.0(expo@59.0.3)(react@19.3.0)
       expo-router:
         specifier: ~59.0.3
         version: 59.0.3(c34c598bc1a6819a6dd624137b686dab)
@@ -11365,6 +11368,12 @@ packages:
   expo-modules-macros@0.49.0:
     resolution: {integrity: sha512-srbOPH+BT9BopPTfujBgEFrqdZouQyHMGoqXdcx8oUCdntQDk1OJ/bln57AmGcasJVg9i2B6mt94fBOwpO5+gQ==}
     hasBin: true
+
+  expo-network@59.0.0:
+    resolution: {integrity: sha512-mRtYkyKdIBlukNWLdxbjeD1iytkdK6jln1QABSiTg2nv3Y8WEOBAvsE8Tjoer5VfgwBOIeLCzJRjrFqIDJJdmA==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
 
   expo-router@59.0.3:
     resolution: {integrity: sha512-f8NUTgGSyHfW5Ng7yNSmxuCCgc4TxKHCbJDW4vlogLJxuAKIz00f8iLK17I+tGMh35y69sr/XrIjygR3jfgdcQ==}
@@ -28938,6 +28947,11 @@ snapshots:
       '@expo/modules-macros-linux-x64': 0.49.0
       '@expo/modules-macros-win32-arm64': 0.49.0
       '@expo/modules-macros-win32-x64': 0.49.0
+
+  expo-network@59.0.0(expo@59.0.3)(react@19.3.0):
+    dependencies:
+      expo: 59.0.3(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.3)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@14.0.1(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react: 19.3.0
 
   expo-router@59.0.3(c34c598bc1a6819a6dd624137b686dab):
     dependencies:
