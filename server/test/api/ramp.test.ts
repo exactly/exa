@@ -2140,6 +2140,23 @@ describe("ramp api", () => {
     });
 
     describe("lock", () => {
+      it("returns 400 for a business account", async () => {
+        await setBridgeCredential({ salt: business });
+        const getAccount = vi.spyOn(persona, "getAccount");
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("locks with the persona dni as sender", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
