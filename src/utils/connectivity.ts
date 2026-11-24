@@ -1,5 +1,7 @@
 import { AppState, Platform } from "react-native";
 
+import { addNetworkStateListener } from "expo-network";
+
 import { onlineManager } from "@tanstack/react-query";
 
 import domain from "@exactly/common/domain";
@@ -53,16 +55,12 @@ function wake() {
 }
 
 if (!isServer) {
-  if (Platform.OS === "web") {
-    onlineManager.setEventListener(() => {
-      window.addEventListener("online", wake);
-      window.addEventListener("offline", wake);
-      return () => {
-        window.removeEventListener("online", wake);
-        window.removeEventListener("offline", wake);
-      };
+  onlineManager.setEventListener(() => {
+    const network = addNetworkStateListener(({ isConnected, isInternetReachable }) => {
+      if (isConnected === false || isInternetReachable === false || !onlineManager.isOnline()) wake();
     });
-  }
+    return () => network.remove();
+  });
   AppState.addEventListener("change", (state) => {
     if (state !== "active") clearTimeout(timer);
     else if (!onlineManager.isOnline()) wake();
