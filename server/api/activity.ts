@@ -77,7 +77,15 @@ const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent"]);
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors()].map((a) => a.toLowerCase() as Hex));
 
-export default function route({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
+export default function route({
+  auth,
+  database,
+  views,
+}: {
+  auth: Auth;
+  database: NodePgDatabase<typeof schema>;
+  views: NodePgDatabase<typeof schema>;
+}) {
   return new Hono().get(
     "/",
     auth,
@@ -221,11 +229,11 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
         !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received")
           ? Promise.all([
-              database
+              views
                 .select({ plugin: indexer.accounts.owner })
                 .from(indexer.accounts)
                 .where(and(eq(indexer.accounts.chainId, chain.id), eq(indexer.accounts.address, owner))),
-              database
+              views
                 .select({ plugin: indexer.plugins.address })
                 .from(indexer.plugins)
                 .innerJoin(
@@ -248,7 +256,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
 
       const repayPromise =
         !ignore("repay") || !ignore("received")
-          ? database
+          ? views
               .select()
               .from(indexer.repays)
               .where(
@@ -265,7 +273,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       const borrowed =
         ignore("card") && ignore("pay")
           ? Promise.resolve([])
-          : database
+          : views
               .select({ latest: indexer.checkpoints.latest })
               .from(indexer.checkpoints)
               .where(eq(indexer.checkpoints.chainId, chain.id))
@@ -273,7 +281,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 if (!checkpoint) throw new Error("indexer not ready");
                 const latest = BigInt(checkpoint.latest.slice(26, 42));
                 const [rows, recent] = await Promise.all([
-                  database
+                  views
                     .select()
                     .from(indexer.borrows)
                     .where(
@@ -325,7 +333,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         ignore("received")
           ? []
           : Promise.all([
-              database
+              views
                 .select()
                 .from(indexer.deposits)
                 .where(
@@ -353,7 +361,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         ignore("sent") && ignore("pay")
           ? []
           : Promise.all([
-              database
+              views
                 .select()
                 .from(indexer.withdraws)
                 .where(
@@ -365,7 +373,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   ),
                 )
                 .orderBy(indexer.withdraws.block, indexer.withdraws.logIndex),
-              database
+              views
                 .select()
                 .from(indexer.proposals)
                 .where(
@@ -376,7 +384,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                     inArray(indexer.proposals.proposalType, [ProposalType.Withdraw, ProposalType.Redeem]),
                   ),
                 ),
-              database
+              views
                 .select()
                 .from(indexer.legacyProposals)
                 .where(

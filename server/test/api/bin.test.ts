@@ -150,14 +150,16 @@ describe("api bin", () => {
       sardine,
       segment,
       subscribe: queue,
+      views: database,
       walletExtension,
     });
     const redis = mocks.api.mock.calls[0]?.[0].redis;
     if (!(redis instanceof Redis)) throw new Error("missing redis");
     expect(redis.options.maxRetriesPerRequest).toBe(20);
-    const { database: server } = mocks.api.mock.calls[0]?.[0] as { database: { $client: Pool } };
+    const { database: server, views } = mocks.api.mock.calls[0]?.[0] as Record<"database" | "views", { $client: Pool }>;
     const { rows } = await server.$client.query("select current_database()");
     expect(rows).toStrictEqual([{ current_database: "postgres" }]);
+    expect(views.$client).toBe(server.$client);
     expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("api-onesignal-api-keys");
     expect(mocks.maturity).toHaveBeenCalledExactlyOnceWith({ bullmq: expect.any(Redis) as Redis, database, onesignal });
     expect(mocks.maturity.mock.calls[0]?.[0].database.$client).toBe(server.$client);
@@ -342,6 +344,7 @@ describe("api bin", () => {
       sardine,
       segment,
       subscribe: queue,
+      views: database,
       walletExtension,
     });
 

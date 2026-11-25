@@ -6,11 +6,13 @@ import { walletClient } from "../mocks/wallet";
 
 import { captureException, setUser } from "@sentry/node";
 import { and, desc, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Pool } from "pg";
 import { parse, safeParse, type InferOutput } from "valibot";
 import {
   concatHex,
@@ -80,6 +82,7 @@ import { proposalManager } from "@exactly/plugin/deploy.json";
 import route, { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "../../api/activity";
 import database, { cards, credentials, transactions } from "../../database";
 import * as indexer from "../../database/indexer";
+import * as schema from "../../database/schema";
 import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
@@ -108,7 +111,7 @@ function removeUndefined(object: unknown): unknown {
   return result;
 }
 
-const appClient = testClient(route({ auth: authenticate(""), database }));
+const appClient = testClient(route({ auth: authenticate(""), database, views: database }));
 const account = deriveAddress(exaAccountFactoryAddress, {
   x: padHex(privateKeyToAddress(padHex("0xb0b"))),
   y: zeroHash,
@@ -150,6 +153,32 @@ describe.concurrent("validation", () => {
     );
 
     expect(response.status).toBe(200);
+  });
+
+  it("reads the indexer only through views", async () => {
+    const queries = { database: [] as string[], views: [] as string[] };
+    const client = (name: keyof typeof queries) =>
+      drizzle({
+        client: new Pool(database.$client.options),
+        logger: { logQuery: (query) => queries[name].push(query) },
+        schema,
+      });
+    const server = client("database");
+    const views = client("views");
+    onTestFinished(async () => {
+      await Promise.all([server.$client.end(), views.$client.end()]);
+    });
+
+    const response = await testClient(route({ auth: authenticate(""), database: server, views })).index.$get(
+      undefined,
+      { headers: { "test-credential-id": "bob" } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(queries.database).toContainEqual(expect.stringContaining('from "credentials"'));
+    expect(queries.database.filter((query) => query.includes('"indexer".'))).toStrictEqual([]);
+    expect(queries.views).toContainEqual(expect.stringContaining('from "indexer"."accounts"'));
+    expect(queries.views.filter((query) => !query.includes('"indexer".'))).toStrictEqual([]);
   });
 });
 
