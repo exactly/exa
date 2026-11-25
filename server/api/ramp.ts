@@ -647,7 +647,6 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                       "not enabled",
                       "not started",
                       "not supported",
-                      "not supported account type",
                       "not supported chain id",
                       "processing",
                     ]),
@@ -863,7 +862,6 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                   case "email already exists":
                   case "not available":
                   case "not enabled":
-                  case "not supported account type":
                   case "not supported chain id":
                     return c.json({ code: error.message }, 400);
                   case "invalid address": {
