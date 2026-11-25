@@ -21,6 +21,7 @@ export default define({
   services: {
     api: {
       concurrency: 1000,
+      indexer: "views",
       secrets: [
         "auth-secret",
         "bridge-api-key",
@@ -53,6 +54,7 @@ export default define({
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
+      indexer: "views",
       secrets: [
         "alchemy-webhooks-key",
         "manteca-api-key",
@@ -219,6 +221,7 @@ function modules(specs: Configs, common: readonly string[]) {
         {
           concurrency,
           env = {},
+          indexer,
           secrets = [],
           shared = [],
           signers = [],
@@ -230,6 +233,7 @@ function modules(specs: Configs, common: readonly string[]) {
         {
           concurrency,
           env,
+          indexer,
           postgres: secrets.includes("postgres-url"),
           secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
           signers,
@@ -244,6 +248,7 @@ function modules(specs: Configs, common: readonly string[]) {
 type Config = {
   readonly concurrency?: number;
   readonly env?: Readonly<Record<string, string>>;
+  readonly indexer?: "only" | "views";
   readonly secrets?: readonly string[];
   readonly shared?: readonly string[];
   readonly signers?: readonly string[];
@@ -257,6 +262,7 @@ type Exact<Specs extends Configs> = Specs & {
 type Module<Name extends string, Spec extends Config, Common extends readonly string[]> = {
   readonly concurrency: Config["concurrency"];
   readonly env: NonNullable<Config["env"]>;
+  readonly indexer: Config["indexer"];
   readonly postgres: boolean;
   readonly secrets: readonly [
     ...(Spec["secrets"] extends infer Secrets extends readonly string[]

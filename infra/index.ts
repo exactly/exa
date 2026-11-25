@@ -51,6 +51,7 @@ const databases = parse(
         parseJson(),
         object({
           database: object({ connections: number(), tier: string() }),
+          indexer: object({ connections: number(), tier: string() }),
         }),
       ),
     ]),
@@ -120,7 +121,7 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database") =>
+const instance = (name: "database" | "indexer") =>
   `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
@@ -143,6 +144,7 @@ function module(
   name: string,
   {
     env,
+    indexer,
     postgres,
     secrets,
     signers,
@@ -154,6 +156,8 @@ function module(
   const account = serviceaccount.getAccountOutput({
     accountId: `${stack}-${name}${kind === "api" ? "" : `-${kind}`}`,
   });
+  const database = databases && postgres && indexer !== "only";
+  const views = databases && indexer && !disabled.has("indexer");
   return {
     name,
     template: {
@@ -171,11 +175,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && postgres
+            ...(database || views
               ? [
-                  { name: "DATABASE_INSTANCE", value: instance("database") },
+                  ...(database ? [{ name: "DATABASE_INSTANCE", value: instance("database") }] : []),
                   ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
+                  ...(views ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -596,9 +601,18 @@ if (!disabled.has("indexer")) {
   const indexerContainer = {
     image,
     workingDir: "/prod/indexer",
-    envs: [{ name: "APP_STACK", value: stack }],
+    envs: [
+      { name: "APP_STACK", value: stack },
+      ...(databases
+        ? [
+            ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
+            { name: "DATABASE_USER", value: user(indexer.email) },
+            { name: "INDEXER_INSTANCE", value: instance("indexer") },
+          ]
+        : []),
+    ],
   };
-  const indexerAccess = modules.indexer.map(
+  const indexerAccess = (databases ? [] : modules.indexer).map(
     (secret) =>
       new secretmanager.SecretIamMember(`indexer-${secret}-access`, {
         member: interpolate`serviceAccount:${indexer.email}`,
