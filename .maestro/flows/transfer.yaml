@@ -4,7 +4,7 @@ env:
 ---
 - runFlow: ../subflows/launch.yaml
 - runFlow: { file: ../subflows/transfer.yaml, env: { max: "true" } }
-- tapOn: Send
+- tapOn: { text: Send, enabled: true }
 - tapOn: Digital assets
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Scan QR code } }
 - assertVisible: { id: "0x000000000000000000000000000000000000bEEF" }
