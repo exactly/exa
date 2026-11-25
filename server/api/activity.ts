@@ -98,7 +98,15 @@ const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received
 const fromToken = alias(indexer.tokens, "from_token");
 const toToken = alias(indexer.tokens, "to_token");
 
-export default function route({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
+export default function route({
+  auth,
+  database,
+  views,
+}: {
+  auth: Auth;
+  database: NodePgDatabase<typeof schema>;
+  views: NodePgDatabase<typeof schema>;
+}) {
   return new Hono().get(
     "/",
     auth,
@@ -174,9 +182,9 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           return parsed.success ? parsed.output.bodies.map(({ chainId = programChain(tenant) }) => chainId) : [];
         }),
       );
-      const deployed = database.selectDistinct({ chainId: indexer.markets.chainId }).from(indexer.markets);
+      const deployed = views.selectDistinct({ chainId: indexer.markets.chainId }).from(indexer.markets);
       const [networks, installed] = await Promise.all([
-        database
+        views
           .select({
             chainId: indexer.markets.chainId,
             address: indexer.markets.address,
@@ -197,11 +205,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         !ignore("rollover") ||
         !ignore("loan")
           ? Promise.all([
-              database
+              views
                 .select({ chainId: indexer.accounts.chainId, plugin: indexer.accounts.owner })
                 .from(indexer.accounts)
                 .where(and(inArray(indexer.accounts.chainId, deployed), eq(indexer.accounts.address, owner))),
-              database
+              views
                 .select({ chainId: indexer.plugins.chainId, plugin: indexer.plugins.address })
                 .from(indexer.plugins)
                 .innerJoin(
@@ -274,7 +282,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         return rows;
       }
 
-      const repayHash = database
+      const repayHash = views
         .select({
           chainId: indexer.repays.chainId,
           account: indexer.repays.account,
@@ -285,7 +293,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         .from(indexer.repays)
         .as("repay_hash");
 
-      const nextBorrow = database
+      const nextBorrow = views
         .select({
           chainId: indexer.borrows.chainId,
           account: indexer.borrows.account,
@@ -302,7 +310,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           : and(
               notInArray(indexer.repays.caller, [...(installed?.get(chainId) ?? []), owner]),
               exists(
-                database
+                views
                   .select({ logIndex: nextBorrow.logIndex })
                   .from(nextBorrow)
                   .where(
@@ -322,7 +330,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         const rolloverPromise = ignore("rollover")
           ? Promise.resolve(forbid([]))
           : paged(
-              database
+              views
                 .select({
                   repay: getViewSelectedFields(indexer.repays),
                   borrow: {
@@ -339,7 +347,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                     eq(indexer.borrows.hash, indexer.repays.hash),
                     eq(
                       indexer.borrows.logIndex,
-                      database
+                      views
                         .select({ logIndex: min(nextBorrow.logIndex) })
                         .from(nextBorrow)
                         .where(
@@ -378,7 +386,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         const swapPromise = ignore("swap")
           ? Promise.resolve(forbid([]))
           : paged(
-              database
+              views
                 .select({
                   swap: getViewSelectedFields(indexer.swaps),
                   from: { symbol: fromToken.symbol, decimals: fromToken.decimals },
@@ -408,7 +416,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ignore("received")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.deposits)
                   .where(
@@ -424,7 +432,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                                 eq(indexer.deposits.chainId, chainId),
                                 inArray(indexer.deposits.market, [...assets.keys()]),
                                 notExists(
-                                  database
+                                  views
                                     .select({ hash: repayHash.hash })
                                     .from(repayHash)
                                     .where(
@@ -463,7 +471,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             ? []
             : Promise.all([
                 paged(
-                  database
+                  views
                     .select()
                     .from(indexer.repays)
                     .where(
@@ -504,7 +512,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             ? []
             : Promise.all([
                 paged(
-                  database
+                  views
                     .select()
                     .from(indexer.withdraws)
                     .where(
@@ -527,7 +535,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                                 ),
                               ),
                               notExists(
-                                database
+                                views
                                   .select({ address: indexer.collectors.address })
                                   .from(indexer.collectors)
                                   .where(
@@ -549,7 +557,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                     .$dynamic(),
                   indexer.withdraws,
                 ).then((rows) => bound(rows, rows.at(-1))),
-                database
+                views
                   .select()
                   .from(indexer.proposals)
                   .where(
@@ -564,7 +572,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                       ),
                     ),
                   ),
-                database
+                views
                   .select()
                   .from(indexer.legacyProposals)
                   .where(
@@ -618,10 +626,10 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ignore("card") || !first
             ? undefined
             : Promise.all([
-                database
+                views
                   .select({ chainId: indexer.checkpoints.chainId, latest: indexer.checkpoints.latest })
                   .from(indexer.checkpoints),
-                database
+                views
                   .select({ chainId: indexer.markets.chainId, address: indexer.markets.address })
                   .from(indexer.markets)
                   .where(eq(indexer.markets.symbol, "USDC")),
@@ -647,7 +655,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                 );
                 if ([...charged].some((chainId) => !blocks.has(chainId))) throw new Error("indexer not ready");
                 const [rows, recent] = await Promise.all([
-                  database
+                  views
                     .select({
                       hash: indexer.borrows.hash,
                       timestamp: indexer.borrows.timestamp,
@@ -725,7 +733,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ignore("loan")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.borrows)
                   .where(
@@ -740,7 +748,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                             inArray(indexer.borrows.market, [...assets.keys()]),
                             notInArray(indexer.borrows.receiver, collectors(chainId)),
                             notExists(
-                              database
+                              views
                                 .select({ address: indexer.collectors.address })
                                 .from(indexer.collectors)
                                 .where(
@@ -783,7 +791,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ignore("liquidation")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.liquidations)
                   .where(
@@ -818,7 +826,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           ignore("bridge")
             ? []
             : paged(
-                database
+                views
                   .select({
                     bridge: getViewSelectedFields(indexer.bridges),
                     token: { symbol: indexer.tokens.symbol, decimals: indexer.tokens.decimals },
@@ -874,7 +882,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       const funds =
         ignore("pay") || pays.length === 0
           ? new Map<string, WithdrawActivity>()
-          : await database
+          : await views
               .select()
               .from(indexer.withdraws)
               .where(
