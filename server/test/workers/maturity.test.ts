@@ -1,31 +1,50 @@
 import sendPushNotificationMock from "../mocks/onesignal";
 import "../mocks/sentry";
+import "../mocks/wallet";
 
 import { addBreadcrumb, captureException, getClient } from "@sentry/node";
 import { Job, Queue, QueueEvents } from "bullmq";
-import { inArray, like, or } from "drizzle-orm";
+import { eq, inArray, like, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { literal, looseObject, number, parse, parseJson, pipe, safeParse, string } from "valibot";
 import {
+  createTestClient,
   decodeFunctionData,
   encodeFunctionData,
   encodeFunctionResult,
   getAbiItem,
+  hexToBigInt,
   hexToBytes,
+  http,
   multicall3Abi,
   padHex,
+  parseAbi,
+  publicActions,
+  walletActions,
   zeroHash,
 } from "viem";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
+import { anvil, moonbeamDev } from "viem/chains";
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import chain, { exaAccountFactoryAddress, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, {
+  auditorAbi,
+  chains,
+  exaAccountFactoryAbi,
+  exaAccountFactoryAddress,
+  exaPluginAbi,
+  firewallAbi,
+  marketAbi,
+  marketUSDCAddress,
+} from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
 import database, { credentials } from "../../database";
 import createOnesignal from "../../utils/onesignal";
 import { bullmq, close as closeRedis } from "../../utils/redis";
+import wallet from "../../utils/wallet";
 import maturityWorker, { reminders } from "../../workers/maturity/worker";
 import { finished, tip } from "../redis";
 
@@ -34,9 +53,19 @@ import type { Event } from "@sentry/core";
 
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
+  other: vi.fn(),
 }));
 
-vi.mock("../../utils/publicClient", () => ({ default: { readContract: mocks.readContract } }));
+vi.mock("../../utils/publicClient", async () => {
+  const { anvil: own } = await import("viem/chains");
+  const { chains: networks } = await import("@exactly/common/generated/chain");
+  return {
+    default: { readContract: mocks.readContract },
+    clients: new Map(
+      [...networks.keys()].map((id) => [id, { readContract: id === own.id ? mocks.readContract : mocks.other }]),
+    ),
+  };
+});
 
 type Window = "1h" | "24h";
 type CheckDebts = { window: Window };
@@ -44,6 +73,9 @@ type ScanChunk = { accounts: Address[]; chunkIndex: number; maturity: number; wi
 type SendReminder = { maturity: number; userId: Address; window: Window };
 type Position = readonly [bigint, bigint];
 type AggregateCall = { allowFailure: boolean; callData: `0x${string}`; target: Address };
+
+const home = network(anvil.id);
+const other = network(moonbeamDev.id);
 
 const queue = new Queue<CheckDebts | ScanChunk>("maturity", { connection: bullmq });
 const notificationQueue = new Queue<{
@@ -85,9 +117,12 @@ function mockFixedBorrowPositions(account: Address, position: Position) {
 }
 
 function mockFixedBorrowPositionsMany(entries: [Address, Position][]) {
+  mocks.readContract.mockImplementation(aggregate(new Map(entries)));
+}
+
+function aggregate(positions: Map<Address, Position>) {
   const abi = [getAbiItem({ abi: marketAbi, name: "fixedBorrowPositions" })];
-  const positions = new Map(entries);
-  mocks.readContract.mockImplementation(({ args }: { args: readonly [readonly AggregateCall[]] }) =>
+  return ({ args }: { args: readonly [readonly AggregateCall[]] }) =>
     Promise.resolve(
       args[0].map(({ callData }) => {
         const callArguments = decodeFunctionData({ abi, data: callData }).args;
@@ -101,16 +136,105 @@ function mockFixedBorrowPositionsMany(entries: [Address, Position][]) {
           }),
         };
       }),
-    ),
-  );
+    );
 }
 
 async function readChain() {
-  const { default: publicClient } = await vi.importActual<typeof publicClientModule>("../../utils/publicClient");
+  const { default: publicClient, clients } =
+    await vi.importActual<typeof publicClientModule>("../../utils/publicClient");
+  const otherClient = clients.get(other.id);
+  if (!otherClient) throw new Error("other client missing");
   mocks.readContract.mockImplementation((parameters: Parameters<typeof publicClient.readContract>[0]) =>
     publicClient.readContract(parameters),
   );
+  mocks.other.mockImplementation((parameters: Parameters<typeof publicClient.readContract>[0]) =>
+    otherClient.readContract(parameters),
+  );
   return publicClient;
+}
+
+function network(id: number) {
+  const found = chains.get(id);
+  if (!found?.smartAccount) throw new Error("network missing");
+  return found;
+}
+
+async function register() {
+  const owner = parse(Address, privateKeyToAddress(generatePrivateKey()));
+  const registered = registration(owner);
+  await database.insert(credentials).values(registered.credential);
+  onTestFinished(() => database.delete(credentials).where(eq(credentials.id, owner)).then());
+  return registered;
+}
+
+async function borrow(
+  target: typeof home,
+  { account, credential: { id: owner } }: Awaited<ReturnType<typeof register>>,
+  maturity: number,
+  assets: bigint,
+) {
+  const market = { address: target.marketUSDC, abi: marketAbi } as const;
+  const client = createTestClient({ chain: target, mode: "anvil", transport: http() })
+    .extend(publicActions)
+    .extend(walletActions);
+  const keeper = wallet(privateKeyToAccount(generatePrivateKey()), target);
+  const usdc = await client.readContract({ ...market, functionName: "asset" });
+  if (target === other) {
+    await client.waitForTransactionReceipt({
+      hash: await keeper.writeContract({
+        address: await client.readContract({
+          address: await client.readContract({ ...market, functionName: "auditor" }),
+          functionName: "firewall",
+          abi: auditorAbi,
+        }),
+        functionName: "allow",
+        args: [account, true],
+        abi: firewallAbi,
+      }),
+    });
+  }
+  await client.waitForTransactionReceipt({
+    hash: await keeper.writeContract({
+      address: exaAccountFactoryAddress,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(owner), y: 0n }]],
+      abi: exaAccountFactoryAbi,
+    }),
+  });
+  await client.waitForTransactionReceipt({
+    hash: await keeper.writeContract({
+      address: usdc,
+      functionName: "mint",
+      args: [account, 100n * USDC],
+      abi: parseAbi(["function mint(address to, uint256 value)"]),
+    }),
+  });
+  await client.waitForTransactionReceipt({
+    hash: await keeper.writeContract({
+      address: account,
+      functionName: "poke",
+      args: [market.address],
+      abi: exaPluginAbi,
+    }),
+  });
+  await client.setBalance({ address: account, value: 10n ** 18n });
+  await client.impersonateAccount({ address: account });
+  await client.waitForTransactionReceipt({
+    hash: await client.writeContract({
+      ...market,
+      account,
+      functionName: "borrowAtMaturity",
+      args: [BigInt(maturity), assets, 2n * assets, account, account],
+      gas: 2_000_000n,
+    }),
+  });
+  await client.stopImpersonatingAccount({ address: account });
+  const [principal, fee] = await client.readContract({
+    ...market,
+    functionName: "fixedBorrowPositions",
+    args: [BigInt(maturity), account],
+  });
+  return principal + fee;
 }
 
 function maturityFor(window: Window) {
@@ -128,7 +252,9 @@ function testAccounts(length: number) {
   );
 }
 
-const registrations = testAccounts(768 * 3 + 1).map((owner) => {
+const registrations = testAccounts(768 * 3 + 1).map((owner) => registration(owner));
+
+function registration(owner: Address) {
   const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
   return {
     account,
@@ -139,7 +265,7 @@ const registrations = testAccounts(768 * 3 + 1).map((owner) => {
       factory: exaAccountFactoryAddress,
     },
   };
-});
+}
 
 function nextMaturity() {
   const now = Math.floor(Date.now() / 1000);
@@ -188,6 +314,13 @@ async function coordinate(name: string, data: CheckDebts) {
   const done = finished(coordinatorEvents, jobId);
   await queue.add(name, data, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, jobId });
   await done;
+}
+
+async function scan(data: ScanChunk) {
+  const jobId = scanJobId(data.maturity, data.window, data.chunkIndex);
+  const done = finished(coordinatorEvents, jobId);
+  await queue.add("scan-chunk", data, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, jobId });
+  return done;
 }
 
 async function checkDone(name: string, data: CheckDebts, wait = true) {
@@ -347,6 +480,7 @@ describe("worker", () => {
     );
     await Promise.all([queue.resume(), notificationQueue.resume()]);
     vi.clearAllMocks();
+    mocks.other.mockImplementation(aggregate(new Map()));
     sendPushNotification.mockReset();
     sendPushNotification.mockResolvedValue({});
   });
@@ -616,6 +750,211 @@ describe("worker", () => {
     }
   });
 
+  it("enqueues reminder job with debt only on another network", async () => {
+    const borrower = await register();
+    const { account } = borrower;
+    const window = "24h";
+    const maturity = nextMaturity();
+    await expect(borrow(other, borrower, maturity, 5n * USDC)).resolves.toBeGreaterThanOrEqual(5n * USDC);
+
+    await notificationQueue.pause();
+    await readChain();
+
+    await checkDoneAt("check-debts", maturity, window);
+
+    expect(mocks.other).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: other.contracts?.multicall3?.address,
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        args: [
+          expect.arrayContaining([
+            {
+              target: other.marketUSDC,
+              allowFailure: true,
+              callData: encodeFunctionData({
+                abi: marketAbi,
+                functionName: "fixedBorrowPositions",
+                args: [BigInt(maturity), account],
+              }),
+            },
+          ]),
+        ],
+      }),
+    );
+    expect(sendPushNotification).not.toHaveBeenCalled();
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe(reminderChunkJobId(maturity, window, 0));
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("adds debt across networks before checking the threshold", async () => {
+    const [due, small] = await Promise.all([register(), register()]);
+    const window = "24h";
+    const maturity = nextMaturity();
+    const debts = await Promise.all(
+      (
+        [
+          [due, (3n * USDC) / 2n],
+          [small, USDC / 2n],
+        ] as const
+      ).map(([borrower, assets]) =>
+        Promise.all([home, other].map((target) => borrow(target, borrower, maturity, assets))),
+      ),
+    );
+    expect(debts.map((networks) => networks.map((debt) => debt > 0n && debt < 2n * USDC))).toStrictEqual([
+      [true, true],
+      [true, true],
+    ]);
+    expect(debts.map((networks) => networks.reduce((total, debt) => total + debt, 0n) >= 2n * USDC)).toStrictEqual([
+      true,
+      false,
+    ]);
+
+    await notificationQueue.pause();
+    await readChain();
+
+    await checkDoneAt("check-debts", maturity, window);
+
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [due.account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("keeps reminders from healthy networks when another network fails on the last attempt", async () => {
+    const borrower = await register();
+    const { account } = borrower;
+    const window = "24h";
+    const maturity = nextMaturity();
+    await expect(borrow(home, borrower, maturity, 5n * USDC)).resolves.toBeGreaterThanOrEqual(5n * USDC);
+
+    await notificationQueue.pause();
+    await readChain();
+    mocks.other.mockRejectedValue(new Error("other down"));
+
+    await scan({ accounts: [account], chunkIndex: 0, maturity, window });
+
+    const failure = [
+      new AggregateError([new Error("other down")], "fixed borrow position call failed"),
+      { level: "error", extra: { accounts: 1, chainIds: [other.id], kind: "rpc", maturity, window } },
+    ];
+    const retry = [
+      new Error("rpc failed"),
+      { level: "error", extra: { job: { accounts: [account], chunkIndex: 0, maturity, window } } },
+    ];
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([failure, retry, failure, retry, failure]);
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe(reminderChunkJobId(maturity, window, 0));
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("fails when every network fails on the last attempt", async () => {
+    const account = parse(Address, "0x1234567890123456789012345678901234567890");
+    const window = "24h";
+    const maturity = maturityFor(window);
+
+    await notificationQueue.pause();
+    mocks.readContract.mockRejectedValue(new Error("home down"));
+    mocks.other.mockRejectedValue(new Error("other down"));
+
+    await expect(scan({ accounts: [account], chunkIndex: 0, maturity, window })).rejects.toThrow("rpc failed");
+    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length === 6, 5000);
+
+    const failure = [
+      new AggregateError(
+        [...chains.keys()].map((id) => new Error(id === home.id ? "home down" : "other down")),
+        "fixed borrow position call failed",
+      ),
+      {
+        level: "error",
+        extra: { accounts: 1, chainIds: [...chains.keys()].toSorted((a, b) => a - b), kind: "rpc", maturity, window },
+      },
+    ];
+    const retry = [
+      new Error("rpc failed"),
+      { level: "error", extra: { job: { accounts: [account], chunkIndex: 0, maturity, window } } },
+    ];
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([failure, retry, failure, retry, failure, retry]);
+    await expect(notificationJobs()).resolves.toHaveLength(0);
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("publishes home debt after retrying a failing network", async () => {
+    const borrowers = await Promise.all([register(), register()]);
+    const [{ account }, { account: failing }] = borrowers;
+    const window = "24h";
+    const maturity = nextMaturity();
+    const debts = await Promise.all(borrowers.map((borrower) => borrow(home, borrower, maturity, 5n * USDC)));
+    expect(debts.every((debt) => debt >= 5n * USDC)).toBe(true);
+
+    await notificationQueue.pause();
+    const publicClient = await readChain();
+    mocks.readContract.mockImplementation((call: { args: readonly [readonly AggregateCall[]] }) =>
+      (publicClient.readContract as (parameters: typeof call) => Promise<object[]>)(call).then((results) =>
+        results.toSpliced(1, 1, { success: false, returnData: "0x" }),
+      ),
+    );
+    mocks.other.mockRejectedValue(new Error("other down"));
+
+    await scan({ accounts: [account, failing], chunkIndex: 0, maturity, window });
+
+    const { calls } = vi.mocked(captureException).mock;
+    expect(calls).toHaveLength(5);
+    expect(calls.filter(([error]) => error instanceof AggregateError)).toStrictEqual(
+      Array.from({ length: 3 }, () => [
+        new AggregateError([new Error("other down")], "fixed borrow position call failed"),
+        {
+          level: "error",
+          extra: {
+            accounts: 2,
+            chainIds: [home.id, other.id].toSorted((a, b) => a - b),
+            kind: "rpc",
+            maturity,
+            window,
+          },
+        },
+      ]),
+    );
+    expect(captureException).toHaveBeenCalledWith(new Error("rpc failed"), {
+      level: "error",
+      extra: { job: { accounts: [account, failing], chunkIndex: 0, maturity, window } },
+    });
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
   it("retries rpc failures without duplicating reminder jobs", async () => {
     const first = parse(Address, "0x1234567890123456789012345678901234567890");
     const second = parse(Address, "0x1234567890123456789012345678901234567891");
@@ -657,7 +996,7 @@ describe("worker", () => {
     expect(sendPushNotification).not.toHaveBeenCalled();
     expect(vi.mocked(captureException)).toHaveBeenCalledWith(expect.any(Error), {
       level: "error",
-      extra: { accounts: 2, kind: "rpc", maturity, window },
+      extra: { accounts: 2, chainIds: [home.id], kind: "rpc", maturity, window },
     });
   });
 
@@ -680,6 +1019,9 @@ describe("worker", () => {
       addBreadcrumb({ category: "maturity-test", message: name(call) });
       return Promise.reject(new Error(`${name(call)} rpc down`));
     });
+    mocks.other.mockImplementation((call: Parameters<typeof name>[0]) =>
+      Promise.reject(new Error(`${name(call)} other down`)),
+    );
 
     try {
       const jobs = accounts.map((account, index) => ({
@@ -689,7 +1031,7 @@ describe("worker", () => {
       }));
       const outcomes = jobs.map(({ opts: { jobId } }) => finished(coordinatorEvents, jobId));
       await queue.addBulk(jobs);
-      await Promise.all(outcomes.map((outcome, index) => expect(outcome).rejects.toThrow(`job ${index} rpc down`)));
+      await Promise.all(outcomes.map((outcome) => expect(outcome).rejects.toThrow("rpc failed")));
       const events = await vi.waitUntil(() => {
         const failures = [...names.values()].map((job) =>
           reported.filter(({ exception }) => exception?.values?.some(({ value }) => value === `${job} rpc down`)),
