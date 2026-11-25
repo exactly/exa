@@ -23,6 +23,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { object, optional, parse, string, ValiError, type InferOutput } from "valibot";
@@ -904,12 +905,20 @@ describe("proposal", () => {
         queued(zrem.mock.calls.filter(([key]) => key === "proposals").map(([, message]) => message));
       const retries = nonces.flatMap((nonce) => [`${nonce}:0`, `${nonce}:1`, `${nonce}:2`]).toSorted();
 
-      await expect(
-        Promise.all([
-          waitForSuccessfulProposalExecutions(nonces, 66_666).then((receipts) => receipts.map(({ status }) => status)),
-          post(logs()).then(({ status }) => status),
-        ]),
-      ).resolves.toStrictEqual([proposals.map(() => "success"), 200]);
+      const requeued = (retry: number) =>
+        vi.waitUntil(() => {
+          const messages = queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]));
+          return nonces.every((nonce) => messages.includes(`${nonce}:${retry}`));
+        }, 26_666);
+      const executions = waitForSuccessfulProposalExecutions(nonces, 66_666).then((receipts) =>
+        receipts.map(({ status }) => status),
+      );
+      await expect(post(logs()).then(({ status }) => status)).resolves.toBe(200);
+      await requeued(1);
+      await anvilClient.mine({ blocks: 1, interval: 5 });
+      await requeued(2);
+      await anvilClient.mine({ blocks: 1, interval: 10 });
+      await expect(executions).resolves.toStrictEqual(proposals.map(() => "success"));
       await vi.waitUntil(() => removed().length === retries.length, 56_666);
 
       expect(queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]))).toStrictEqual(
@@ -955,6 +964,51 @@ describe("proposal", () => {
       ).toStrictEqual([]);
       await vi.waitUntil(notified, 26_666);
     }, 96_666);
+
+    it("retries proposals later when the pending proposals read fails on a lagging node", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { getBlock, readContract } = publicClient;
+      let [failures, lagging] = [0, true];
+      vi.spyOn(publicClient, "getBlock").mockImplementation(async (parameters) => {
+        const block = await getBlock(parameters);
+        return failures ? { ...block, timestamp: BigInt(Math.floor(Date.now() / 1000)) - 20n } : block;
+      });
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "pendingProposals" || parameters.args?.[0] !== bobAccount) {
+          return readContract(parameters);
+        }
+        failures += 1;
+        return Promise.reject(
+          new ContractFunctionExecutionError(
+            new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+            { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+          ),
+        );
+      });
+      const zadd = spyZadd();
+      const retried = (count: number) =>
+        zadd.mock.calls.filter(([key, , member]) => {
+          if (key !== "proposals") return false;
+          const { account, nonce, retryCount } = deserialize<{ account: string; nonce: bigint; retryCount: number }>(
+            member,
+          );
+          return account === bobAccount && retryCount === count && proposals.some(({ args }) => args.nonce === nonce);
+        }).length;
+
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const response = await post(logs());
+      await vi.waitUntil(() => retried(1) === proposals.length, 26_666);
+      await setTimeout(1500);
+      expect(retried(2)).toBe(0);
+      lagging = false;
+      vi.setSystemTime(Date.now() + 5000);
+      const receipts = await executions;
+
+      expect(response.status).toBe(200);
+      expect(receipts.map(({ status }) => status)).toStrictEqual(proposals.map(() => "success"));
+      await vi.waitUntil(notified, 26_666);
+    });
 
     it("execute withdraws", async () => {
       const published = await listen(bobAccount);
