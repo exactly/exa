@@ -1,0 +1,40 @@
+import { AuthTypes, Connector, IpAddressTypes } from "@google-cloud/cloud-sql-connector";
+import { env } from "node:process";
+import { Pool } from "pg";
+
+import secret from "./secret";
+
+import type { SecretManagerServiceClient } from "@google-cloud/secret-manager";
+
+const connector = new Connector();
+
+export default async function postgres(name: string, secrets: SecretManagerServiceClient) {
+  const url = await secret(`${name}-postgres-url`, secrets).catch((error: unknown) => {
+    if (!env.DATABASE_INSTANCE || !(error instanceof Error && "code" in error && error.code === 9)) throw error;
+  });
+  return typeof url === "string" ? new Pool({ connectionString: url }) : primary(name, secrets);
+}
+
+export function primary(name: string, secrets: SecretManagerServiceClient) {
+  return connect(env.DATABASE_INSTANCE, "exa", name, secrets);
+}
+
+async function connect(
+  instance: string | undefined,
+  database: string,
+  name: string,
+  secrets: SecretManagerServiceClient,
+) {
+  if (!instance) return new Pool({ connectionString: await secret(`${name}-postgres-url`, secrets) });
+  if (!env.DATABASE_USER) throw new Error("missing database user");
+  return new Pool({
+    ...(await connector.getOptions({
+      authType: AuthTypes.IAM,
+      instanceConnectionName: instance,
+      ipType: IpAddressTypes.PRIVATE,
+    })),
+    database,
+    max: 5,
+    user: env.DATABASE_USER,
+  });
+}

@@ -15,6 +15,7 @@ import createOnesignal from "../utils/onesignal";
 import createPanda from "../utils/panda";
 import createPax from "../utils/pax";
 import createPersona from "../utils/persona";
+import postgres from "../utils/postgres";
 import createBridge from "../utils/ramps/bridge";
 import createManteca from "../utils/ramps/manteca";
 import createSardine from "../utils/sardine";
@@ -42,7 +43,7 @@ supervise(
       createBridge(key, url),
     ),
     Promise.resolve(!disabled().has("business")),
-    secret("api-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    postgres("api", secrets).then((client) => drizzle({ client, schema })),
     secret("api-intercom-identity-key", secrets).then((key) => createIntercom(key)),
     Promise.all([secret("api-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),

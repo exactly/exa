@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { Redis } from "ioredis";
 import { env } from "node:process";
+import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import appId from "@exactly/common/onesignalAppId.web";
@@ -9,7 +10,6 @@ import modules from "@exactly/infra/utils/modules";
 import type * as Supervise from "../../supervise";
 
 const bridge = {};
-const database = { $client: { end: vi.fn<() => Promise<void>>() } };
 const intercom = vi.fn();
 const manteca = {};
 const maturity = { close: vi.fn<() => Promise<void>>(), ready: Promise.resolve() };
@@ -20,15 +20,17 @@ const persona = {};
 const sardine = {};
 const segment = { close: vi.fn<() => Promise<void>>() };
 const walletExtension = {};
+if (!env.POSTGRES_URL) throw new Error("missing postgres url");
+const postgresUrl = env.POSTGRES_URL;
 if (!env.REDIS_URL) throw new Error("missing redis url");
 const redisUrl = env.REDIS_URL;
+const database = expect.objectContaining({ $client: expect.any(Pool) as unknown }) as object;
 const mocks = {
   api: vi.fn<(config: Record<string, unknown>) => Hook>(),
   bridge: vi.fn<(key: string, url: string) => object>(),
-  drizzle: vi.fn<() => typeof database>(),
   intercom: vi.fn<(key: string) => typeof intercom>(),
   manteca: vi.fn<(key: string, url: string) => object>(),
-  maturity: vi.fn<(clients: { bullmq: Redis; database: typeof database; onesignal: object }) => typeof maturity>(),
+  maturity: vi.fn<(clients: { bullmq: Redis; database: { $client: Pool }; onesignal: object }) => typeof maturity>(),
   onesignal: vi.fn<(key: string) => object>(),
   panda: vi.fn<(config: { key: string; url: string }) => object>(),
   pax: vi.fn<(config: { associateKey: string; key: string; url: string }) => object>(),
@@ -53,9 +55,7 @@ beforeEach(() => {
     ready: Promise.resolve(),
   });
   mocks.bridge.mockReset().mockReturnValue(bridge);
-  mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.intercom.mockReset().mockReturnValue(intercom);
-  database.$client.end.mockReset();
   mocks.manteca.mockReset().mockReturnValue(manteca);
   mocks.maturity.mockReset().mockReturnValue(maturity);
   maturity.close.mockReset().mockResolvedValue();
@@ -66,6 +66,7 @@ beforeEach(() => {
   mocks.sardine.mockReset().mockReturnValue(sardine);
   mocks.secret.mockReset().mockImplementation((name) => {
     if (name === "api-onesignal-api-keys") return Promise.resolve(JSON.stringify({ [appId]: "onesignal" }));
+    if (name.endsWith("-postgres-url")) return Promise.resolve(postgresUrl);
     return Promise.resolve(name === "redis-url" ? redisUrl : name);
   });
   mocks.segment.mockReset().mockReturnValue(segment);
@@ -73,7 +74,6 @@ beforeEach(() => {
   mocks.supervise.mockReset();
   mocks.walletExtension.mockReset().mockReturnValue(walletExtension);
   mocks.web.mockReset().mockImplementation((routes) => routes);
-  vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
   vi.doMock("../../api", () => ({ default: mocks.api, web: mocks.web }));
   vi.doMock("../../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
@@ -155,8 +155,12 @@ describe("api bin", () => {
     const redis = mocks.api.mock.calls[0]?.[0].redis;
     if (!(redis instanceof Redis)) throw new Error("missing redis");
     expect(redis.options.maxRetriesPerRequest).toBe(20);
+    const { database: server } = mocks.api.mock.calls[0]?.[0] as { database: { $client: Pool } };
+    const { rows } = await server.$client.query("select current_database()");
+    expect(rows).toStrictEqual([{ current_database: "postgres" }]);
     expect(mocks.onesignal).toHaveBeenCalledExactlyOnceWith("onesignal");
     expect(mocks.maturity).toHaveBeenCalledExactlyOnceWith({ bullmq: expect.any(Redis) as Redis, database, onesignal });
+    expect(mocks.maturity.mock.calls[0]?.[0].database.$client).toBe(server.$client);
     const bullmq = mocks.maturity.mock.calls[0]?.[0].bullmq;
     if (!bullmq) throw new Error("missing bullmq");
     expect(bullmq).not.toBe(redis);
@@ -175,11 +179,11 @@ describe("api bin", () => {
       expect(segment.close).toHaveBeenCalledOnce();
       expect(quit.mock.contexts).toContain(redis);
     });
-    expect(database.$client.end).not.toHaveBeenCalled();
+    expect(server.$client.ending).toBe(false);
     expect(quit.mock.contexts).not.toContain(bullmq);
     closing.resolve();
     await closed;
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(server.$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     expect(quit.mock.contexts).toContain(redis);
     expect(
@@ -220,7 +224,7 @@ describe("api bin", () => {
     await expect(handle.ready).rejects.toThrow("maturity down");
     await handle.close();
     expect(maturity.close).toHaveBeenCalledOnce();
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(mocks.maturity.mock.calls[0]?.[0].database.$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     expect(quit.mock.contexts).toStrictEqual(
       expect.arrayContaining([mocks.api.mock.calls[0]?.[0].redis, mocks.maturity.mock.calls[0]?.[0].bullmq]),
@@ -239,11 +243,11 @@ describe("api bin", () => {
     await handle.ready;
     const closed = handle.close();
     await vi.waitFor(() => expect(maturity.close).toHaveBeenCalledOnce());
-    expect(database.$client.end).not.toHaveBeenCalled();
+    expect(mocks.maturity.mock.calls[0]?.[0].database.$client.ending).toBe(false);
     expect(quit.mock.contexts).not.toContain(mocks.maturity.mock.calls[0]?.[0].bullmq);
     closing.reject(new Error("maturity stuck"));
     await expect(closed).rejects.toThrow("maturity stuck");
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(mocks.maturity.mock.calls[0]?.[0].database.$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     expect(quit.mock.contexts).toStrictEqual(
       expect.arrayContaining([mocks.api.mock.calls[0]?.[0].redis, mocks.maturity.mock.calls[0]?.[0].bullmq]),
@@ -267,10 +271,10 @@ describe("api bin", () => {
       const closed = handle.close();
       closed.catch(() => undefined);
       await vi.waitFor(() => expect(maturity.close).toHaveBeenCalledOnce());
-      expect(database.$client.end).not.toHaveBeenCalled();
+      expect(mocks.maturity.mock.calls[0]?.[0].database.$client.ending).toBe(false);
       await vi.advanceTimersByTimeAsync(5000);
       await expect(closed).rejects.toThrow("maturity close timed out");
-      expect(database.$client.end).toHaveBeenCalledOnce();
+      expect(mocks.maturity.mock.calls[0]?.[0].database.$client.ended).toBe(true);
       expect(segment.close).toHaveBeenCalledOnce();
       expect(quit.mock.contexts).not.toContain(bullmq);
     } finally {
@@ -395,7 +399,7 @@ describe("api bin", () => {
     await handle.ready;
     await handle.close();
     expect(maturity.close).not.toHaveBeenCalled();
-    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect((mocks.api.mock.calls[0]?.[0].database as { $client: Pool }).$client.ended).toBe(true);
     expect(segment.close).toHaveBeenCalledOnce();
     expect(
       connect.mock.contexts.filter((client) => client instanceof Redis && client.options.maxRetriesPerRequest === null),
