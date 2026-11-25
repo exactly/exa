@@ -4,6 +4,7 @@ import "../mocks/segment";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
+import * as core from "@sentry/core";
 import { captureException } from "@sentry/node";
 import { deserialize, serialize } from "@wagmi/core";
 import { and, eq, sql } from "drizzle-orm";
@@ -47,7 +48,7 @@ import chain, {
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
 
-import database, { credentials } from "../../database";
+import database, { credentials, transactions } from "../../database";
 import { proposals as indexedProposals, markets } from "../../database/indexer";
 import createBlockHook from "../../hooks/block";
 import createAlchemy from "../../utils/alchemy";
@@ -131,14 +132,54 @@ function indexed(hash: Hex) {
     .where(and(eq(indexedProposals.chainId, moonbeamDev.id), eq(indexedProposals.hash, hash)));
 }
 
-function scheduled(zadd: { mock: { calls: unknown[][] } } = adds) {
+function scheduled(zadd: { mock: { calls: unknown[][] } } = adds, holder: string = account) {
   return zadd.mock.calls
     .flatMap(([key, , member]) =>
       key === "proposals" && typeof member === "string"
         ? [deserialize<{ account: string; chainId?: number; nonce: bigint }>(member)]
         : [],
     )
-    .filter((proposal) => proposal.account === account);
+    .filter((proposal) => proposal.account === holder);
+}
+
+function webhook(
+  number: bigint,
+  emitter: string,
+  topics: readonly (Hex | Hex[] | null)[],
+  data: Hex = encodeAbiParameters(
+    [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+    [ProposalType.None, 1n, "0x", 1n],
+  ),
+) {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "GRAPHQL",
+      event: {
+        data: {
+          block: { number: Number(number), timestamp: 0, logs: [{ topics, data, account: { address: emitter } }] },
+        },
+      },
+    }),
+  };
+}
+
+function watch() {
+  const watcher = createBlockHook({
+    alchemy: createAlchemy("webhooks"),
+    database,
+    executor: owner,
+    manteca,
+    onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+    persona,
+    checks: pay,
+    redis,
+    segment,
+    source: "alchemy",
+  });
+  onTestFinished(() => watcher.close());
+  return watcher;
 }
 
 function queued() {
@@ -243,6 +284,111 @@ describe("indexer source", () => {
     ).resolves.toBeGreaterThan(proposed.args.nonce);
     await vi.waitUntil(() => queued().then((proposals) => proposals.length === 0), { timeout: 30_000, interval: 200 });
     expect(captured(account)).toStrictEqual([]);
+  });
+
+  it("cancels offramp withdraws on other networks", async () => {
+    const amount = 1_000_000n;
+    const receiver = privateKeyToAccount(generatePrivateKey()).address;
+    const auditor = await target.readContract({
+      address: parse(Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "AUDITOR",
+    });
+    const firewall = await target.readContract({ address: auditor, abi: auditorAbi, functionName: "firewall" });
+    if (
+      !(await target.readContract({ address: firewall, abi: firewallAbi, functionName: "isAllowed", args: [account] }))
+    ) {
+      await keeper.waitForTransactionReceipt({
+        hash: await keeper.writeContract({
+          address: firewall,
+          abi: firewallAbi,
+          functionName: "allow",
+          args: [account, true],
+        }),
+      });
+    }
+    await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: asset,
+        abi: parseAbi(["function mint(address to, uint256 value)"]),
+        functionName: "mint",
+        args: [account, amount],
+      }),
+    });
+    await expect(
+      keeper.exaSend(
+        { name: "poke account", op: "exa.poke", attributes: { account } },
+        { address: account, abi: exaPluginAbi, functionName: "poke", args: [market] },
+        { fees: "auto" },
+      ),
+    ).resolves.toMatchObject({ status: "success" });
+    await database
+      .insert(credentials)
+      .values({
+        id: "webhook-proposals",
+        publicKey: new Uint8Array(hexToBytes(owner.address)),
+        account,
+        factory: exaAccountFactoryAddress,
+      })
+      .onConflictDoNothing();
+    await database.insert(transactions).values({
+      id: "offramp-peer",
+      credentialId: "webhook-proposals",
+      hashes: [],
+      payload: { type: "offramp", address: receiver, at: 0, expireAt: 0 },
+    });
+    onTestFinished(async () => {
+      await database.delete(transactions).where(eq(transactions.id, "offramp-peer"));
+    });
+    const getOfframp = vi.spyOn(manteca, "getOfframp");
+    const outcomes: unknown[] = [];
+    const off = core.getClient()?.on("spanEnd", (span) => {
+      const { attributes } = core.spanToJSON(span);
+      if (attributes["sentry.op"] === "offramp.check") outcomes.push(attributes["offramp.outcome"]);
+    });
+    onTestFinished(() => off?.());
+    const { timestamp } = await target.getBlock();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Number(timestamp - 666n) * 1000);
+
+    const receipt = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: account,
+        abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+        functionName: "execute",
+        args: [
+          account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [market, amount / 2n, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver])],
+          }),
+        ],
+        gas: 6_666_666n,
+      }),
+    });
+    const [proposed] = parseEventLogs({ abi: proposalManagerAbi, eventName: "Proposed", logs: receipt.logs });
+    if (!proposed) throw new Error("missing proposal");
+    const { timestamp: proposedAt } = await target.getBlock({ blockNumber: receipt.blockNumber });
+    await target.mine({ blocks: 1, interval: Number(proposed.args.unlock - proposedAt) });
+
+    await vi.waitUntil(
+      async () =>
+        (await target.readContract({
+          address: proposed.address,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [account],
+        })) > proposed.args.nonce,
+      { timeout: 30_000, interval: 200 },
+    );
+    await vi.waitUntil(() => queued().then((proposals) => proposals.length === 0), { timeout: 30_000, interval: 200 });
+    await expect(
+      target.readContract({ address: asset, abi: erc20Abi, functionName: "balanceOf", args: [receiver] }),
+    ).resolves.toBe(0n);
+    expect(outcomes).toStrictEqual(["network"]);
+    expect(getOfframp).not.toHaveBeenCalled();
   });
 
   it("withdraws weth as ether on their network", async () => {
@@ -389,6 +535,119 @@ describe("indexer source", () => {
       );
     } finally {
       rescheduled.resolve(true);
+      cursor.mockRestore();
+      await other.close();
+    }
+    for (const member of await redis.zrange("proposals", 0, -1)) {
+      if (deserialize<{ account: string }>(member).account === account) await redis.zrem("proposals", member);
+    }
+  });
+
+  it("keeps the network of proposals re-queued behind a held offramp", async () => {
+    const receiver = privateKeyToAccount(generatePrivateKey()).address;
+    const data = encodeAbiParameters([{ type: "address" }], [receiver]);
+    await database
+      .insert(credentials)
+      .values({
+        id: "webhook-proposals",
+        publicKey: new Uint8Array(hexToBytes(owner.address)),
+        account,
+        factory: exaAccountFactoryAddress,
+      })
+      .onConflictDoNothing();
+    await database.insert(transactions).values({
+      id: "offramp-held",
+      credentialId: "webhook-proposals",
+      hashes: [],
+      payload: { type: "offramp", address: receiver, at: 0, expireAt: 0 },
+    });
+    onTestFinished(async () => {
+      await database.delete(transactions).where(eq(transactions.id, "offramp-held"));
+    });
+    const requeued = Promise.withResolvers<boolean>();
+    const get = redis.get.bind(redis);
+    const cursor = vi.spyOn(redis, "get").mockImplementation((async (key: string) => {
+      if (key === `cursor:proposals:${anvil2.id}`) await requeued.promise;
+      return get(key);
+    }) as typeof redis.get);
+    const receipt = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: account,
+        abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+        functionName: "execute",
+        args: [
+          account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [market, 1n, ProposalType.Withdraw, data],
+          }),
+        ],
+        gas: 6_666_666n,
+      }),
+    });
+    const [proposed] = parseEventLogs({ abi: proposalManagerAbi, eventName: "Proposed", logs: receipt.logs });
+    if (!proposed) throw new Error("missing proposal");
+    const { nonce } = proposed.args;
+    const message = serialize({
+      account,
+      amount: 1n,
+      chainId: anvil2.id,
+      data,
+      market,
+      nonce: nonce + 1n,
+      proposalType: ProposalType.Withdraw,
+      timestamp: 0,
+      unlock: 0n,
+    });
+    const zadd = vi.spyOn(redis, "zadd");
+    await redis.zadd("proposals", 0, message);
+    const other = createBlockHook({
+      alchemy: createAlchemy("webhooks"),
+      database,
+      executor: owner,
+      manteca,
+      onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+      persona,
+      checks: pay,
+      redis,
+      segment,
+      source: "indexer",
+    });
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(
+            zadd.mock.calls
+              .map((call) => call.slice(0, 3))
+              .filter(
+                (call): call is [string, number, string] =>
+                  call[0] === "proposals" && typeof call[2] === "string" && call[2] !== message,
+              )
+              .map((call) => deserialize<{ account: string; chainId: number; held: boolean; nonce: bigint }>(call[2])),
+          ).toContainEqual(expect.objectContaining({ account, chainId: anvil2.id, held: true, nonce }));
+        },
+        { timeout: 30_000, interval: 200 },
+      );
+      await database.delete(transactions).where(eq(transactions.id, "offramp-held"));
+      requeued.resolve(true);
+      await other.ready;
+      const { timestamp } = await target.getBlock({ blockNumber: receipt.blockNumber });
+      await target.mine({ blocks: 1, interval: Number(proposed.args.unlock - timestamp) });
+      await vi.waitUntil(
+        async () =>
+          (await target.readContract({
+            address: proposed.address,
+            abi: proposalManagerAbi,
+            functionName: "nonces",
+            args: [account],
+          })) > nonce,
+        { timeout: 30_000, interval: 200 },
+      );
+    } finally {
+      requeued.resolve(true);
       cursor.mockRestore();
       await other.close();
     }
@@ -815,6 +1074,46 @@ describe("indexer source", () => {
     await expect(response.json()).resolves.toStrictEqual({});
     expect(readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "proposalManager" }));
     readContract.mockRestore();
+  });
+
+  it("keeps the account lookups of each network apart", async () => {
+    const other = privateKeyToAccount(generatePrivateKey());
+    const remote = deriveAddress(exaAccountFactoryAddress, { x: padHex(other.address), y: zeroHash });
+    const { blockNumber } = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(other.address), y: 0n }]],
+      }),
+    });
+    const proposalManager = await target.readContract({
+      address: parse(Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "proposalManager",
+      args: [remote],
+    });
+    const watcher = watch();
+    await watcher.ready;
+    const zadd = vi.spyOn(redis, "zadd");
+    zadd.mockClear();
+    const proposal = (nonce: bigint) =>
+      encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args: { account: remote, nonce, market } });
+
+    const responses = [
+      await watcher.app.request(
+        `/?chain=${chain.id}`,
+        webhook(await publicClient.getBlockNumber({ cacheTime: 0 }), exaPluginAddress, proposal(1n)),
+      ),
+      await watcher.app.request(`/?chain=${anvil2.id}`, webhook(blockNumber, proposalManager, proposal(2n))),
+      await watcher.app.request(
+        `/?chain=${chain.id}`,
+        webhook(await publicClient.getBlockNumber({ cacheTime: 0 }), exaPluginAddress, proposal(3n)),
+      ),
+    ];
+
+    expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200]);
+    expect(scheduled(zadd, remote)).toStrictEqual([expect.objectContaining({ chainId: anvil2.id, nonce: 2n })]);
   });
 
   it("captures sync failures", async () => {

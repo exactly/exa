@@ -1063,11 +1063,17 @@ export default function hook({
                   return null;
                 });
               if (!preflight) {
+                const now = BigInt(Math.floor(Date.now() / 1000));
+                const head = await readHead(chainId).then(
+                  (read) => read.head,
+                  () => now,
+                );
+                const delay = BigInt(Math.min(5 * 2 ** failures, 60));
                 await scheduleProposal({
                   ...proposal,
                   failures: failures + 1,
                   retryCount: retryCount + 1,
-                  unlock: BigInt(Math.floor(Date.now() / 1000) + Math.min(5 * 2 ** failures, 60)),
+                  unlock: head + 10n < now ? now - 10n + delay : head + delay,
                 });
                 parent.setStatus({ code: SPAN_STATUS_ERROR, message: "preflight_failed" });
                 return redis.zrem("proposals", message);
@@ -1135,6 +1141,7 @@ export default function hook({
                     return "hold";
                   }
                   checkable = true;
+                  if (chainId !== chain.id) return "network";
                   if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDC)) return "asset";
                   const deposit = rows
                     .map(({ id: synthetic, payload }) => {
