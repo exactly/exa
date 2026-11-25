@@ -8,6 +8,7 @@ import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
+import postgres from "../../utils/postgres";
 import createManteca from "../../utils/ramps/manteca";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -22,7 +23,7 @@ supervise(
   "block",
   Promise.all([
     secret("block-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
-    secret("block-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    postgres("block", secrets).then((client) => drizzle({ client, schema })),
     signer("executor", kms),
     Promise.all([secret("block-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
