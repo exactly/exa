@@ -517,7 +517,6 @@ export default function route({
                   case "denylisted country":
                   case "email already exists":
                   case "not enabled":
-                  case "not supported account type":
                   case "not supported chain id":
                     return c.json({ code: error.message }, 400);
                   case "invalid address": {

@@ -954,9 +954,6 @@ export default function bridge(key: string, url: string) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
-    if (params.accountType !== (supportedChain === "base" ? "business" : "consumer")) {
-      return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
-    }
 
     const currencies = {
       onramp: [
@@ -1424,9 +1421,6 @@ export default function bridge(key: string, url: string) {
     if (!supportedChains[chain.id]) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
-    }
-    if (params.accountType !== (supportedChains[chain.id] === "base" ? "business" : "consumer")) {
-      throw new Error("not supported account type");
     }
 
     switch (params.accountType) {
