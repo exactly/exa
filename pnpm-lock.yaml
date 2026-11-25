@@ -1049,6 +1049,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.1.0
         version: link:../common
+      '@google-cloud/cloud-sql-connector':
+        specifier: ^1.13.1
+        version: 1.13.2
       '@google-cloud/secret-manager':
         specifier: ^7.0.0
         version: 7.0.0
