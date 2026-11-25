@@ -18,6 +18,8 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import multicall3 from "@exactly/common/multicall3";
 
+import postgres from "./postgres";
+
 const ownerUpdated = getAbiItem({
   abi: webauthnOwnerPluginAbi,
   name: "OwnerUpdated",
@@ -44,7 +46,7 @@ const sources = [...chains].map(([id, { auditor, factories, webauthnOwnerPlugin 
 });
 
 export default createConfig({
-  database: { kind: "postgres", connectionString: env.POSTGRES_URL, poolConfig: { max: 8 } },
+  database: { kind: "postgres", connectionString: env.POSTGRES_URL, poolConfig: { ...(await postgres()), max: 8 } },
   chains: Object.fromEntries(
     sources.map(({ network, rpc }) => [
       network.name,
