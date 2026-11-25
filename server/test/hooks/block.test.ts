@@ -24,6 +24,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { object, optional, parse, string, ValiError, type InferOutput } from "valibot";
@@ -87,6 +88,7 @@ import {
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
   auditorAbi,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -222,6 +224,21 @@ describe("initialization", () => {
     expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
   });
 
+  it("starts when another network webhook fails", async () => {
+    const error = new Error("creation failed");
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === chain.alchemyNetwork ? create(options) : Promise.reject(error),
+    );
+    onTestFinished(() => {
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).resolves.toBeDefined();
+    expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
+  });
+
   it("keeps every key when an old webhook deletion fails", async () => {
     const unavailable = new ServiceError("Alchemy", 503, "unavailable");
     vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
@@ -235,7 +252,7 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).toHaveBeenCalledTimes(2);
+    expect(created()).toHaveLength(2);
     expect(headerValidator).toHaveBeenLastCalledWith(
       new Set([existing.signing_key, "proposals-key", "withdrawals-key"]),
     );
@@ -261,7 +278,7 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook.mock.calls.map(([{ name, webhook_url }]) => [name, webhook_url.split("?")[0]])).toStrictEqual([
+    expect(created().map(({ name, webhook_url }) => [name, webhook_url.split("?")[0]])).toStrictEqual([
       [blockName, "https://moved.test/block"],
       [blockName, "https://moved.test/block"],
     ]);
@@ -292,10 +309,11 @@ describe("initialization", () => {
     vi.mocked(createWebhook).mockClear();
     await createBlockHook(defaults).ready;
 
-    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([options]) => {
+    const [proposals, withdrawals] = created().map((options) => {
       if (!("graphql_query" in options)) throw new Error("missing query");
       expect(options).toStrictEqual({
         name: blockName,
+        network: chain.alchemyNetwork,
         webhook_type: "GRAPHQL",
         webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
         graphql_query: { skip_empty_messages: true, query: options.graphql_query.query },
@@ -317,7 +335,7 @@ describe("initialization", () => {
   it("keeps named webhooks whose urls carry their query hashes and retires the others", async () => {
     vi.mocked(createWebhook).mockClear();
     await createBlockHook(defaults).ready;
-    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([{ webhook_url }]) => webhook_url);
+    const [proposals, withdrawals] = created().map(({ webhook_url }) => webhook_url);
     if (!proposals || !withdrawals) throw new Error("missing webhooks");
     vi.mocked(createWebhook).mockClear();
     vi.mocked(deleteWebhook).mockClear();
@@ -340,11 +358,53 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).not.toHaveBeenCalled();
+    expect(created()).toHaveLength(0);
     expect(deleteWebhook.mock.calls).toStrictEqual([["stale"], ["duplicate"]]);
     expect(headerValidator).toHaveBeenLastCalledWith(
       new Set(["stale-key", "proposals-key", "duplicate-key", "withdrawals-key"]),
     );
+  });
+
+  it("watches proposals on every network through its own named webhook", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    const webhooks = [
+      existing,
+      {
+        ...existing,
+        id: "network-stale",
+        name: `block:${network.id}`,
+        network: network.alchemyNetwork,
+        webhook_url: `https://network.test/block?query=0`,
+      },
+    ];
+    vi.mocked(getWebhooks).mockResolvedValueOnce(webhooks).mockResolvedValueOnce(webhooks);
+    vi.mocked(createWebhook).mockClear();
+    vi.mocked(deleteWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+    const [options, ...others] = created(network.alchemyNetwork);
+    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+
+    expect(others).toStrictEqual([]);
+    expect(options.name).toBe(`block:${network.id}`);
+    expect(options.webhook_url).toBe(
+      `https://network.test/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    );
+    expect(options.graphql_query.query).toContain("addresses: []");
+    expect(options.graphql_query.query).not.toContain(withdrawTopic);
+    expect(deleteWebhook.mock.calls).toStrictEqual([[existing.id], ["network-stale"]]);
+  });
+
+  it("creates network webhooks under the url of the home webhook", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([{ ...existing, webhook_url: "https://moved.test/block" }]);
+    vi.mocked(createWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+
+    expect(
+      created(network.alchemyNetwork).map(({ name, webhook_url }) => [name, webhook_url.split("?")[0]]),
+    ).toStrictEqual([[`block:${network.id}`, `https://moved.test/block/${network.id}`]]);
   });
 
   it("fails when listing webhooks fails", async () => {
@@ -607,12 +667,13 @@ describe("proposal", () => {
         queued(zrem.mock.calls.filter(([key]) => key === "proposals").map(([, message]) => message));
       const retries = nonces.flatMap((nonce) => [`${nonce}:0`, `${nonce}:1`]).toSorted();
 
-      await expect(
-        Promise.all([
-          waitForSuccessfulProposalExecutions(nonces).then((receipts) => receipts.map(({ status }) => status)),
-          post(logs()).then(({ status }) => status),
-        ]),
-      ).resolves.toStrictEqual([proposals.map(() => "success"), 200]);
+      const executions = waitForSuccessfulProposalExecutions(nonces).then((receipts) =>
+        receipts.map(({ status }) => status),
+      );
+      await expect(post(logs()).then(({ status }) => status)).resolves.toBe(200);
+      await vi.waitUntil(() => failures.length === proposals.length, 26_666);
+      await anvilClient.mine({ blocks: 1, interval: 1 });
+      await expect(executions).resolves.toStrictEqual(proposals.map(() => "success"));
       await vi.waitUntil(() => removed().length === retries.length, 26_666);
 
       expect(queued(zadd.mock.calls.filter(([key]) => key === "proposals").map((call) => call[2]))).toStrictEqual(
@@ -644,6 +705,51 @@ describe("proposal", () => {
       expect(
         vi.mocked(keeper.exaSend).mock.calls.filter(([, call]) => call.functionName === "setProposalNonce"),
       ).toStrictEqual([]);
+      await vi.waitUntil(notified, 26_666);
+    });
+
+    it("retries proposals a second later when the pending proposals read fails on a lagging node", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { getBlock, readContract } = publicClient;
+      let [failures, lagging] = [0, true];
+      vi.spyOn(publicClient, "getBlock").mockImplementation(async (parameters) => {
+        const block = await getBlock(parameters);
+        return failures ? { ...block, timestamp: BigInt(Math.floor(Date.now() / 1000)) - 20n } : block;
+      });
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "pendingProposals" || parameters.args?.[0] !== bobAccount) {
+          return readContract(parameters);
+        }
+        failures += 1;
+        return Promise.reject(
+          new ContractFunctionExecutionError(
+            new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+            { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+          ),
+        );
+      });
+      const zadd = spyZadd();
+      const retried = (count: number) =>
+        zadd.mock.calls.filter(([key, , member]) => {
+          if (key !== "proposals") return false;
+          const { account, nonce, retryCount } = deserialize<{ account: string; nonce: bigint; retryCount: number }>(
+            member,
+          );
+          return account === bobAccount && retryCount === count && proposals.some(({ args }) => args.nonce === nonce);
+        }).length;
+
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const response = await post(logs());
+      await vi.waitUntil(() => retried(1) === proposals.length, 26_666);
+      await setTimeout(1500);
+      expect(retried(2)).toBe(0);
+      lagging = false;
+      vi.setSystemTime(Date.now() + 1000);
+      const receipts = await executions;
+
+      expect(response.status).toBe(200);
+      expect(receipts.map(({ status }) => status)).toStrictEqual(proposals.map(() => "success"));
       await vi.waitUntil(notified, 26_666);
     });
 
@@ -12159,6 +12265,13 @@ function scheduledFor(zadd: ReturnType<typeof spyZadd>, account: Address) {
       deserialize<{ account: Address; held?: boolean; nonce: bigint; retryCount: number }>(message),
     )
     .filter((message) => isAddressEqual(message.account, account));
+}
+
+function created(network = chain.alchemyNetwork) {
+  return vi
+    .mocked(createWebhook)
+    .mock.calls.map(([options]) => options)
+    .filter((options) => options.network === network);
 }
 
 function spyZadd() {
