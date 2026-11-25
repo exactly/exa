@@ -7,6 +7,7 @@ import supervise, { disabled, own } from "../../supervise";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
+import postgres from "../../utils/postgres";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -18,7 +19,7 @@ const secrets = new SecretManagerServiceClient();
 supervise(
   "persona",
   Promise.all([
-    secret("persona-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    postgres("persona", secrets).then((client) => drizzle({ client, schema })),
     Promise.all([
       secret("persona-panda-api-key", secrets),
       secret("panda-api-url", secrets),
