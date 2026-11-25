@@ -438,6 +438,19 @@ export default function bridge(key: string, url: string) {
       crypto.randomUUID(),
     );
   }
+  async function checkDepositRail(
+    {
+      id,
+      source_deposit_instructions: { payment_rail, currency },
+    }: { id: string; source_deposit_instructions: { currency: string; payment_rail: string } },
+    rail: string,
+  ) {
+    if (payment_rail === rail && currency === "usdc") return;
+    await request(unknown(), `/transfers/${id}`, {}, undefined, "DELETE", 10_000).catch((error: unknown) => {
+      captureException(error, { level: "warning" });
+    });
+    throw new Error("deposit rail mismatch");
+  }
   async function createTransfer(data: InferInput<typeof CreateTransfer>, idempotencyKey: string) {
     return await request(Transfer, "/transfers", {}, data, "POST", 15_000, idempotencyKey);
   }
@@ -532,13 +545,10 @@ export default function bridge(key: string, url: string) {
     account: Address,
     customer: InferOutput<typeof CustomerResponse>,
     memo?: string,
+    source?: (typeof SourceNetwork)[number],
   ) {
     if (customer.status !== "active") throw new Error("not active customer");
-    const supportedChain = supportedChains[chain.id];
-    if (!supportedChain) {
-      captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error("not supported chain id");
-    }
+    const supportedChain = sourceRail(source);
 
     const paymentRail = parse(picklist(["solana", "stellar", "tron", "base"]), networkToOfframpRail[network]);
     if (network === nativeNetwork[supportedChain].network || !currencyByPaymentRail[paymentRail].includes(currency)) {
@@ -570,6 +580,7 @@ export default function bridge(key: string, url: string) {
       }
       throw error;
     });
+    await checkDepositRail(transfer, supportedChain);
 
     return [
       {
@@ -843,30 +854,69 @@ export default function bridge(key: string, url: string) {
     account: string,
     customer: InferOutput<typeof CustomerResponse>,
     currency: (typeof supportedCurrencies)[number],
+    source?: (typeof SourceNetwork)[number],
   ) {
     if (customer.status !== "active") throw new Error("not active customer");
-    const supportedChain = supportedChains[chain.id];
-    if (!supportedChain) {
-      captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error("not supported chain id");
-    }
+    const supportedChain = sourceRail(source);
 
     const externalAccount = await getExternalAccount(customer.id, externalAccountId);
-    if (!externalAccount) throw new Error("external account not found");
+    if (!externalAccount?.active) throw new Error("external account not found");
     if (externalAccount.currency !== currencyToBridge[currency]) {
       throw new Error("external account currency mismatch");
     }
     const paymentRail = paymentRailByBridgeCurrency[externalAccount.currency];
     if (!paymentRail) throw new Error("external account not supported");
-    const templates = await getStaticTemplates(customer.id);
-    const transfer = templates.find(
-      ({ destination, source, state }) =>
-        destination.external_account_id === externalAccountId &&
-        source.payment_rail === supportedChain &&
-        source.currency === "usdc" &&
-        state !== "canceled",
+    const staticTemplates = await getStaticTemplates(customer.id);
+    const templates = staticTemplates.filter(
+      ({ destination, source: { currency: sourceCurrency }, state }) =>
+        destination.external_account_id === externalAccountId && sourceCurrency === "usdc" && state !== "canceled",
     );
-    if (!transfer) throw new Error("transfer not found");
+    const template =
+      templates[0] ??
+      staticTemplates.find(
+        ({ destination, source: { currency: sourceCurrency } }) =>
+          destination.external_account_id === externalAccountId && sourceCurrency === "usdc",
+      );
+    if (!template) throw new Error("transfer not found");
+    const canceled = staticTemplates.filter(
+      ({ destination, state }) => destination.external_account_id === externalAccountId && state === "canceled",
+    ).length;
+    const transfer =
+      templates.find(({ source: { payment_rail } }) => payment_rail === supportedChain) ??
+      (await createTransfer(
+        {
+          on_behalf_of: customer.id,
+          client_reference_id: account,
+          source: { currency: "usdc", payment_rail: supportedChain },
+          destination: {
+            currency: template.destination.currency,
+            payment_rail: template.destination.payment_rail,
+            external_account_id: externalAccountId,
+            ach_reference: template.destination.ach_reference ?? undefined,
+            wire_message: template.destination.wire_message ?? undefined,
+            sepa_reference: template.destination.sepa_reference ?? undefined,
+            spei_reference: template.destination.spei_reference ?? undefined,
+            reference: template.destination.reference ?? undefined,
+          },
+          features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+        },
+        `${externalAccountId}-${supportedChain}-${canceled}`,
+      ).catch(async (error: unknown) => {
+        const relisted = await getStaticTemplates(customer.id).catch(() => {
+          throw error;
+        });
+        const existing = relisted.find(
+          ({ destination, source: { currency: sourceCurrency, payment_rail }, state }) =>
+            destination.external_account_id === externalAccountId &&
+            sourceCurrency === "usdc" &&
+            payment_rail === supportedChain &&
+            state !== "canceled",
+        );
+        if (!existing) throw error;
+        captureException(error, { level: "warning" });
+        return existing;
+      }));
+    await checkDepositRail(transfer, supportedChain);
 
     return [
       {
@@ -1172,34 +1222,27 @@ export default function bridge(key: string, url: string) {
   }
   async function getStaticTemplates(customerId: string) {
     const path = `/customers/${customerId}/transfers/static_templates` as const;
-    const first = await request(StaticTemplates, `${path}?limit=50`, {}, undefined, "GET", 10_000);
-    const all = [...first.data];
-    if (first.data.length < first.count)
-      captureException(new Error("bridge static templates pagination"), {
-        level: "warning",
-        contexts: { bridge: { customerId, count: first.count } },
-      });
-    while (all.length < first.count) {
-      const last = all.at(-1);
-      if (!last) break;
+    const all: InferOutput<typeof StaticTemplates>["data"] = [];
+    for (;;) {
+      const last = all.at(-1)?.id;
       const page = await request(
         StaticTemplates,
-        `${path}?limit=50&starting_after=${last.id}`,
+        last ? `${path}?limit=100&starting_after=${last}` : `${path}?limit=100`,
         {},
         undefined,
         "GET",
         10_000,
       );
-      if (page.data.length === 0) {
-        captureException(new Error("bridge static templates empty page"), {
+      if (page.data.some(({ id }) => all.some((template) => template.id === id))) {
+        captureException(new Error("bridge static templates repeated page"), {
           level: "warning",
-          contexts: { bridge: { customerId, count: first.count, fetched: all.length } },
+          contexts: { bridge: { customerId, fetched: all.length } },
         });
-        break;
+        return all;
       }
       all.push(...page.data);
+      if (page.data.length < 100) return all;
     }
-    return all;
   }
   async function getTransfers(customerId: string) {
     return await request(Transfers, `/customers/${customerId}/transfers`, {}, undefined, "GET");
@@ -1295,11 +1338,10 @@ export default function bridge(key: string, url: string) {
       if (!account.active) return [];
       if (
         !templates.some(
-          ({ destination, source, state }) =>
+          ({ destination, source }) =>
             destination.external_account_id === account.id &&
-            source.payment_rail === supportedChains[chain.id] &&
-            source.currency === "usdc" &&
-            state !== "canceled",
+            (bridgeChains as readonly string[]).includes(source.payment_rail) &&
+            source.currency === "usdc",
         )
       ) {
         return [];
@@ -1752,6 +1794,12 @@ function fiat(endorsement: (typeof endorsementTypes)[number], ramp: "offramp" | 
 
 export const cryptoPaymentRails = ["evm", "solana", "stellar", "tron", "base"] as const;
 export const bridgeChains = ["base", "optimism"] as const;
+export const SourceNetwork = ["BASE", "OPTIMISM"] as const;
+
+const SourceRail = { BASE: "base", OPTIMISM: "optimism" } as const satisfies Record<
+  (typeof SourceNetwork)[number],
+  (typeof bridgeChains)[number]
+>;
 
 const currencyByPaymentRail: Record<(typeof cryptoPaymentRails)[number], (typeof cryptoCurrencies)[number][]> = {
   base: ["USDC"],
@@ -1781,6 +1829,16 @@ const supportedChains: Record<number, (typeof bridgeChains)[number]> = {
   [optimism.id]: "optimism",
   [optimismSepolia.id]: "optimism",
 } as const;
+
+function sourceRail(source?: (typeof SourceNetwork)[number]) {
+  if (source) return SourceRail[source];
+  const supportedChain = supportedChains[chain.id];
+  if (!supportedChain) {
+    captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
+    throw new Error("not supported chain id");
+  }
+  return supportedChain;
+}
 
 const nativeNetwork = {
   base: { network: "BASE", displayName: "Base" },
