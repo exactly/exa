@@ -5502,6 +5502,18 @@ describe("bridge utils", () => {
       );
     });
 
+    it("throws external account not found when external account is inactive", async () => {
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ ...externalAccountResponse("usd"), active: false }));
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "external account not found",
+      );
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("throws external account currency mismatch when query currency does not match the external account", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")));
 
@@ -5698,7 +5710,465 @@ describe("bridge utils", () => {
       expect(fetchSpy.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
     });
 
-    it("ignores static templates with mismatched source payment rail", async () => {
+    it.each([
+      {
+        name: "ach_reference",
+        accountCurrency: "usd" as const,
+        currency: "USD" as const,
+        destination: { currency: "usd", payment_rail: "ach", ach_reference: "invoice 4021" },
+        rail: "ach" as const,
+        reference: "invoice 4021",
+      },
+      {
+        name: "wire_message",
+        accountCurrency: "usd" as const,
+        currency: "USD" as const,
+        destination: { currency: "usd", payment_rail: "wire", wire_message: "invoice 4021" },
+        rail: "wire" as const,
+        reference: "invoice 4021",
+      },
+      {
+        name: "sepa_reference",
+        accountCurrency: "eur" as const,
+        currency: "EUR" as const,
+        destination: { currency: "eur", payment_rail: "sepa", sepa_reference: "invoice 4021" },
+        rail: undefined,
+        reference: "invoice 4021",
+      },
+      {
+        name: "spei_reference",
+        accountCurrency: "mxn" as const,
+        currency: "MXN" as const,
+        destination: { currency: "mxn", payment_rail: "spei", spei_reference: "order 04" },
+        rail: undefined,
+        reference: "order 04",
+      },
+      {
+        name: "generic reference",
+        accountCurrency: "brl" as const,
+        currency: "BRL" as const,
+        destination: { currency: "brl", payment_rail: "pix", reference: "order 05" },
+        rail: undefined,
+        reference: "order 05",
+      },
+      {
+        name: "no reference",
+        accountCurrency: "eur" as const,
+        currency: "EUR" as const,
+        destination: { currency: "eur", payment_rail: "sepa" },
+        rail: undefined,
+        reference: undefined,
+      },
+    ])(
+      "creates a static template on the build network from another network template with $name",
+      async ({ accountCurrency, currency, destination, rail, reference }) => {
+        const created = parse(Address, padHex("0xde8", { size: 20 }));
+        const template = (toAddress: string, sourcePaymentRail: "base" | "optimism") => ({
+          ...staticTemplate({
+            externalAccountId: "ext-acc-1",
+            currency: accountCurrency,
+            toAddress,
+            sourcePaymentRail,
+          }),
+          destination: { ...destination, external_account_id: "ext-acc-1" },
+        });
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(fetchResponse(externalAccountResponse(accountCurrency)))
+          .mockResolvedValueOnce(fetchResponse({ count: 1, data: [template(deposit, "base")] }))
+          .mockResolvedValueOnce(fetchResponse(template(created, "optimism")));
+
+        const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, currency);
+
+        expect(result).toStrictEqual([
+          {
+            network: "OPTIMISM",
+            displayName: "Optimism",
+            address: created,
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+            rail,
+            reference,
+          },
+        ]);
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://bridge.test/transfers");
+        expect(fetchSpy.mock.calls[2]?.[1]?.method).toBe("POST");
+        expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-optimism-0" });
+        expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+          on_behalf_of: activeCustomer.id,
+          client_reference_id: account,
+          source: { currency: "usdc", payment_rail: "optimism" },
+          destination: { ...destination, external_account_id: "ext-acc-1" },
+          features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { name: "another network", instructions: { payment_rail: "base", currency: "usdc" } },
+      { name: "another currency", instructions: { payment_rail: "optimism", currency: "usdt" } },
+    ])("cancels a created template that deposits on $name", async ({ instructions }) => {
+      const created = parse(Address, padHex("0xde8", { size: 20 }));
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              staticTemplate({
+                externalAccountId: "ext-acc-1",
+                currency: "usd",
+                toAddress: deposit,
+                sourcePaymentRail: "base",
+              }),
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse({
+            ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: created }),
+            id: "tr-created",
+            source_deposit_instructions: { ...instructions, to_address: created },
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse({}));
+      vi.mocked(captureException).mockClear();
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "deposit rail mismatch",
+      );
+      expect(fetch.mock.calls.map(([input, init]) => [input, init?.method]).at(-1)).toStrictEqual([
+        "https://bridge.test/transfers/tr-created",
+        "DELETE",
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("cancels an existing template that deposits on another network", async () => {
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
+                id: "tr-stale",
+                source_deposit_instructions: { payment_rail: "base", currency: "usdc", to_address: deposit },
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse({}));
+      vi.mocked(captureException).mockClear();
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "deposit rail mismatch",
+      );
+      expect(fetch.mock.calls.map(([input, init]) => [input, init?.method]).at(-1)).toStrictEqual([
+        "https://bridge.test/transfers/tr-stale",
+        "DELETE",
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws deposit rail mismatch when the template cancel fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
+                id: "tr-stale",
+                source_deposit_instructions: { payment_rail: "base", currency: "usdc", to_address: deposit },
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(fetchError(500, "cancel"));
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "deposit rail mismatch",
+      );
+      expect(captureException).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: "Bridge500", message: "cancel", service: "Bridge", status: 500 }),
+        { level: "warning" },
+      );
+    });
+
+    it("recreates the only template of an external account from its canceled copy", async () => {
+      const created = parse(Address, padHex("0xde8", { size: 20 }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-1",
+                  currency: "usd",
+                  toAddress: deposit,
+                  reference: "exa-ref",
+                }),
+                id: "tr-stale",
+                state: "canceled",
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse(
+            staticTemplate({
+              externalAccountId: "ext-acc-1",
+              currency: "usd",
+              toAddress: created,
+              reference: "exa-ref",
+            }),
+          ),
+        );
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+
+      expect(result).toStrictEqual([
+        {
+          network: "OPTIMISM",
+          displayName: "Optimism",
+          address: created,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: "exa-ref",
+        },
+      ]);
+      expect(fetchSpy.mock.calls[2]?.[1]?.method).toBe("POST");
+      expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-optimism-1" });
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+        on_behalf_of: "cust-123",
+        client_reference_id: account,
+        source: { currency: "usdc", payment_rail: "optimism" },
+        destination: {
+          currency: "usd",
+          payment_rail: "ach",
+          external_account_id: "ext-acc-1",
+          ach_reference: "exa-ref",
+        },
+        features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("recreates a template from its canceled usdc copy past another source currency", async () => {
+      const created = parse(Address, padHex("0xdea", { size: 20 }));
+      const usdt = staticTemplate({
+        externalAccountId: "ext-acc-1",
+        currency: "usd",
+        toAddress: deposit,
+        reference: "usdt-ref",
+      });
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              { ...usdt, id: "tr-usdt", source: { ...usdt.source, currency: "usdt" } },
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-1",
+                  currency: "usd",
+                  toAddress: deposit,
+                  reference: "exa-ref",
+                }),
+                id: "tr-stale",
+                state: "canceled",
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse(
+            staticTemplate({
+              externalAccountId: "ext-acc-1",
+              currency: "usd",
+              toAddress: created,
+              reference: "exa-ref",
+            }),
+          ),
+        );
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).resolves.toStrictEqual(
+        [
+          {
+            network: "OPTIMISM",
+            displayName: "Optimism",
+            address: created,
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+            rail: "ach",
+            reference: "exa-ref",
+          },
+        ],
+      );
+      expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-optimism-1" });
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+        on_behalf_of: "cust-123",
+        client_reference_id: account,
+        source: { currency: "usdc", payment_rail: "optimism" },
+        destination: {
+          currency: "usd",
+          payment_rail: "ach",
+          external_account_id: "ext-acc-1",
+          ach_reference: "exa-ref",
+        },
+        features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws transfer not found when the external account only has templates of another source currency", async () => {
+      const usdt = staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit });
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              { ...usdt, id: "tr-usdt", source: { ...usdt.source, currency: "usdt" } },
+              { ...usdt, id: "tr-usdt-canceled", source: { ...usdt.source, currency: "usdt" }, state: "canceled" },
+            ],
+          }),
+        );
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "transfer not found",
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("counts canceled templates that report another source rail in the idempotency key", async () => {
+      const created = parse(Address, padHex("0xde9", { size: 20 }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-1",
+                  currency: "usd",
+                  toAddress: deposit,
+                  sourcePaymentRail: "base",
+                }),
+                id: "tr-stale",
+                state: "canceled",
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse(staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: created })),
+        );
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).resolves.toStrictEqual(
+        [
+          {
+            network: "OPTIMISM",
+            displayName: "Optimism",
+            address: created,
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+            rail: "ach",
+            reference: undefined,
+          },
+        ],
+      );
+      expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-optimism-1" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("follows static template pages before creating a template", async () => {
+      const others = Array.from({ length: 100 }, (_, index) => ({
+        ...staticTemplate({ externalAccountId: `ext-acc-${index + 2}`, currency: "usd", toAddress: deposit }),
+        id: `tr-other-${index}`,
+      }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: others }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit })],
+          }),
+        );
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+
+      expect(result).toStrictEqual([
+        {
+          network: "OPTIMISM",
+          displayName: "Optimism",
+          address: deposit,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
+      expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual([
+        "https://bridge.test/customers/cust-123/external_accounts/ext-acc-1",
+        "https://bridge.test/customers/cust-123/transfers/static_templates?limit=100",
+        "https://bridge.test/customers/cust-123/transfers/static_templates?limit=100&starting_after=tr-other-99",
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("stops paging static templates when a page repeats", async () => {
+      const page = Array.from({ length: 100 }, (_, index) => ({
+        ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
+        id: `tr-page-${index}`,
+      }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: page }))
+        .mockResolvedValueOnce(fetchResponse({ count: 100, data: page }));
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+
+      expect(result).toStrictEqual([
+        {
+          network: "OPTIMISM",
+          displayName: "Optimism",
+          address: deposit,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(captureException).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "bridge static templates repeated page" }),
+        { level: "warning", contexts: { bridge: { customerId: "cust-123", fetched: 100 } } },
+      );
+    });
+
+    it("returns the template another request created when creation fails", async () => {
+      const created = parse(Address, padHex("0xde8", { size: 20 }));
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
@@ -5714,12 +6184,258 @@ describe("bridge utils", () => {
               }),
             ],
           }),
+        )
+        .mockResolvedValueOnce(fetchError(409, "conflict"))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 5,
+            data: [
+              ...ineligibleTemplates(deposit),
+              {
+                ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: created }),
+                id: "tr-created",
+              },
+              staticTemplate({
+                externalAccountId: "ext-acc-1",
+                currency: "usd",
+                toAddress: deposit,
+                sourcePaymentRail: "base",
+              }),
+            ],
+          }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        "transfer not found",
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+
+      expect(result).toStrictEqual([
+        {
+          network: "OPTIMISM",
+          displayName: "Optimism",
+          address: created,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
+      expect(fetchSpy.mock.calls[2]?.[1]?.method).toBe("POST");
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+      expect(captureException).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: "Bridge409", message: "conflict", service: "Bridge", status: 409 }),
+        { level: "warning" },
       );
+    });
+
+    it("throws the creation failure when no template was created", async () => {
+      const template = staticTemplate({
+        externalAccountId: "ext-acc-1",
+        currency: "usd",
+        toAddress: deposit,
+        sourcePaymentRail: "base",
+      });
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(fetchResponse({ count: 1, data: [template] }))
+        .mockResolvedValueOnce(fetchError(400, "invalid"))
+        .mockResolvedValueOnce(fetchResponse({ count: 4, data: [...ineligibleTemplates(deposit), template] }));
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "invalid",
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws the creation failure when the relist fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              staticTemplate({
+                externalAccountId: "ext-acc-1",
+                currency: "usd",
+                toAddress: deposit,
+                sourcePaymentRail: "base",
+              }),
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(fetchError(400, "invalid"))
+        .mockResolvedValueOnce(fetchError(500, "relist"));
+
+      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
+        "invalid",
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("recreates a canceled static template on the requested source network with a new idempotency key", async () => {
+      const created = parse(Address, padHex("0xde8", { size: 20 }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 3,
+            data: [
+              staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-1",
+                  currency: "usd",
+                  toAddress: padHex("0xdead", { size: 20 }),
+                  sourcePaymentRail: "base",
+                }),
+                state: "canceled",
+              },
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-other",
+                  currency: "usd",
+                  toAddress: padHex("0xdead", { size: 20 }),
+                  sourcePaymentRail: "base",
+                }),
+                state: "canceled",
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse(
+            staticTemplate({
+              externalAccountId: "ext-acc-1",
+              currency: "usd",
+              toAddress: created,
+              sourcePaymentRail: "base",
+            }),
+          ),
+        );
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD", "BASE");
+
+      expect(result).toStrictEqual([
+        {
+          network: "BASE",
+          displayName: "Base",
+          address: created,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-base-1" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("clones the usdc template when a non-usdc template is on the requested source network", async () => {
+      const created = parse(Address, padHex("0xde8", { size: 20 }));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              {
+                ...staticTemplate({
+                  externalAccountId: "ext-acc-1",
+                  currency: "usd",
+                  toAddress: padHex("0xdead", { size: 20 }),
+                  sourcePaymentRail: "base",
+                  reference: "usdt invoice",
+                }),
+                source: { payment_rail: "base", currency: "usdt" },
+              },
+              staticTemplate({
+                externalAccountId: "ext-acc-1",
+                currency: "usd",
+                toAddress: deposit,
+                reference: "invoice 4021",
+              }),
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse(
+            staticTemplate({
+              externalAccountId: "ext-acc-1",
+              currency: "usd",
+              toAddress: created,
+              sourcePaymentRail: "base",
+              reference: "invoice 4021",
+            }),
+          ),
+        );
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD", "BASE");
+
+      expect(result).toStrictEqual([
+        {
+          network: "BASE",
+          displayName: "Base",
+          address: created,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: "invoice 4021",
+        },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls[2]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "ext-acc-1-base-0" });
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+        on_behalf_of: activeCustomer.id,
+        client_reference_id: account,
+        source: { currency: "usdc", payment_rail: "base" },
+        destination: {
+          currency: "usd",
+          payment_rail: "ach",
+          external_account_id: "ext-acc-1",
+          ach_reference: "invoice 4021",
+        },
+        features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns deposit details on the requested source network", async () => {
+      const optimismDeposit = parse(Address, padHex("0xde7", { size: 20 }));
+      chainMock.id = 1;
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [
+              staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: optimismDeposit }),
+              staticTemplate({
+                externalAccountId: "ext-acc-1",
+                currency: "usd",
+                toAddress: deposit,
+                sourcePaymentRail: "base",
+              }),
+            ],
+          }),
+        );
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD", "BASE");
+
+      expect(result).toStrictEqual([
+        {
+          network: "BASE",
+          displayName: "Base",
+          address: deposit,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("ignores static templates for a different external account", async () => {
@@ -5737,6 +6453,7 @@ describe("bridge utils", () => {
         "transfer not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws on an invalid to_address", async () => {
@@ -5809,28 +6526,6 @@ describe("bridge utils", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
     });
-
-    it("ignores canceled templates", async () => {
-      const fetchSpy = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
-        .mockResolvedValueOnce(
-          fetchResponse({
-            count: 1,
-            data: [
-              {
-                ...staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit }),
-                state: "canceled",
-              },
-            ],
-          }),
-        );
-
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        "transfer not found",
-      );
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
-    });
   });
 
   describe("createOfframpTransfer", () => {
@@ -5839,20 +6534,27 @@ describe("bridge utils", () => {
 
     it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-1", "USD")).rejects.toThrow(
         "not supported chain id",
       );
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
-        expect.objectContaining({ level: "error" }),
+        { contexts: { chain: { id: 1 } }, level: "error" },
       );
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it("throws not available currency when currency has no payment rail mapping", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      vi.mocked(captureException).mockClear();
+
       await expect(
         bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-usdc", "USDC" as never),
       ).rejects.toThrow("not available currency");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -6035,6 +6737,52 @@ describe("bridge utils", () => {
       });
     });
 
+    it("creates a transfer from the requested source network", async () => {
+      chainMock.id = 1;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        fetchResponse({
+          id: "tr-tron-1",
+          state: "awaiting_funds",
+          on_behalf_of: activeCustomer.id,
+          source: { payment_rail: "base", currency: "usdc" },
+          destination: { payment_rail: "tron", currency: "usdt", to_address: tronAddress },
+          source_deposit_instructions: { payment_rail: "base", currency: "usdc", to_address: deposit },
+        }),
+      );
+
+      const result = await bridge.getCryptoOfframpDepositDetails(
+        "USDT",
+        "TRON",
+        tronAddress,
+        account,
+        activeCustomer,
+        undefined,
+        "BASE",
+      );
+
+      expect(result).toStrictEqual([
+        { network: "BASE", displayName: "Base", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
+      ]);
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
+        on_behalf_of: activeCustomer.id,
+        client_reference_id: account,
+        source: { currency: "usdc", payment_rail: "base" },
+        destination: { currency: "usdt", payment_rail: "tron", to_address: tronAddress },
+        features: { flexible_amount: true, allow_any_from_address: true },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws not supported for USDC on BASE from base", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(
+        bridge.getCryptoOfframpDepositDetails("USDC", "BASE", deposit, account, activeCustomer, undefined, "BASE"),
+      ).rejects.toThrow("not supported");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("throws on a bad source deposit to_address", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchResponse({
@@ -6050,6 +6798,58 @@ describe("bridge utils", () => {
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
       ).rejects.toThrow("bad address");
+    });
+
+    it.each([
+      { name: "another network", instructions: { payment_rail: "base", currency: "usdc" } },
+      { name: "another currency", instructions: { payment_rail: "optimism", currency: "usdt" } },
+    ])("cancels the transfer and throws DEPOSIT_RAIL_MISMATCH when it deposits on $name", async ({ instructions }) => {
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            id: "tr-tron-1",
+            state: "awaiting_funds",
+            on_behalf_of: activeCustomer.id,
+            source: { payment_rail: "optimism", currency: "usdc" },
+            destination: { payment_rail: "tron", currency: "usdt", to_address: tronAddress },
+            source_deposit_instructions: { ...instructions, to_address: deposit },
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse({}));
+      vi.mocked(captureException).mockClear();
+
+      await expect(
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+      ).rejects.toThrow("deposit rail mismatch");
+      expect(fetch.mock.calls.map(([input, init]) => [input, init?.method])).toStrictEqual([
+        [expect.stringMatching(/\/transfers$/), "POST"],
+        [expect.stringMatching(/\/transfers\/tr-tron-1$/), "DELETE"],
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws deposit rail mismatch when the cancel fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            id: "tr-tron-1",
+            state: "awaiting_funds",
+            on_behalf_of: activeCustomer.id,
+            source: { payment_rail: "optimism", currency: "usdc" },
+            destination: { payment_rail: "tron", currency: "usdt", to_address: tronAddress },
+            source_deposit_instructions: { payment_rail: "base", currency: "usdc", to_address: deposit },
+          }),
+        )
+        .mockResolvedValueOnce(fetchError(500, "cancel"));
+
+      await expect(
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+      ).rejects.toThrow("deposit rail mismatch");
+      expect(captureException).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: "Bridge500", message: "cancel", service: "Bridge", status: 500 }),
+        { level: "warning" },
+      );
     });
 
     it("throws invalid deposit address when bridge rejects to_address", async () => {
@@ -6135,6 +6935,7 @@ describe("bridge utils", () => {
         bridge.getCryptoOfframpDepositDetails("USDC", "BASE", deposit, account, activeCustomer),
       ).rejects.toThrow(/^not supported$/);
       expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("creates a USDC transfer on SOLANA", async () => {
@@ -7124,7 +7925,7 @@ describe("bridge utils", () => {
       );
       expect(fetchSpy).toHaveBeenNthCalledWith(
         2,
-        expect.stringContaining("/customers/cust-123/transfers/static_templates?limit=50"),
+        expect.stringContaining("/customers/cust-123/transfers/static_templates?limit=100"),
         expect.objectContaining({ method: "GET" }),
       );
     });
@@ -7198,23 +7999,24 @@ describe("bridge utils", () => {
       ]);
     });
 
-    it("filters out accounts without an open usdc static template on the current chain", async () => {
+    it("filters out accounts without a usdc static template on a supported network", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(
           fetchResponse({
-            count: 5,
+            count: 6,
             data: [
               { ...externalAccountResponse("usd"), id: "ext-acc-ready" },
               { ...externalAccountResponse("usd"), id: "ext-acc-base" },
               { ...externalAccountResponse("usd"), id: "ext-acc-canceled" },
               { ...externalAccountResponse("usd"), id: "ext-acc-usdt" },
+              { ...externalAccountResponse("usd"), id: "ext-acc-ethereum" },
               { ...externalAccountResponse("usd"), id: "ext-acc-bare" },
             ],
           }),
         )
         .mockResolvedValueOnce(
           fetchResponse({
-            count: 4,
+            count: 5,
             data: [
               staticTemplate({ externalAccountId: "ext-acc-ready", currency: "usd", toAddress: deposit }),
               staticTemplate({
@@ -7231,6 +8033,10 @@ describe("bridge utils", () => {
                 ...staticTemplate({ externalAccountId: "ext-acc-usdt", currency: "usd", toAddress: deposit }),
                 source: { payment_rail: "optimism", currency: "usdt" },
               },
+              {
+                ...staticTemplate({ externalAccountId: "ext-acc-ethereum", currency: "usd", toAddress: deposit }),
+                source: { payment_rail: "ethereum", currency: "usdc" },
+              },
             ],
           }),
         );
@@ -7239,11 +8045,13 @@ describe("bridge utils", () => {
 
       expect(result).toStrictEqual([
         { addressValid: true, bankName: "Test Bank", currency: "USD", id: "ext-acc-ready", ownerName: "John Doe" },
+        { addressValid: true, bankName: "Test Bank", currency: "USD", id: "ext-acc-base", ownerName: "John Doe" },
+        { addressValid: true, bankName: "Test Bank", currency: "USD", id: "ext-acc-canceled", ownerName: "John Doe" },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("lists accounts with a static template on base for base sepolia chain", async () => {
+    it("lists accounts with a static template on any network", async () => {
       chainMock.id = baseSepolia.id;
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(
@@ -7274,7 +8082,9 @@ describe("bridge utils", () => {
 
       expect(result).toStrictEqual([
         { addressValid: true, bankName: "Test Bank", currency: "USD", id: "ext-acc-base", ownerName: "John Doe" },
+        { addressValid: true, bankName: "Test Bank", currency: "USD", id: "ext-acc-optimism", ownerName: "John Doe" },
       ]);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("paginates and reports pagination via captureException", async () => {
@@ -7600,6 +8410,15 @@ function externalAccountResponse(currency: "brl" | "eur" | "gbp" | "mxn" | "usd"
     active: true,
     ...(currency === "usd" && { beneficiary_address_valid: true }),
   };
+}
+
+function ineligibleTemplates(toAddress: string) {
+  const template = staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress });
+  return [
+    { ...template, id: "tr-other-account", destination: { ...template.destination, external_account_id: "ext-acc-2" } },
+    { ...template, id: "tr-usdt", source: { ...template.source, currency: "usdt" } },
+    { ...template, id: "tr-canceled", state: "canceled" },
+  ];
 }
 
 function staticTemplate({
