@@ -2214,7 +2214,7 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it.each(["email already exists", "not supported account type", "not supported chain id"])(
+      it.each(["email already exists", "denylisted country", "not supported chain id"])(
         "returns 400 for %s",
         async (code) => {
           await setBridgeCredential({ bridgeId: null, salt: business });
