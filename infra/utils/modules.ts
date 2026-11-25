@@ -210,6 +210,7 @@ function modules(specs: Configs, common: readonly string[]) {
         {
           concurrency,
           env,
+          postgres: secrets.includes("postgres-url"),
           secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
           signers,
           sources,
@@ -236,6 +237,7 @@ type Exact<Specs extends Configs> = Specs & {
 type Module<Name extends string, Spec extends Config, Common extends readonly string[]> = {
   readonly concurrency: Config["concurrency"];
   readonly env: NonNullable<Config["env"]>;
+  readonly postgres: boolean;
   readonly secrets: readonly [
     ...(Spec["secrets"] extends infer Secrets extends readonly string[]
       ? { readonly [Index in keyof Secrets]: Secrets[Index] extends string ? `${Name}-${Secrets[Index]}` : never }
