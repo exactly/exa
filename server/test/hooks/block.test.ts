@@ -23,6 +23,7 @@ import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { parse, ValiError } from "valibot";
@@ -62,6 +63,7 @@ import {
   zeroAddress,
   zeroHash,
   type Address,
+  type Chain,
   type Hash,
   type Hex,
   type Log,
@@ -85,7 +87,9 @@ import {
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  alchemyChains,
   auditorAbi,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -119,7 +123,7 @@ import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
-import publicClient from "../../utils/publicClient";
+import publicClient, { alchemyClient } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey, refundCurrencies } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
@@ -185,12 +189,33 @@ describe("initialization", () => {
   it("starts with a discovered key when reconciliation fails", async () => {
     const error = new Error("creation failed");
     vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
-    vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === chain.alchemyNetwork ? Promise.reject(error) : create(options),
+    );
+    onTestFinished(() => {
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
     expect(captureException).toHaveBeenCalledWith(error, { level: "warning" });
+  });
+
+  it("starts when another network webhook fails", async () => {
+    const error = new Error("creation failed");
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === chain.alchemyNetwork ? create(options) : Promise.reject(error),
+    );
+    onTestFinished(() => {
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).resolves.toBeDefined();
+    expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
   });
 
   it("keeps both keys when the old webhook deletion fails", async () => {
@@ -206,7 +231,7 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).toHaveBeenCalledOnce();
+    expect(created()).toHaveLength(1);
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key, "mock-signing-key"]));
     expect(captureException).toHaveBeenCalledWith(
       expect.objectContaining({ name: "Alchemy503", message: "unavailable", status: 503 }),
@@ -216,7 +241,7 @@ describe("initialization", () => {
 
   it("keeps a webhook whose url carries its query hash and retires the others", async () => {
     await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
     vi.mocked(createWebhook).mockClear();
     vi.mocked(getWebhooks).mockResolvedValueOnce([
@@ -249,7 +274,7 @@ describe("initialization", () => {
     );
     expect(options.graphql_query.query).toContain(`"${withdrawTopic}" # Withdraw`);
     expect(options.graphql_query.query).toMatch(/transaction \{\s+hash\s+\}/);
-    expect(createWebhook).not.toHaveBeenCalled();
+    expect(created()).toHaveLength(0);
     expect(
       vi
         .mocked(globalThis.fetch)
@@ -276,7 +301,7 @@ describe("initialization", () => {
         : readContract(parameters),
     );
     await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
     expect(options.graphql_query.query).toContain(
@@ -331,7 +356,7 @@ describe("initialization", () => {
     });
     onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
     await createBlockHook({ ...defaults, chainId: optimism.id }).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
     const { plugins, managers } = await factoryEmitters();
@@ -349,6 +374,56 @@ describe("initialization", () => {
         ].toSorted(),
       )}`,
     );
+  });
+
+  it("watches proposals on every network through its own webhook", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    const listWebhooks = vi.mocked(getWebhooks).getMockImplementation() as typeof getWebhooks;
+    vi.mocked(getWebhooks).mockResolvedValue(
+      [`${appOrigin}/hooks/block/${network.id}?query=0`, `${appOrigin}/hooks/block`].map((webhook_url, index) => ({
+        ...existing,
+        id: index === 0 ? "network-stale" : "network-home",
+        network: network.alchemyNetwork,
+        webhook_url,
+      })),
+    );
+    onTestFinished(() => {
+      vi.mocked(getWebhooks).mockImplementation(listWebhooks);
+    });
+    const { fetch } = globalThis;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      (input instanceof Request ? input.url : String(input)).startsWith(
+        "https://dashboard.alchemy.com/api/delete-webhook",
+      )
+        ? Promise.resolve(new Response())
+        : fetch(input, init),
+    );
+    await createBlockHook(defaults).ready;
+    const options = created(network.alchemyNetwork).at(-1);
+    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+
+    const { plugins, managers } = await factoryEmitters(network.id);
+    expect(options.webhook_url).toBe(
+      `${appOrigin}/hooks/block/${network.id}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    );
+    expect(options.graphql_query.query).toContain(
+      `addresses: ${JSON.stringify([...new Set([exaPluginAddress, ...plugins, ...managers])].toSorted())}`,
+    );
+    expect(
+      vi
+        .mocked(globalThis.fetch)
+        .mock.calls.filter(([input]) =>
+          (input instanceof Request ? input.url : String(input)).startsWith(
+            "https://dashboard.alchemy.com/api/delete-webhook",
+          ),
+        ),
+    ).toStrictEqual([
+      [
+        "https://dashboard.alchemy.com/api/delete-webhook?webhook_id=network-stale",
+        expect.objectContaining({ method: "DELETE" }),
+      ],
+    ]);
   });
 
   it("fails without a signing key when initialization fails", async () => {
@@ -515,17 +590,62 @@ describe("proposal", () => {
         );
       });
 
-      const [receipts, response] = await Promise.all([
-        waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce)),
-        post(logs()),
-      ]);
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const response = await post(logs());
+      await vi.waitUntil(() => failures === proposals.length, 26_666);
+      await anvilClient.mine({ blocks: 1, interval: 1 });
+      const receipts = await executions;
 
       expect(response.status).toBe(200);
       expect(receipts.map(({ status }) => status)).toStrictEqual(proposals.map(() => "success"));
       expect(
         vi.mocked(keeper.exaSend).mock.calls.filter(([, call]) => call.functionName === "setProposalNonce"),
       ).toStrictEqual([]);
-      expect(failures).toBe(proposals.length);
+      await vi.waitUntil(notified, 26_666);
+    });
+
+    it("retries proposals a second later when the pending proposals read fails on a lagging node", async () => {
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const { getBlock, readContract } = publicClient;
+      let [failures, lagging] = [0, true];
+      vi.spyOn(publicClient, "getBlock").mockImplementation(async (parameters) => {
+        const block = await getBlock(parameters);
+        return failures ? { ...block, timestamp: BigInt(Math.floor(Date.now() / 1000)) - 20n } : block;
+      });
+      vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+        if (!lagging || parameters.functionName !== "pendingProposals" || parameters.args?.[0] !== bobAccount) {
+          return readContract(parameters);
+        }
+        failures += 1;
+        return Promise.reject(
+          new ContractFunctionExecutionError(
+            new HttpRequestError({ url: "http://localhost:8545", details: "rpc unavailable" }),
+            { abi: exaPreviewerAbi, args: [bobAccount], functionName: "pendingProposals" },
+          ),
+        );
+      });
+      const zadd = spyZadd();
+      const retried = (count: number) =>
+        zadd.mock.calls.filter(([key, , member]) => {
+          if (key !== "proposals") return false;
+          const { account, nonce, retryCount } = deserialize<{ account: string; nonce: bigint; retryCount: number }>(
+            member,
+          );
+          return account === bobAccount && retryCount === count && proposals.some(({ args }) => args.nonce === nonce);
+        }).length;
+
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const response = await post(logs());
+      await vi.waitUntil(() => retried(1) === proposals.length, 26_666);
+      await setTimeout(1500);
+      expect(retried(2)).toBe(0);
+      lagging = false;
+      vi.setSystemTime(Date.now() + 1000);
+      const receipts = await executions;
+
+      expect(response.status).toBe(200);
+      expect(receipts.map(({ status }) => status)).toStrictEqual(proposals.map(() => "success"));
       await vi.waitUntil(notified, 26_666);
     });
 
@@ -2567,7 +2687,7 @@ describe("legacy withdraw", () => {
     const currentHook = createBlockHook(defaults);
     const currentClient = testClient(currentHook.app);
     await currentHook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const delivering = {
       id: "delivering",
@@ -2684,7 +2804,7 @@ describe("legacy withdraw", () => {
     const currentHook = createBlockHook(defaults);
     const currentClient = testClient(currentHook.app);
     await currentHook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const restored = {
       id: "restored",
@@ -2717,7 +2837,7 @@ describe("legacy withdraw", () => {
     vi.mocked(getWebhooks).mockResolvedValueOnce([restored]);
     const first = currentClient.index.$post(rotationPayload(await setProposalManager(plugin, manager)));
     await reached.promise;
-    const rotated = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const rotated = created().at(-1);
     if (!rotated) throw new Error("missing webhook");
     vi.mocked(getWebhooks).mockResolvedValueOnce([
       restored,
@@ -2750,7 +2870,7 @@ describe("legacy withdraw", () => {
     const currentHook = createBlockHook(defaults);
     const currentClient = testClient(currentHook.app);
     await currentHook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const previous = {
       id: "previous",
@@ -2784,7 +2904,7 @@ describe("legacy withdraw", () => {
     const payload = rotationPayload(await setProposalManager(plugin, manager));
     const first = currentClient.index.$post(payload);
     await reached.promise;
-    const rotated = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const rotated = created().at(-1);
     if (!rotated) throw new Error("missing webhook");
     vi.mocked(getWebhooks).mockResolvedValueOnce([
       previous,
@@ -2813,7 +2933,7 @@ describe("legacy withdraw", () => {
     const { plugin, manager } = await legacyManager();
     const previousHook = createBlockHook(defaults);
     await previousHook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const previous = {
       id: "previous",
@@ -2848,7 +2968,7 @@ describe("legacy withdraw", () => {
 
     expect(await testClient(previousHook.app).index.$post(payload)).toHaveProperty("status", 500);
 
-    const rotated = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const rotated = created().at(-1);
     if (!rotated) throw new Error("missing webhook");
     const hooks = [
       previous,
@@ -2876,7 +2996,7 @@ describe("legacy withdraw", () => {
     const { plugin, manager } = await legacyManager();
     const hook = createBlockHook(defaults);
     await hook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const previous = {
       id: "previous",
@@ -2910,7 +3030,7 @@ describe("legacy withdraw", () => {
     const hook = createBlockHook(defaults);
     const client = testClient(hook.app);
     await hook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const first = {
       id: "first",
@@ -5624,7 +5744,7 @@ describe("pay", () => {
     const { plugin, manager } = await legacyManager();
     const hook = createBlockHook(defaults);
     await hook.ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options) throw new Error("missing webhook");
     const { fetch } = globalThis;
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
@@ -9819,20 +9939,26 @@ function rotationPayload({ blockNumber, logs }: TransactionReceipt) {
   return payload;
 }
 
-async function factoryEmitters() {
+async function factoryEmitters(chainId = chain.id) {
+  const client = chainId === chain.id ? publicClient : alchemyClient(alchemyChains.get(chainId) as Chain);
   const plugins = await Promise.all(
     [...factories.versions, ...factories.legacy].map((address) =>
-      publicClient.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }),
+      client.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }).catch(() => zeroAddress),
     ),
-  );
+  ).then((found) => found.filter((plugin) => plugin !== zeroAddress));
   const managers = await Promise.all(
     plugins.map((address) =>
-      publicClient
-        .readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" })
-        .catch(() => zeroAddress),
+      client.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }).catch(() => zeroAddress),
     ),
   ).then((found) => found.filter((manager) => manager !== zeroAddress));
   return { plugins, managers };
+}
+
+function created(network = chain.alchemyNetwork) {
+  return vi
+    .mocked(createWebhook)
+    .mock.calls.map(([options]) => options)
+    .filter((options) => options.network === network);
 }
 
 function spyZadd() {

@@ -18,7 +18,7 @@ import { deserialize, serialize } from "@wagmi/core";
 import { Mutex } from "async-mutex";
 import createDebug from "debug";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { v5 } from "uuid";
@@ -42,6 +42,7 @@ import {
   toEventSelector,
   zeroAddress,
   type LocalAccount,
+  type PublicClient,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { optimism, optimismSepolia } from "viem/chains";
@@ -89,6 +90,7 @@ import type createManteca from "../utils/ramps/manteca";
 import type createSegment from "../utils/segment";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { BlankEnv } from "hono/types";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 
@@ -123,6 +125,7 @@ export default function hook({
   source?: "alchemy" | "indexer";
 }) {
   const wallet = createWallet(executor);
+  const signingKeys = new Set(blockKey && [blockKey]);
   const targets = new Map(
     [...chains.values()].flatMap((network) => {
       if (!network.smartAccount) return [];
@@ -131,8 +134,11 @@ export default function hook({
         [
           network.id,
           {
+            alchemyNetwork: network.alchemyNetwork,
             client: home ? publicClient : alchemyClient(network),
             exaPreviewer: network.exaPreviewer,
+            factories: network.factories,
+            keys: home ? signingKeys : new Set<string>(),
             wallet: home ? wallet : createWallet(executor, network),
           },
         ] as const,
@@ -159,36 +165,49 @@ export default function hook({
 
   const initialized = new Set<string>();
   const foreign = new Map<string, number>();
-  let emitters: Promise<Set<Address>> | undefined;
-  function proposalEmitters() {
-    emitters ??= discoverEmitters(emitterChainId).catch((error: unknown) => {
-      emitters = undefined;
-      throw error;
-    });
-    return emitters;
-  }
-  let previewer: Promise<Hex> | undefined;
-  function previewerCode() {
-    previewer ??= publicClient
-      .getCode({ address: exaPreviewerAddress })
-      .then((code) => {
-        if (!code) throw new Error("missing previewer code");
-        return code;
+  const emitters = new Map<number, Promise<Set<Address>>>();
+  const previewers = new Map<number, Promise<Hex>>();
+  function previewerCode(chainId: number, client: PublicClient, exaPreviewer: `0x${string}`) {
+    const cached = previewers.get(chainId);
+    if (cached) return cached;
+    const code = client
+      .getCode({ address: exaPreviewer })
+      .then((bytecode) => {
+        if (!bytecode) throw new Error("missing previewer code");
+        return bytecode;
       })
       .catch((error: unknown) => {
-        previewer = undefined;
+        previewers.delete(chainId);
         throw error;
       });
-    return previewer;
+    previewers.set(chainId, code);
+    return code;
+  }
+  function proposalEmitters(chainId: number, client: PublicClient, networkFactories: typeof factories) {
+    const cached = emitters.get(chainId);
+    if (cached) return cached;
+    const discovered = discoverEmitters(
+      chainId === chain.id ? emitterChainId : chainId,
+      client,
+      networkFactories,
+    ).catch((error: unknown) => {
+      emitters.delete(chainId);
+      throw error;
+    });
+    emitters.set(chainId, discovered);
+    return discovered;
   }
 
   const listener = source === "indexer" ? listen(database.$client, sync) : undefined;
+  const watched = [...targets].filter(([chainId]) => source === "alchemy" || chainId === chain.id);
   if (!blockKey) debug("missing alchemy block key");
-  const signingKeys = new Set(blockKey && [blockKey]);
-  let subscription: Promise<unknown> = Promise.resolve();
-  function subscribe<T>(task: () => Promise<T>) {
-    const next = subscription.then(task);
-    subscription = next.catch(() => undefined);
+  const subscriptions = new Map<number, Promise<unknown>>();
+  function subscribe<T>(chainId: number, task: () => Promise<T>) {
+    const next = (subscriptions.get(chainId) ?? Promise.resolve()).then(task);
+    subscriptions.set(
+      chainId,
+      next.catch(() => undefined),
+    );
     return next;
   }
   const ready = Promise.all([
@@ -204,49 +223,55 @@ export default function hook({
         for (const message of messages) scheduleMessage(message);
       })
       .catch((error: unknown) => captureException(error)),
-    subscribe(() => initializeAlchemy(alchemy, signingKeys, proposalEmitters))
-      .then(async (retire) => {
-        await redis.zremrangebyscore("rotations", "-inf", Date.now());
-        if ((await redis.zcard("rotations")) === 0) await subscribe(retire);
-      })
-      .catch((error: unknown) => {
-        if (signingKeys.size === 0) throw error;
-        captureException(error, { level: "warning" });
-      }),
+    ...watched.map(([chainId, { alchemyNetwork, client, factories: networkFactories, keys }]) =>
+      subscribe(chainId, () =>
+        initializeAlchemy(alchemy, keys, chainId, alchemyNetwork, () =>
+          proposalEmitters(chainId, client, networkFactories),
+        ),
+      )
+        .then(async (retire) => {
+          await redis.zremrangebyscore(`rotations:${chainId}`, "-inf", Date.now());
+          if ((await redis.zcard(`rotations:${chainId}`)) === 0) await subscribe(chainId, retire);
+        })
+        .catch((error: unknown) => {
+          if (chainId === chain.id && keys.size === 0) throw error;
+          captureException(error, { level: chainId === chain.id ? "warning" : "error" });
+        }),
+    ),
     listener?.ready,
   ]);
+  const payload = vValidator(
+    "json",
+    Payload,
+    validatorHook({
+      code: "bad alchemy",
+      status: 200,
+      filter: ({ event }) => event.data.block.logs.length > 0,
+      debug,
+    }),
+  );
+  const routes = watched
+    .filter(([chainId]) => chainId !== chain.id)
+    .map(
+      ([chainId, { client, exaPreviewer, factories: networkFactories, keys }]) =>
+        [chainId, client, exaPreviewer, networkFactories, headerValidator(keys)] as const,
+    );
   const app = new Hono().post(
     "/",
     headerValidator(signingKeys),
-    vValidator(
-      "json",
-      v.object({
-        type: v.literal("GRAPHQL"),
-        event: v.object({
-          data: v.object({
-            block: v.object({
-              number: v.optional(v.number()), // TODO remove optional after migration
-              timestamp: v.number(),
-              logs: v.array(
-                v.object({
-                  topics: v.tupleWithRest([Hash], Hash),
-                  data: Hex,
-                  account: v.object({ address: Address }),
-                  transaction: v.optional(v.object({ hash: Hash })),
-                }),
-              ),
-            }),
-          }),
-        }),
-      }),
-      validatorHook({
-        code: "bad alchemy",
-        status: 200,
-        filter: ({ event }) => event.data.block.logs.length > 0,
-        debug,
-      }),
-    ),
-    async (c) => {
+    payload,
+    receive(chain.id, publicClient, exaPreviewerAddress, factories),
+  );
+  for (const [chainId, client, exaPreviewer, networkFactories, validator] of routes)
+    app.post(`/${chainId}`, validator, payload, receive(chainId, client, exaPreviewer, networkFactories));
+
+  function receive(
+    chainId: number,
+    client: PublicClient,
+    exaPreviewer: `0x${string}`,
+    networkFactories: typeof factories,
+  ) {
+    return async (c: Context<BlankEnv, string, { out: { json: v.InferOutput<typeof Payload> } }>) => {
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.block");
       const { number, timestamp, logs } = c.req.valid("json").event.data.block;
 
@@ -285,9 +310,9 @@ export default function hook({
       setContext("alchemy", await c.req.json());
 
       async function behind() {
-        return number !== undefined && (await publicClient.getBlockNumber({ cacheTime: 0 })) < BigInt(number);
+        return number !== undefined && (await client.getBlockNumber({ cacheTime: 0 })) < BigInt(number);
       }
-      let trusted = await proposalEmitters();
+      let trusted = await proposalEmitters(chainId, client, networkFactories);
       const height = number === undefined ? undefined : BigInt(number);
       let backfill: { args: object; emitter: Address; height: bigint | undefined; time: number }[] = [];
       let retire: (() => Promise<void>) | undefined;
@@ -296,10 +321,17 @@ export default function hook({
       );
       if (rotations.length > 0) {
         if (await behind()) throw new Error("rpc behind block");
-        emitters = undefined;
-        trusted = await proposalEmitters();
-        await redis.zadd("rotations", Date.now() + ROTATION_RETRY, String(number));
-        retire = await subscribe(() => initializeAlchemy(alchemy, signingKeys, proposalEmitters));
+        emitters.delete(chainId);
+        trusted = await proposalEmitters(chainId, client, networkFactories);
+        const target = targets.get(chainId);
+        if (target && (source === "alchemy" || chainId === chain.id)) {
+          await redis.zadd(`rotations:${chainId}`, Date.now() + ROTATION_RETRY, String(number));
+          retire = await subscribe(chainId, () =>
+            initializeAlchemy(alchemy, target.keys, chainId, target.alchemyNetwork, () =>
+              proposalEmitters(chainId, client, networkFactories),
+            ),
+          );
+        }
         const rotated = [
           ...new Set(
             rotations.map(({ topics, data }) =>
@@ -312,7 +344,7 @@ export default function hook({
           ),
         ].filter((address) => trusted.has(address));
         if (rotated.length > 0) {
-          backfill = await publicClient
+          backfill = await client
             .getLogs({
               address: rotated,
               event: getAbiItem({ abi: proposalManagerAbi, name: "Proposed" }),
@@ -322,7 +354,7 @@ export default function hook({
             .then((found) =>
               Promise.all(
                 [...Map.groupBy(found, ({ blockNumber }) => blockNumber)].map(async ([at, group]) => {
-                  const { timestamp: time } = await publicClient.getBlock({ blockNumber: at });
+                  const { timestamp: time } = await client.getBlock({ blockNumber: at });
                   return group.map(({ address, args }) => ({
                     emitter: v.parse(Address, address),
                     args,
@@ -359,19 +391,21 @@ export default function hook({
           })) ?? []),
         ...backfill,
       ].flatMap(({ emitter, args, height: at, time }) => {
-        const p = v.safeParse(Proposal, { ...args, timestamp: time });
+        const p = v.safeParse(Proposal, { ...args, chainId, timestamp: time });
         if (p.success) return [{ emitter, proposal: p.output, at }];
         captureException(new v.ValiError(p.issues), { level: "error" });
         return [];
       });
 
       const legacyWithdraws =
-        proposalsBySignature
-          .get("0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0")
-          ?.map(({ topics, data, account: { address: emitter } }) => ({
-            emitter,
-            event: decodeEventLog({ topics, data, abi: legacyExaPluginAbi }),
-          })) ?? [];
+        chainId === chain.id
+          ? (proposalsBySignature
+              .get("0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0")
+              ?.map(({ topics, data, account: { address: emitter } }) => ({
+                emitter,
+                event: decodeEventLog({ topics, data, abi: legacyExaPluginAbi }),
+              })) ?? [])
+          : [];
 
       const accounts = [
         ...new Set([
@@ -387,21 +421,31 @@ export default function hook({
           : new Set<string>();
       if (accounts.length > 0 && (await behind())) throw new Error("rpc behind block");
       const now = Date.now();
-      for (const [account, expiry] of foreign) if (expiry <= now) foreign.delete(account);
+      for (const [key, expiry] of foreign) if (expiry <= now) foreign.delete(key);
       const uncached = accounts.filter(
-        (account) => !credentialed.has(account) && !initialized.has(account) && !foreign.has(account),
+        (account) =>
+          !credentialed.has(account) &&
+          !initialized.has(`${chainId}:${account}`) &&
+          !foreign.has(`${chainId}:${account}`),
       );
-      const lookups = await initializedAccounts(uncached, backfill.length > 0 ? undefined : height);
+      const lookups = await initializedAccounts(
+        client,
+        uncached,
+        backfill.length > 0 ? undefined : height,
+        networkFactories,
+      );
       for (const lookup of lookups) {
         if (lookup.status === "rejected") continue;
         for (const account of lookup.value.batch) {
-          if (lookup.value.found.has(account)) initialized.add(account);
-          else foreign.set(account, now + FOREIGN_TTL);
+          if (lookup.value.found.has(account)) initialized.add(`${chainId}:${account}`);
+          else foreign.set(`${chainId}:${account}`, now + FOREIGN_TTL);
         }
       }
       const failed = lookups.find((lookup) => lookup.status === "rejected");
       if (failed) throw failed.reason;
-      const known = new Set(accounts.filter((account) => credentialed.has(account) || initialized.has(account)));
+      const known = new Set(
+        accounts.filter((account) => credentialed.has(account) || initialized.has(`${chainId}:${account}`)),
+      );
       const unknown = accounts.filter((account) => !known.has(account));
       if (unknown.length > 0) getActiveSpan()?.setAttribute("exa.unknown", unknown);
       const proposals = proposed.filter(({ proposal }) => known.has(proposal.account));
@@ -413,9 +457,9 @@ export default function hook({
             async ([key, { account, at }]) =>
               [
                 key,
-                await publicClient
+                await client
                   .readContract({
-                    address: exaPreviewerAddress,
+                    address: exaPreviewer,
                     functionName: "proposalManager",
                     abi: exaPreviewerAbi,
                     args: [account],
@@ -423,7 +467,9 @@ export default function hook({
                       ? {}
                       : {
                           blockNumber: at,
-                          stateOverride: [{ address: exaPreviewerAddress, code: await previewerCode() }],
+                          stateOverride: [
+                            { address: exaPreviewer, code: await previewerCode(chainId, client, exaPreviewer) },
+                          ],
                         }),
                   })
                   .catch((error: unknown) => {
@@ -438,7 +484,7 @@ export default function hook({
             async (account) =>
               [
                 account,
-                await publicClient
+                await client
                   .readContract({
                     address: account,
                     abi: upgradeableModularAccountAbi,
@@ -795,13 +841,13 @@ export default function hook({
       ]);
       if (failures.length > 0) return c.json({}, 500);
       if (retire) {
-        subscribe(retire)
-          .then(() => redis.zrem("rotations", String(number)))
+        subscribe(chainId, retire)
+          .then(() => redis.zrem(`rotations:${chainId}`, String(number)))
           .catch((error: unknown) => captureException(error));
       }
       return c.json({}, 200);
-    },
-  );
+    };
+  }
 
   function scheduleProposal(proposal: v.InferOutput<typeof Proposal>) {
     return startSpan(
@@ -902,9 +948,9 @@ export default function hook({
               },
             },
             async () => {
-              const pending = await publicClient
+              const pending = await client
                 .readContract({
-                  address: exaPreviewerAddress,
+                  address: exaPreviewer,
                   functionName: "pendingProposals",
                   abi: exaPreviewerAbi,
                   args: [account],
@@ -914,10 +960,15 @@ export default function hook({
                   return null;
                 });
               if (!pending) {
+                const now = BigInt(Math.floor(Date.now() / 1000));
+                const head = await readHead(chainId).then(
+                  (read) => read.head,
+                  () => now,
+                );
                 await scheduleProposal({
                   ...proposal,
                   retryCount: retryCount + 1,
-                  unlock: BigInt(Math.floor(Date.now() / 1000)),
+                  unlock: head + 10n < now ? now - 9n : head + 1n,
                 });
                 parent.setStatus({ code: SPAN_STATUS_ERROR, message: "preflight_failed" });
                 return redis.zrem("proposals", message);
@@ -1024,8 +1075,8 @@ export default function hook({
                       ensClient.getEnsName({ address: receiver }).catch(() => null),
                       manager
                         ? getAddress(manager)
-                        : publicClient.readContract({
-                            address: exaPreviewerAddress,
+                        : client.readContract({
+                            address: exaPreviewer,
                             functionName: "proposalManager",
                             abi: exaPreviewerAbi,
                             args: [account],
@@ -1441,15 +1492,20 @@ const LOOKUP_BATCH = 100;
 const FOREIGN_TTL = 5 * 60_000;
 const ROTATION_RETRY = 60 * 60_000;
 
-async function initializedAccounts(accounts: string[], toBlock?: bigint) {
+async function initializedAccounts(
+  client: PublicClient,
+  accounts: string[],
+  toBlock: bigint | undefined,
+  { legacy, versions }: typeof factories,
+) {
   if (accounts.length === 0) return [];
   const batches = Array.from({ length: Math.ceil(accounts.length / LOOKUP_BATCH) }, (_, index) =>
     accounts.slice(index * LOOKUP_BATCH, (index + 1) * LOOKUP_BATCH),
   );
   return Promise.allSettled(
     batches.map(async (batch) => {
-      const logs = await publicClient.getLogs({
-        address: [...factories.versions, ...factories.legacy],
+      const logs = await client.getLogs({
+        address: [...versions, ...legacy],
         event: getAbiItem({ abi: exaAccountFactoryAbi, name: "ExaAccountInitialized" }),
         args: { account: batch.map((account) => v.parse(Address, account)) },
         toBlock: toBlock ?? "latest",
@@ -1461,11 +1517,11 @@ async function initializedAccounts(accounts: string[], toBlock?: bigint) {
   );
 }
 
-function discoverEmitters(chainId: number) {
+function discoverEmitters(chainId: number, client: PublicClient, { legacy: old, versions }: typeof factories) {
   const legacy = legacyEmitters[chainId] ?? { factories: [], plugins: [] };
   return Promise.all(
-    [...new Set([...factories.versions, ...factories.legacy, ...legacy.factories])].map((factory) =>
-      publicClient
+    [...new Set([...versions, ...old, ...legacy.factories])].map((factory) =>
+      client
         .readContract({ address: factory, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" })
         .catch(unlessReverted),
     ),
@@ -1475,7 +1531,7 @@ function discoverEmitters(chainId: number) {
         [...new Set([exaPluginAddress, ...plugins.filter((plugin) => plugin !== undefined), ...legacy.plugins])].map(
           async (plugin) => [
             plugin,
-            await publicClient
+            await client
               .readContract({ address: plugin, abi: exaPluginAbi, functionName: "proposalManager" })
               .catch(unlessReverted),
           ],
@@ -1502,21 +1558,26 @@ const retired = new WeakMap<Set<string>, Set<string>>();
 async function initializeAlchemy(
   alchemy: ReturnType<typeof createAlchemy>,
   signingKeys: Set<string>,
+  chainId: number,
+  network: string,
   proposalEmitters: () => Promise<Set<Address>>,
 ) {
+  const path = chainId === chain.id ? url : `${url}/${chainId}`;
   const hooks = await alchemy
     .getWebhooks()
     .then((webhooks) =>
       webhooks.filter(
-        ({ is_active, network, webhook_type, webhook_url }) =>
+        ({ is_active, network: hookNetwork, webhook_type, webhook_url }) =>
           is_active &&
-          network === chain.alchemyNetwork &&
+          hookNetwork === network &&
           webhook_type === "GRAPHQL" &&
-          (webhook_url === url || webhook_url.startsWith(`${url}?`)),
+          (webhook_url === path || webhook_url.startsWith(`${path}?`)),
       ),
     );
   for (const { id, signing_key } of hooks) if (!retired.get(signingKeys)?.has(id)) signingKeys.add(signing_key);
-  const addresses = [...new Set([...(await proposalEmitters()), marketUSDCAddress])].toSorted();
+  const addresses = [
+    ...new Set([...(await proposalEmitters()), ...(chainId === chain.id ? [marketUSDCAddress] : [])]),
+  ].toSorted();
   const query = `#graphql
 {
   block {
@@ -1546,9 +1607,10 @@ async function initializeAlchemy(
     }
   }
 }`;
-  const webhookUrl = `${url}?query=${createHash("sha256").update(query).digest("hex")}`;
+  const webhookUrl = `${path}?query=${createHash("sha256").update(query).digest("hex")}`;
   if (!hooks.some(({ webhook_url }) => webhook_url === webhookUrl)) {
     const { signing_key } = await alchemy.createWebhook({
+      network,
       webhook_type: "GRAPHQL",
       webhook_url: webhookUrl,
       graphql_query: { skip_empty_messages: true, query },
@@ -1582,6 +1644,26 @@ async function initializeAlchemy(
     if (failure) throw failure.reason;
   };
 }
+
+const Payload = v.object({
+  type: v.literal("GRAPHQL"),
+  event: v.object({
+    data: v.object({
+      block: v.object({
+        number: v.optional(v.number()), // TODO remove optional after migration
+        timestamp: v.number(),
+        logs: v.array(
+          v.object({
+            topics: v.tupleWithRest([Hash], Hash),
+            data: Hex,
+            account: v.object({ address: Address }),
+            transaction: v.optional(v.object({ hash: Hash })),
+          }),
+        ),
+      }),
+    }),
+  }),
+});
 
 const Proposal = v.pipe(
   v.object({
