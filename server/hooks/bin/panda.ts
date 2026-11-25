@@ -7,6 +7,7 @@ import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createOnesignal from "../../utils/onesignal";
 import createPanda from "../../utils/panda";
+import postgres from "../../utils/postgres";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -21,7 +22,7 @@ const secrets = new SecretManagerServiceClient();
 supervise(
   "panda",
   Promise.all([
-    secret("panda-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    postgres("panda", secrets).then((client) => drizzle({ client, schema })),
     signer("issuer", kms),
     secret("panda-onesignal-api-keys", secrets).then(createOnesignal),
     Promise.all([
