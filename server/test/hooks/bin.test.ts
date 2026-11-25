@@ -146,6 +146,7 @@ describe("hook bin", () => {
         redis: expect.any(Redis) as Redis,
         segment,
         source: "indexer",
+        views: database,
       },
       load: () => import("../../hooks/bin/block"),
       name: "block",
