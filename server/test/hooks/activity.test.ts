@@ -1804,6 +1804,7 @@ function createHook(current = alchemy, pokes: ReturnType<typeof createPoke> = po
     poke: pokes,
     redis,
     sardine: createSardine("sardine", "https://sardine.test"),
+    views: database,
   });
 }
 
