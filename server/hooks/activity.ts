@@ -14,21 +14,15 @@ import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { v5 } from "uuid";
 import * as v from "valibot";
-import { bytesToHex, formatUnits, hexToBigInt, zeroAddress } from "viem";
+import { bytesToHex, formatUnits, hexToBigInt, isAddressEqual, zeroAddress } from "viem";
 
-import exaChain, {
-  exaPreviewerAbi,
-  exaPreviewerAddress,
-  factoryChains,
-  lifiURL,
-  wethAddress,
-} from "@exactly/common/generated/chain";
+import { chains, exaPreviewerAbi, factoryChains, lifiURL } from "@exactly/common/generated/chain";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityUrl } from "../utils/alchemy";
-import publicClient from "../utils/publicClient";
+import { clients } from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -43,7 +37,6 @@ import type { Redis } from "ioredis";
 
 const ETH = v.parse(Address, "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
 const NATIVE = v.parse(Address, zeroAddress);
-const WETH = v.parse(Address, wethAddress);
 
 const debug = createDebug("exa:activity");
 Object.assign(debug, { inspectOpts: { depth: undefined } });
@@ -180,21 +173,26 @@ export default function hook({
         );
       if (Object.keys(accounts).length === 1) setUser({ id: v.parse(Address, Object.keys(accounts)[0]) });
 
+      const exa = chains.get(chain.id);
+      const client = clients.get(chain.id);
       const [marketsByAsset, marketPrices] =
-        chain.id === exaChain.id
+        exa && client
           ? await Promise.all([
-              publicClient
-                .readContract({ address: exaPreviewerAddress, functionName: "assets", abi: exaPreviewerAbi })
-                .then(
-                  (p) =>
-                    new Map<Address, Address>(p.map((m) => [v.parse(Address, m.asset), v.parse(Address, m.market)])),
-                ),
-              publicClient
-                .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
+              client.readContract({ address: exa.exaPreviewer, functionName: "assets", abi: exaPreviewerAbi }).then(
+                (p) =>
+                  new Map<Address, Address>(
+                    p.flatMap(({ asset, market }) => {
+                      const entry = [v.parse(Address, asset), v.parse(Address, market)] as const;
+                      return isAddressEqual(market, exa.marketWETH) ? [entry, [ETH, entry[1]] as const] : [entry];
+                    }),
+                  ),
+              ),
+              client
+                .readContract({ address: exa.exaPreviewer, functionName: "markets", abi: exaPreviewerAbi })
                 .then(
                   (p) =>
                     new Map<Address, number>(
-                      p.map((m) => [v.parse(Address, m.asset), Number(formatUnits(m.usdPrice, 18))]),
+                      p.map((m) => [v.parse(Address, m.market), Number(formatUnits(m.usdPrice, 18))]),
                     ),
                 )
                 .catch((error: unknown) => {
@@ -230,17 +228,16 @@ export default function hook({
         category,
       } of transfers) {
         if (!accounts[account]) continue;
-        if (chain.id === exaChain.id && rawContract?.address && markets.has(rawContract.address)) continue;
+        if (rawContract?.address && markets.has(rawContract.address)) continue;
         const asset = rawContract?.address ?? ETH;
         const customer = { id: accounts[account].id };
-        const underlying = asset === ETH ? WETH : asset;
         const activityId = `${chain.id}/${hash}/${log?.logIndex ?? typeTraceAddress ?? category}/${account}`;
         const key = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
         const notification = {
           userId: account,
           headings: t("Funds received"),
           contents: t(
-            chain.id === exaChain.id && marketsByAsset.has(underlying)
+            marketsByAsset.has(asset)
               ? "{{amount}} received and instantly started earning yield"
               : "{{amount}} received",
             {
@@ -256,15 +253,15 @@ export default function hook({
           ),
           idempotencyKey: v5(`https://exact.ly/activity/${activityId}`, v5.URL),
         };
-        const isMarket = marketsByAsset.has(underlying);
-        const token = asset === ETH || isMarket ? undefined : lifiToken(chain.id, underlying, redis);
+        const market = marketsByAsset.get(asset);
+        const token = asset === ETH || market ? undefined : lifiToken(chain.id, asset, redis);
         const known = token ? token.then((result) => result.known) : Promise.resolve(true);
         known
           .then((isKnown) => {
             if (!isKnown) return;
             if (!markets.has(fromAddress)) {
-              (isMarket
-                ? Promise.resolve(marketPrices.get(underlying))
+              (market
+                ? Promise.resolve(marketPrices.get(market))
                 : (token ?? lifiToken(chain.id, NATIVE, redis)).then(({ usdPrice }) => usdPrice)
               )
                 .then((usdPrice) => {
