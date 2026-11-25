@@ -109,7 +109,15 @@ const legacyTypes = new Set<InferInput<typeof ActivityTypes>>(["card", "received
 const fromToken = alias(indexer.tokens, "from_token");
 const toToken = alias(indexer.tokens, "to_token");
 
-export default function route({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
+export default function route({
+  auth,
+  database,
+  views,
+}: {
+  auth: Auth;
+  database: NodePgDatabase<typeof schema>;
+  views: NodePgDatabase<typeof schema>;
+}) {
   return new Hono().get(
     "/",
     auth,
@@ -264,9 +272,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           return parsed.success ? parsed.output.bodies.map(({ chainId = programChain(tenant) }) => chainId) : [];
         }),
       );
-      const deployed = database.selectDistinct({ chainId: indexer.markets.chainId }).from(indexer.markets);
+      const deployed = views.selectDistinct({ chainId: indexer.markets.chainId }).from(indexer.markets);
       const [networks, installed] = await Promise.all([
-        database
+        views
           .select({
             chainId: indexer.markets.chainId,
             address: indexer.markets.address,
@@ -287,11 +295,11 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         !ignore("rollover") ||
         !ignore("loan")
           ? Promise.all([
-              database
+              views
                 .select({ chainId: indexer.accounts.chainId, plugin: indexer.accounts.owner })
                 .from(indexer.accounts)
                 .where(and(inArray(indexer.accounts.chainId, deployed), eq(indexer.accounts.address, owner))),
-              database
+              views
                 .select({ chainId: indexer.plugins.chainId, plugin: indexer.plugins.address })
                 .from(indexer.plugins)
                 .innerJoin(
@@ -364,7 +372,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         return rows;
       }
 
-      const repayHash = database
+      const repayHash = views
         .select({
           chainId: indexer.repays.chainId,
           account: indexer.repays.account,
@@ -375,7 +383,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         .from(indexer.repays)
         .as("repay_hash");
 
-      const nextBorrow = database
+      const nextBorrow = views
         .select({
           chainId: indexer.borrows.chainId,
           account: indexer.borrows.account,
@@ -392,7 +400,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           : and(
               notInArray(indexer.repays.caller, [...(installed?.get(chainId) ?? []), owner]),
               exists(
-                database
+                views
                   .select({ logIndex: nextBorrow.logIndex })
                   .from(nextBorrow)
                   .where(
@@ -412,7 +420,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         const rolloverPromise = ignore("rollover")
           ? Promise.resolve(forbid([]))
           : paged(
-              database
+              views
                 .select({
                   repay: getViewSelectedFields(indexer.repays),
                   borrow: {
@@ -429,7 +437,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                     eq(indexer.borrows.hash, indexer.repays.hash),
                     eq(
                       indexer.borrows.logIndex,
-                      database
+                      views
                         .select({ logIndex: min(nextBorrow.logIndex) })
                         .from(nextBorrow)
                         .where(
@@ -468,7 +476,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         const swapPromise = ignore("swap")
           ? Promise.resolve(forbid([]))
           : paged(
-              database
+              views
                 .select({
                   swap: getViewSelectedFields(indexer.swaps),
                   from: { symbol: fromToken.symbol, decimals: fromToken.decimals },
@@ -498,7 +506,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           ignore("received")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.deposits)
                   .where(
@@ -514,7 +522,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                                 eq(indexer.deposits.chainId, chainId),
                                 inArray(indexer.deposits.market, [...assets.keys()]),
                                 notExists(
-                                  database
+                                  views
                                     .select({ hash: repayHash.hash })
                                     .from(repayHash)
                                     .where(
@@ -553,7 +561,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             ? []
             : Promise.all([
                 paged(
-                  database
+                  views
                     .select()
                     .from(indexer.repays)
                     .where(
@@ -594,7 +602,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             ? []
             : Promise.all([
                 paged(
-                  database
+                  views
                     .select()
                     .from(indexer.withdraws)
                     .where(
@@ -617,7 +625,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                                 ),
                               ),
                               notExists(
-                                database
+                                views
                                   .select({ address: indexer.collectors.address })
                                   .from(indexer.collectors)
                                   .where(
@@ -639,7 +647,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                     .$dynamic(),
                   indexer.withdraws,
                 ).then((rows) => bound(rows, rows.at(-1))),
-                database
+                views
                   .select()
                   .from(indexer.proposals)
                   .where(
@@ -654,7 +662,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                       ),
                     ),
                   ),
-                database
+                views
                   .select()
                   .from(indexer.legacyProposals)
                   .where(
@@ -724,10 +732,10 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           ignore("card") || !first
             ? undefined
             : Promise.all([
-                database
+                views
                   .select({ chainId: indexer.checkpoints.chainId, latest: indexer.checkpoints.latest })
                   .from(indexer.checkpoints),
-                database
+                views
                   .select({ chainId: indexer.markets.chainId, address: indexer.markets.address })
                   .from(indexer.markets)
                   .where(eq(indexer.markets.symbol, "USDC")),
@@ -753,7 +761,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 );
                 if ([...charged].some((chainId) => !blocks.has(chainId))) throw new Error("indexer not ready");
                 const [rows, recent] = await Promise.all([
-                  database
+                  views
                     .select({
                       hash: indexer.borrows.hash,
                       timestamp: indexer.borrows.timestamp,
@@ -831,7 +839,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           ignore("loan")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.borrows)
                   .where(
@@ -846,7 +854,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                             inArray(indexer.borrows.market, [...assets.keys()]),
                             notInArray(indexer.borrows.receiver, collectors(chainId)),
                             notExists(
-                              database
+                              views
                                 .select({ address: indexer.collectors.address })
                                 .from(indexer.collectors)
                                 .where(
@@ -889,7 +897,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           ignore("liquidation")
             ? []
             : paged(
-                database
+                views
                   .select()
                   .from(indexer.liquidations)
                   .where(
@@ -924,7 +932,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           ignore("bridge")
             ? []
             : paged(
-                database
+                views
                   .select({
                     bridge: getViewSelectedFields(indexer.bridges),
                     token: { symbol: indexer.tokens.symbol, decimals: indexer.tokens.decimals },
@@ -1024,7 +1032,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       const funds =
         ignore("pay") || pays.length === 0
           ? new Map<string, WithdrawActivity>()
-          : await database
+          : await views
               .select()
               .from(indexer.withdraws)
               .where(

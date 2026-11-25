@@ -102,6 +102,7 @@ const hook = createBlockHook({
   redis,
   segment,
   source: "indexer",
+  views: database,
 });
 
 beforeAll(async () => {
@@ -177,6 +178,7 @@ function watch() {
     redis,
     segment,
     source: "alchemy",
+    views: database,
   });
   onTestFinished(() => watcher.close());
   return watcher;
@@ -500,6 +502,7 @@ describe("indexer source", () => {
       redis,
       segment,
       source: "indexer",
+      views: database,
     });
 
     try {
@@ -614,6 +617,7 @@ describe("indexer source", () => {
       redis,
       segment,
       source: "indexer",
+      views: database,
     });
     onTestFinished(() => other.close());
     await other.ready;
@@ -905,6 +909,7 @@ describe("indexer source", () => {
       redis,
       segment,
       source,
+      views: database,
     });
     await other.ready;
 
@@ -1092,6 +1097,7 @@ describe("indexer source", () => {
       redis,
       segment,
       source: "indexer",
+      views: database,
     });
     onTestFinished(() => other.close());
     await other.ready;
@@ -1144,6 +1150,7 @@ describe("indexer source", () => {
       redis,
       segment,
       source: "indexer",
+      views: database,
     });
     await other.ready;
 
