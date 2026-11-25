@@ -11450,7 +11450,7 @@ async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", 
     },
     { timeout: 30_000 },
   );
-  const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
+  const response = await testClient(activity({ auth: authenticate(""), database, views: database })).index.$get(
     { query: { include } },
     { headers: { "test-credential-id": credentialId } },
   );

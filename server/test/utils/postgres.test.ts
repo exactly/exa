@@ -1,10 +1,13 @@
 import { AuthTypes, IpAddressTypes } from "@google-cloud/cloud-sql-connector";
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
+import { sql } from "drizzle-orm";
 import { createConnection } from "node:net";
 import { env } from "node:process";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import postgres from "../../utils/postgres";
+import stack from "@exactly/common/stack";
+
+import postgres, { databases, end } from "../../utils/postgres";
 
 import type * as CloudSqlConnector from "@google-cloud/cloud-sql-connector";
 
@@ -57,6 +60,7 @@ describe("postgres", () => {
     vi.stubEnv("DATABASE_INSTANCE", "exa-dev:us-west1:sandbox-database");
     vi.stubEnv("DATABASE_IP_TYPE", "");
     vi.stubEnv("DATABASE_USER", username);
+    vi.stubEnv("INDEXER_INSTANCE", "");
   });
 
   afterEach(() => {
@@ -168,5 +172,43 @@ describe("postgres", () => {
 
     await expect(postgres("api", secrets)).rejects.toThrow("missing database user");
     expect(mocks.getOptions).not.toHaveBeenCalled();
+  });
+
+  it("reads views from the database of its stack", async () => {
+    vi.stubEnv("INDEXER_INSTANCE", "exa-dev:us-west1:sandbox-indexer");
+
+    const { database, views } = await databases("api", secrets);
+    const query = sql`select current_database()`;
+    const [server, indexer] = await Promise.all([database.execute(query), views.execute(query)]).finally(() =>
+      end(database, views),
+    );
+
+    expect(server.rows).toStrictEqual([{ current_database: "exa" }]);
+    expect(indexer.rows).toStrictEqual([{ current_database: stack }]);
+    expect(mocks.getOptions).toHaveBeenCalledTimes(2);
+    expect(mocks.getOptions).toHaveBeenCalledWith({
+      authType: AuthTypes.IAM,
+      instanceConnectionName: "exa-dev:us-west1:sandbox-database",
+      ipType: IpAddressTypes.PRIVATE,
+    });
+    expect(mocks.getOptions).toHaveBeenCalledWith({
+      authType: AuthTypes.IAM,
+      instanceConnectionName: "exa-dev:us-west1:sandbox-indexer",
+      ipType: IpAddressTypes.PRIVATE,
+    });
+    expect(database.$client.ended).toBe(true);
+    expect(views.$client.ended).toBe(true);
+  });
+
+  it("reads views from its own database without an indexer instance", async () => {
+    const { database, views } = await databases("api", secrets);
+    const { rows } = await Promise.resolve(views.execute(sql`select current_database()`)).finally(() =>
+      end(database, views),
+    );
+
+    expect(rows).toStrictEqual([{ current_database: "exa" }]);
+    expect(views.$client).toBe(database.$client);
+    expect(database.$client.ended).toBe(true);
+    expect(mocks.getOptions).toHaveBeenCalledOnce();
   });
 });
