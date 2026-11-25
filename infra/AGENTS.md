@@ -16,4 +16,9 @@
 
 - **signers stay enabled**: meta creates a module's signer keys when the module leaves `exa:disabled`, and protects them. gcp never frees a key name, so a module whose keys exist never goes back to `exa:disabled`. to re-enable one whose keys were dropped from state, `pulumi import` them first.
 
+## databases
+
+- **network first**: meta creates a stack's cloud sql databases and its valkey on `<stack>-network`, which the deploy owns. a new stack runs meta and deploys once without `exa:databases` and `exa:valkey`, then sets them, runs meta and deploys again.
+- **switch by secret**: a service stays on its `postgres-url` secret while the latest version is enabled. to move it to cloud sql, copy the data, disable that version and restart the service. enabling it again moves the service back, without the rows written since.
+
 @../common/AGENTS.md

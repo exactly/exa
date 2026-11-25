@@ -12,13 +12,14 @@ import {
 } from "@pulumi/gcp";
 import { automation, Config, getStack, interpolate } from "@pulumi/pulumi";
 import { hash } from "node:crypto";
-import { array, ipv4, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
+import { array, ipv4, number, object, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
 
 import modules from "./utils/modules.ts";
 import rejectSecrets from "./utils/rejectSecrets.ts";
 import valkey from "./utils/valkey.ts";
 
 import type { types } from "@pulumi/gcp";
+import type { Output } from "@pulumi/pulumi";
 
 const stack = getStack();
 await rejectSecrets(stack, await automation.LocalWorkspace.create({ workDir: import.meta.dirname }));
@@ -41,6 +42,10 @@ const memorystore = config.getBoolean("valkeyStandby")
       optional(union([pipe(string(), regex(/^[a-z][\da-z-]*$/)), pipe(string(), parseJson(), valkey)])),
       config.get("valkey"),
     );
+const databases = parse(
+  optional(object({ database: object({ connections: number(), tier: string() }) })),
+  config.getObject("databases"),
+);
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
@@ -71,6 +76,7 @@ const project = new Config("gcp").require("project");
 const location = config.get("location") ?? "us-west1";
 const domain = config.get("domain") ?? `${stack}.exactly.app`;
 const appOrigins = config.get("appOrigins");
+const rollout = hash("sha256", `${config.require("serverImage")}:${config.require("rollout")}`).slice(0, 16);
 const run = new projects.Service("run", { service: "run.googleapis.com" });
 const engine = new projects.Service("compute", { service: "compute.googleapis.com" });
 const registry = new projects.Service("artifactregistry", { service: "artifactregistry.googleapis.com" });
@@ -104,6 +110,9 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
+const instance = (name: "database") => `${project}:${location}:${stack}-${name}`;
+const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
+
 const image = interpolate`${
   new artifactregistry.Repository(
     "ghcr",
@@ -123,6 +132,7 @@ function module(
   name: string,
   {
     env,
+    postgres,
     secrets,
     signers,
   }: {
@@ -150,6 +160,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
+            ...(databases && postgres
+              ? [
+                  { name: "DATABASE_INSTANCE", value: instance("database") },
+                  { name: "DATABASE_USER", value: user(account.email) },
+                ]
+              : []),
             { name: "DEBUG", value: "exa:*" },
             ...(kind === "api" && appOrigins ? [{ name: "APP_ORIGINS", value: appOrigins }] : []),
             ...(features.length > 0 ? [{ name: "DISABLED_MODULES", value: features.join(",") }] : []),
@@ -191,6 +207,59 @@ function module(
   };
 }
 
+const pusher = databases && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
+const pushed = pusher
+  ? [
+      new cloudrunv2.Job(
+        "db-push",
+        {
+          deletionProtection: false,
+          location,
+          name: `${stack}-db-push`,
+          runExecutionToken: rollout,
+          template: {
+            template: {
+              serviceAccount: pusher.email,
+              containers: [
+                {
+                  image,
+                  args: ["dist/database/push.cjs"],
+                  envs: [
+                    { name: "APP_DOMAIN", value: domain },
+                    { name: "DATABASE_INSTANCE", value: instance("database") },
+                    { name: "DATABASE_USER", value: user(pusher.email) },
+                    { name: "NODE_ENV", value: "production" },
+                    {
+                      name: "SENTRY_DSN",
+                      valueSource: { secretKeyRef: { secret: `${stack}-sentry-dsn`, version: "latest" } },
+                    },
+                  ],
+                },
+              ],
+              maxRetries: 0,
+              timeout: "600s",
+              vpcAccess: {
+                egress: "ALL_TRAFFIC",
+                networkInterfaces: [{ network: network.id, subnetwork: subnet.id }],
+              },
+            },
+          },
+        },
+        {
+          dependsOn: [
+            run,
+            gateway,
+            new secretmanager.SecretIamMember("db-push-sentry-dsn-access", {
+              member: interpolate`serviceAccount:${pusher.email}`,
+              role: "roles/secretmanager.secretAccessor",
+              secretId: `projects/${project}/secrets/${stack}-sentry-dsn`,
+            }),
+          ],
+        },
+      ),
+    ]
+  : [];
+
 const targets = Object.fromEntries(
   enabled(modules.services).map(([name, fields]) => {
     const service = module(name, fields, name === "api" ? "api" : "hook");
@@ -217,7 +286,7 @@ const targets = Object.fromEntries(
           timeout: fields.timeout,
         },
       },
-      { dependsOn: [run, gateway, ...service.dependencies] },
+      { dependsOn: [run, gateway, ...pushed, ...service.dependencies] },
     );
     new cloudrunv2.ServiceIamMember(`${name}-invoker`, {
       location,
@@ -471,7 +540,7 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
       deletionProtection: false,
       location,
       name: `${stack}-${name}-check`,
-      runExecutionToken: hash("sha256", `${config.require("serverImage")}:${config.require("rollout")}`).slice(0, 16),
+      runExecutionToken: rollout,
       template: {
         template: {
           ...template,
@@ -484,7 +553,7 @@ const pools = workers.map(({ dependencies, name, template, timeout }) => {
         },
       },
     },
-    { dependsOn: [run, gateway, ...dependencies] },
+    { dependsOn: [run, gateway, ...pushed, ...dependencies] },
   );
   return {
     name,
