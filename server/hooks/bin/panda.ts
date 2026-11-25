@@ -1,13 +1,12 @@
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Redis } from "ioredis";
 
-import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import { publisher } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import createPanda from "../../utils/panda";
+import { databases, end } from "../../utils/postgres";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -22,7 +21,7 @@ const secrets = new SecretManagerServiceClient();
 supervise(
   "panda",
   Promise.all([
-    secret("panda-postgres-url", secrets).then((url) => publisher(drizzle(url, { schema }))),
+    databases("panda", secrets),
     signer("issuer", kms),
     secret("panda-onesignal-api-keys", secrets).then((key) => createOnesignal(key)),
     Promise.all([
@@ -41,9 +40,19 @@ supervise(
     secret("panda-segment-write-key", secrets).then((key) => createSegment(key)),
     signer("settler", kms),
   ]).then(
-    ([database, issuer, onesignal, provider, webhookKey, [redis, refund, webhook], sardine, segment, settler]) => {
+    ([
+      { database, views },
+      issuer,
+      onesignal,
+      provider,
+      webhookKey,
+      [redis, refund, webhook],
+      sardine,
+      segment,
+      settler,
+    ]) => {
       const hook = panda({
-        database,
+        database: publisher(database),
         issuer,
         onesignal,
         panda: provider,
@@ -52,12 +61,13 @@ supervise(
         sardine,
         segment,
         settler,
+        views,
         webhook,
         webhookKey,
       });
       return own(
         { ...hook, ready: Promise.all([hook.ready, refund.ready(), webhook.ready()]) },
-        () => database.$client.end(),
+        () => end(database, views),
         () => kms.close(),
         () => secrets.close(),
         () => segment.close(),

@@ -725,7 +725,6 @@ describe("address activity", () => {
   it("skips sardine without a client", async () => {
     mockLifiTokens({ [anvil.id]: [{ address: activityPayload.json.event.activity[2].rawContract.address }] });
     const hook = createHook(alchemy, false);
-    onTestFinished(() => hook.close());
     await hook.ready;
     const response = await deliver(
       hook.app,
@@ -1573,6 +1572,7 @@ function createHook(current = alchemy, monitored = true, queue: ReturnType<typeo
     poke: queue,
     redis,
     ...(monitored && { sardine: createSardine("sardine", "https://sardine.test") }),
+    views: database,
   });
 }
 
