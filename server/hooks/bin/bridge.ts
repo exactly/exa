@@ -6,6 +6,7 @@ import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
+import postgres from "../../utils/postgres";
 import createBridge from "../../utils/ramps/bridge";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
@@ -20,7 +21,7 @@ supervise(
     Promise.all([secret("bridge-bridge-api-key", secrets), secret("bridge-api-url", secrets)]).then(([key, url]) =>
       createBridge(key, url),
     ),
-    secret("bridge-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    postgres("bridge", secrets).then((client) => drizzle({ client, schema })),
     secret("bridge-onesignal-api-keys", secrets).then(createOnesignal),
     Promise.all([secret("bridge-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
       createPersona(key, url),
