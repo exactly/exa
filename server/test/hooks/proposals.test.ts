@@ -96,6 +96,7 @@ const hook = createBlockHook({
   checks: pay,
   redis,
   source: "indexer",
+  views: database,
 });
 
 beforeAll(async () => {
@@ -328,6 +329,7 @@ describe("indexer source", () => {
       checks: pay,
       redis,
       source: "indexer",
+      views: database,
     });
 
     try {
@@ -480,6 +482,7 @@ describe("indexer source", () => {
       checks: pay,
       redis,
       source,
+      views: database,
     });
     await other.ready;
 
@@ -562,6 +565,7 @@ describe("indexer source", () => {
       checks: pay,
       redis,
       source: "alchemy",
+      views: database,
     });
     onTestFinished(() => watcher.close());
     await watcher.ready;
@@ -620,6 +624,7 @@ describe("indexer source", () => {
       checks: pay,
       redis,
       source: "indexer",
+      views: database,
     });
     onTestFinished(() => other.close());
     await other.ready;
@@ -670,6 +675,7 @@ describe("indexer source", () => {
       checks: pay,
       redis,
       source: "indexer",
+      views: database,
     });
     await other.ready;
 

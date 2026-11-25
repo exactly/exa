@@ -105,6 +105,7 @@ export default function hook({
   checks,
   redis,
   source = "alchemy",
+  views,
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   blockKey?: string;
@@ -117,6 +118,7 @@ export default function hook({
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   source?: "alchemy" | "indexer";
+  views: NodePgDatabase<typeof schema> & { $client: Pool };
 }) {
   const wallet = createWallet(executor);
   const signingKeys = new Set(blockKey && [blockKey]);
@@ -172,8 +174,8 @@ export default function hook({
     return discovered;
   }
 
-  const listener = source === "indexer" ? listen(database.$client, sync) : undefined;
-  const indexing = indexed(database.$client);
+  const listener = source === "indexer" ? listen(views.$client, sync) : undefined;
+  const indexing = indexed(views.$client);
   const watched = [...targets].filter(([chainId]) => source === "alchemy" || chainId === chain.id);
   if (!blockKey) debug("missing alchemy block key");
   const ready = Promise.all([
@@ -1031,7 +1033,7 @@ export default function hook({
 
   async function isWETHMarket(chainId: number, market: Address) {
     if (chainId === chain.id) return market.toLowerCase() === marketWETHAddress.toLowerCase();
-    const [found] = await database
+    const [found] = await views
       .select({ symbol: indexer.markets.symbol })
       .from(indexer.markets)
       .where(and(eq(indexer.markets.chainId, chainId), eq(indexer.markets.address, market.toLowerCase() as Address)));
@@ -1042,7 +1044,7 @@ export default function hook({
     for (const [chainId, target] of targets) {
       const key = `cursor:proposals:${chainId}`;
       const cursor = await redis.get(key);
-      const rows = await database
+      const rows = await views
         .select({
           account: indexer.proposals.account,
           amount: indexer.proposals.amount,
