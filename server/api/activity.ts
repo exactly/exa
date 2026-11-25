@@ -286,7 +286,12 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               new Map<number, ReadonlyMap<Hex, { decimals: number; symbol: string }>>(),
             ),
           ),
-        !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received") || !ignore("rollover")
+        !ignore("repay") ||
+        !ignore("sent") ||
+        !ignore("pay") ||
+        !ignore("received") ||
+        !ignore("rollover") ||
+        !ignore("loan")
           ? Promise.all([
               database
                 .select({ chainId: indexer.accounts.chainId, plugin: indexer.accounts.owner })
@@ -501,23 +506,37 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   .from(indexer.deposits)
                   .where(
                     and(
-                      eq(indexer.deposits.chainId, chain.id),
                       eq(indexer.deposits.account, owner),
                       eq(indexer.deposits.caller, owner),
-                      inArray(indexer.deposits.market, [...markets.keys()]),
-                      notExists(
-                        database
-                          .select({ hash: repayHash.hash })
-                          .from(repayHash)
-                          .where(
-                            and(
-                              eq(repayHash.chainId, indexer.deposits.chainId),
-                              eq(repayHash.account, indexer.deposits.account),
-                              eq(repayHash.hash, indexer.deposits.hash),
-                              inArray(repayHash.caller, [...plugins, debtManagerAddress.toLowerCase() as Hex]),
-                              inArray(repayHash.market, [...markets.keys()]),
-                            ),
-                          ),
+                      or(
+                        sql`false`,
+                        ...[...networks].flatMap(([chainId, assets]) =>
+                          legacy && chainId !== chain.id
+                            ? []
+                            : and(
+                                eq(indexer.deposits.chainId, chainId),
+                                inArray(indexer.deposits.market, [...assets.keys()]),
+                                notExists(
+                                  database
+                                    .select({ hash: repayHash.hash })
+                                    .from(repayHash)
+                                    .where(
+                                      and(
+                                        eq(repayHash.chainId, indexer.deposits.chainId),
+                                        eq(repayHash.account, indexer.deposits.account),
+                                        eq(repayHash.hash, indexer.deposits.hash),
+                                        inArray(
+                                          repayHash.caller,
+                                          chainId === chain.id
+                                            ? [...plugins, debtManagerAddress.toLowerCase() as Hex]
+                                            : [...(installed?.get(chainId) ?? [])],
+                                        ),
+                                        inArray(repayHash.market, [...assets.keys()]),
+                                      ),
+                                    ),
+                                ),
+                              ),
+                        ),
                       ),
                       beyond(indexer.deposits),
                     ),
@@ -529,7 +548,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 .then((rows) =>
                   rows
                     .filter(({ usdPrice }) => !legacy || usdPrice !== null)
-                    .map((row) => parse(DepositActivity, { ...row, market: market(row.market, row.usdPrice) })),
+                    .map((row) =>
+                      parse(DepositActivity, { ...row, market: market(row.market, row.usdPrice, row.chainId) }),
+                    ),
                 ),
           ignore("repay")
             ? []
@@ -773,17 +794,31 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   .from(indexer.borrows)
                   .where(
                     and(
-                      eq(indexer.borrows.chainId, chain.id),
                       eq(indexer.borrows.account, owner),
                       eq(indexer.borrows.caller, owner),
-                      inArray(indexer.borrows.market, [...markets.keys()]),
                       notInArray(indexer.borrows.receiver, [...collectors]),
-                      notInArray(
-                        indexer.borrows.receiver,
-                        database
-                          .select({ address: indexer.collectors.address })
-                          .from(indexer.collectors)
-                          .where(eq(indexer.collectors.chainId, chain.id)),
+                      or(
+                        sql`false`,
+                        ...[...networks].map(([chainId, assets]) =>
+                          and(
+                            eq(indexer.borrows.chainId, chainId),
+                            inArray(indexer.borrows.market, [...assets.keys()]),
+                            notExists(
+                              database
+                                .select({ address: indexer.collectors.address })
+                                .from(indexer.collectors)
+                                .where(
+                                  and(
+                                    eq(indexer.collectors.chainId, chainId),
+                                    eq(indexer.collectors.address, indexer.borrows.receiver),
+                                    inArray(indexer.collectors.plugin, [...(installed?.get(chainId) ?? [])]),
+                                    sql`(${indexer.collectors.block}, ${indexer.collectors.logIndex}) < (${indexer.borrows.block}, ${indexer.borrows.logIndex})`,
+                                    sql`not exists (select 1 from ${indexer.collectors} next where next.chain_id = ${indexer.collectors.chainId} and next.plugin = ${indexer.collectors.plugin} and (next.block, next.log_index) > (${indexer.collectors.block}, ${indexer.collectors.logIndex}) and (next.block, next.log_index) < (${indexer.borrows.block}, ${indexer.borrows.logIndex}))`,
+                                  ),
+                                ),
+                            ),
+                          ),
+                        ),
                       ),
                       beyond(indexer.borrows),
                     ),
@@ -792,7 +827,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 indexer.borrows,
               ).then((rows) =>
                 bound(rows, rows.at(-1)).map((row) =>
-                  parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice) }),
+                  parse(LoanActivity, { ...row, market: market(row.market, row.usdPrice, row.chainId) }),
                 ),
               ),
           ignore("rollover")
@@ -817,10 +852,17 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   .from(indexer.liquidations)
                   .where(
                     and(
-                      eq(indexer.liquidations.chainId, chain.id),
                       eq(indexer.liquidations.account, owner),
-                      inArray(indexer.liquidations.market, [...markets.keys()]),
-                      inArray(indexer.liquidations.seizeMarket, [...markets.keys()]),
+                      or(
+                        sql`false`,
+                        ...[...networks].map(([chainId, assets]) =>
+                          and(
+                            eq(indexer.liquidations.chainId, chainId),
+                            inArray(indexer.liquidations.market, [...assets.keys()]),
+                            inArray(indexer.liquidations.seizeMarket, [...assets.keys()]),
+                          ),
+                        ),
+                      ),
                       beyond(indexer.liquidations),
                     ),
                   )
@@ -832,8 +874,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   rows.map((row) =>
                     parse(LiquidationActivity, {
                       ...row,
-                      market: market(row.market, row.usdPrice),
-                      seizeMarket: market(row.seizeMarket, row.seizeUsdPrice),
+                      market: market(row.market, row.usdPrice, row.chainId),
+                      seizeMarket: market(row.seizeMarket, row.seizeUsdPrice, row.chainId),
                     }),
                   ),
                 ),
@@ -856,9 +898,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   .where(
                     and(
                       or(
-                        and(eq(indexer.bridges.chainId, chain.id), eq(indexer.bridges.account, owner)),
+                        and(inArray(indexer.bridges.chainId, [...networks.keys()]), eq(indexer.bridges.account, owner)),
                         and(
-                          eq(indexer.bridges.destinationChainId, BigInt(chain.id)),
+                          inArray(indexer.bridges.destinationChainId, [...networks.keys()].map(BigInt)),
                           eq(indexer.bridges.receiver, owner),
                         ),
                       ),
