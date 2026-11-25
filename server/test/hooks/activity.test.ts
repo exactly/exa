@@ -23,12 +23,13 @@ import {
   type PrivateKeyAccount,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil } from "viem/chains";
+import { anvil, moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import {
   allowlists,
+  chains,
   exaAccountFactoryAddress,
   exaPreviewerAbi,
   exaPreviewerAddress,
@@ -448,6 +449,66 @@ describe("address activity", () => {
         },
       ]);
       await queue.remove(id).catch(() => undefined);
+    });
+
+    it("notifies yield and skips market shares on another protocol network", async () => {
+      const network = chains.get(moonbeamDev.id);
+      if (!network) throw new Error("missing network");
+      const id = `${moonbeamDev.id}-${account}-${ETH}`;
+      const eth = activityPayload.json.event.activity[0];
+      const add = vi.spyOn(Queue.prototype, "add");
+      onTestFinished(() => add.mockRestore());
+
+      const response = await deliver(
+        hook.app,
+        JSON.stringify({
+          ...activityPayload.json,
+          webhookId: "ANVIL2",
+          event: {
+            network: "ANVIL2",
+            activity: [
+              { ...eth, toAddress: account },
+              {
+                ...activityPayload.json.event.activity[1],
+                toAddress: account,
+                rawContract: { address: network.marketWETH, rawValue: "0x1" },
+              },
+            ],
+          },
+        }),
+        "activity",
+      );
+
+      expect(response.status).toBe(200);
+      const jobs = await Promise.all(add.mock.results.map(({ value }) => value as Promise<Job<Poke>>));
+      expect(jobs.filter((job) => job.id === id).map(({ data }) => data)).toEqual([
+        {
+          account,
+          assets: [ETH],
+          chainId: moonbeamDev.id,
+          factory: exaAccountFactoryAddress,
+          origin: "activity",
+          publicKey: owner.address.toLowerCase(),
+          salt: zeroAddress,
+          source: null,
+          sentryBaggage: expect.any(String) as string,
+          sentryTrace: expect.any(String) as string,
+        },
+      ]);
+      expect(jobs.filter(({ data }) => data.account === account).map((job) => job.id)).toStrictEqual([id]);
+      await queue.remove(id).catch(() => undefined);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received and instantly started earning yield", {
+          amount: Object.fromEntries(
+            Object.entries(f(eth.value)).map(([language, amount]) => [language, `${amount} ETH`]),
+          ),
+        }),
+        idempotencyKey: v5(`https://exact.ly/activity/${moonbeamDev.id}/${eth.hash}/external/${account}`, v5.URL),
+      });
+      expect(poke.enqueue).not.toHaveBeenCalled();
     });
   });
 
