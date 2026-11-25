@@ -1,5 +1,6 @@
-import { headerValidator } from "../mocks/alchemy";
+import { createWebhook, headerValidator } from "../mocks/alchemy";
 import "../mocks/onesignal";
+import "../mocks/segment";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
@@ -30,7 +31,7 @@ import { moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import {
+import chain, {
   activityChains,
   auditorAbi,
   chains,
@@ -56,6 +57,7 @@ import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
+import createSegment from "../../utils/segment";
 import wallet from "../../utils/wallet";
 import createPay from "../../workers/pay/queue";
 import logger from "../logger";
@@ -87,6 +89,7 @@ vi.spyOn(redis, "zrange").mockImplementation((async (...arguments_: Parameters<t
 const manteca = createManteca("manteca", "https://manteca.test");
 const persona = createPersona("persona", "https://persona.test");
 const pay = createPay(redis);
+const segment = createSegment("segment");
 const hook = createBlockHook({
   alchemy: createAlchemy("webhooks"),
   database,
@@ -96,6 +99,7 @@ const hook = createBlockHook({
   persona,
   checks: pay,
   redis,
+  segment,
   source: "indexer",
 });
 
@@ -127,14 +131,54 @@ function indexed(hash: Hex) {
     .where(and(eq(indexedProposals.chainId, moonbeamDev.id), eq(indexedProposals.hash, hash)));
 }
 
-function scheduled(zadd: { mock: { calls: unknown[][] } } = adds) {
+function scheduled(zadd: { mock: { calls: unknown[][] } } = adds, holder: string = account) {
   return zadd.mock.calls
     .flatMap(([key, , member]) =>
       key === "proposals" && typeof member === "string"
         ? [deserialize<{ account: string; chainId?: number; nonce: bigint }>(member)]
         : [],
     )
-    .filter((proposal) => proposal.account === account);
+    .filter((proposal) => proposal.account === holder);
+}
+
+function webhook(
+  number: bigint,
+  emitter: string,
+  topics: readonly (Hex | Hex[] | null)[],
+  data: Hex = encodeAbiParameters(
+    [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+    [ProposalType.None, 1n, "0x", 1n],
+  ),
+) {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "GRAPHQL",
+      event: {
+        data: {
+          block: { number: Number(number), timestamp: 0, logs: [{ topics, data, account: { address: emitter } }] },
+        },
+      },
+    }),
+  };
+}
+
+function watch() {
+  const watcher = createBlockHook({
+    alchemy: createAlchemy("webhooks"),
+    database,
+    executor: owner,
+    manteca,
+    onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+    persona,
+    checks: pay,
+    redis,
+    segment,
+    source: "alchemy",
+  });
+  onTestFinished(() => watcher.close());
+  return watcher;
 }
 
 function queued() {
@@ -348,6 +392,7 @@ describe("indexer source", () => {
       persona,
       checks: pay,
       redis,
+      segment,
       source: "indexer",
     });
 
@@ -461,6 +506,7 @@ describe("indexer source", () => {
       persona,
       checks: pay,
       redis,
+      segment,
       source: "indexer",
     });
     onTestFinished(() => other.close());
@@ -751,6 +797,7 @@ describe("indexer source", () => {
       persona,
       checks: pay,
       redis,
+      segment,
       source,
     });
     await other.ready;
@@ -808,6 +855,153 @@ describe("indexer source", () => {
     readContract.mockRestore();
   });
 
+  it("schedules webhook proposals on their network", async () => {
+    await database
+      .insert(credentials)
+      .values({
+        id: "webhook-proposals",
+        publicKey: new Uint8Array(hexToBytes(owner.address)),
+        account,
+        factory: exaAccountFactoryAddress,
+      })
+      .onConflictDoNothing();
+    const proposalManager = await target.readContract({
+      address: parse(Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "proposalManager",
+      args: [account],
+    });
+    const watcher = watch();
+    await watcher.ready;
+    const zadd = vi.spyOn(redis, "zadd");
+    zadd.mockClear();
+    const nonce = 778n;
+
+    const response = await watcher.app.request(
+      `/${anvil2.id}`,
+      webhook(
+        await target.getBlockNumber({ cacheTime: 0 }),
+        proposalManager,
+        encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args: { account, nonce, market } }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    expect(scheduled(zadd)).toStrictEqual([expect.objectContaining({ account, chainId: anvil2.id, nonce })]);
+  });
+
+  it("ignores legacy withdrawals on other networks", async () => {
+    await database
+      .insert(credentials)
+      .values({
+        id: "webhook-proposals",
+        publicKey: new Uint8Array(hexToBytes(owner.address)),
+        account,
+        factory: exaAccountFactoryAddress,
+      })
+      .onConflictDoNothing();
+    const proposalManager = await target.readContract({
+      address: parse(Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "proposalManager",
+      args: [account],
+    });
+    const watcher = watch();
+    await watcher.ready;
+    const zadd = vi.spyOn(redis, "zadd");
+    zadd.mockClear();
+    const lookup = vi.spyOn(database.query.credentials, "findMany");
+
+    const response = await watcher.app.request(
+      `/${anvil2.id}`,
+      webhook(
+        1n,
+        proposalManager,
+        [
+          "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0",
+          padHex(account),
+          padHex(market),
+          padHex(owner.address),
+        ],
+        encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [1n, 1n]),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(zadd.mock.calls.filter(([key]) => key === "withdraw")).toStrictEqual([]);
+  });
+
+  it("keeps the account lookups of each network apart", async () => {
+    const other = privateKeyToAccount(generatePrivateKey());
+    const remote = deriveAddress(exaAccountFactoryAddress, { x: padHex(other.address), y: zeroHash });
+    const { blockNumber } = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(other.address), y: 0n }]],
+      }),
+    });
+    const proposalManager = await target.readContract({
+      address: parse(Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "proposalManager",
+      args: [remote],
+    });
+    const watcher = watch();
+    await watcher.ready;
+    const zadd = vi.spyOn(redis, "zadd");
+    zadd.mockClear();
+    const proposal = (nonce: bigint) =>
+      encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args: { account: remote, nonce, market } });
+
+    const responses = [
+      await watcher.app.request(
+        "/",
+        webhook(await publicClient.getBlockNumber({ cacheTime: 0 }), exaPluginAddress, proposal(1n)),
+      ),
+      await watcher.app.request(`/${anvil2.id}`, webhook(blockNumber, proposalManager, proposal(2n))),
+      await watcher.app.request(
+        "/",
+        webhook(await publicClient.getBlockNumber({ cacheTime: 0 }), exaPluginAddress, proposal(3n)),
+      ),
+    ];
+
+    expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200]);
+    expect(scheduled(zadd, remote)).toStrictEqual([expect.objectContaining({ chainId: anvil2.id, nonce: 2n })]);
+  });
+
+  it("leaves other networks to the indexer", async () => {
+    vi.mocked(createWebhook).mockClear();
+    const other = createBlockHook({
+      alchemy: createAlchemy("webhooks"),
+      database,
+      executor: owner,
+      manteca,
+      onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+      persona,
+      checks: pay,
+      redis,
+      segment,
+      source: "indexer",
+    });
+    onTestFinished(() => other.close());
+    await other.ready;
+
+    const response = await other.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "GRAPHQL", event: { data: { block: { number: 1, timestamp: 0, logs: [] } } } }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(vi.mocked(createWebhook).mock.calls.map(([options]) => options.network)).toStrictEqual([
+      chain.alchemyNetwork,
+    ]);
+  });
+
   it("captures sync failures", async () => {
     const error = new Error("sync failed");
     vi.spyOn(redis, "get").mockRejectedValueOnce(error);
@@ -841,6 +1035,7 @@ describe("indexer source", () => {
       persona,
       checks: pay,
       redis,
+      segment,
       source: "indexer",
     });
     await other.ready;
