@@ -88,6 +88,7 @@ import {
   ExternalAccountId,
   ExternalAccountInput,
   fiatCurrencies,
+  SourceNetwork,
   UpdateExternalAccountInput,
 } from "../utils/ramps/bridge";
 import {
@@ -511,6 +512,7 @@ export default function route({
                         parse(Address, credential.account),
                         bridgeUser,
                         query.network === "STELLAR" ? query.memo : undefined,
+                        query.source,
                       ),
                     } satisfies InferOutput<typeof RampResponse>,
                     200,
@@ -534,6 +536,7 @@ export default function route({
                       credential.account,
                       bridgeUser,
                       query.currency,
+                      query.source,
                     ),
                   } satisfies InferOutput<typeof RampResponse>,
                   200,
@@ -2552,6 +2555,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       externalAccountId: ExternalAccountId,
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: Address,
@@ -2559,6 +2563,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("BASE"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2566,6 +2571,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("SOLANA"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2574,6 +2580,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       memo: string(),
       network: literal("STELLAR"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       address: string(),
@@ -2581,6 +2588,7 @@ function quoteQuery<const On extends PicklistOptions, const Off extends Picklist
       direction: picklist(off),
       network: literal("TRON"),
       provider: literal("bridge"),
+      source: optional(picklist(SourceNetwork)),
     }),
     object({
       currency: literal("USDT"),
