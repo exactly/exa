@@ -21,6 +21,7 @@ import {
   decodeAbiParameters,
   deploylessCallViaBytecodeBytecode,
   encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionData,
   encodePacked,
   erc20Abi,
@@ -600,7 +601,7 @@ describe("onchain", () => {
         { ignore: ["NoProposal", "NotNext"] },
       );
     }
-    const [[repay, roll], [, rolled]] = await Promise.all([
+    const [[repay, roll], [loaned, rolled]] = await Promise.all([
       client.getContractEvents({
         address: marketUSDCAddress,
         abi: marketAbi,
@@ -618,14 +619,17 @@ describe("onchain", () => {
         strict: true,
       }),
     ]);
+    const [deposit] = parseEventLogs({ abi: marketAbi, eventName: "Deposit", logs: queued });
     assert.ok(repay);
     assert.ok(roll);
+    assert.ok(loaned);
     assert.ok(rolled);
+    assert.ok(deposit);
     const priceFeed = await client
       .readContract({ address: auditorAddress, abi: auditorAbi, functionName: "markets", args: [marketUSDCAddress] })
       .then(({ 4: feed }) => feed);
-    const [repaid, rolledOver] = await Promise.all(
-      [repay, roll].map(({ blockNumber }) =>
+    const [repaid, rolledOver, borrowed, deposited] = await Promise.all(
+      [repay, roll, loaned, deposit].map(({ blockNumber }) =>
         Promise.all([
           client.getBlock({ blockNumber }),
           client.readContract({
@@ -640,6 +644,8 @@ describe("onchain", () => {
     );
     assert.ok(repaid);
     assert.ok(rolledOver);
+    assert.ok(borrowed);
+    assert.ok(deposited);
     await vi.waitFor(
       async () => {
         const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
@@ -674,7 +680,7 @@ describe("onchain", () => {
       transactionHash: log.transactionHash,
     }));
 
-    const [response, split, pdf, legacy] = await Promise.all([
+    const [response, split, pdf, legacy, other] = await Promise.all([
       appClient.index.$get({ query: { include: "repay" } }, { headers }),
       appClient.index.$get({ query: { include: ["repay", "rollover"] } }, { headers }),
       appClient.index.$get(
@@ -682,6 +688,7 @@ describe("onchain", () => {
         { headers: { ...headers, accept: "application/pdf" } },
       ),
       appClient.index.$get({}, { headers }),
+      appClient.index.$get({ query: { include: ["received", "loan"] } }, { headers }),
     ]);
 
     expect(legacy.status).toBe(200);
@@ -710,6 +717,33 @@ describe("onchain", () => {
     expect(statement).toHaveBeenCalledWith(
       expect.objectContaining({ maturity: Number(maturity), payments: [rollPayment, payment] }),
     );
+    expect(other.status).toBe(200);
+    await expect(other.json()).resolves.toStrictEqual([
+      {
+        id: `${remote.id}:${loaned.blockNumber}:${loaned.transactionIndex}:${loaned.logIndex}`,
+        chainId: remote.id,
+        type: "loan",
+        currency: "USDC",
+        amount: Number(loaned.args.assets) / 1e6,
+        usdAmount: Number((loaned.args.assets * borrowed.usdPrice) / WAD) / 1e6,
+        fee: Number(loaned.args.fee) / 1e6,
+        maturity: Number(maturity),
+        rate: Number(fixedRate(maturity, loaned.args.assets, loaned.args.fee, borrowed.time)) / 1e18,
+        receiver: getAddress(padHex("0x9a1db", { size: 20 })),
+        transactionHash: loaned.transactionHash,
+        timestamp: new Date(Number(borrowed.time) * 1000).toISOString(),
+      },
+      {
+        id: `${remote.id}:${deposit.blockNumber}:${deposit.transactionIndex}:${deposit.logIndex}`,
+        chainId: remote.id,
+        type: "received",
+        currency: "USDC",
+        amount: Number(deposit.args.assets) / 1e6,
+        usdAmount: Number((deposit.args.assets * deposited.usdPrice) / WAD) / 1e6,
+        transactionHash: deposit.transactionHash,
+        timestamp: new Date(Number(deposited.time) * 1000).toISOString(),
+      },
+    ]);
 
     const rolledMaturity = maturity + 2_419_200n;
     const mintAbi = parseAbi(["function mint(address to, uint256 amount)"]);
@@ -820,6 +854,224 @@ describe("onchain", () => {
     await expect(later.json()).resolves.toStrictEqual([
       expect.objectContaining({ transactionHash: roll.transactionHash, type: "rollover" }),
       expect.objectContaining({ transactionHash: repay.transactionHash, type: "repay" }),
+    ]);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+  it("returns loans to non-collectors on every network", async () => {
+    const remote = chains[1];
+    assert.ok(remote);
+    const client = createTestClient({ chain: remote, mode: "anvil", transport: http() })
+      .extend(publicActions)
+      .extend(walletActions);
+    const owner = createWalletClient({
+      chain: remote,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const borrower = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+    const headers = { "test-credential-id": owner.account.address };
+    const [collector, former, unrelated] = [
+      await client.readContract({ address: exaPluginAddress, abi: exaPluginAbi, functionName: "collector" }),
+      privateKeyToAddress(generatePrivateKey()),
+      privateKeyToAddress(generatePrivateKey()),
+    ];
+    const { timestamp } = await client.getBlock({ blockTag: "latest" });
+    const maturity = timestamp - (timestamp % 2_419_200n) + 2n * 2_419_200n;
+    const borrow = (receiver: Hex) => ({
+      target: marketUSDCAddress,
+      value: 0n,
+      data: encodeFunctionData({
+        abi: marketAbi,
+        functionName: "borrowAtMaturity",
+        args: [maturity, 100_000n, 200_000n, receiver, borrower],
+      }),
+    });
+    const propose = (receiver: Hex) => ({
+      target: borrower,
+      value: 0n,
+      data: encodeFunctionData({
+        abi: exaPluginAbi,
+        functionName: "propose",
+        args: [
+          marketUSDCAddress,
+          100_000n,
+          ProposalType.BorrowAtMaturity,
+          encodeAbiParameters(
+            [{ type: "uint256" }, { type: "uint256" }, { type: "address" }],
+            [maturity, 200_000n, receiver],
+          ),
+        ],
+      }),
+    });
+    await Promise.all([
+      client.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+      database.insert(credentials).values({
+        id: owner.account.address,
+        publicKey: new Uint8Array(),
+        account: borrower,
+        factory: exaAccountFactoryAddress,
+      }),
+    ]);
+    const firewall = await client.readContract({
+      address: auditorAddress,
+      abi: parseAbi(["function firewall() view returns (address)"]),
+      functionName: "firewall",
+    });
+    const { status: allowed } = await client.waitForTransactionReceipt({
+      hash: await client.writeContract({
+        address: firewall,
+        abi: parseAbi(["function allow(address account, bool allowed)"]),
+        functionName: "allow",
+        args: [borrower, true],
+        account: null,
+      }),
+    });
+    expect(allowed).toBe("success");
+    const created = await client.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+      }),
+    });
+    expect(created.status).toBe("success");
+    const emitter = privateKeyToAddress(generatePrivateKey());
+    await client.setCode({
+      address: emitter,
+      bytecode: concatHex([
+        "0x73",
+        borrower,
+        "0x73",
+        unrelated,
+        "0x7f",
+        encodeEventTopics({ abi: exaPluginAbi, eventName: "CollectorSet" })[0],
+        "0x60006000a300",
+      ]),
+    });
+    const { status: trusted } = await client.waitForTransactionReceipt({
+      hash: await client.writeContract({
+        address: exaPluginAddress,
+        abi: exaPluginAbi,
+        functionName: "allowPlugin",
+        args: [emitter, true],
+        account: null,
+      }),
+    });
+    expect(trusted).toBe("success");
+    const emitted = await client.waitForTransactionReceipt({ hash: await owner.sendTransaction({ to: emitter }) });
+    expect(emitted.logs.map(({ address }) => getAddress(address))).toStrictEqual([emitter]);
+    const admin = await multicall(client);
+    const { status: granted } = await client.waitForTransactionReceipt({
+      hash: await client.writeContract({
+        address: exaPluginAddress,
+        abi: exaPluginAbi,
+        functionName: "grantRole",
+        args: [zeroHash, admin],
+        account: null,
+      }),
+    });
+    expect(granted).toBe("success");
+    const rotation = await client.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: admin,
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        args: [
+          [
+            ...[former, collector].map((address) => ({
+              target: exaPluginAddress,
+              allowFailure: false,
+              callData: encodeFunctionData({ abi: exaPluginAbi, functionName: "setCollector", args: [address] }),
+            })),
+            {
+              target: exaPluginAddress,
+              allowFailure: false,
+              callData: encodeFunctionData({
+                abi: exaPluginAbi,
+                functionName: "renounceRole",
+                args: [zeroHash, admin],
+              }),
+            },
+          ],
+        ],
+      }),
+    });
+    expect(
+      parseEventLogs({ abi: exaPluginAbi, eventName: "CollectorSet", logs: rotation.logs }).map(({ args }) => args),
+    ).toStrictEqual([
+      { collector: former, account: getAddress(admin) },
+      { collector, account: getAddress(admin) },
+    ]);
+    const { status: proposed } = await client.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: borrower,
+        abi: upgradeableModularAccountAbi,
+        functionName: "executeBatch",
+        args: [
+          [
+            {
+              target: usdcAddress,
+              value: 0n,
+              data: encodeFunctionData({
+                abi: parseAbi(["function mint(address to, uint256 amount)"]),
+                functionName: "mint",
+                args: [borrower, 10_000_000n],
+              }),
+            },
+            {
+              target: usdcAddress,
+              value: 0n,
+              data: encodeFunctionData({
+                abi: erc20Abi,
+                functionName: "approve",
+                args: [marketUSDCAddress, 10_000_000n],
+              }),
+            },
+            {
+              target: marketUSDCAddress,
+              value: 0n,
+              data: encodeFunctionData({ abi: marketAbi, functionName: "deposit", args: [10_000_000n, borrower] }),
+            },
+            propose(former),
+            propose(unrelated),
+          ],
+        ],
+      }),
+    });
+    expect(proposed).toBe("success");
+    await client.mine({ blocks: 1, interval: proposalManager.delay.default });
+    const borrowed = await client.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: borrower,
+        abi: upgradeableModularAccountAbi,
+        functionName: "executeBatch",
+        args: [[borrow(former), borrow(unrelated), borrow(collector)]],
+      }),
+    });
+    expect(borrowed.status).toBe("success");
+    expect(
+      parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: borrowed.logs }).map(
+        ({ args }) => args.receiver,
+      ),
+    ).toStrictEqual([former, unrelated, collector]);
+    await vi.waitFor(
+      async () => {
+        const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+          string,
+          { block: { number: number } }
+        >;
+        expect(status[remote.name]?.block.number).toBeGreaterThanOrEqual(Number(borrowed.blockNumber));
+      },
+      { timeout: 30_000 },
+    );
+
+    const response = await appClient.index.$get({ query: { include: "loan" } }, { headers });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual([
+      expect.objectContaining({ chainId: remote.id, receiver: unrelated, type: "loan" }),
+      expect.objectContaining({ chainId: remote.id, receiver: former, type: "loan" }),
     ]);
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -6166,6 +6418,23 @@ function nonEVMSend(destinationChainId: bigint, nonEVMReceiver: Hex) {
 }
 
 async function keeperContract(plugin: Hex) {
+  const address = await multicall(anvilClient);
+  await anvilClient.waitForTransactionReceipt({
+    hash: await anvilClient.writeContract({
+      address: plugin,
+      abi: exaPluginAbi,
+      functionName: "grantRole",
+      args: [keccak256(toHex("KEEPER_ROLE")), address],
+      account: null,
+    }),
+  });
+  return address;
+}
+
+async function multicall(client: {
+  call: (parameters: { data: Hex }) => Promise<{ data?: Hex }>;
+  setCode: (parameters: { address: Hex; bytecode: Hex }) => Promise<void>;
+}) {
   let data: Hex | undefined;
   await createPublicClient({
     transport: custom({
@@ -6183,19 +6452,10 @@ async function keeperContract(plugin: Hex) {
     parseAbiParameters("bytes, bytes"),
     `0x${data.slice(deploylessCallViaBytecodeBytecode.length)}`,
   );
-  const { data: bytecode } = await anvilClient.call({ data: code });
+  const { data: bytecode } = await client.call({ data: code });
   if (!bytecode) throw new Error("missing multicall3 code");
   const address = padHex("0xca11", { size: 20 });
-  await anvilClient.setCode({ address, bytecode });
-  await anvilClient.waitForTransactionReceipt({
-    hash: await anvilClient.writeContract({
-      address: plugin,
-      abi: exaPluginAbi,
-      functionName: "grantRole",
-      args: [keccak256(toHex("KEEPER_ROLE")), address],
-      account: null,
-    }),
-  });
+  await client.setCode({ address, bytecode });
   return address;
 }
 
