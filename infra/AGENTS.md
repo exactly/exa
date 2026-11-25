@@ -18,7 +18,7 @@
 
 ## names
 
-- **secrets**: a module's own secret is `<stack>-<module>-<secret>` (`sandbox-subscribe-postgres-url`), a shared one is `<stack>-<secret>` (`sandbox-redis-url`), and the indexer's is `<stack>-indexer-postgres-url`. there is no stack-wide `postgres-url`.
+- **secrets**: a module's own secret is `<stack>-<module>-<secret>` (`sandbox-subscribe-postgres-url`), a shared one is `<stack>-<secret>` (`sandbox-redis-url`). there is no stack-wide `postgres-url`.
 - **service accounts**: `<stack>-api`, `<stack>-<module>-hook`, `<stack>-<module>-worker`, `<stack>-indexer`.
 
 ## rollout
@@ -30,9 +30,8 @@
 ## indexer
 
 - **one pool per indexer build**: the worker pool and its schema are named `<stack>-indexer-<hash>`, hashed from what the indexer runs (`common`, `contracts`, `indexer`, the lockfile and `server/Dockerfile`). a deploy that changes none of it leaves the live pool running untouched, since the pool ignores new images, so only indexer changes restart or reindex it. the `indexer-promote` job waits until the pool is ready, points the `indexer` views at it and drops older schemas.
-- **new database url, roll the pool by hand**: the pool reads `indexer-postgres-url` only at startup, and a deploy that keeps its hash doesn't restart it. after a new version of that secret, roll the pool before the next deploy, or the pool keeps writing to the old database while `indexer-promote` waits on the new one until it times out.
 - **failed deploys leak pools**: only a successful `pulumi up` deletes the previous pools. a deploy that fails after creating its pool leaves it running, and it keeps alerting until a deploy goes green.
-- **one indexer per database**: promote drops every other ponder schema in its database, so stacks that share a database run a single indexer. the testnet stacks share one, and `base-sepolia` disables its indexer.
+- **one database per indexer**: promote drops every other ponder schema in its database, so each stack indexes into its own database, named after the stack, on its pair's indexer instance. the services read the `indexer` views from that same database, and `base` and `base-sepolia` disable their indexers and read the views from their pair's database.
 
 ## secrets
 
