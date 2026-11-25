@@ -132,6 +132,7 @@ export default function hook({
   sardine,
   segment,
   settler,
+  views,
   webhook,
   webhookKey,
 }: {
@@ -144,6 +145,7 @@ export default function hook({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
   settler: LocalAccount;
+  views: Database;
   webhook: ReturnType<typeof createHook>;
   webhookKey: string;
 }) {
@@ -157,7 +159,7 @@ export default function hook({
     return externalId ? eq(credentials.id, externalId) : undefined;
   }
   const wallet = createWallet(settler);
-  const indexer = indexed(database);
+  const indexer = indexed(views);
   const networks = Promise.all(
     [...chains].map(async ([id, { exaPreviewer }]): Promise<Network> => {
       const clients =

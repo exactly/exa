@@ -166,6 +166,7 @@ const defaults = {
   checks: pay,
   redis,
   segment: createSegment("segment"),
+  views: database,
 };
 const blockHook = createBlockHook(defaults);
 const appClient = testClient(blockHook.app);

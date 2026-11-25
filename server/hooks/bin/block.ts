@@ -1,16 +1,15 @@
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Redis } from "ioredis";
 
 import chain from "@exactly/common/generated/chain";
 
-import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
 import { publisher } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
+import { databases, end } from "../../utils/postgres";
 import createManteca from "../../utils/ramps/manteca";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -26,7 +25,7 @@ supervise(
   Promise.all([
     secret("block-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
     secret("block-alchemy-block-key", secrets),
-    secret("block-postgres-url", secrets).then((url) => publisher(drizzle(url, { schema }))),
+    databases("block", secrets),
     signer("executor", kms),
     Promise.all([secret("block-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
       createManteca(key, url),
@@ -37,12 +36,12 @@ supervise(
     ),
     secret("redis-url", secrets).then((url) => new Redis(url)),
     secret("block-segment-write-key", secrets).then((key) => createSegment(key)),
-  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis, segment]) => {
+  ]).then(([alchemy, blockKey, { database, views }, executor, manteca, onesignal, persona, redis, segment]) => {
     const pay = createPay(redis);
     const hook = block({
       alchemy,
       blockKey,
-      database,
+      database: publisher(database),
       executor,
       manteca,
       onesignal,
@@ -51,10 +50,11 @@ supervise(
       redis,
       segment,
       source: chain.testnet ? "indexer" : "alchemy",
+      views,
     });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
-      () => database.$client.end(),
+      () => end(database, views),
       () => kms.close(),
       () => pay.close().finally(() => redis.quit()),
       () => secrets.close(),
