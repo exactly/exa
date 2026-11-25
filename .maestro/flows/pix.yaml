@@ -39,6 +39,10 @@ env:
 - tapOn: Continue
 - assertVisible: "270.00"
 - tapOn: Continue
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: More info } }
+- assertVisible: The reference is saved with this contact\. .+
+- tapOn: { point: "50%,5%" }
+- assertNotVisible: The reference is saved with this contact\. .+
 - tapOn: Confirm and send
 - assertVisible: Sent to .*
 - assertVisible: .*Test <&> Co
