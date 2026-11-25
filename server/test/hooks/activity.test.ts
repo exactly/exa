@@ -9,9 +9,11 @@ import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { v5 } from "uuid";
 import { parse } from "valibot";
 import {
+  createTestClient,
   createWalletClient,
   encodeAbiParameters,
   encodeFunctionData,
@@ -27,6 +29,7 @@ import {
   parseAbi,
   parseEther,
   parseEventLogs,
+  toBytes,
   TransactionReceiptNotFoundError,
   zeroAddress,
   zeroHash,
@@ -34,10 +37,11 @@ import {
   type Hash,
   type Hex,
   type PrivateKeyAccount,
+  type PublicClient,
   type TransactionReceipt,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil } from "viem/chains";
+import { anvil, moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -45,11 +49,13 @@ import exaChain, {
   allowlists,
   auditorAbi,
   auditorAddress,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
   exaPreviewerAbi,
   exaPreviewerAddress,
+  firewallAbi,
   lifiURL,
   marketAbi,
   marketUSDCAddress,
@@ -68,7 +74,7 @@ import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
 import createAlchemy, { activityChain, activityName, type Webhook } from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import redis, { bullmq } from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import { name as pokeName } from "../../workers/poke/job";
@@ -503,6 +509,102 @@ describe("address activity", () => {
       ]);
       await backlog.remove(id).catch(() => undefined);
     });
+
+    it("notifies yield and skips market shares on another protocol network", async () => {
+      const network = chains.get(moonbeamDev.id);
+      if (!network) throw new Error("missing network");
+      const id = `${moonbeamDev.id}-${account}-${ETH}`;
+      const eth = activityPayload.json.event.activity[0];
+      const add = vi.spyOn(Queue.prototype, "add");
+      onTestFinished(() => add.mockRestore());
+
+      const response = await deliver(
+        hook.app,
+        JSON.stringify({
+          ...activityPayload.json,
+          createdAt: "2026-12-06T08:30:00.000Z",
+          webhookId: "ANVIL2",
+          event: {
+            network: "ANVIL2",
+            activity: [
+              { ...eth, toAddress: account },
+              {
+                ...activityPayload.json.event.activity[1],
+                toAddress: account,
+                rawContract: { address: network.marketWETH, rawValue: "0x1" },
+              },
+            ],
+          },
+        }),
+        "activity",
+      );
+
+      expect(response.status).toBe(200);
+      const jobs = await Promise.all(add.mock.results.map(({ value }) => value as Promise<Job<Poke>>));
+      expect(jobs.filter((job) => job.id === id).map(({ data }) => data)).toEqual([
+        {
+          account,
+          assets: [ETH],
+          chainId: moonbeamDev.id,
+          factory: exaAccountFactoryAddress,
+          origin: "activity",
+          publicKey: owner.address.toLowerCase(),
+          salt: zeroAddress,
+          source: null,
+          sentryBaggage: expect.any(String) as string,
+          sentryTrace: expect.any(String) as string,
+        },
+      ]);
+      expect(jobs.filter(({ data }) => data.account === account).map((job) => job.id)).toStrictEqual([id]);
+      await backlog.remove(id).catch(() => undefined);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received and instantly started earning yield", {
+          amount: Object.fromEntries(
+            Object.entries(f(eth.value)).map(([language, amount]) => [language, `${amount} ETH`]),
+          ),
+        }),
+        idempotencyKey: v5(`https://exact.ly/activity/${moonbeamDev.id}/${eth.hash}/external/${account}`, v5.URL),
+      });
+      const remote = clients.get(moonbeamDev.id);
+      if (!remote) throw new Error("missing client");
+      const markets = await remote.readContract({
+        address: network.exaPreviewer,
+        functionName: "markets",
+        abi: exaPreviewerAbi,
+      });
+      const usdPrice = markets.find(
+        ({ market: address }) => getAddress(address) === getAddress(network.marketWETH),
+      )?.usdPrice;
+      if (usdPrice === undefined) throw new Error("missing weth market");
+      const activityId = `${moonbeamDev.id}/${eth.hash}/external/${account}`;
+      const deposit = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
+      const from = getAddress(eth.fromAddress);
+      await vi.waitUntil(() => sardineCustomer.mock.calls.length > 0, 5000);
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+        flow: { id: deposit, name: "deposit", type: "transaction" },
+        sessionKey: deposit,
+        checkpoints: ["aml_crypto"],
+        customer: { id: account },
+        transaction: {
+          id: activityId,
+          createdAtMillis: Date.parse("2026-12-06T08:30:00.000Z"),
+          actionType: "deposit",
+          amount: eth.value * Number(formatUnits(usdPrice, 18)),
+          currencyCode: "USD",
+          itemCategory: eth.asset,
+          paymentMethod: {
+            type: "crypto",
+            crypto: { assetSymbol: eth.asset, network: undefined, address: account, transactionHash: eth.hash },
+          },
+        },
+        counterparty: { id: from, paymentMethod: { type: "crypto", crypto: { network: undefined, address: from } } },
+      });
+      expect(poke.enqueue).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
   });
 
   it("reports unpriced deposits to sardine without amount", async () => {
@@ -697,6 +799,198 @@ describe("address activity", () => {
     expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
     expect(poke.enqueue).toHaveBeenCalledOnce();
     expect(response.status).toBe(200);
+  });
+
+  it("skips transfers to unknown accounts", async () => {
+    const transfer = activityPayload.json.event.activity[2];
+    mockLifiTokens({ [anvil.id]: [{ address: transfer.rawContract.address }] });
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [
+            { ...transfer, toAddress: padHex("0xdead", { size: 20 }) },
+            { ...transfer, toAddress: account },
+          ],
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received", {
+          amount: Object.fromEntries(
+            Object.entries(f(transfer.value)).map(([language, amount]) => [language, `${amount} ${transfer.asset}`]),
+          ),
+        }),
+        idempotencyKey: v5(
+          `https://exact.ly/activity/${anvil.id}/${transfer.hash}/${transfer.log.logIndex}/${account}`,
+          v5.URL,
+        ),
+      }),
+    );
+    expect(poke.enqueue).toHaveBeenCalledExactlyOnceWith({
+      account,
+      assets: [getAddress(transfer.rawContract.address)],
+      chainId: anvil.id,
+      factory: exaAccountFactoryAddress,
+      salt: zeroAddress,
+      origin: "activity",
+      publicKey: owner.address.toLowerCase(),
+      source: null,
+    });
+    await vi.waitUntil(() => sardineCustomer.mock.calls.length > 0, 5000);
+    const from = getAddress(transfer.fromAddress);
+    const deposit = v5(
+      `https://exact.ly/sardine/deposit/${anvil.id}/${transfer.hash}/${transfer.log.logIndex}/${account}`,
+      v5.URL,
+    );
+    expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+      flow: { id: deposit, name: "deposit", type: "transaction" },
+      sessionKey: deposit,
+      checkpoints: ["aml_crypto"],
+      customer: { id: account },
+      transaction: {
+        id: `${anvil.id}/${transfer.hash}/${transfer.log.logIndex}/${account}`,
+        createdAtMillis: undefined,
+        actionType: "deposit",
+        amount: undefined,
+        currencyCode: undefined,
+        itemCategory: transfer.asset,
+        paymentMethod: {
+          type: "crypto",
+          crypto: { assetSymbol: transfer.asset, network: undefined, address: account, transactionHash: transfer.hash },
+        },
+      },
+      counterparty: { id: from, paymentMethod: { type: "crypto", crypto: { network: undefined, address: from } } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("pokes deposits when market assets fail", async () => {
+    const error = new Error("rpc down");
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "assets" ? Promise.reject(error) : readContract(parameters)) as typeof readContract);
+    const transfer = { ...activityPayload.json.event.activity[2], rawContract: { address: wethAddress } };
+
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: { ...activityPayload.json.event, activity: [{ ...transfer, toAddress: account }] },
+      },
+    });
+
+    await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0 && sardineCustomer.mock.calls.length > 0);
+
+    expect(response.status).toBe(200);
+    const activityId = `${anvil.id}/${transfer.hash}/${transfer.log.logIndex}/${account}`;
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      headings: t("Funds received"),
+      contents: t("{{amount}} received and instantly started earning yield", {
+        amount: Object.fromEntries(
+          Object.entries(f(transfer.value)).map(([language, amount]) => [language, `${amount} ${transfer.asset}`]),
+        ),
+      }),
+      idempotencyKey: v5(`https://exact.ly/activity/${activityId}`, v5.URL),
+    });
+    const usdPrice = await readContract({
+      address: exaPreviewerAddress,
+      functionName: "markets",
+      abi: exaPreviewerAbi,
+    }).then(
+      (markets) =>
+        markets.find(({ market: address }) => getAddress(address) === getAddress(marketWETHAddress))?.usdPrice,
+    );
+    if (usdPrice === undefined) throw new Error("missing weth market");
+    const deposit = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
+    const from = getAddress(transfer.fromAddress);
+    expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+      flow: { id: deposit, name: "deposit", type: "transaction" },
+      sessionKey: deposit,
+      checkpoints: ["aml_crypto"],
+      customer: { id: account },
+      transaction: {
+        id: activityId,
+        createdAtMillis: undefined,
+        actionType: "deposit",
+        amount: transfer.value * Number(formatUnits(usdPrice, 18)),
+        currencyCode: "USD",
+        itemCategory: transfer.asset,
+        paymentMethod: {
+          type: "crypto",
+          crypto: { assetSymbol: transfer.asset, network: undefined, address: account, transactionHash: transfer.hash },
+        },
+      },
+      counterparty: { id: from, paymentMethod: { type: "crypto", crypto: { network: undefined, address: from } } },
+    });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    expect(poke.enqueue).toHaveBeenCalledExactlyOnceWith({
+      account,
+      assets: [wethAddress],
+      chainId: anvil.id,
+      factory: exaAccountFactoryAddress,
+      salt: zeroAddress,
+      origin: "activity",
+      publicKey: owner.address.toLowerCase(),
+      source: null,
+    });
+  });
+
+  it("retries when every market read fails", async () => {
+    const error = new Error("rpc down");
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "assets" || parameters.functionName === "markets"
+        ? Promise.reject(error)
+        : readContract(parameters)) as typeof readContract);
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [{ ...activityPayload.json.event.activity[2], fromAddress: marketUSDCAddress, toAddress: account }],
+        },
+      },
+    });
+
+    expect(response.status).toBe(500);
+    expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(sardineCustomer).not.toHaveBeenCalled();
+    expect(poke.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("ignores deliveries without known accounts", async () => {
+    const readContract = publicClient.readContract.bind(publicClient);
+    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "assets" || parameters.functionName === "markets"
+        ? Promise.reject(new Error("rpc down"))
+        : readContract(parameters)) as typeof readContract);
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [{ ...activityPayload.json.event.activity[2], toAddress: padHex("0xdead", { size: 20 }) }],
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(sardineCustomer).not.toHaveBeenCalled();
+    expect(poke.enqueue).not.toHaveBeenCalled();
   });
 
   describe("with funds sent by a market", () => {
@@ -912,6 +1206,100 @@ describe("address activity", () => {
         idempotencyKey: key(account),
       });
       expect(read).not.toHaveBeenCalled();
+    });
+
+    it("skips push for own withdraws on another network", async () => {
+      const remote = clients.get(moonbeamDev.id);
+      if (!remote) throw new Error("missing client");
+      const holder = createWalletClient({
+        chain: moonbeamDev,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      await createTestClient({ chain: moonbeamDev, mode: "anvil", transport: http() }).setBalance({
+        address: holder.account.address,
+        value: 10n ** 24n,
+      });
+      await database.insert(credentials).values({
+        id: holder.account.address,
+        publicKey: new Uint8Array(hexToBytes(holder.account.address)),
+        account: holder.account.address,
+        factory: exaAccountFactoryAddress,
+        salt: zeroAddress,
+      });
+      const allower = createWalletClient({
+        chain: moonbeamDev,
+        transport: http(),
+        account: privateKeyToAccount(keccak256(toBytes("hooks/activity.test.ts"))),
+      });
+      await mined(
+        allower.writeContract({
+          address: await remote.readContract({
+            address: auditorAddress,
+            abi: parseAbi(["function firewall() view returns (address)"]),
+            functionName: "firewall",
+          }),
+          abi: firewallAbi,
+          functionName: "allow",
+          args: [holder.account.address, true],
+        }),
+        remote,
+      );
+      await mined(
+        holder.writeContract({
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [holder.account.address, 10_000_000n],
+        }),
+        remote,
+      );
+      await mined(
+        holder.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 10_000_000n],
+        }),
+        remote,
+      );
+      await mined(
+        holder.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [10_000_000n, holder.account.address],
+          gas: 1_000_000n,
+        }),
+        remote,
+      );
+      const receipt = await mined(
+        holder.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "withdraw",
+          args: [1_000_000n, holder.account.address, holder.account.address],
+          gas: 1_000_000n,
+        }),
+        remote,
+      );
+      const read = vi.spyOn(remote, "getTransactionReceipt");
+      const local = vi.spyOn(publicClient, "getTransactionReceipt");
+      const json = market(receipt, holder.account.address);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: { ...json, webhookId: "ANVIL2", event: { ...json.event, network: "ANVIL2" } },
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith({ hash: receipt.transactionHash }));
+      await read.mock.results[0]?.value;
+      await setImmediate();
+      expect(local).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     async function borrow() {
@@ -1929,8 +2317,8 @@ describe("webhook authentication", () => {
   });
 });
 
-async function mined(hash: Promise<Hash>) {
-  const receipt = await anvilClient.waitForTransactionReceipt({ hash: await hash });
+async function mined(hash: Promise<Hash>, reader: Pick<PublicClient, "waitForTransactionReceipt"> = anvilClient) {
+  const receipt = await reader.waitForTransactionReceipt({ hash: await hash });
   expect(receipt.status).toBe("success");
   return receipt;
 }
