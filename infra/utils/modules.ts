@@ -6,6 +6,7 @@ export default define({
   services: {
     api: {
       concurrency: 1000,
+      indexer: "views",
       secrets: [
         "auth-secret",
         "bridge-api-key",
@@ -38,6 +39,7 @@ export default define({
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
+      indexer: "views",
       secrets: [
         "alchemy-webhooks-key",
         "manteca-api-key",
@@ -80,7 +82,7 @@ export default define({
       ],
       shared: ["manteca-api-url", "redis-url", "sardine-api-url"],
     },
-    mockfi: { secrets: ["postgres-url"] },
+    mockfi: { indexer: "only", secrets: ["postgres-url"] },
     panda: {
       secrets: [
         "onesignal-api-key",
@@ -129,7 +131,7 @@ export default define({
       secrets: ["panda-api-key", "panda-base-api-key", "postgres-url"],
       shared: ["panda-api-url", "panda-base-api-url", "redis-url"],
     },
-    mockfi: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["bridger"] },
+    mockfi: { indexer: "only", secrets: ["postgres-url"], shared: ["redis-url"], signers: ["bridger"] },
     pay: { secrets: ["manteca-api-key"], shared: ["manteca-api-url", "redis-url"] },
     poke: {
       secrets: ["onesignal-api-key", "onesignal-api-keys", "segment-write-key"],
@@ -202,11 +204,13 @@ function define({
 function modules(specs: Configs, common: readonly string[]) {
   return Object.fromEntries(
     Object.entries(specs).map(
-      ([name, { concurrency, env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
+      ([name, { concurrency, env = {}, indexer, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
         name,
         {
           concurrency,
           env,
+          indexer,
+          postgres: secrets.includes("postgres-url"),
           secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
           signers,
           timeout,
@@ -219,6 +223,7 @@ function modules(specs: Configs, common: readonly string[]) {
 type Config = {
   readonly concurrency?: number;
   readonly env?: Readonly<Record<string, string>>;
+  readonly indexer?: "only" | "views";
   readonly secrets?: readonly string[];
   readonly shared?: readonly string[];
   readonly signers?: readonly string[];
@@ -231,6 +236,8 @@ type Exact<Specs extends Configs> = Specs & {
 type Module<Name extends string, Spec extends Config, Common extends readonly string[]> = {
   readonly concurrency: Config["concurrency"];
   readonly env: NonNullable<Config["env"]>;
+  readonly indexer: Config["indexer"];
+  readonly postgres: boolean;
   readonly secrets: readonly [
     ...(Spec["secrets"] extends infer Secrets extends readonly string[]
       ? { readonly [Index in keyof Secrets]: Secrets[Index] extends string ? `${Name}-${Secrets[Index]}` : never }
