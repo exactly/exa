@@ -38,7 +38,7 @@ export default function TransactionDetails({
     chainId === chain.id
       ? { name: chain.name, explorer: chain.blockExplorers?.default.url }
       : {
-          name: source?.name ?? alchemyChains.get(chainId)?.name ?? String(chainId),
+          name: alchemyChains.get(chainId)?.name ?? source?.name ?? String(chainId),
           explorer: (
             source?.metamask.blockExplorerUrls[0] ?? alchemyChains.get(chainId)?.blockExplorers?.default.url
           )?.replace(/\/$/, ""),
