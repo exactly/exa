@@ -223,6 +223,12 @@
           "env": "EXPO_PUBLIC_INTERCOM_APP_ID"
         },
         {
+          "env": "EXPO_PUBLIC_SENTRY_DSN"
+        },
+        {
+          "env": "GITHUB_ACTIONS"
+        },
+        {
           "env": "NODE_ENV"
         }
       ]
