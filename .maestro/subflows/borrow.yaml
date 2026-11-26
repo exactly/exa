@@ -8,7 +8,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - inputText: ${amount}
 - pressKey: enter
 - tapOn: Continue
-- tapOn: "${installments + ' installment' + (installments > 1 ? 's' : '') + ' of'}"
+- tapOn: { text: "${installments + ' installment' + (installments > 1 ? 's' : '') + ' of'}", enabled: true }
 - tapOn: Continue
 - tapOn: "^[A-Z][a-z]+ \\d+, \\d{4}$"
 - tapOn: Continue
