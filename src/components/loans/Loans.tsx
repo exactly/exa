@@ -9,6 +9,7 @@ import CreditLine from "./CreditLine";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { presentArticle } from "../../utils/intercom";
+import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import PaymentSheet from "../pay/PaymentSheet";
@@ -37,10 +38,7 @@ export default function Loans() {
           refreshControl={
             <RefreshControl
               onRefresh={() =>
-                Promise.all([
-                  queryClient.refetchQueries({ queryKey: ["network"], type: "active" }),
-                  queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }),
-                ])
+                Promise.all([refreshNetworks(), queryClient.invalidateQueries({ queryKey: ["activity"], exact: true })])
               }
             />
           }

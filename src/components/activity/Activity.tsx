@@ -11,9 +11,9 @@ import { format } from "date-fns";
 
 import ActivityItem from "./ActivityItem";
 import Empty from "./Empty";
+import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient, { type ActivityItem as ActivityEvent } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import useAsset from "../../utils/useAsset";
 import useTabPress from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
 import ProcessingBalanceBanner from "../shared/ProcessingBalanceBanner";
@@ -25,7 +25,6 @@ import View from "../shared/View";
 
 export default function Activity() {
   const { data: activity } = useQuery<ActivityEvent[]>({ queryKey: ["activity"] });
-  const { queryKey } = useAsset();
   const { fontScale } = useWindowDimensions();
   const theme = useTheme();
   const [headerHeight, setHeaderHeight] = useState<number>();
@@ -66,11 +65,6 @@ export default function Activity() {
   );
 
   const listRef = useRef<FlatList<ActivityItemType>>(null);
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }),
-      queryClient.refetchQueries({ queryKey }),
-    ]);
   useFocusEffect(
     useCallback(() => {
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }).catch(reportError);
@@ -170,6 +164,10 @@ const HeaderRow = memo(function HeaderRow({ date, height }: { date: string; heig
   );
 });
 HeaderRow.displayName = "HeaderRow";
+
+function refresh() {
+  return Promise.all([queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }), refreshNetworks()]);
+}
 
 function renderItem({ item }: { item: ActivityItemType }) {
   if (item.type === "header") return <HeaderRow date={item.date} height={item.height} />;

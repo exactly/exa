@@ -93,6 +93,14 @@ const appPreviewerAddress = getContractAddress({
   salt: zeroHash,
 });
 
+export function refreshNetworks() {
+  return queryClient.invalidateQueries({
+    queryKey: ["network"],
+    refetchType: "active",
+    predicate: ({ queryKey }) => chains.has(Number(queryKey[1])),
+  });
+}
+
 export function marketWETH(chainId: number) {
   return chains.get(chainId)?.marketWETH;
 }
