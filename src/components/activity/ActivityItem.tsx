@@ -12,11 +12,14 @@ import en from "i18n-iso-countries/langs/en.json";
 import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
+import { isAddressEqual, type Address } from "viem";
 
-import chain from "@exactly/common/generated/chain";
+import { alchemyChains } from "@exactly/common/generated/chain";
+import shortenHex from "@exactly/common/shortenHex";
 
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowLeftRight } from "../../generated/icons/ArrowLeftRight";
+import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -28,10 +31,13 @@ import { ShoppingCart } from "../../generated/icons/ShoppingCart";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import isProcessing from "../../utils/isProcessing";
+import { lifiChainsOptions } from "../../utils/lifi";
+import useAccount from "../../utils/useAccount";
 import Image from "../shared/Image";
 import Text from "../shared/Text";
 
 import type { ActivityItem as Item } from "../../utils/queryClient";
+import type { ExtendedChain } from "@lifi/sdk";
 import type { TFunction } from "i18next";
 
 registerLocale(en);
@@ -53,6 +59,8 @@ export default function ActivityItem({
   const declined = item.type === "panda" && item.status === "declined";
   const processing = item.type === "panda" && !declined && country === "US" && isProcessing(item.timestamp);
   const refund = item.type === "panda" && item.usdAmount < 0;
+  const { address } = useAccount();
+  const { data: chains } = useQuery({ ...lifiChainsOptions, enabled: needsLifiChains(item) });
   const {
     t,
     i18n: { language },
@@ -80,13 +88,13 @@ export default function ActivityItem({
         justifyContent="center"
         alignItems="center"
       >
-        {getActivityIcon(item, processing, refund)}
+        {getActivityIcon(item, processing, refund, address)}
       </YStack>
       <YStack flex={1} gap="s2">
         <XStack justifyContent="space-between" alignItems="center" gap="s4">
           <YStack gap="s2" flexShrink={1}>
             <Text primary subHeadline numberOfLines={1}>
-              {getActivityTitle(item, t)}
+              {getActivityTitle(item, t, address, chains)}
             </Text>
             <Text
               secondary
@@ -150,7 +158,7 @@ export default function ActivityItem({
   );
 }
 
-function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
+function getActivityIcon(item: Item, processing: boolean, refund: boolean, address?: Address) {
   switch (item.type) {
     case "card":
       return <ShoppingCart color="uiNeutralPrimary" />;
@@ -168,9 +176,12 @@ function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
       return <ArrowLeftRight color="uiNeutralPrimary" />;
     case "liquidation":
       return <TriangleAlert color="interactiveOnBaseErrorSoft" />;
-    case "bridge":
-      if (item.destinationChainId === chain.id) return <ArrowDownToLine color="interactiveOnBaseSuccessSoft" />;
-      return <ArrowUpRight color="interactiveOnBaseErrorSoft" />;
+    case "bridge": {
+      const direction = bridgeDirection(item, address);
+      if (direction === "moved") return <ArrowRight color="uiNeutralPrimary" />;
+      if (direction === "received") return <ArrowDownToLine color="interactiveOnBaseSuccessSoft" />;
+      return <ArrowUpRight color="uiNeutralPrimary" />;
+    }
     case "panda":
       if (refund) return <Import color="uiSuccessSecondary" />;
       if (processing) return <ClockAlert color="interactiveOnBaseWarningSoft" />;
@@ -186,7 +197,7 @@ function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
   }
 }
 
-function getActivityTitle(item: Item, t: TFunction) {
+function getActivityTitle(item: Item, t: TFunction, address?: Address, chains?: Chains) {
   let title;
   switch (item.type) {
     case "card":
@@ -215,11 +226,51 @@ function getActivityTitle(item: Item, t: TFunction) {
       title = t("Liquidation");
       break;
     case "bridge":
-      title = item.destinationChainId === chain.id ? t("Received from another network") : t("Sent to another network");
+      title = bridgeTitle(item, t, address, chains);
       break;
     default:
       title = undefined;
   }
   title ??= t("Unknown");
   return title;
+}
+
+export function bridgeDirection(item: Extract<Item, { type: "bridge" }>, address?: Address) {
+  if (item.sender && isAddressEqual(item.sender, item.receiver)) return "moved";
+  if (address) return isAddressEqual(item.receiver, address) ? "received" : "sent";
+  return item.sender ? "sent" : "received";
+}
+
+export function bridgeTitle(item: Extract<Item, { type: "bridge" }>, t: TFunction, address?: Address, chains?: Chains) {
+  switch (bridgeDirection(item, address)) {
+    case "moved":
+      return t("Moved to {{network}}", { network: networkName(item.destinationChainId, chains) });
+    case "received":
+      return t("Received from {{origin}}", { origin: bridgeOrigin(item, chains) });
+    case "sent":
+      return t("Sent to {{recipient}}", { recipient: bridgeRecipient(item, chains) });
+  }
+}
+
+type Chains = ExtendedChain[];
+
+export function bridgeRecipient(item: Extract<Item, { type: "bridge" }>, chains?: Chains) {
+  if (item.nonEVMReceiver) return shortenHex(item.nonEVMReceiver, item.nonEVMReceiver.startsWith("0x") ? 4 : 2);
+  return isAddressEqual(item.receiver, "0x11f111f111f111F111f111f111F111f111f111f1")
+    ? networkName(item.destinationChainId, chains)
+    : shortenHex(item.receiver);
+}
+
+export function bridgeOrigin(item: Extract<Item, { type: "bridge" }>, chains?: Chains) {
+  return item.sender ? shortenHex(item.sender) : networkName(item.sourceChainId, chains);
+}
+
+export function needsLifiChains(item: Item) {
+  return (
+    item.type === "bridge" && !(alchemyChains.has(item.sourceChainId) && alchemyChains.has(item.destinationChainId))
+  );
+}
+
+export function networkName(chainId: number, chains?: Chains) {
+  return alchemyChains.get(chainId)?.name ?? chains?.find(({ id }) => id === chainId)?.name ?? String(chainId);
 }
