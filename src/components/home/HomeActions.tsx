@@ -6,31 +6,27 @@ import { useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { XStack } from "tamagui";
 
-import { useQuery } from "@tanstack/react-query";
 import { useBytecode, useReadContract } from "wagmi";
+import { readContractQueryOptions } from "wagmi/query";
 
-import accountInit from "@exactly/common/accountInit";
 import chain from "@exactly/common/generated/chain";
-import {
-  upgradeableModularAccountAbi,
-  useReadUpgradeableModularAccountGetInstalledPlugins,
-} from "@exactly/common/generated/hooks";
+import { upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
 
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { HandCoins } from "../../generated/icons/HandCoins";
 import { Repeat } from "../../generated/icons/Repeat";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useExaPlugin from "../../utils/useExaPlugin";
 import { useProposalManagerQuery } from "../../utils/useProposalManager";
+import exa from "../../utils/wagmi/exa";
 import Button from "../shared/StyledButton";
-
-import type { Credential } from "@exactly/common/validation";
 
 export default function HomeActions() {
   const router = useRouter();
   const { address: account } = useAccount();
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
   const { t } = useTranslation();
   const actions = useMemo(
@@ -51,37 +47,17 @@ export default function HomeActions() {
   const widest = Math.max(0, ...actions.map(({ title }) => labels[title] ?? 0));
   const scale = column && widest ? Math.min(1, (column * 0.94) / widest) : 1;
 
-  const { data: installedPlugins } = useReadUpgradeableModularAccountGetInstalledPlugins({
-    address: account,
-    chainId: chain.id,
-    factory: credential?.factory,
-    factoryData: credential && accountInit(credential),
-    query: { enabled: !!account && !!credential },
-  });
+  const { plugin, refetch: refetchPlugin } = useExaPlugin(chain.id);
   const { proposalManager, failed: managerFailed, refetch: refetchManager } = useProposalManagerQuery();
   const retryingRef = useRef(false);
   const [retrying, setRetrying] = useState(false);
-  const { refetch: fetchProposals, isPending } = useReadContract({
+  const { isPending } = useReadContract({
     chainId: chain.id,
     functionName: "proposals",
-    abi: [
-      ...upgradeableModularAccountAbi,
-      {
-        type: "function",
-        inputs: [{ name: "account", internalType: "address", type: "address" }],
-        name: "proposals",
-        outputs: [
-          { name: "amount", internalType: "uint256", type: "uint256" },
-          { name: "market", internalType: "contract IMarket", type: "address" },
-          { name: "receiver", internalType: "address", type: "address" },
-          { name: "timestamp", internalType: "uint256", type: "uint256" },
-        ],
-        stateMutability: "view",
-      },
-    ],
-    address: installedPlugins?.[0],
+    abi: legacyAbi,
+    address: plugin,
     args: account ? [account] : undefined,
-    query: { enabled: !!account && !!installedPlugins?.[0] && proposalManager === null },
+    query: { enabled: !!account && !!plugin && proposalManager === null },
   });
 
   const handleSend = async () => {
@@ -103,12 +79,23 @@ export default function HomeActions() {
       router.push("/send-funds");
     } else {
       if (proposalManager === null && isPending) return;
-      const { data: proposals } = await fetchProposals();
-      if (proposals && proposals[0] > 0n) {
-        router.push("/pending-proposals");
-      } else {
-        router.push("/send-funds");
+      const found = plugin ?? (await refetchPlugin());
+      const proposals = await queryClient
+        .fetchQuery(
+          readContractQueryOptions(exa, {
+            chainId: chain.id,
+            functionName: "proposals",
+            abi: legacyAbi,
+            address: found,
+            args: account ? [account] : undefined,
+          }),
+        )
+        .catch(() => undefined);
+      if (!proposals) {
+        toast.error(t("An error occurred. Please try again later."), { duration: 1000 });
+        return;
       }
+      router.push(proposals[0] > 0n ? "/pending-proposals" : "/send-funds");
     }
   };
   return (
@@ -186,3 +173,19 @@ export default function HomeActions() {
 }
 
 const probe = 14;
+
+const legacyAbi = [
+  ...upgradeableModularAccountAbi,
+  {
+    type: "function",
+    inputs: [{ name: "account", internalType: "address", type: "address" }],
+    name: "proposals",
+    outputs: [
+      { name: "amount", internalType: "uint256", type: "uint256" },
+      { name: "market", internalType: "contract IMarket", type: "address" },
+      { name: "receiver", internalType: "address", type: "address" },
+      { name: "timestamp", internalType: "uint256", type: "uint256" },
+    ],
+    stateMutability: "view",
+  },
+] as const;
