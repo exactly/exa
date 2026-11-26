@@ -23,6 +23,7 @@ import ProposalType, {
   outdatedCrossRepayAtMaturityParameters,
 } from "@exactly/common/ProposalType";
 
+import { collectDebit, enterMarket, exaPlugin } from "./useExaPlugin";
 import useInstalledProposalManager from "./useInstalledProposalManager";
 import useSimulateBlocks from "./wagmi/useSimulateBlocks";
 
@@ -117,7 +118,18 @@ export default function useSimulateProposal({
         ],
         functionName: "getBlockNumber",
       },
-      { address: account, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" },
+      {
+        address: account,
+        abi: upgradeableModularAccountAbi,
+        functionName: "getExecutionFunctionConfig",
+        args: [collectDebit],
+      },
+      {
+        address: account,
+        abi: upgradeableModularAccountAbi,
+        functionName: "getExecutionFunctionConfig",
+        args: [enterMarket],
+      },
     ] as const,
     allowFailure: false,
     query: {
@@ -125,13 +137,14 @@ export default function useSimulateProposal({
       refetchInterval: ({ state: { data } }) => (poll && data && data[1] > data[2] ? 5000 : false),
     },
   });
-  const plugins = isFetchedAfterMount ? reads?.[5] : undefined;
-  const isLatestPlugin = plugins === undefined || plugins[0] === exaPluginAddress;
+  const config = isFetchedAfterMount ? reads : undefined;
+  const plugin = config && exaPlugin(config[5], config[6]);
+  const isLatestPlugin = plugin === undefined || plugin === exaPluginAddress;
   const {
     proposalManager: installedProposalManager,
     error: pluginError,
     refetch: refetchPlugin,
-  } = useInstalledProposalManager(plugins?.[0], enabled && !isLatestPlugin);
+  } = useInstalledProposalManager(plugin, enabled && !isLatestPlugin);
   const proposalManager = installedProposalManager ?? undefined;
   const {
     data: managerReads,
@@ -206,7 +219,6 @@ export default function useSimulateProposal({
     query: {
       enabled: () =>
         enabled &&
-        plugins !== undefined &&
         calldata !== undefined &&
         execution !== undefined &&
         blockNumber !== undefined &&

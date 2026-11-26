@@ -133,7 +133,9 @@ queryClient.setQueryDefaults(["readContract"], {
     throw new Error("don't refetch");
   },
 });
-queryClient.setQueryDefaults(["readContract", { functionName: "getInstalledPlugins" }], { meta: { reportOnce: true } });
+queryClient.setQueryDefaults(["readContract", { functionName: "getExecutionFunctionConfig" }], {
+  meta: { reportOnce: true },
+});
 queryClient.setQueryDefaults(["plugin", "proposalManager"], { meta: { reportOnce: true } });
 queryClient.setQueryDefaults(["settings", "sensitive"], {
   initialData: false,
