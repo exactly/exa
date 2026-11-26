@@ -2,12 +2,11 @@ import React from "react";
 
 import { getTokens, Square } from "tamagui";
 
-import chain from "@exactly/common/generated/chain";
-
 import CategoryIcon from "./CategoryIcon";
 import PayIcon from "./PayIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowLeftRight } from "../../generated/icons/ArrowLeftRight";
+import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -24,14 +23,15 @@ import type payState from "./payState";
 import type { ActivityItem } from "../../utils/queryClient";
 
 export default function ActivityIcon({
+  direction,
   item,
   pay,
   processing = false,
   refund = false,
   variant,
 }: {
+  direction?: "moved" | "received" | "sent";
   item: Pick<ActivityItem, "type"> & {
-    destinationChainId?: number;
     merchant?: { icon?: string | undefined; mcc?: string | undefined; name: string };
   };
   pay?: ReturnType<typeof payState>;
@@ -71,10 +71,12 @@ export default function ActivityIcon({
       ) : item.type === "liquidation" ? (
         <TriangleAlert {...size.icon} color="interactiveOnBaseErrorSoft" />
       ) : item.type === "bridge" ? (
-        item.destinationChainId === chain.id ? (
+        direction === "moved" ? (
+          <ArrowRight {...size.icon} color="uiNeutralPrimary" />
+        ) : direction === "received" ? (
           <ArrowDownToLine {...size.icon} color="interactiveOnBaseSuccessSoft" />
         ) : (
-          <ArrowUpRight {...size.icon} color="interactiveOnBaseErrorSoft" />
+          <ArrowUpRight {...size.icon} color="uiNeutralPrimary" />
         )
       ) : (
         <SquareDashed {...size.icon} color="uiNeutralPrimary" />
