@@ -3,4 +3,5 @@ config:
   gcp:project: eexxxaa
   exa:alertChannel: "#monitoring"
   exa:disabled: [activity, api, block, bridge, chat, manteca, mockfi, panda, pax, persona]
+  exa:personaMinimum: 1
   exa:pokeMinimum: 1
