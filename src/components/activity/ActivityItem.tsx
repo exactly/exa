@@ -12,16 +12,24 @@ import en from "i18n-iso-countries/langs/en.json";
 import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
+import { isAddressEqual, type Address } from "viem";
 
-import chain from "@exactly/common/generated/chain";
+import deriveAddress from "@exactly/common/deriveAddress";
+import { alchemyChains } from "@exactly/common/generated/chain";
+import nonEVMAddress from "@exactly/common/nonEVMAddress";
+import shortenHex from "@exactly/common/shortenHex";
 
 import ActivityIcon from "./ActivityIcon";
 import payState from "./payState";
 import isProcessing from "../../utils/isProcessing";
+import { lifiChainsOptions } from "../../utils/lifi";
 import overcharge from "../../utils/overcharge";
+import useAccount from "../../utils/useAccount";
 import Text from "../shared/Text";
 
 import type { ActivityItem as Item } from "../../utils/queryClient";
+import type { Credential } from "@exactly/common/validation";
+import type { ExtendedChain } from "@lifi/sdk";
 import type { TFunction } from "i18next";
 
 registerLocale(en);
@@ -48,6 +56,7 @@ export default function ActivityItem({
     pay === "processing" ||
     pay === "refunding";
   const refund = (item.type === "panda" && item.usdAmount < 0) || pay === "refunded";
+  const address = useActivityAccount();
   const {
     t,
     i18n: { language },
@@ -71,12 +80,24 @@ export default function ActivityItem({
       backgroundColor="backgroundMild"
       {...stackProps}
     >
-      <ActivityIcon item={item} pay={pay} processing={processing} refund={refund} variant="row" />
+      <ActivityIcon
+        item={item}
+        pay={pay}
+        processing={processing}
+        refund={refund}
+        direction={item.type === "bridge" ? bridgeDirection(item, address) : undefined}
+        variant="row"
+      />
       <YStack flex={1} gap="s2">
         <XStack justifyContent="space-between" alignItems="center" gap="s4">
           <YStack gap="s2" flexShrink={1}>
             <Text primary subHeadline numberOfLines={1}>
-              {getActivityTitle(item, t)}
+              {getActivityTitle(
+                item,
+                t,
+                address,
+                useQuery({ ...lifiChainsOptions, enabled: needsLifiChains(item) }).data,
+              )}
             </Text>
             <Text
               secondary
@@ -158,7 +179,7 @@ export default function ActivityItem({
   );
 }
 
-function getActivityTitle(item: Item, t: TFunction) {
+function getActivityTitle(item: Item, t: TFunction, address?: Address, chains?: Chains) {
   let title;
   switch (item.type) {
     case "card":
@@ -190,11 +211,56 @@ function getActivityTitle(item: Item, t: TFunction) {
       title = t("Liquidation");
       break;
     case "bridge":
-      title = item.destinationChainId === chain.id ? t("Received from another network") : t("Sent to another network");
+      title = bridgeTitle(item, t, address, chains);
       break;
     default:
       title = undefined;
   }
   title ??= t("Unknown");
   return title;
+}
+
+export function useActivityAccount() {
+  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
+  return useAccount().address ?? (credential && deriveAddress(credential.factory, credential));
+}
+
+export function bridgeDirection(item: Extract<Item, { type: "bridge" }>, address?: Address) {
+  if (item.sender && isAddressEqual(item.sender, item.receiver)) return "moved";
+  if (address) return isAddressEqual(item.receiver, address) ? "received" : "sent";
+  return item.sender ? "sent" : "received";
+}
+
+export function bridgeTitle(item: Extract<Item, { type: "bridge" }>, t: TFunction, address?: Address, chains?: Chains) {
+  switch (bridgeDirection(item, address)) {
+    case "moved":
+      return t("Moved to {{network}}", { network: networkName(item.destinationChainId, chains) });
+    case "received":
+      return t("Received from {{origin}}", { origin: bridgeOrigin(item, chains) });
+    case "sent":
+      return t("Sent to {{recipient}}", { recipient: bridgeRecipient(item, chains) });
+  }
+}
+
+type Chains = ExtendedChain[];
+
+export function bridgeRecipient(item: Extract<Item, { type: "bridge" }>, chains?: Chains) {
+  if (item.nonEVMReceiver) return shortenHex(item.nonEVMReceiver, item.nonEVMReceiver.startsWith("0x") ? 4 : 2);
+  return isAddressEqual(item.receiver, nonEVMAddress)
+    ? networkName(item.destinationChainId, chains)
+    : shortenHex(item.receiver);
+}
+
+export function bridgeOrigin(item: Extract<Item, { type: "bridge" }>, chains?: Chains) {
+  return item.sender ? shortenHex(item.sender) : networkName(item.sourceChainId, chains);
+}
+
+export function needsLifiChains(item: Item) {
+  return (
+    item.type === "bridge" && !(alchemyChains.has(item.sourceChainId) && alchemyChains.has(item.destinationChainId))
+  );
+}
+
+export function networkName(chainId: number, chains?: Chains) {
+  return alchemyChains.get(chainId)?.name ?? chains?.find(({ id }) => id === chainId)?.name ?? String(chainId);
 }
