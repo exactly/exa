@@ -313,6 +313,7 @@ export default defineConfig([
                 balancerVault: loadDeployment("Balancer2Vault", false)?.address,
                 exa: loadDeployment("EXA", false)?.address,
                 flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
+                mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
               }).map(
                 ([key, address]) =>
                   `export const ${key}Address = ${address ? `"${getAddress(address)}"` : "undefined"} as \`0x\${string}\` | undefined`,
@@ -397,18 +398,33 @@ function loadDeployment<R extends boolean = true>(
   }
 }
 
-function loadBroadcast(script: string, id = chainId) {
-  return JSON.parse(
-    readFileSync(
-      `node_modules/@exactly/plugin/broadcast/${script}.s.sol/${id === moonbeamDev.id ? anvil.id : id}/run-latest.json`,
-      "utf8",
-    ),
-  ) as { transactions: { contractAddress: string }[] };
+function loadBroadcast<R extends boolean = true>(
+  script: string,
+  id = chainId,
+  root = "@exactly/plugin",
+  required = true as R,
+): R extends true ? Broadcast : Broadcast | undefined {
+  try {
+    return JSON.parse(
+      readFileSync(
+        `node_modules/${root}/broadcast/${script}.s.sol/${id === moonbeamDev.id ? anvil.id : id}/run-latest.json`,
+        "utf8",
+      ),
+    ) as never;
+  } catch (error) {
+    if (!required) return undefined as never;
+    throw error;
+  }
 }
 
 function perChain<T>(values: Record<string, T> & { default: T }, id = chainId) {
   return values[id] ?? values.default;
 }
+
+type Broadcast = {
+  returns?: Partial<Record<string, { value: string }>>;
+  transactions: { contractAddress: string }[];
+};
 
 type Deployment = {
   address: string;
