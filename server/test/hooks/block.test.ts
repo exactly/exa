@@ -3291,8 +3291,8 @@ describe("pay", () => {
       ([url]) => url === "https://manteca.test/crypto/v2/synthetics/qr-payment",
     );
     expect(executions.map(([, init]) => init?.body)).toStrictEqual([
-      JSON.stringify({ qrCode: code, externalId: userOpHash, skipDeposit: true }),
-      JSON.stringify({ qrCode: code, externalId: userOpHash, skipDeposit: true }),
+      JSON.stringify({ qrCode: code, externalId: userOpHash, disallowBalance: true, skipDeposit: true }),
+      JSON.stringify({ qrCode: code, externalId: userOpHash, disallowBalance: true, skipDeposit: true }),
     ]);
     expect(fetch).toHaveBeenCalledWith(
       `https://manteca.test/crypto/v2/synthetics/${userOpHash}`,
