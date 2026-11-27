@@ -3,5 +3,5 @@ config:
   gcp:project: exa-dev
   exa:appOrigins: https://business.sandbox.exactly.app
   exa:blockMinimum: 1
-  exa:disabled: [activity, api, block, bridge, chat, manteca, panda, pax, pay, persona]
+  exa:disabled: [activity, api, block, chat, manteca, panda, pax, pay]
   exa:whatsappPhoneNumberId: "1284591438064923"
