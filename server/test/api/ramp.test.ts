@@ -363,13 +363,13 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns the qr quote without manteca user", async () => {
+      it("returns the pay quote without manteca user", async () => {
         const getUser = vi.spyOn(manteca, "getUser").mockResolvedValue(null);
         const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.52", sellRate: "5.41" });
         const getDepositDetails = vi.spyOn(manteca, "getDepositDetails");
 
         const response = await appClient.quote.$get(
-          { query: { provider: "manteca", currency: "BRL", direction: "qr" } },
+          { query: { provider: "manteca", currency: "BRL", direction: "pay" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -384,11 +384,11 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns 503 when the qr quote fails", async () => {
+      it("returns 503 when the pay quote fails", async () => {
         const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.quote.$get(
-          { query: { provider: "manteca", currency: "ARS", direction: "qr" } },
+          { query: { provider: "manteca", currency: "ARS", direction: "pay" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2071,7 +2071,7 @@ describe("ramp api", () => {
     });
   });
 
-  describe("qr", () => {
+  describe("pay", () => {
     const settlement = parse(Address, padHex("0x5e7", { size: 20 }));
     const code = "8d0f05d6-fb17-4adc-8003-de9a0ec9c77a";
     const userOpHash = padHex("0x4337", { size: 32 });
@@ -2101,8 +2101,8 @@ describe("ramp api", () => {
     };
 
     it("returns 400 for no credential", async () => {
-      const response = await appClient.qr.$post(
-        { json: { qr: "qr3" } },
+      const response = await appClient.pay.$post(
+        { json: { pay: "qr3" } },
         { headers: { "test-credential-id": "non-existent" } },
       );
 
@@ -2116,8 +2116,8 @@ describe("ramp api", () => {
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2150,8 +2150,8 @@ describe("ramp api", () => {
           paymentAgainstAmount: "0",
         });
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3manualamount" } }, // cspell:ignore manualamount
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3manualamount" } }, // cspell:ignore manualamount
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2164,8 +2164,8 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "lockQrPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USD" });
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2178,8 +2178,8 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockQrPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USD" });
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3manualamount" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3manualamount" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2191,8 +2191,8 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2205,8 +2205,8 @@ describe("ramp api", () => {
         const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: [startedAccount] }));
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2224,8 +2224,8 @@ describe("ramp api", () => {
         vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("internal", { status: 500 }));
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2233,13 +2233,13 @@ describe("ramp api", () => {
         expect(lockQrPayment).not.toHaveBeenCalled();
       });
 
-      it.each(["invalid amount", "invalid qr"])("returns 400 with %s", async (error) => {
+      it.each(["invalid amount", "invalid pay"])("returns 400 with %s", async (error) => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment").mockRejectedValueOnce(new Error(error));
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3", amount: "0" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", amount: "0" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2254,13 +2254,13 @@ describe("ramp api", () => {
         const getAccount = vi.spyOn(persona, "getAccount");
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3", amount: "" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", amount: "" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad qr" });
+        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
         expect(getAccount).not.toHaveBeenCalled();
         expect(lockQrPayment).not.toHaveBeenCalled();
       });
@@ -2269,8 +2269,8 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2283,8 +2283,8 @@ describe("ramp api", () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
         const lockQrPayment = vi.spyOn(manteca, "lockQrPayment");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2298,8 +2298,8 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "lockQrPayment").mockResolvedValueOnce({ ...lock, sender: undefined });
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
-        const response = await appClient.qr.$post(
-          { json: { qr: "qr3" } },
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -2316,7 +2316,7 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2339,7 +2339,7 @@ describe("ramp api", () => {
           .spyOn(manteca, "getSynthetic")
           .mockResolvedValueOnce({ ...synthetic, status: "COMPLETED" });
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2355,7 +2355,7 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2372,7 +2372,7 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2389,7 +2389,7 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2409,7 +2409,7 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2427,7 +2427,7 @@ describe("ramp api", () => {
         );
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash: zeroHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2442,7 +2442,7 @@ describe("ramp api", () => {
         vi.spyOn(publicClient, "request").mockRejectedValueOnce(new Error("bundler down"));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2454,7 +2454,7 @@ describe("ramp api", () => {
       it("returns 400 for no credential", async () => {
         const request = vi.spyOn(publicClient, "request");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash } },
           { headers: { "test-credential-id": "non-existent" } },
         );
@@ -2467,7 +2467,7 @@ describe("ramp api", () => {
       it("returns 400 for a bad user operation hash", async () => {
         const request = vi.spyOn(publicClient, "request");
 
-        const response = await appClient.qr[":userOpHash"].$get(
+        const response = await appClient.pay[":userOpHash"].$get(
           { param: { userOpHash: "0x4337" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
@@ -2480,13 +2480,13 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const executeQrPayment = vi.spyOn(manteca, "executeQrPayment");
 
-        const response = await appClient.qr.$post(
+        const response = await appClient.pay.$post(
           { json: { userOpHash } as never },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad qr" });
+        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
         expect(getPaymentLock).not.toHaveBeenCalled();
         expect(executeQrPayment).not.toHaveBeenCalled();
       });

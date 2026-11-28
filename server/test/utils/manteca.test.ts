@@ -776,7 +776,7 @@ describe("manteca utils", () => {
         },
       ],
       [
-        ErrorCodes.INVALID_QR,
+        ErrorCodes.INVALID_PAY,
         { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" },
       ],
     ])("throws %s when manteca rejects the user input", async (code, body) => {

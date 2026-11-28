@@ -355,7 +355,7 @@ export default function manteca(key: string, url: string) {
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           if (error.cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT)) throw new Error(ErrorCodes.INVALID_AMOUNT);
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR)) throw new Error(ErrorCodes.INVALID_QR);
+          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR)) throw new Error(ErrorCodes.INVALID_PAY);
         }
         throw error;
       },
@@ -900,7 +900,7 @@ export const ErrorCodes = {
   INVALID_LEGAL_ID: "invalid legal id",
   INVALID_ORDER_SIZE: "invalid order size",
   INVALID_PAYMENT: "invalid payment",
-  INVALID_QR: "invalid qr",
+  INVALID_PAY: "invalid pay",
   NO_PERSONA_ACCOUNT: "no persona account",
   NO_DOCUMENT: "no document",
 };

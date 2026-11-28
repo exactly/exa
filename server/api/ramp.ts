@@ -158,7 +158,7 @@ export default function route({
             direction: optional(literal("onramp")),
             provider: literal("manteca"),
           }),
-          object({ currency: picklist(Manteca.QRCurrency), direction: literal("qr"), provider: literal("manteca") }),
+          object({ currency: picklist(Manteca.QRCurrency), direction: literal("pay"), provider: literal("manteca") }),
           object({
             currency: picklist(Bridge.FiatCurrency),
             direction: optional(literal("onramp")),
@@ -227,7 +227,7 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "qr") {
+            if (query.direction === "pay") {
               const quote = await manteca.getQuote(`USDC_${query.currency}`);
               if (!quote) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
               return c.json({ quote, depositInfo: [] } satisfies InferOutput<typeof RampResponse>, 200);
@@ -534,7 +534,7 @@ export default function route({
       },
     )
     .post(
-      "/qr",
+      "/pay",
       auth,
       describeRoute({
         summary: "Lock QR payment",
@@ -570,10 +570,10 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
                 schema: resolver(
                   object({
                     code: picklist([
-                      "bad qr",
+                      "bad pay",
                       ErrorCodes.NO_CREDENTIAL,
                       Manteca.ErrorCodes.INVALID_AMOUNT,
-                      Manteca.ErrorCodes.INVALID_QR,
+                      Manteca.ErrorCodes.INVALID_PAY,
                       Manteca.ErrorCodes.NO_DOCUMENT,
                       Manteca.ErrorCodes.NO_PERSONA_ACCOUNT,
                       Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY,
@@ -588,8 +588,8 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
       }),
       vValidator(
         "json",
-        object({ qr: string(), amount: optional(pipe(string(), nonEmpty())) }),
-        validatorHook({ code: "bad qr" }),
+        object({ pay: string(), amount: optional(pipe(string(), nonEmpty())) }),
+        validatorHook({ code: "bad pay" }),
       ),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
@@ -612,7 +612,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
         if (!document) return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT }, 400);
         try {
           const lock = await manteca.lockQrPayment({
-            paymentDestination: payment.qr,
+            paymentDestination: payment.pay,
             amount: payment.amount,
             against: "USDC",
             sender: {
@@ -644,7 +644,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
         } catch (error) {
           if (
             error instanceof Error &&
-            (error.message === Manteca.ErrorCodes.INVALID_AMOUNT || error.message === Manteca.ErrorCodes.INVALID_QR)
+            (error.message === Manteca.ErrorCodes.INVALID_AMOUNT || error.message === Manteca.ErrorCodes.INVALID_PAY)
           ) {
             return c.json({ code: error.message }, 400);
           }
@@ -653,7 +653,7 @@ The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the
       },
     )
     .get(
-      "/qr/:userOpHash",
+      "/pay/:userOpHash",
       auth,
       describeRoute({
         summary: "Get QR payment",
