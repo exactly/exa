@@ -51,6 +51,7 @@ env:
 - runFlow: { file: ../subflows/repay.yaml, env: { external: USDT } }
 - tapOn: Activity
 - assertVisible: { text: Swapped USDT for USDC, above: Loan }
+- assertVisible: { text: Received, above: Loan }
 - tapOn: Loan
 - assertVisible: { text: '100[\s\xa0]USDC', below: Loan }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
