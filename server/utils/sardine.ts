@@ -72,8 +72,8 @@ export default function sardine(key: string, url: string) {
   }
 }
 
-export const IpAddress = pipe(string(), ip(), brand("IpAddress"));
-export type IpAddress = InferOutput<typeof IpAddress>;
+export const IPAddress = pipe(string(), ip(), brand("IPAddress"));
+export type IPAddress = InferOutput<typeof IPAddress>;
 
 const Checkpoint = picklist(["customer", "onboarding", "login", "aml", "aml_bank", "payment", "ach", "withdrawal"]);
 
@@ -176,7 +176,7 @@ const CustomerRequest = object({
   ),
   device: optional(
     object({
-      ip: optional(IpAddress),
+      ip: optional(IPAddress),
       userAgent: optional(string()),
       language: optional(string()),
     }),

@@ -57,7 +57,7 @@ import {
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
-import { IpAddress } from "../utils/sardine";
+import { IPAddress } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 
@@ -326,13 +326,13 @@ export default function route({
         optional(
           pipe(
             object({
-              "do-connecting-ip": fallback(optional(IpAddress), () => undefined),
+              "do-connecting-ip": fallback(optional(IPAddress), () => undefined),
               "x-forwarded-for": fallback(
                 optional(
                   pipe(
                     string(),
                     transform((value) => value.slice(value.lastIndexOf(",") + 1).trim()),
-                    IpAddress,
+                    IPAddress,
                   ),
                 ),
                 () => undefined,

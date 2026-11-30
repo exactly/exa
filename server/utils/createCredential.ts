@@ -13,7 +13,7 @@ import { Address } from "@exactly/common/validation";
 import decodePublicKey from "./decodePublicKey";
 import { credentials } from "../database/schema";
 
-import type { IpAddress } from "./sardine";
+import type { IPAddress } from "./sardine";
 import type createSardine from "./sardine";
 import type createSegment from "./segment";
 import type * as schema from "../database/schema";
@@ -38,7 +38,7 @@ export default function createCredential({
   return async function credential<C extends string>(
     c: Context,
     credentialId: C,
-    options?: { factory?: Address; ip?: IpAddress; salt?: Address; source?: string; webauthn?: WebAuthnCredential },
+    options?: { factory?: Address; ip?: IPAddress; salt?: Address; source?: string; webauthn?: WebAuthnCredential },
   ) {
     const factory = options?.factory ?? exaAccountFactoryAddress;
     const publicKey =

@@ -48,7 +48,7 @@ import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
-import { IpAddress } from "../../utils/sardine";
+import { IPAddress } from "../../utils/sardine";
 import validatorHook from "../../utils/validatorHook";
 
 import type createCredentialFactory from "../../utils/createCredential";
@@ -285,7 +285,7 @@ export default function route({
           object({
             "client-fid": optional(pipe(string(), maxLength(36))),
             "client-platform": optional(literal("ios")),
-            "do-connecting-ip": fallback(optional(IpAddress), () => undefined),
+            "do-connecting-ip": fallback(optional(IPAddress), () => undefined),
             origin: optional(string()),
             "x-session-id": optional(Base64URL),
           }),
