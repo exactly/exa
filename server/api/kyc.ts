@@ -44,6 +44,7 @@ import { Address, Hex } from "@exactly/common/validation";
 
 import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
+import { IPAddress } from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
 import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
 import {
@@ -57,7 +58,6 @@ import {
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
-import { IPAddress } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 

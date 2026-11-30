@@ -46,9 +46,9 @@ import { Address, Base64URL, Hex } from "@exactly/common/validation";
 import { Authentication } from "./authentication";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
+import { IPAddress } from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
-import { IPAddress } from "../../utils/sardine";
 import validatorHook from "../../utils/validatorHook";
 
 import type createCredentialFactory from "../../utils/createCredential";

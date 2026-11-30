@@ -2,8 +2,6 @@ import crypto from "node:crypto";
 import {
   array,
   boolean,
-  brand,
-  ip,
   length,
   literal,
   maxLength,
@@ -27,6 +25,7 @@ import {
 
 import domain from "@exactly/common/domain";
 
+import { IPAddress } from "./clientIP";
 import ServiceError from "./ServiceError";
 
 export default function sardine(key: string, url: string) {
@@ -71,9 +70,6 @@ export default function sardine(key: string, url: string) {
     return parse(schema, JSON.parse(new TextDecoder().decode(rawBody)));
   }
 }
-
-export const IPAddress = pipe(string(), ip(), brand("IPAddress"));
-export type IPAddress = InferOutput<typeof IPAddress>;
 
 const Checkpoint = picklist(["customer", "onboarding", "login", "aml", "aml_bank", "payment", "ach", "withdrawal"]);
 

@@ -13,7 +13,7 @@ import { Address } from "@exactly/common/validation";
 import decodePublicKey from "./decodePublicKey";
 import { credentials } from "../database/schema";
 
-import type { IPAddress } from "./sardine";
+import type { IPAddress } from "./clientIP";
 import type createSardine from "./sardine";
 import type createSegment from "./segment";
 import type * as schema from "../database/schema";
