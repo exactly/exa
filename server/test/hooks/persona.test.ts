@@ -150,6 +150,57 @@ describe("with reference", () => {
     expect(response.status).toBe(200);
   });
 
+  it("sends the latest and starting kyc ips to sardine", async () => {
+    vi.spyOn(pax, "addCapita").mockResolvedValue({});
+    vi.spyOn(panda, "createUser").mockResolvedValueOnce({ id: "pandaId" });
+    vi.spyOn(sardine, "customer").mockResolvedValueOnce({ sessionKey: "test", status: "Success", level: "low" });
+    vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_123" } });
+
+    const response = await appClient.index.$post({
+      ...personaPayload,
+      json: {
+        ...personaPayload.json,
+        data: {
+          ...personaPayload.json.data,
+          attributes: {
+            ...personaPayload.json.data.attributes,
+            payload: {
+              ...personaPayload.json.data.attributes.payload,
+              included: [
+                inquirySession("2023-01-01T00:02:00.000Z", "2001:db8::7", "2023-01-01T00:09:00.000Z"),
+                inquirySession("2023-01-01T00:00:00.000Z", "198.51.100.4", "2023-01-01T00:00:00.000Z"),
+                inquirySession("2022-12-31T23:03:00-01:00", "203.0.113.7"),
+                inquirySession("2023-01-01T00:01:00.000Z", "203.0.113.7"),
+              ],
+              data: {
+                ...personaPayload.json.data.attributes.payload.data,
+                attributes: { ...personaPayload.json.data.attributes.payload.data.attributes, referenceId },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(sardine.customer.mock.calls.at(-1)?.[0]).toMatchObject({
+      flow: { name: "inquiry.approved", type: "onboarding" },
+      device: { ip: "2001:db8::7" },
+      customString: { kycStartIP: "198.51.100.4" },
+      customNumber: { kycIPSessions: 4, kycIPs: 3 },
+    });
+    expect(panda.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ ipAddress: "198.51.100.4" }),
+      expect.anything(),
+    );
+    expect(pax.addCapita).toHaveBeenCalledOnce();
+    expect(persona.addDocument).toHaveBeenCalledOnce();
+    await expect(vi.mocked(persona.addDocument).mock.results[0]?.value).resolves.toStrictEqual({
+      data: { id: "doc_123" },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("updates persona account documents when creating a panda user", async () => {
     const id = "panda-id";
     vi.spyOn(pax, "addCapita").mockResolvedValue({});
@@ -1851,6 +1902,10 @@ const validPayload = {
     },
   },
 } as const;
+
+function inquirySession(createdAt: string, ipAddress: string, startedAt?: string) {
+  return { type: "inquiry-session", attributes: { createdAt, startedAt, ipAddress } };
+}
 
 const personaPayload = {
   header: { "persona-signature": "t=1733865120,v1=debbacfe1b0c5f8797a1d68e8428fba435aa4ca3b5d9a328c3c96ee4d04d84df" },

@@ -177,6 +177,8 @@ const CustomerRequest = object({
       language: optional(string()),
     }),
   ),
+  customString: optional(record(pipe(string(), regex(/^[a-z][\da-z-]*$/i)), string())),
+  customNumber: optional(record(pipe(string(), regex(/^[a-z][\da-z-]*$/i)), number())),
   transaction: optional(
     object({
       id: string(),

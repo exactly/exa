@@ -63,6 +63,49 @@ describe("sardine", () => {
     });
   });
 
+  it("sends customer custom strings and numbers", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ sessionKey: "session", level: "low", status: "Success" }),
+    );
+
+    await expect(
+      sardine.customer({
+        flow: { name: "inquiry.approved", type: "onboarding" },
+        customer: { id: "user" },
+        device: { ip: "2001:db8::7" },
+        customString: { kycStartIP: "198.51.100.4" },
+        customNumber: { kycIPSessions: 4, kycIPs: 3 },
+      }),
+    ).resolves.toStrictEqual({ sessionKey: "session", level: "low", status: "Success" });
+
+    expect(sent().body).toStrictEqual({
+      flow: { id: "00000000-0000-4000-8000-000000000000", name: "inquiry.approved", type: "onboarding" },
+      sessionKey: "00000000-0000-4000-8000-000000000000",
+      config: { device: false },
+      customer: { id: "user", domain },
+      device: { ip: "2001:db8::7" },
+      customString: { kycStartIP: "198.51.100.4" },
+      customNumber: { kycIPSessions: 4, kycIPs: 3 },
+    });
+  });
+
+  it.each([
+    ["string key", { customString: { "kyc start ip": "198.51.100.4" } }],
+    ["number key", { customNumber: { "kyc ips": 3 } }],
+    ["number value", { customNumber: { kycIPs: "3" } }],
+  ])("rejects an invalid customer custom %s", async (_, custom) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      sardine.customer({
+        flow: { name: "inquiry.approved", type: "onboarding" },
+        customer: { id: "user" },
+        ...(custom as object),
+      }),
+    ).rejects.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("sends issuing risk with unspecified terminal and entry info and parses aml level", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({

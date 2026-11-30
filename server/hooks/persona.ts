@@ -65,13 +65,18 @@ import type { InferOutput } from "valibot";
 const Session = pipe(
   object({
     type: literal("inquiry-session"),
-    attributes: object({ createdAt: pipe(string(), isoTimestamp()), ipAddress: pipe(string(), ip()) }),
+    attributes: object({
+      createdAt: pipe(string(), isoTimestamp()),
+      startedAt: nullish(pipe(string(), isoTimestamp())),
+      ipAddress: pipe(string(), ip()),
+    }),
   }),
   transform((x) => {
     return {
       ...x,
       attributes: {
         createdAt: x.attributes.createdAt,
+        startedAt: x.attributes.startedAt,
         IPAddress: x.attributes.ipAddress,
       },
     };
@@ -172,7 +177,11 @@ export default function hook({
                           if (s.success) return [...sessions, s.output];
                           return sessions;
                         }, [])
-                        .toSorted((a, b) => a.attributes.createdAt.localeCompare(b.attributes.createdAt));
+                        .toSorted(
+                          (a, b) =>
+                            Date.parse(a.attributes.startedAt ?? a.attributes.createdAt) -
+                            Date.parse(b.attributes.startedAt ?? b.attributes.createdAt),
+                        );
                     }),
                     minLength(1),
                   ),
@@ -180,7 +189,8 @@ export default function hook({
                 transform((payload) => {
                   if (payload.included.length === 0) throw new Error("no valid sessions");
                   const session = payload.included[0];
-                  if (!session) throw new Error("no valid session");
+                  const latest = payload.included.at(-1);
+                  if (!session || !latest) throw new Error("no valid session");
 
                   const annualSalary =
                     payload.data.attributes.fields.annualSalaryRangesUs150000?.value ??
@@ -196,6 +206,7 @@ export default function hook({
                     template: "panda" as const,
                     ...payload,
                     session,
+                    latest,
                     annualSalary,
                     expectedMonthlyVolume,
                   };
@@ -495,7 +506,9 @@ export default function hook({
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry");
       const {
         data: { id: personaShareToken, attributes },
+        included,
         session,
+        latest,
         annualSalary,
         expectedMonthlyVolume,
       } = payload;
@@ -580,7 +593,12 @@ export default function hook({
             ],
             ...(attributes.nameMiddle && { middleName: attributes.nameMiddle }),
           },
-          device: { ip: session.attributes.IPAddress },
+          device: { ip: latest.attributes.IPAddress },
+          customString: { kycStartIP: session.attributes.IPAddress },
+          customNumber: {
+            kycIPSessions: included.length,
+            kycIPs: new Set(included.map(({ attributes: { IPAddress } }) => IPAddress)).size,
+          },
         })
         .catch((error: unknown) => {
           captureException(error, { level: "error" });
