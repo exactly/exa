@@ -17,6 +17,7 @@
   "dependencies": {
     "@account-kit/infra": "catalog:",
     "ox": "catalog:",
+    "promptparse": "^1.7.1",
     "valibot": "catalog:",
     "viem": "catalog:"
   },
