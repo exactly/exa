@@ -797,6 +797,9 @@ importers:
       ox:
         specifier: 'catalog:'
         version: 0.14.67(typescript@5.9.3)(zod@4.6.7)
+      promptparse:
+        specifier: ^1.7.1
+        version: 1.7.1
       valibot:
         specifier: 'catalog:'
         version: 1.4.2(typescript@5.9.3)
@@ -13969,6 +13972,10 @@ packages:
 
   promise@8.3.0:
     resolution: {integrity: sha512-rZPNPKTOYVNEEKFaq1HqTgOwZD+4/YHS5ukLzQCypkj+OkYx7iv0mA91lJlpPPZ8vMau3IIGj5Qlwrx+8iiSmg==}
+
+  promptparse@1.7.1:
+    resolution: {integrity: sha512-V18z2e7n0x1uZ/hK7g8ZjyDQNnka/OufpmB8ylmBqJfuhtLREqmYVw6uT5LbqUERqi7AeyKW0CnASknW/tNS+A==}
+    engines: {pnpm: '>=8'}
 
   prompts@2.1.0:
     resolution: {integrity: sha512-+x5TozgqYdOwWsQFZizE/Tra3fKvAoy037kOyU6cgz84n8f6zxngLOV4O32kTwt9FcLCxAqw0P/c8rOr9y+Gfg==}
@@ -33116,6 +33123,8 @@ snapshots:
   promise@8.3.0:
     dependencies:
       asap: 2.0.6
+
+  promptparse@1.7.1: {}
 
   prompts@2.1.0:
     dependencies:
