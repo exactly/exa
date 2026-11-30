@@ -11,7 +11,7 @@ export default async function completeOnboarding(
   acceptedTermsId?: string,
   network?: string,
   direction: "offramp" | "onramp" = "onramp",
-  { poll, signal }: { poll?: boolean; signal?: AbortSignal } = {},
+  { poll, resume, signal }: { poll?: boolean; resume?: boolean; signal?: AbortSignal } = {},
 ) {
   const offramp = direction === "offramp";
   try {
@@ -22,10 +22,9 @@ export default async function completeOnboarding(
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
     if (signal?.aborted) return;
     if ("inquiryId" in result) {
-      queryClient.setQueryData(["ramp", "kyc-tokens", provider, direction], {
-        inquiryId: result.inquiryId,
-        sessionToken: result.sessionToken,
-      });
+      const { code, inquiryId, sessionToken } = result;
+      queryClient.setQueryData(["ramp", "kyc-tokens", provider, direction], { inquiryId, sessionToken });
+      if (resume) return { code, inquiryId, sessionToken };
       router.replace({
         pathname: offramp ? "/send-funds/kyc" : "/add-funds/kyc",
         params: { currency, provider, network, kycCode: result.code, acceptedTermsId, direction },

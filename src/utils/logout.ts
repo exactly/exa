@@ -12,6 +12,7 @@ export default async function logout() {
   resetSegment();
   queryClient.getMutationCache().clear();
   queryClient.removeQueries({ queryKey: ["auth"] });
+  queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens"] });
   await queryClient.resetQueries({ queryKey: ["credential"] });
   queryClient.unmount();
   await disconnect(exaConfig);

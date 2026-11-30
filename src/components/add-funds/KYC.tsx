@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -15,7 +15,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import completeOnboarding from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
-import queryClient from "../../utils/queryClient";
+import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -34,14 +34,22 @@ export default function KYC() {
   const offramp = direction === "offramp";
   const directionKey = offramp ? "offramp" : "onramp";
   const isAddress = kycCode === "invalid address";
-  const storedTokens = queryClient.getQueryData<{ inquiryId: string; sessionToken: string }>([
-    "ramp",
-    "kyc-tokens",
-    provider,
-    directionKey,
-  ]);
-  const update = !!storedTokens && kycCode !== "missing fields";
+  const storedTokens = kycCode
+    ? queryClient.getQueryData<{ inquiryId: string; sessionToken: string }>([
+        "ramp",
+        "kyc-tokens",
+        provider,
+        directionKey,
+      ])
+    : undefined;
+  const update = !!kycCode && kycCode !== "missing fields";
   const undocumented = kycCode === "no document";
+  const abortRef = useRef<AbortController>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    return () => controller.abort();
+  }, []);
 
   const { mutateAsync: handleContinue, isPending } = useMutation({
     mutationKey: ["kyc", "complete", provider],
@@ -56,25 +64,39 @@ export default function KYC() {
         });
       }
 
-      if (isAddress && !storedTokens) {
-        fail();
-        return;
+      function onboard(resume?: boolean) {
+        if (typeof currency !== "string") return;
+        return completeOnboarding(
+          router,
+          currency,
+          isBridge ? "bridge" : "manteca",
+          typeof acceptedTermsId === "string" ? acceptedTermsId : undefined,
+          typeof network === "string" ? network : undefined,
+          directionKey,
+          { resume, signal: abortRef.current?.signal },
+        );
       }
-      const result = isAddress ? await startAddressKYC(storedTokens) : await startMantecaKYC(storedTokens);
+
+      let reason = kycCode;
+      let tokens = storedTokens;
+      if (!tokens && kycCode) {
+        const resumed = await onboard(true);
+        if (typeof resumed !== "object") return;
+        ({ code: reason, ...tokens } = resumed);
+      }
+      const result = await (reason === "invalid address" ? startAddressKYC : startMantecaKYC)(tokens).catch(
+        (error: unknown) => {
+          if (error instanceof APIError && error.text === "already approved") return { status: "complete" as const };
+          throw error;
+        },
+      );
       if (result.status === "cancel") return;
       if (result.status !== "complete") {
         fail();
         return;
       }
       queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
-      await completeOnboarding(
-        router,
-        currency,
-        isBridge ? "bridge" : "manteca",
-        typeof acceptedTermsId === "string" ? acceptedTermsId : undefined,
-        typeof network === "string" ? network : undefined,
-        offramp ? "offramp" : "onramp",
-      );
+      await onboard();
     },
   });
 
