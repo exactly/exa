@@ -5,6 +5,7 @@ import {
   object,
   optional,
   parse,
+  parseJson,
   picklist,
   pipe,
   record,
@@ -1098,7 +1099,28 @@ export async function pay(
     }
     return { code: ErrorCodes.INVALID_PAYMENT };
   }
-  return await ramp.executePayment(code, userOpHash);
+  return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
+    if (
+      !(error instanceof ServiceError) ||
+      error.status >= 500 ||
+      error.status === 401 ||
+      error.status === 403 ||
+      error.status === 408 ||
+      error.status === 429 ||
+      (typeof error.cause === "string" &&
+        (error.cause.includes(MantecaApiErrorCodes.SYNTHETIC_EXISTS) ||
+          error.cause.includes(MantecaApiErrorCodes.DUPLICATE_REQUEST)))
+    ) {
+      throw error;
+    }
+    const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
+    captureException(error, {
+      level: "error",
+      tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },
+      contexts: { payment: { ...contexts.payment, code, status: error.status } },
+    });
+    return { code: ErrorCodes.INVALID_PAYMENT };
+  });
 }
 
 export async function findOperation(hash: string | undefined) {

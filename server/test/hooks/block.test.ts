@@ -3806,6 +3806,37 @@ describe("pay", () => {
     });
   });
 
+  it.each([
+    ["an existing synthetic", new ServiceError("Manteca", 409, JSON.stringify({ internalStatus: "SYNTHETIC_EXISTS" }))],
+    ["a duplicate request", new ServiceError("Manteca", 409, JSON.stringify({ internalStatus: "DUPLICATE_REQUEST" }))],
+    ["an unauthorized key", new ServiceError("Manteca", 401, "unauthorized")],
+    ["a forbidden request", new ServiceError("Manteca", 403)],
+    ["no credit", new ServiceError("Manteca", 403, JSON.stringify({ internalStatus: "NO_CREDIT" }))],
+    ["a timeout", new ServiceError("Manteca", 408, "request timeout")],
+    ["too many requests", new ServiceError("Manteca", 429, "too many requests")],
+  ])("fails a payment for redelivery when manteca answers %s", async (_, error) => {
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(lock);
+    vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+    vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(500);
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      tags: { userOpHash },
+      level: "error",
+      contexts: { payment: { account: payer, userOpHash, code } },
+    });
+  });
+
   function mockLock(response: Response) {
     const { fetch } = globalThis;
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
@@ -3974,6 +4005,49 @@ describe("pay", () => {
         contexts: { payment: { account: payer, userOpHash: opHash, code: recorded } },
       });
     });
+
+    it.each([
+      [
+        "with a manteca code",
+        new ServiceError(
+          "Manteca",
+          400,
+          JSON.stringify({ internalStatus: "INSUFFICIENT_CREDIT", message: "no credit" }),
+        ),
+        "INSUFFICIENT_CREDIT",
+      ],
+      ["without a manteca code", new ServiceError("Manteca", 404), undefined],
+    ] as const)(
+      "answers a payment manteca rejects %s and refunds it once the lock expires",
+      async (_, error, rejection) => {
+        const expireAt = new Date((timestamp + 300) * 1000).toISOString();
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, expireAt });
+        vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+        const executePayment = vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+        const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+
+        const response = await appClient.index.$post(withLogs([payment]));
+
+        expect(response.status).toBe(200);
+        await expect(checks.getJobState(opHash)).resolves.toBe("delayed");
+        expect(executePayment).toHaveBeenCalledExactlyOnceWith(recorded, opHash);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(core.captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "error",
+          tags: { refund: "automatic", userOpHash: opHash, cause: "rejected", ...(rejection && { rejection }) },
+          contexts: {
+            payment: { account: payer, userOpHash: opHash, amount: "2449218", code: recorded, status: error.status },
+          },
+        });
+
+        vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
+        await run();
+
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(recorded);
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
+      },
+    );
 
     it("fails the check when the existing refund is cancelled", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
