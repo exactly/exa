@@ -14,7 +14,6 @@ import {
   any,
   array,
   description,
-  fallback,
   literal,
   maxLength,
   metadata,
@@ -47,7 +46,7 @@ import { Address, Base64URL, Credential, Hex } from "@exactly/common/validation"
 import { credentials } from "../../database/schema";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
-import { IPAddress } from "../../utils/clientIP";
+import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import validatorHook from "../../utils/validatorHook";
@@ -286,10 +285,9 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
       vValidator(
         "header",
         optional(
-          object({
+          clientIP({
             "client-fid": optional(pipe(string(), maxLength(36))),
             "client-platform": optional(literal("ios")),
-            "do-connecting-ip": fallback(optional(IPAddress), () => undefined),
             origin: optional(string()),
             "x-session-id": optional(Base64URL),
           }),
@@ -443,7 +441,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
               createCredential(c, assertion.id, {
                 factory,
                 source: headers?.["client-fid"],
-                ip: headers?.["do-connecting-ip"],
+                ip: headers?.ip,
                 salt,
               });
             const { id, ...result } = await create().catch((error: unknown) => {

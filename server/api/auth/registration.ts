@@ -17,7 +17,6 @@ import {
   array,
   boolean,
   description,
-  fallback,
   literal,
   maxLength,
   nullish,
@@ -46,7 +45,7 @@ import { Address, Base64URL, Hex } from "@exactly/common/validation";
 import { Authentication } from "./authentication";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
-import { IPAddress } from "../../utils/clientIP";
+import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import validatorHook from "../../utils/validatorHook";
@@ -282,10 +281,9 @@ export default function route({
       vValidator(
         "header",
         optional(
-          object({
+          clientIP({
             "client-fid": optional(pipe(string(), maxLength(36))),
             "client-platform": optional(literal("ios")),
-            "do-connecting-ip": fallback(optional(IPAddress), () => undefined),
             origin: optional(string()),
             "x-session-id": optional(Base64URL),
           }),
@@ -435,7 +433,7 @@ export default function route({
             factory,
             webauthn,
             source: headers?.["client-fid"],
-            ip: headers?.["do-connecting-ip"],
+            ip: headers?.ip,
             ...(business &&
               headers?.origin &&
               Object.hasOwn(tenants, headers.origin) && { salt: tenants[headers.origin] }),

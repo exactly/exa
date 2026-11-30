@@ -44,7 +44,7 @@ import { Address, Hex } from "@exactly/common/validation";
 
 import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
-import { IPAddress } from "../utils/clientIP";
+import clientIP from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
 import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
 import {
@@ -321,32 +321,7 @@ export default function route({
     .post(
       "/",
       auth,
-      vValidator(
-        "header",
-        optional(
-          pipe(
-            object({
-              "do-connecting-ip": fallback(optional(IPAddress), () => undefined),
-              "x-forwarded-for": fallback(
-                optional(
-                  pipe(
-                    string(),
-                    transform((value) => value.slice(value.lastIndexOf(",") + 1).trim()),
-                    IPAddress,
-                  ),
-                ),
-                () => undefined,
-              ),
-              "accept-language": Language,
-            }),
-            transform(({ "accept-language": language, "do-connecting-ip": ip, "x-forwarded-for": forwarded }) => ({
-              ip: ip ?? forwarded,
-              language,
-            })),
-          ),
-        ),
-        validatorHook({ debug }),
-      ),
+      vValidator("header", optional(clientIP({ "accept-language": Language })), validatorHook({ debug })),
       vValidator(
         "json",
         object({
@@ -530,11 +505,14 @@ export default function route({
             return c.json(
               {
                 code,
-                completionLink: localize(application.applicationCompletionLink, c.req.valid("header")?.language),
+                completionLink: localize(
+                  application.applicationCompletionLink,
+                  c.req.valid("header")?.["accept-language"],
+                ),
                 type: "panda" as const,
                 verificationLink: localize(
                   application.applicationExternalVerificationLink,
-                  c.req.valid("header")?.language,
+                  c.req.valid("header")?.["accept-language"],
                 ),
               },
               code === "bad kyb" ? 400 : 200,

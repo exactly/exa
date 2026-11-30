@@ -2672,11 +2672,9 @@ describe("authenticated", () => {
       });
 
       it.each([
-        [{ "x-forwarded-for": "1.2.3.4, 203.0.113.7" }, "203.0.113.7"],
-        [{ "x-forwarded-for": "203.0.113.7" }, "203.0.113.7"],
-        [{ "do-connecting-ip": "127.0.0.1", "x-forwarded-for": "203.0.113.7" }, "127.0.0.1"],
-        [{ "do-connecting-ip": "not-an-ip", "x-forwarded-for": "203.0.113.7" }, "203.0.113.7"],
-      ])("reads the client ip from %j", async (header, ip) => {
+        [{ "do-connecting-ip": "127.0.0.1" }],
+        [{ "do-connecting-ip": "127.0.0.1", "x-forwarded-for": "203.0.113.7" }],
+      ])("reads the client ip from %j", async (header) => {
         mockProfile();
         vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const createCompanyApplication = vi
@@ -2688,30 +2686,31 @@ describe("authenticated", () => {
         expect(response.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, {
           ...company,
-          initialUser: { ...owner, ipAddress: ip, walletAddress: businessAccount },
+          initialUser: { ...owner, ipAddress: "127.0.0.1", walletAddress: businessAccount },
         });
         await expect(response.json()).resolves.toStrictEqual({ code: "processing", type: "panda" });
       });
 
-      it.each<Record<string, string>>([{}, { "x-forwarded-for": "203.0.113.7, not-an-ip" }])(
-        "returns bad request without a valid client ip from %j",
-        async (header) => {
-          mockProfile();
-          const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-          const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
+      it.each<[Record<string, string>]>([
+        [{}],
+        [{ "do-connecting-ip": "not-an-ip" }],
+        [{ "x-forwarded-for": "203.0.113.7" }],
+      ])("returns bad request without a valid client ip from %j", async (header) => {
+        mockProfile();
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
-          const response = await submit("panda-business", header);
+        const response = await submit("panda-business", header);
 
-          expect(response.status).toBe(400);
-          expect(getCompanyApplication).not.toHaveBeenCalled();
-          expect(createCompanyApplication).not.toHaveBeenCalled();
-          expect(persona.getInquiry).not.toHaveBeenCalled();
-          await expect(response.json()).resolves.toStrictEqual({
-            code: "bad request",
-            message: ["missing valid client IP address"],
-          });
-        },
-      );
+        expect(response.status).toBe(400);
+        expect(getCompanyApplication).not.toHaveBeenCalled();
+        expect(createCompanyApplication).not.toHaveBeenCalled();
+        expect(persona.getInquiry).not.toHaveBeenCalled();
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "bad request",
+          message: ["missing valid client IP address"],
+        });
+      });
 
       it("returns ok when the company application, checkbox and representative inquiries are approved", async () => {
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
