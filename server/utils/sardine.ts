@@ -396,4 +396,5 @@ const RiskResponse = object({
   amlLevel: optional(Level),
   score: optional(number()),
   reasonCodes: optional(array(string())),
+  rules: optional(array(object({ id: number(), isLive: boolean() }))),
 });

@@ -96,6 +96,7 @@ describe("sardine", () => {
       level: "medium",
       status: "Success",
       amlLevel: "high",
+      rules: [{ id: 3, isLive: false }],
     });
 
     expect(sent()).toMatchObject({

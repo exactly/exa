@@ -270,6 +270,7 @@ export default function hook({
                 level: "unknown",
                 score: 0,
                 amlLevel: undefined,
+                rules: undefined,
               };
             }
           };
@@ -282,6 +283,8 @@ export default function hook({
                 "exa.score": assessment.score,
                 "exa.status": assessment.status,
                 "exa.aml": assessment.amlLevel,
+                "exa.rules": assessment.rules?.filter(({ isLive }) => isLive).map(({ id }) => id),
+                "exa.shadow": assessment.rules?.filter(({ isLive }) => !isLive).map(({ id }) => id),
               });
               if (assessment.level === "high" || assessment.level === "very_high") {
                 captureException(new Error("high risk refund"), { level: "error" });
@@ -347,6 +350,8 @@ export default function hook({
                   "exa.score": assessment.score,
                   "exa.status": assessment.status,
                   "exa.aml": assessment.amlLevel,
+                  "exa.rules": assessment.rules?.filter(({ isLive }) => isLive).map(({ id }) => id),
+                  "exa.shadow": assessment.rules?.filter(({ isLive }) => !isLive).map(({ id }) => id),
                 });
                 if (assessment.level === "high" || assessment.level === "very_high") {
                   captureException(new Error("high risk verification"), { level: "error" });
@@ -363,6 +368,8 @@ export default function hook({
                 "exa.score": assessment.score,
                 "exa.status": assessment.status,
                 "exa.aml": assessment.amlLevel,
+                "exa.rules": assessment.rules?.filter(({ isLive }) => isLive).map(({ id }) => id),
+                "exa.shadow": assessment.rules?.filter(({ isLive }) => !isLive).map(({ id }) => id),
               });
               if (assessment.level === "high" || assessment.level === "very_high") {
                 captureException(new Error("high risk authorization"), { level: "error" });

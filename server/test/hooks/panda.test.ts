@@ -1007,6 +1007,10 @@ describe("card operations", () => {
           amlLevel: "high",
           score: 98,
           reasonCodes: ["AR01"],
+          rules: [
+            { id: 95_002, isLive: true },
+            { id: 95_003, isLive: false },
+          ],
         });
         const span = spyRiskSpan();
         await database
@@ -1024,7 +1028,14 @@ describe("card operations", () => {
         expect(captureException).toHaveBeenCalledWith(new Error("high risk authorization"), expect.anything());
         await expect(span).resolves.toStrictEqual([
           "tx.risk.authorization",
-          { "exa.level": "high", "exa.score": 98, "exa.status": "Success", "exa.aml": "high" },
+          {
+            "exa.level": "high",
+            "exa.score": 98,
+            "exa.status": "Success",
+            "exa.aml": "high",
+            "exa.rules": [95_002],
+            "exa.shadow": [95_003],
+          },
         ]);
 
         expect(response.status).toBe(200);
@@ -1038,6 +1049,10 @@ describe("card operations", () => {
           amlLevel: "high",
           score: 98,
           reasonCodes: ["AR01"],
+          rules: [
+            { id: 95_002, isLive: true },
+            { id: 95_003, isLive: false },
+          ],
         });
         const span = spyRiskSpan();
         await database
@@ -1058,7 +1073,14 @@ describe("card operations", () => {
         expect(captureException).toHaveBeenCalledWith(new Error("high risk verification"), expect.anything());
         await expect(span).resolves.toStrictEqual([
           "tx.risk.verification",
-          { "exa.level": "high", "exa.score": 98, "exa.status": "Success", "exa.aml": "high" },
+          {
+            "exa.level": "high",
+            "exa.score": 98,
+            "exa.status": "Success",
+            "exa.aml": "high",
+            "exa.rules": [95_002],
+            "exa.shadow": [95_003],
+          },
         ]);
 
         expect(response.status).toBe(200);
@@ -1072,6 +1094,10 @@ describe("card operations", () => {
           amlLevel: "high",
           score: 98,
           reasonCodes: ["AR01"],
+          rules: [
+            { id: 95_002, isLive: true },
+            { id: 95_003, isLive: false },
+          ],
         });
         const span = spyRiskSpan();
         await database
@@ -1092,7 +1118,14 @@ describe("card operations", () => {
         expect(captureException).toHaveBeenCalledWith(new Error("high risk refund"), expect.anything());
         await expect(span).resolves.toStrictEqual([
           "tx.risk.refund",
-          { "exa.level": "high", "exa.score": 98, "exa.status": "Success", "exa.aml": "high" },
+          {
+            "exa.level": "high",
+            "exa.score": 98,
+            "exa.status": "Success",
+            "exa.aml": "high",
+            "exa.rules": [95_002],
+            "exa.shadow": [95_003],
+          },
         ]);
 
         expect(response.status).toBe(200);
@@ -7850,6 +7883,8 @@ function spyRiskSpan() {
         "exa.score": data["exa.score"],
         "exa.status": data["exa.status"],
         "exa.aml": data["exa.aml"],
+        ...(data["exa.rules"] && { "exa.rules": data["exa.rules"] }),
+        ...(data["exa.shadow"] && { "exa.shadow": data["exa.shadow"] }),
       },
     ]);
   });
