@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.0;
 
+import { IAccountLoupe } from "modular-account-libs/interfaces/IAccountLoupe.sol";
+import { IPlugin } from "modular-account-libs/interfaces/IPlugin.sol";
 import { LibBytes } from "solady/utils/LibBytes.sol";
 import { LibCall } from "solady/utils/LibCall.sol";
 import { LibString } from "solady/utils/LibString.sol";
@@ -30,6 +32,29 @@ contract AppPreviewer {
       });
       // forge-lint: disable-end(calls-loop)
     }
+  }
+
+  function isExaAccount(address account) external view returns (bool) {
+    if (account.code.length == 0) return false;
+    try this.installedPlugins(account) returns (address[] memory plugins) {
+      // forge-lint: disable-start(calls-loop)
+      for (uint256 i = 0; i < plugins.length; ++i) {
+        // slither-disable-next-line calls-loop
+        try this.pluginName(plugins[i]) returns (string memory name) {
+          if (name.eq("Exa Plugin")) return true;
+        } catch { } // solhint-disable-line no-empty-blocks
+      }
+      // forge-lint: disable-end(calls-loop)
+    } catch { } // solhint-disable-line no-empty-blocks
+    return false;
+  }
+
+  function installedPlugins(address account) external view returns (address[] memory) {
+    return IAccountLoupe(account).getInstalledPlugins();
+  }
+
+  function pluginName(address plugin) external pure returns (string memory) {
+    return IPlugin(plugin).pluginMetadata().name;
   }
 }
 
