@@ -99,6 +99,7 @@
     "iso-3166": "^4.4.0",
     "moti": "^0.30.0",
     "persona": "^5.7.0",
+    "promptparse": "^1.7.1",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-i18next": "^17.0.0",
