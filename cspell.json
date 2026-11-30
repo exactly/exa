@@ -169,6 +169,7 @@
     "pressable",
     "prestate",
     "prng",
+    "promptparse",
     "prool",
     "pulumi",
     "pusd",
