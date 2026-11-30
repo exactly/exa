@@ -174,7 +174,12 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     message === "invalid operation";
   const network = classifyNetwork(message);
   const knownWarning =
-    passkeyKnown || biometric || walletRejected || bundleCancelled || message === "invalid operation";
+    passkeyKnown ||
+    biometric ||
+    walletRejected ||
+    bundleCancelled ||
+    message === "invalid operation" ||
+    message === "wallet reconnection timeout";
   const knownInfo = network !== undefined;
   const known = knownWarning || knownInfo;
   const value =

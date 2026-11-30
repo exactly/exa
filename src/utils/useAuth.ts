@@ -18,7 +18,7 @@ import queryClient, { type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
 import { track } from "./segment";
 import { APIError, createCredential, getCredential, isUnlinked, origin } from "./server";
-import ownerConfig, { getConnector as getOwnerConnector } from "./wagmi/owner";
+import ownerConfig, { getConnector as getOwnerConnector, reconnected } from "./wagmi/owner";
 
 import type { Credential } from "@exactly/common/validation";
 import type { TFunction } from "i18next";
@@ -34,6 +34,7 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
     mutationFn: async ({ method, register, hints }: { hints?: string[]; method: AuthMethod; register?: boolean }) => {
       queryClient.setQueryData(["method"], isPasskeyEnabled ? method : "siwe");
       if (method === "siwe") {
+        await reconnected();
         const connection = getConnection(ownerConfig);
         if (connection.isDisconnected || !connection.address) {
           await connectOwner({ connector: await getOwnerConnector(), chainId: chain.id });

@@ -4,7 +4,7 @@ import { get as assert, create } from "react-native-passkeys";
 import { sdk } from "@farcaster/miniapp-sdk";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
 import { onlineManager } from "@tanstack/react-query";
-import { getConnection, signMessage, watchConnection } from "@wagmi/core";
+import { getConnection, signMessage } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
 import { check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
@@ -20,12 +20,11 @@ import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
-import ownerConfig from "./wagmi/owner";
+import ownerConfig, { reconnected } from "./wagmi/owner";
 
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { InferOutput } from "valibot";
 
-let reconnection: Promise<void> | undefined;
 let issued: undefined | { at: number; expires: number };
 queryClient.setQueryDefaults<number | undefined>(["auth"], {
   retry: false,
@@ -35,19 +34,8 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
   queryFn: async ({ signal }) => {
     const method = queryClient.getQueryData<AuthMethod>(["method"]);
     const query = queryClient.getQueryCache().find({ queryKey: ["auth"], exact: true });
-    if (method === "siwe" && ownerConfig.state.status === "reconnecting") {
-      await (reconnection ??= new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("wallet reconnection timeout")), 10_000);
-        const unwatch = watchConnection(ownerConfig, {
-          onChange({ status }) {
-            if (status === "reconnecting") return;
-            clearTimeout(timeout);
-            unwatch();
-            reconnection = undefined;
-            resolve();
-          },
-        });
-      }));
+    if (method === "siwe") {
+      await reconnected();
       if (queryClient.getQueryCache().find({ queryKey: ["auth"], exact: true }) !== query) return 0;
     }
     const stored = queryClient.getQueryData<Credential>(["credential"]);
@@ -110,10 +98,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       const { bundleCancelled, passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
       return bundleCancelled || passkeyCancelled || passkeyNotAllowed || walletRejected;
     },
-    warnError: (error) =>
-      classifyError(error).passkeyWarning ||
-      (error instanceof Error && error.message === "wallet reconnection timeout") ||
-      isUnlinked(error),
+    warnError: (error) => classifyError(error).passkeyWarning || isUnlinked(error),
   },
 });
 

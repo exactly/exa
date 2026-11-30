@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { farcasterMiniApp as miniAppConnector } from "@farcaster/miniapp-wagmi-connector";
+import { watchConnection } from "@wagmi/core";
 import { http } from "viem";
 import * as chains from "viem/chains";
 import { createConfig, createStorage, custom, injected } from "wagmi";
@@ -59,3 +60,25 @@ export async function isAvailable() {
   const provider = await connector.getProvider({ chainId: chain.id });
   return provider !== undefined;
 }
+
+export function reconnected() {
+  if (config.state.status !== "reconnecting") return;
+  return (reconnection ??= new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      unwatch();
+      reconnection = undefined;
+      reject(new Error("wallet reconnection timeout"));
+    }, 10_000);
+    const unwatch = watchConnection(config, {
+      onChange({ status }) {
+        if (status === "reconnecting") return;
+        clearTimeout(timeout);
+        unwatch();
+        reconnection = undefined;
+        resolve();
+      },
+    });
+  }));
+}
+
+let reconnection: Promise<void> | undefined;
