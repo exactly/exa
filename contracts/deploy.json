@@ -288,5 +288,6 @@
         "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9": "USDT"
       }
     }
-  }
+  },
+  "qrIssuerChecker": { "operationExpiry": 172800, "prevIssuerWindow": 172800 }
 }
