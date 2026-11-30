@@ -117,6 +117,7 @@ async function start(dump = false) {
       FOUNDRY_PROFILE: "tooling",
       ETHERSCAN_KEY: "",
       ISSUER_ADDRESS: privateKeyToAddress(padHex("0x420")),
+      QRISSUER_ADDRESS: privateKeyToAddress(padHex("0x421")), // cspell:ignore qrissuer
       KEEPER_ADDRESS: keeper.address,
       DEPLOYER_ADDRESS: deployer,
       ADMIN_ADDRESS: deployer,
@@ -216,6 +217,7 @@ async function start(dump = false) {
     await forge("script/ExaAccountFactory.s.sol");
     await forge("script/Depositor.s.sol");
     await forge("test/mocks/Legacy.s.sol");
+    await forge("script/QRRefunder.s.sol");
 
     await Promise.all([
       anvilClient.impersonateAccount({ address: bob }),
