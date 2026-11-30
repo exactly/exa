@@ -2776,7 +2776,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { flatten: expect.any(Object) as unknown } },
       });
     });
 
@@ -2807,7 +2807,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { flatten: expect.any(Object) as unknown } },
       });
     });
 
@@ -2838,7 +2838,7 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
       expect(captureNodeException).toHaveBeenCalledExactlyOnceWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+        contexts: { validation: { flatten: expect.any(Object) as unknown } },
       });
     });
 

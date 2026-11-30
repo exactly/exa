@@ -1,4 +1,4 @@
-import { captureException, setContext } from "@sentry/node";
+import { captureException } from "@sentry/node";
 import { flatten } from "valibot";
 
 import type createDebug from "debug";
@@ -31,9 +31,8 @@ export default function validatorHook<
     if (!result.success) {
       captureException(new Error(code), {
         fingerprint: ["{{ default }}", code],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { flatten: flatten(result.issues) } },
       });
-      setContext("validation", result);
       return c.json(
         {
           code,

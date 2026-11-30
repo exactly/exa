@@ -62,6 +62,10 @@ const config = {
         break;
       }
     }
+    const vali = /** @type {{ issues?: unknown } | undefined} */ (event.contexts?.ValiError);
+    if (vali && Array.isArray(vali.issues)) {
+      vali.issues = /** @type {Issue[]} */ (vali.issues).map((issue) => redact(issue));
+    }
     const synthetic = event.exception?.values?.[0];
     if (event.message && synthetic?.mechanism?.synthetic && synthetic.stacktrace) {
       event.threads = { values: [{ stacktrace: synthetic.stacktrace, crashed: false, current: true }] };
@@ -77,5 +81,22 @@ const config = {
   spotlight: development,
 };
 init(config);
+
+/** @typedef {{ kind: unknown; type: unknown; expected: unknown; received: unknown; message: unknown; path?: { key: unknown }[]; issues?: Issue[] }} Issue */
+/**
+ * @param {Issue} issue validation issue
+ * @returns {unknown} issue without its inputs
+ */
+function redact({ kind, type, expected, received, message, path, issues }) {
+  return {
+    kind,
+    type,
+    expected,
+    received,
+    message,
+    path: path?.map(({ key }) => key),
+    issues: issues?.map((nested) => redact(nested)),
+  };
+}
 
 module.exports = config;

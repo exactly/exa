@@ -346,7 +346,7 @@ describe("authentication", () => {
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: { validation: { flatten: expect.any(Object) as unknown } },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();
   });
@@ -771,7 +771,7 @@ describe("authentication", () => {
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: { validation: { flatten: expect.any(Object) as unknown } },
     });
     expect(verify).not.toHaveBeenCalled();
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -1732,7 +1732,7 @@ describe("registration", () => {
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: { validation: { flatten: expect.any(Object) as unknown } },
     });
     expect(verifyRegistrationResponse).not.toHaveBeenCalled();
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -1791,7 +1791,7 @@ describe("registration", () => {
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
       fingerprint: ["{{ default }}", "bad headers"],
-      contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      contexts: { validation: { flatten: expect.any(Object) as unknown } },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();

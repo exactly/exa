@@ -54,7 +54,7 @@ describe("validation error hook", () => {
       expect(mockDebug).toHaveBeenCalledWith("text-payload");
       expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { flatten: flatten(result.issues) } },
       });
       expect(mockContext.json).toHaveBeenCalledWith(
         expect.objectContaining({ code: "bad request", legacy: "bad request" }),
@@ -71,7 +71,7 @@ describe("validation error hook", () => {
 
       expect(captureException).toHaveBeenCalledWith(new Error("bad request"), {
         fingerprint: ["{{ default }}", "bad request"],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { flatten: flatten(result.issues) } },
       });
       expect(mockContext.json).toHaveBeenCalledWith(
         expect.objectContaining({ code: "bad request", legacy: "bad request" }),
@@ -94,7 +94,7 @@ describe("validation error hook", () => {
 
       expect(captureException).toHaveBeenCalledWith(new Error(customErrorMessage), {
         fingerprint: ["{{ default }}", customErrorMessage],
-        contexts: { validation: { ...result, flatten: flatten(result.issues) } },
+        contexts: { validation: { flatten: flatten(result.issues) } },
       });
     });
 

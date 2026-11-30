@@ -1,5 +1,6 @@
 import { close } from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { array, boolean, object, safeParse, string, ValiError } from "valibot";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import config from "../instrument.cjs";
@@ -122,6 +123,34 @@ describe("instrument", () => {
     expect(event).toStrictEqual({
       exception: { values: [{ type: "DrizzleQueryError", value: 'column "salt" does not exist' }] },
     });
+  });
+
+  it("keeps validation inputs out of error data", () => {
+    const result = safeParse(object({ data: array(object({ email: string(), verified: boolean() })) }), {
+      data: [{ email: "a@example.com", verified: null }],
+    });
+    if (result.success) throw new Error("validation should fail");
+    const event = {
+      exception: { values: [{ type: "ValiError", value: "Invalid type: Expected boolean but received null" }] },
+      contexts: { ValiError: { issues: result.issues } },
+    };
+
+    const sent = JSON.stringify(
+      config.beforeSend?.(event as never, { originalException: new ValiError(result.issues) }),
+    );
+
+    expect(sent).not.toContain("a@example.com");
+    expect(event.contexts.ValiError.issues).toStrictEqual([
+      {
+        kind: "schema",
+        type: "boolean",
+        expected: "boolean",
+        received: "null",
+        message: "Invalid type: Expected boolean but received null",
+        path: ["data", 0, "verified"],
+        issues: undefined,
+      },
+    ]);
   });
 
   it("moves synthetic message stacks to threads", () => {
