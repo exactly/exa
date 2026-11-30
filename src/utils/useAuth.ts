@@ -37,9 +37,12 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         await reconnected();
         const connection = getConnection(ownerConfig);
         if (connection.isDisconnected || !connection.address) {
-          await connectOwner({ connector: await getOwnerConnector(), chainId: chain.id });
-        } else if (connection.chainId !== chain.id) {
-          await switchChain(ownerConfig, { chainId: chain.id });
+          await connectOwner({ connector: await getOwnerConnector() });
+        }
+        if (getConnection(ownerConfig).chainId !== chain.id) {
+          await switchChain(ownerConfig, { chainId: chain.id }).catch((error: unknown) => {
+            if (!classifyError(error).walletRejected) reportError(error, { level: "warning" });
+          });
         }
       }
       const credential = method === "siwe" || !register ? await getCredential() : await createCredential(hints);
