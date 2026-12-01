@@ -1,17 +1,10 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native";
 
 import { useRouter } from "expo-router";
 
-import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
-
-import { useQuery } from "@tanstack/react-query";
-
-import accountInit from "@exactly/common/accountInit";
-import { exaPluginAddress } from "@exactly/common/generated/chain";
-import { useReadUpgradeableModularAccountGetInstalledPlugins } from "@exactly/common/generated/hooks";
 
 import calendarRollover from "../../assets/images/calendar-rollover.svg";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -19,27 +12,18 @@ import { Calendar } from "../../generated/icons/Calendar";
 import { CirclePercent } from "../../generated/icons/CirclePercent";
 import { Siren } from "../../generated/icons/Siren";
 import queryClient from "../../utils/queryClient";
-import useAccount from "../../utils/useAccount";
+import reportError from "../../utils/reportError";
+import useRolloverCheck from "../../utils/useRolloverCheck";
 import ModalSheet, { Inset } from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
 import View from "../shared/View";
 
-import type { Credential } from "@exactly/common/validation";
-
 export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: string; onClose: () => void }) {
   const router = useRouter();
-  const { address } = useAccount();
   const { t } = useTranslation();
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const { data: installedPlugins } = useReadUpgradeableModularAccountGetInstalledPlugins({
-    address,
-    factory: credential?.factory,
-    factoryData: credential && accountInit(credential),
-    query: { refetchOnMount: true, enabled: !!address && !!credential },
-  });
-  const isLatestPlugin = installedPlugins?.[0] === exaPluginAddress;
+  const { checking, check, cancel } = useRolloverCheck();
   const [open, setOpen] = useState(false);
   const [displayMaturity, setDisplayMaturity] = useState(maturity);
 
@@ -49,19 +33,23 @@ export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: s
   }
 
   const close = useCallback(() => {
+    cancel();
     setOpen(false);
     onClose();
-  }, [onClose]);
+  }, [cancel, onClose]);
+
+  useEffect(() => cancel, [cancel, displayMaturity]);
 
   const navigate = useCallback(() => {
-    if (!isLatestPlugin) {
-      toast.error(t("Upgrade account to rollover"), { duration: 1000 });
-      return;
-    }
-    queryClient.setQueryData<boolean>(["settings", "rollover-intro-shown"], true);
-    close();
-    router.navigate({ pathname: "/roll-debt", params: { maturity: displayMaturity } });
-  }, [isLatestPlugin, close, router, displayMaturity, t]);
+    check()
+      .then((ok) => {
+        if (!ok) return;
+        queryClient.setQueryData<boolean>(["settings", "rollover-intro-shown"], true);
+        close();
+        router.navigate({ pathname: "/roll-debt", params: { maturity: displayMaturity } });
+      })
+      .catch(reportError);
+  }, [check, close, router, displayMaturity]);
 
   return (
     <ModalSheet open={open} onClose={close} backgroundColor="backgroundMild" scrollsUnderInset>
@@ -105,7 +93,7 @@ export default function RolloverIntroSheet({ maturity, onClose }: { maturity?: s
                   </Text>
                 </XStack>
               </YStack>
-              <Button primary onPress={navigate}>
+              <Button primary loading={checking} onPress={navigate}>
                 <Button.Text>{t("Review refinance details")}</Button.Text>
                 <Button.Icon>
                   <ArrowRight />

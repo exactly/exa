@@ -1,17 +1,14 @@
 import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
-import { toast } from "@tamagui/toast";
 import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceStrict } from "date-fns";
 
-import accountInit from "@exactly/common/accountInit";
-import chain, { exaPluginAddress, marketUSDCAddress } from "@exactly/common/generated/chain";
-import { useReadUpgradeableModularAccountGetInstalledPlugins } from "@exactly/common/generated/hooks";
+import { marketUSDCAddress } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import Empty from "./Empty";
@@ -34,10 +31,10 @@ import { date } from "../../i18n";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useMarkets from "../../utils/useMarkets";
 import usePendingOperations from "../../utils/usePendingOperations";
+import useRolloverCheck from "../../utils/useRolloverCheck";
 import useStatements from "../../utils/useStatements";
 import useTabPress from "../../utils/useTabPress";
 import TabBarContext from "../context/TabBarContext";
@@ -50,24 +47,14 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-import type { Credential } from "@exactly/common/validation";
-
 export default function Pay() {
   const {
     t,
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
-  const { address } = useAccount();
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const { data: installedPlugins } = useReadUpgradeableModularAccountGetInstalledPlugins({
-    address,
-    chainId: chain.id,
-    factory: credential?.factory,
-    factoryData: credential && accountInit(credential),
-    query: { refetchOnMount: true, enabled: !!address && !!credential },
-  });
-  const isLatestPlugin = installedPlugins?.[0] === exaPluginAddress;
+  const { checking: checkingRollover, check: checkRollover, cancel: cancelRollover } = useRolloverCheck();
+  useFocusEffect(useCallback(() => cancelRollover, [cancelRollover]));
   const { market: exaUSDC } = useAsset(marketUSDCAddress);
   const { markets, timestamp, refetch } = useMarkets({ refetchInterval: 30_000 });
 
@@ -126,9 +113,10 @@ export default function Pay() {
 
   const onSelect = useCallback(
     (maturity: bigint) => {
+      cancelRollover();
       router.setParams({ maturity: String(maturity) });
     },
-    [router],
+    [cancelRollover, router],
   );
 
   return (
@@ -186,17 +174,23 @@ export default function Pay() {
                     decimals={exaUSDC.decimals}
                     language={language}
                     processing={isProcessing(firstMaturity[0])}
+                    checkingRollover={checkingRollover}
                     t={t}
                     onInfoPress={() => setInfoType(firstMaturity[1].isOverdue ? "fees" : "discount")}
                     onPay={() => router.navigate({ pathname: "/pay", params: { maturity: String(firstMaturity[0]) } })}
                     onViewStatement={viewStatement}
                     onRollover={() => {
                       if (rolloverIntroShown) {
-                        if (!isLatestPlugin) {
-                          toast.error(t("Upgrade account to rollover"), { duration: 1000 });
-                          return;
-                        }
-                        router.navigate({ pathname: "/roll-debt", params: { maturity: String(firstMaturity[0]) } });
+                        checkRollover()
+                          .then((ok) => {
+                            if (ok) {
+                              router.navigate({
+                                pathname: "/roll-debt",
+                                params: { maturity: String(firstMaturity[0]) },
+                              });
+                            }
+                          })
+                          .catch(reportError);
                         return;
                       }
                       setRolloverIntroMaturity(String(firstMaturity[0]));
@@ -359,6 +353,7 @@ function TotalOutstandingCard({
 
 function FirstMaturityCard({
   summary,
+  checkingRollover,
   decimals: assetDecimals,
   language,
   maturity,
@@ -369,6 +364,7 @@ function FirstMaturityCard({
   onViewStatement,
   t,
 }: {
+  checkingRollover: boolean;
   decimals: number;
   language: string;
   maturity: bigint;
@@ -480,7 +476,7 @@ function FirstMaturityCard({
               <Coins />
             </Button.Icon>
           </Button>
-          <Button secondary flex={1} disabled={processing} onPress={onRollover}>
+          <Button secondary flex={1} disabled={processing} loading={checkingRollover} onPress={onRollover}>
             <Button.Text>{t("Rollover")}</Button.Text>
             <Button.Icon>
               <RefreshCw />

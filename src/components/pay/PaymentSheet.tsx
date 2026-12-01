@@ -1,18 +1,15 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useLocalSearchParams, useRouter } from "expo-router";
 
-import { toast } from "@tamagui/toast";
 import { XStack, YStack, type YStackProps } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceStrict, isAfter } from "date-fns";
 import { digits, pipe, safeParse, string } from "valibot";
 
-import accountInit from "@exactly/common/accountInit";
-import chain, { exaPluginAddress, marketUSDCAddress } from "@exactly/common/generated/chain";
-import { useReadUpgradeableModularAccountGetInstalledPlugins } from "@exactly/common/generated/hooks";
+import { marketUSDCAddress } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import Breakdown from "./Breakdown";
@@ -24,8 +21,8 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { date } from "../../i18n";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
-import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useRolloverCheck from "../../utils/useRolloverCheck";
 import Amount from "../shared/Amount";
 import IconButton from "../shared/IconButton";
 import InfoSheet from "../shared/InfoSheet";
@@ -33,22 +30,11 @@ import ModalSheet from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 
-import type { Credential } from "@exactly/common/validation";
-
 export default function PaymentSheet({ onRolloverIntro }: { onRolloverIntro?: (maturity: string) => void }) {
   const parameters = useLocalSearchParams();
   const router = useRouter();
   const maturity = Array.isArray(parameters.maturity) ? parameters.maturity[0] : parameters.maturity;
-  const { address } = useAccount();
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const { data: installedPlugins } = useReadUpgradeableModularAccountGetInstalledPlugins({
-    address,
-    chainId: chain.id,
-    factory: credential?.factory,
-    factoryData: credential && accountInit(credential),
-    query: { refetchOnMount: true, enabled: !!address && !!credential },
-  });
-  const isLatestPlugin = installedPlugins?.[0] === exaPluginAddress;
+  const { checking: checkingRollover, check: checkRollover, cancel: cancelRollover } = useRolloverCheck();
   const { market: USDCMarket, timestamp } = useAsset(marketUSDCAddress);
   const [infoOpen, setInfoOpen] = useState(false);
   const [open, setOpen] = useState(() => !!maturity);
@@ -101,11 +87,14 @@ export default function PaymentSheet({ onRolloverIntro }: { onRolloverIntro?: (m
   }, [displayMaturity, USDCMarket, timestamp, t]);
 
   const close = useCallback(() => {
+    cancelRollover();
     setInfoOpen(false);
     setBreakdownOpen(false);
     setOpen(false);
     router.setParams({ ...parameters, maturity: undefined });
-  }, [parameters, router]);
+  }, [cancelRollover, parameters, router]);
+
+  useEffect(() => cancelRollover, [cancelRollover, displayMaturity]);
 
   const navigateToRepay = useCallback(() => {
     close();
@@ -118,13 +107,14 @@ export default function PaymentSheet({ onRolloverIntro }: { onRolloverIntro?: (m
       onRolloverIntro(displayMaturity);
       return;
     }
-    if (!isLatestPlugin) {
-      toast.error(t("Upgrade account to rollover"), { duration: 1000 });
-      return;
-    }
-    close();
-    router.navigate({ pathname: "/roll-debt", params: { maturity: displayMaturity } });
-  }, [rolloverIntroShown, onRolloverIntro, displayMaturity, close, router, isLatestPlugin, t]);
+    checkRollover()
+      .then((ok) => {
+        if (!ok) return;
+        close();
+        router.navigate({ pathname: "/roll-debt", params: { maturity: displayMaturity } });
+      })
+      .catch(reportError);
+  }, [rolloverIntroShown, onRolloverIntro, displayMaturity, close, router, checkRollover]);
 
   const renderContent = () => {
     if (!displayMaturity || !USDCMarket || !borrow) return <NotAvailableView onClose={close} />;
@@ -144,6 +134,7 @@ export default function PaymentSheet({ onRolloverIntro }: { onRolloverIntro?: (m
         onInfoPress={() => setInfoOpen(true)}
         onRepayPress={navigateToRepay}
         onRolloverPress={navigateToRollover}
+        checkingRollover={checkingRollover}
       />
     );
   };
@@ -244,6 +235,7 @@ function NotAvailableView({ onClose }: { onClose: () => void }) {
 
 function DetailsView({
   borrow,
+  checkingRollover,
   language,
   maturity,
   onBreakdown,
@@ -260,6 +252,7 @@ function DetailsView({
     positionValue: bigint;
     previewValue: bigint;
   };
+  checkingRollover: boolean;
   language: string;
   maturity: number;
   onBreakdown: () => void;
@@ -339,7 +332,7 @@ function DetailsView({
                 <Coins />
               </Button.Icon>
             </Button>
-            <Button secondary flex={1} onPress={onRolloverPress}>
+            <Button secondary flex={1} loading={checkingRollover} onPress={onRolloverPress}>
               <Button.Text>{t("Rollover")}</Button.Text>
               <Button.Icon>
                 <RefreshCw />
