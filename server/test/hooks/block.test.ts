@@ -4911,12 +4911,13 @@ describe("pay", () => {
         cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
       });
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
-      const report = [
+      const report = (made: number, automatic = "pending") => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
 
@@ -4926,7 +4927,7 @@ describe("pay", () => {
       expect(first?.failedReason).toBe(ErrorCodes.NO_FUNDS);
       expect(first?.attemptsMade).toBe(1);
       expect(first?.finishedOn).toBeUndefined();
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1)]);
 
       const second = await retry();
 
@@ -4936,7 +4937,43 @@ describe("pay", () => {
         [opHash, payer, 2_449_218n],
         [opHash, payer, 2_449_218n],
       ]);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report, report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1), report(2)]);
+      expect(captureEvent).not.toHaveBeenCalled();
+    });
+
+    it("reports the last check that finds no funds as no automatic refund", async () => {
+      const noFunds = new Error(ErrorCodes.NO_FUNDS, {
+        cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
+      });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
+
+      await appClient.index.$post(withLogs([payment]));
+      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1); // cspell:ignore hset
+
+      await expect(run()).rejects.toThrow(ErrorCodes.NO_FUNDS);
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
+      await expect(checks.getJobState(opHash)).resolves.toBe("failed");
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [
+          new Error("pay refund principal underfunded", { cause: noFunds }),
+          {
+            level: "error",
+            fingerprint: ["pay-refund-no-funds"],
+            tags: { withdraw: "none", automatic: "none" },
+            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts } },
+          },
+        ],
+        [
+          noFunds,
+          {
+            level: "error",
+            contexts: { refund: { account: payer, userOpHash: opHash, attempts } },
+            tags: { queue: "pay", userOpHash: opHash },
+          },
+        ],
+      ]);
       expect(captureEvent).not.toHaveBeenCalled();
     });
 

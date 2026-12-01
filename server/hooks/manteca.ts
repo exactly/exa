@@ -4,6 +4,7 @@ import createDebug from "debug";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
+import { setTimeout as sleep } from "node:timers/promises";
 import { v5 } from "uuid";
 import {
   array,
@@ -22,6 +23,7 @@ import {
   variant,
   type InferInput,
 } from "valibot";
+import { isHash } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
@@ -40,13 +42,17 @@ import {
 import { eventTime, ramp } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
+import { refunding } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
+import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+
+const unavailable = "unavailable" as const;
 
 const debug = createDebug("exa:manteca");
 Object.assign(debug, { inspectOpts: { depth: undefined } });
@@ -183,6 +189,7 @@ export default function hook({
   manteca,
   mantecaWebhookKey,
   onesignal,
+  pay,
   sardine,
   segment,
 }: {
@@ -190,6 +197,7 @@ export default function hook({
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
+  pay: ReturnType<typeof createPay>;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
@@ -216,11 +224,62 @@ export default function hook({
       }
 
       if (payload.event === "PAYMENT_REFUND") {
-        const operation = await findOperation(payload.data.paymentExternalId).catch((error: unknown) => {
-          captureException(error, { level: "warning" });
+        const userOpHash = payload.data.paymentExternalId?.toLowerCase();
+        const lookup = userOpHash !== undefined && isHash(userOpHash);
+        const missed: string[] = [];
+        const deadline = sleep(3000, "missed" as const, { ref: false });
+        const within = <T>(name: string, promise: Promise<T>) =>
+          Promise.race([
+            promise.catch((error: unknown) => {
+              captureException(error, { level: "warning" });
+              return unavailable;
+            }),
+            deadline,
+          ]).then((result) => {
+            if (result !== "missed") return result;
+            missed.push(name);
+            return unavailable;
+          });
+        const [operation, refund] = await Promise.all([
+          within("operation", findOperation(userOpHash)),
+          lookup &&
+            Promise.all([
+              within("withdraw", manteca.getRefund(userOpHash)),
+              within("synthetic", manteca.getSynthetic(userOpHash)),
+              within("check", pay.getJob(userOpHash)),
+            ]).then(async ([withdraw, synthetic, check]) => ({
+              withdraw,
+              synthetic,
+              automatic:
+                (withdraw && withdraw !== unavailable) ||
+                (synthetic && synthetic !== unavailable && synthetic.status !== "CANCELLED")
+                  ? "none"
+                  : withdraw === unavailable || synthetic === unavailable || check === unavailable
+                    ? unavailable
+                    : await within("minimum", refunding(synthetic, check, manteca)),
+            })),
+        ]);
+        if (operation && operation !== unavailable) setUser({ id: operation.sender });
+        captureEvent({
+          message: "MantecaPaymentRefund",
+          level: "error",
+          tags: refund
+            ? {
+                automatic: refund.automatic,
+                synthetic: refund.synthetic === unavailable ? unavailable : (refund.synthetic?.status ?? "none"),
+                withdraw: refund.withdraw === unavailable ? unavailable : (refund.withdraw?.status ?? "none"),
+              }
+            : {},
+          contexts: {
+            details: payload.data,
+            ...(refund &&
+              refund.withdraw &&
+              refund.withdraw !== unavailable && {
+                withdraw: { id: refund.withdraw.id, amount: refund.withdraw.amount },
+              }),
+            ...(missed.length > 0 && { deadline: { missed } }),
+          },
         });
-        if (operation) setUser({ id: operation.sender });
-        captureEvent({ message: "MantecaPaymentRefund", level: "error", contexts: { details: payload.data } });
         return c.json({ code: "ok" }, 200);
       }
 
