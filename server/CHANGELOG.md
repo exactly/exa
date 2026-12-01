@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.8.1
+
+### Patch Changes
+
+- [#2186](https://github.com/exactly/exa/pull/2186) [`dbb688a`](https://github.com/exactly/exa/commit/dbb688a96bab7f93808ab735c0ff0270adacfa78) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 check firewall through multicall3
+
+- [#2189](https://github.com/exactly/exa/pull/2189) [`f173999`](https://github.com/exactly/exa/commit/f173999f3d1f2e6d9fa35eb95f525729c1e7faf4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 backfill only incomplete activity webhooks
+
 ## 0.8.0
 
 ### Minor Changes
