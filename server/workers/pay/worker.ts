@@ -65,8 +65,10 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
         return;
       }
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
-      if (!isAddressEqual(operation.sender, account) || decodeNonceKey(BigInt(operation.nonce)) !== code) {
+      if (
+        !isAddressEqual(operation.sender, account) ||
+        decodeNonceKey(BigInt(operation.nonce)) !== code // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
+      ) {
         captureException(new Error("pay refund operation mismatch"), {
           level: "error",
           contexts: { refund: { account, code, userOpHash } },

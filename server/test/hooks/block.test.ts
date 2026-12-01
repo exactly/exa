@@ -4409,7 +4409,7 @@ describe("pay", () => {
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(blocked);
 
       await appClient.index.$post(withLogs([payment]));
-      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1);
+      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1); // cspell:ignore hset
 
       await expect(run()).rejects.toThrow(blocked.message);
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledOnce());
