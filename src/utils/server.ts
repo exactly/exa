@@ -426,14 +426,28 @@ export async function createCredential(hints?: string[]) {
           id: options.address,
           signature: await signMessage(ownerConfig, { account: options.address, message: options.message }),
         }
-      : await create({
+      : await Promise.resolve({
           ...options,
           ...(hints && { hints }),
           extensions: options.extensions as Record<string, unknown> | undefined,
-        }).then((attestation) => {
-          if (!attestation) throw new Error("bad attestation");
-          return attestation;
-        });
+        })
+          .then((request) =>
+            create(request).catch((error: unknown) => {
+              if (
+                Platform.OS !== "ios" ||
+                AppState.currentState !== "active" ||
+                !(error instanceof Error && "code" in error && error.code === "ERR_PASSKEY_REQUEST_FAILED")
+              ) {
+                throw error;
+              }
+              reportError(error);
+              return create(request);
+            }),
+          )
+          .then((attestation) => {
+            if (!attestation) throw new Error("bad attestation");
+            return attestation;
+          });
   const post = await api.auth.registration.$post(
     { json },
     sessionId ? { headers: { "x-session-id": sessionId } } : undefined,
