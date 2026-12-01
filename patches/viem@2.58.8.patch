@@ -1,0 +1,143 @@
+diff --git a/_cjs/actions/public/waitForTransactionReceipt.js b/_cjs/actions/public/waitForTransactionReceipt.js
+index 3c74aaa4c528c473aa41a25d46e3a24bdf13e2cd..ae046d56556a11c025380276a93eb7bfc0151243 100644
+--- a/_cjs/actions/public/waitForTransactionReceipt.js
++++ b/_cjs/actions/public/waitForTransactionReceipt.js
+@@ -53,6 +53,7 @@ async function waitForTransactionReceipt(client, parameters) {
+     let replacementResponse;
+     let retrying = false;
+     let latest;
++    let lookup = !client.chain?.transactionReplacement?.getKey;
+     let _unobserve;
+     let _unwatch;
+     let timedOut = false;
+@@ -169,18 +170,19 @@ async function waitForTransactionReceipt(client, parameters) {
+                     if (replaced.blockNumber)
+                         return;
+                     try {
+-                        if (!transaction) {
+-                            retrying = true;
++                        if (lookup) {
+                             const found = (await (0, getAction_js_1.getAction)(client, getTransaction_js_1.getTransaction, 'getTransaction')({
+                                 nonce: replaced.nonce,
+                                 sender: replaced.from,
+                             }).catch((error) => {
+-                                if (error instanceof rpc_js_1.MethodNotFoundRpcError ||
+-                                    error instanceof rpc_js_1.MethodNotSupportedRpcError)
+-                                    transaction = replaced;
++                                if (error instanceof rpc_js_1.InternalRpcError ||
++                                    error instanceof rpc_js_1.MethodNotFoundRpcError ||
++                                    error instanceof rpc_js_1.MethodNotSupportedRpcError) {
++                                    lookup = false;
++                                    transaction ??= replaced;
++                                }
+                                 return undefined;
+                             }));
+-                            retrying = false;
+                             if (found?.hash.toLowerCase() ===
+                                 replaced.hash) {
+                                 transaction = found;
+diff --git a/_esm/actions/public/waitForTransactionReceipt.js b/_esm/actions/public/waitForTransactionReceipt.js
+index 4087dd98d1c43af882f0a19805d6112cb7efc110..23f0b71fa0d8b4cd5984031d40adda6a736273b2 100644
+--- a/_esm/actions/public/waitForTransactionReceipt.js
++++ b/_esm/actions/public/waitForTransactionReceipt.js
+@@ -1,5 +1,5 @@
+ import { BlockNotFoundError } from '../../errors/block.js';
+-import { MethodNotFoundRpcError, MethodNotSupportedRpcError, } from '../../errors/rpc.js';
++import { InternalRpcError, MethodNotFoundRpcError, MethodNotSupportedRpcError, } from '../../errors/rpc.js';
+ import { TransactionNotFoundError, TransactionReceiptNotFoundError, WaitForTransactionReceiptTimeoutError, } from '../../errors/transaction.js';
+ import { getAbortError, } from '../../errors/utils.js';
+ import { isAddressEqual } from '../../utils/address/isAddressEqual.js';
+@@ -107,6 +107,7 @@ export async function waitForTransactionReceipt(client, parameters) {
+     // The latest block number, kept while a lookup runs, since the next block
+     // may never come.
+     let latest;
++    let lookup = !client.chain?.transactionReplacement?.getKey;
+     let _unobserve;
+     let _unwatch;
+     // Set when this caller's timeout fires.
+@@ -249,20 +250,22 @@ export async function waitForTransactionReceipt(client, parameters) {
+                     try {
+                         // Look up the transaction in the nonce slot, since the block
+                         // scan below misses a replacement mined before the wait starts.
+-                        if (!transaction) {
+-                            retrying = true;
++                        if (lookup) {
+                             const found = (await getAction(client, getTransaction, 'getTransaction')({
+                                 nonce: replaced.nonce,
+                                 sender: replaced.from,
+                             }).catch((error) => {
+-                                // Without the method, only the block scan runs from now
+-                                // on. Other errors retry the lookup on the next block.
+-                                if (error instanceof MethodNotFoundRpcError ||
+-                                    error instanceof MethodNotSupportedRpcError)
+-                                    transaction = replaced;
++                                // Without the method or on an internal error, only the
++                                // block scan runs from now on. Other errors retry the
++                                // lookup on the next block.
++                                if (error instanceof InternalRpcError ||
++                                    error instanceof MethodNotFoundRpcError ||
++                                    error instanceof MethodNotSupportedRpcError) {
++                                    lookup = false;
++                                    transaction ??= replaced;
++                                }
+                                 return undefined;
+                             }));
+-                            retrying = false;
+                             // The transaction still holds its nonce slot.
+                             if (found?.hash.toLowerCase() ===
+                                 replaced.hash) {
+diff --git a/actions/public/waitForTransactionReceipt.ts b/actions/public/waitForTransactionReceipt.ts
+index 341db7bcc8acc007191d7c7265164b9f4fb9778d..db6a3d5888920051bff938296d7fddc9aff28af4 100644
+--- a/actions/public/waitForTransactionReceipt.ts
++++ b/actions/public/waitForTransactionReceipt.ts
+@@ -4,6 +4,7 @@ import type { Client } from '../../clients/createClient.js'
+ import type { Transport } from '../../clients/transports/createTransport.js'
+ import { BlockNotFoundError } from '../../errors/block.js'
+ import {
++  InternalRpcError,
+   MethodNotFoundRpcError,
+   MethodNotSupportedRpcError,
+ } from '../../errors/rpc.js'
+@@ -261,6 +262,7 @@ export async function waitForTransactionReceipt<
+   // The latest block number, kept while a lookup runs, since the next block
+   // may never come.
+   let latest: bigint | undefined
++  let lookup = !client.chain?.transactionReplacement?.getKey
+ 
+   let _unobserve: () => void
+   let _unwatch: () => void
+@@ -454,8 +456,7 @@ export async function waitForTransactionReceipt<
+             try {
+               // Look up the transaction in the nonce slot, since the block
+               // scan below misses a replacement mined before the wait starts.
+-              if (!transaction) {
+-                retrying = true
++              if (lookup) {
+                 const found = (await getAction(
+                   client,
+                   getTransaction,
+@@ -464,16 +465,19 @@ export async function waitForTransactionReceipt<
+                   nonce: replaced.nonce,
+                   sender: replaced.from,
+                 }).catch((error) => {
+-                  // Without the method, only the block scan runs from now
+-                  // on. Other errors retry the lookup on the next block.
++                  // Without the method or on an internal error, only the
++                  // block scan runs from now on. Other errors retry the
++                  // lookup on the next block.
+                   if (
++                    error instanceof InternalRpcError ||
+                     error instanceof MethodNotFoundRpcError ||
+                     error instanceof MethodNotSupportedRpcError
+-                  )
+-                    transaction = replaced
++                  ) {
++                    lookup = false
++                    transaction ??= replaced
++                  }
+                   return undefined
+                 })) as GetTransactionReturnType<chain> | undefined
+-                retrying = false
+ 
+                 // The transaction still holds its nonce slot.
+                 if (
