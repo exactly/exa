@@ -30,6 +30,7 @@ auditConfig:
     - GHSA-fxqj-rqcc-2cmp # cspell:ignore fxqj rqcc
     - GHSA-g3hv-75wg-m249
     - GHSA-gcqx-w48m-w2h4 # cspell:ignore gcqx
+    - GHSA-25mm-r35j-6hgm
     - GHSA-5p2g-fcmc-qvqq # cspell:ignore fcmc qvqq
     - GHSA-c859-jr93-m5j4
     - GHSA-fc5q-39xc-vjpf # cspell:ignore vjpf
