@@ -4,6 +4,7 @@ import "../mocks/sentry";
 import { captureException } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { zeroAddress } from "viem";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -69,7 +70,7 @@ describe("createCredential", () => {
     });
     if (!row) throw new Error("missing credential");
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(row.account);
-    expect(segment.identify).toHaveBeenCalledExactlyOnceWith({ userId: row.account });
+    expect(segment.identify).toHaveBeenCalledExactlyOnceWith(row.account, zeroAddress);
     expect(vi.mocked(captureException)).not.toHaveBeenCalled();
   });
 

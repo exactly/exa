@@ -61,6 +61,7 @@ import type * as schema from "../../database/schema";
 import type createCredentialFactory from "../../utils/createCredential";
 import type createIntercom from "../../utils/intercom";
 import type createSardine from "../../utils/sardine";
+import type createSegment from "../../utils/segment";
 import type createWalletExtension from "../../utils/walletExtension";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -163,6 +164,7 @@ export default function route({
   intercom,
   redis,
   sardine,
+  segment,
   walletExtension,
 }: {
   authSecret: string;
@@ -172,6 +174,7 @@ export default function route({
   intercom: ReturnType<typeof createIntercom>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
+  segment: ReturnType<typeof createSegment>;
   walletExtension: ReturnType<typeof createWalletExtension>;
 }) {
   return new Hono()
@@ -571,6 +574,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           }),
         ]).catch((error: unknown) => captureException(error, { level: "error" }));
 
+        segment.identify(parse(Address, credential.account), parse(Address, credential.salt));
         const expires = new Date(Date.now() + AUTH_EXPIRY);
         const [intercomToken] = await Promise.all([
           intercom(parse(Address, credential.account), expires, parse(Address, credential.salt)),

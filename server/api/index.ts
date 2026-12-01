@@ -99,6 +99,7 @@ export default function api({
         intercom,
         redis,
         sardine,
+        segment,
         walletExtension,
       }),
     )

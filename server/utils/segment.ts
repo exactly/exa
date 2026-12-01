@@ -1,6 +1,8 @@
 import { Analytics } from "@segment/analytics-node";
 import { captureException } from "@sentry/node";
 
+import { business } from "@exactly/common/tenants";
+
 import type { Address } from "@exactly/common/validation";
 import type { Prettify } from "viem";
 
@@ -13,8 +15,8 @@ export default function segment(key: string) {
     return analytics.closeAndFlush();
   }
 
-  function identify(user: Prettify<Omit<Parameters<Analytics["identify"]>[0], "userId"> & { userId: Address }>) {
-    analytics.identify(user);
+  function identify(userId: Address, salt: Address) {
+    analytics.identify({ userId, traits: { tenant: salt === business ? "business" : "personal" } });
   }
 
   function track(

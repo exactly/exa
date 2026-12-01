@@ -70,18 +70,29 @@ const sardine = createSardine(
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_KEY),
   parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
 );
+const segment = createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY));
 const createCredential = createCredentialFactory({
   authSecret,
   database,
   redis,
   sardine,
-  segment: createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY)),
+  segment,
   subscribe,
 });
 const intercomKey = parse(pipe(string(), nonEmpty()), env.INTERCOM_IDENTITY_KEY);
 const intercom = createIntercom(intercomKey);
 const appClient = testClient(
-  authentication({ authSecret, business: true, createCredential, database, intercom, redis, sardine, walletExtension }),
+  authentication({
+    authSecret,
+    business: true,
+    createCredential,
+    database,
+    intercom,
+    redis,
+    sardine,
+    segment,
+    walletExtension,
+  }),
 );
 const registrationAppClient = testClient(
   registration({ business: true, createCredential, intercom, redis, walletExtension }),
@@ -389,6 +400,7 @@ describe("authentication", () => {
       device: { ip: "203.0.113.42" },
     });
     await vi.waitFor(() => expect(redis.get(session("dGVzdC1jcmVkLWlk"))).resolves.toBe(sessionKey));
+    expect(identify).toHaveBeenCalledExactlyOnceWith(zeroAddress, zeroAddress);
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -653,7 +665,17 @@ describe("authentication", () => {
     const { verifyAuthenticationResponse: verify } = await import("@simplewebauthn/server");
     const { default: create } = await import("../../api/auth/authentication");
     const client = testClient(
-      create({ authSecret, business: true, createCredential, database, intercom, redis, sardine, walletExtension }),
+      create({
+        authSecret,
+        business: true,
+        createCredential,
+        database,
+        intercom,
+        redis,
+        sardine,
+        segment,
+        walletExtension,
+      }),
     );
     vi.mocked(verify).mockResolvedValueOnce({
       verified: true,
@@ -815,6 +837,7 @@ describe("authentication", () => {
     expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
+    expect(identify).not.toHaveBeenCalled();
   });
 
   it("consumes challenge after mismatched authentication credential id to prevent replay", async () => {
@@ -854,6 +877,7 @@ describe("authentication", () => {
     expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
+    expect(identify).not.toHaveBeenCalled();
   });
 
   it("handles exceptions in no-credential siwe authentication path", async () => {
@@ -1122,6 +1146,7 @@ describe("authentication", () => {
     expect(credential.account).toBe(
       deriveAddress(exaAccountFactoryAddress, { x: padHex(id, { size: 32 }), y: zeroHash, salt: credential.salt }),
     );
+    expect(identify).toHaveBeenCalledExactlyOnceWith(credential.account, tenant);
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -1138,6 +1163,7 @@ describe("authentication", () => {
         intercom,
         redis,
         sardine,
+        segment,
         walletExtension,
       }),
     ).index.$post(
@@ -1210,6 +1236,11 @@ describe("authentication", () => {
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: zeroAddress }) as unknown,
       profile: undefined,
     });
+    expect(identify.mock.calls).toStrictEqual([
+      [personal, zeroAddress],
+      [deriveAddress(factory, { ...owner, salt: tenant }), tenant],
+      [personal, zeroAddress],
+    ]);
     await expect(
       database.query.credentials.findMany({
         where: eq(credentials.publicKey, publicKey),
@@ -1276,6 +1307,31 @@ describe("authentication", () => {
     expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
+  });
+
+  it("rejects a bad siwe signature on an existing credential", async () => {
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-bad-signature")), 12)));
+    const publicKey = new Uint8Array(hexToBytes(id));
+    const factory = parse(Address, exaAccountFactoryAddress);
+    await database.insert(credentials).values([
+      {
+        id,
+        publicKey,
+        factory,
+        account: deriveAddress(factory, { ...decodePublicKey(publicKey), salt: zeroAddress }),
+      },
+    ]);
+
+    const response = await appClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(identify).not.toHaveBeenCalled();
   });
 
   it("creates a credential with factory using siwe", async () => {
@@ -1362,7 +1418,7 @@ describe("authentication", () => {
       customer: { id: account, tags: [{ name: "auth_method", value: "siwe", type: "string" }] },
     });
     await expect(redis.exists(session(id))).resolves.toBe(0);
-    expect(identify).not.toHaveBeenCalled();
+    expect(identify).toHaveBeenCalledExactlyOnceWith(account, tenant);
     expect(subscribe.enqueue).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1429,6 +1485,7 @@ describe("authentication", () => {
       }),
     ).resolves.toStrictEqual([{ account, factory }]);
     expect(sardineCustomer.mock.calls.map(([{ flow }]) => flow.name)).toStrictEqual(["login"]);
+    expect(identify).toHaveBeenCalledExactlyOnceWith(account, zeroAddress);
     expect(subscribe.enqueue).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
@@ -2296,6 +2353,7 @@ describe("registration", () => {
     expect(credential.account).toBe(
       deriveAddress(exaAccountFactoryAddress, { x: zeroHash, y: zeroHash, salt: credential.salt }),
     );
+    expect(identify).toHaveBeenCalledExactlyOnceWith(credential.account, tenant);
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 

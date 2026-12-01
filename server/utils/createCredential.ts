@@ -119,7 +119,7 @@ export default function createCredential({
 
     await subscribe.enqueue(account).catch(() => undefined);
 
-    segment.identify({ userId: account });
+    segment.identify(account, salt);
     return { id, credentialId, factory: parse(Address, factory), x, y, salt, auth: expires.getTime() };
   };
 }
