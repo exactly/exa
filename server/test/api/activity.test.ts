@@ -1023,6 +1023,96 @@ describe.concurrent("authenticated", () => {
       });
     });
 
+    it("settles a completed spend below the authorized amount", () => {
+      const spend = { ...spendTemplate, amount: 15_000, authorizedAmount: 15_000, localAmount: 18_000_000 };
+      const panda = safeParse(PandaActivity, {
+        type: "panda",
+        hashes: [padHex("0x1", { size: 32 }), padHex("0x2", { size: 32 })],
+        borrows: [null, null],
+        bodies: [
+          {
+            action: "created",
+            resource: "transaction",
+            createdAt: new Date(0).toISOString(),
+            body: { id: "partial", type: "spend", spend },
+          },
+          {
+            action: "completed",
+            resource: "transaction",
+            createdAt: new Date(1).toISOString(),
+            body: {
+              id: "partial",
+              type: "spend",
+              spend: { ...spend, amount: 4321, localAmount: 21_605, localCurrency: "BRL", status: "completed" },
+            },
+          },
+        ],
+      });
+
+      expect(panda.success).toBe(true);
+      if (!panda.success) return;
+      expect(panda.output).toStrictEqual({
+        id: "partial",
+        type: "panda",
+        status: "settled",
+        currency: "BRL",
+        amount: expect.closeTo(216.05), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        usdAmount: expect.closeTo(43.21), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        timestamp: new Date(0).toISOString(),
+        merchant: {
+          name: "once",
+          city: "Buenos Aires",
+          country: "ARG",
+          state: "",
+          icon: "https://storage.googleapis.com/icon/icon.png",
+        },
+        operations: [
+          {
+            type: "card",
+            provider: "panda",
+            action: "created",
+            id: "partial",
+            transactionHash: padHex("0x1", { size: 32 }),
+            timestamp: new Date(0).toISOString(),
+            currency: "ARS",
+            exchangeRate: 1200,
+            amount: 180_000,
+            usdAmount: 150,
+            merchant: {
+              name: "once",
+              city: "Buenos Aires",
+              country: "ARG",
+              state: "",
+              icon: "https://storage.googleapis.com/icon/icon.png",
+            },
+            mode: 0,
+            reason: undefined,
+            status: undefined,
+          },
+          {
+            type: "card",
+            provider: "panda",
+            action: "completed",
+            id: "partial",
+            transactionHash: padHex("0x2", { size: 32 }),
+            timestamp: new Date(1).toISOString(),
+            currency: "BRL",
+            exchangeRate: 5,
+            amount: expect.closeTo(-533.95), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+            usdAmount: -106.79,
+            merchant: {
+              name: "once",
+              city: "Buenos Aires",
+              country: "ARG",
+              state: "",
+              icon: "https://storage.googleapis.com/icon/icon.png",
+            },
+            mode: 0,
+          },
+        ],
+      });
+    });
+
     it("reports bad transaction", async () => {
       await database
         .insert(transactions)
