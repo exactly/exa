@@ -345,6 +345,7 @@ export default defineConfig([
               })
               .join(", ")}])`;
           }
+          const payRefunder = loadBroadcast("PayRefunder", chainId, undefined, false);
           return {
             imports: [
               'import { defineChain } from "viem"',
@@ -378,6 +379,8 @@ export default defineConfig([
                 exa: loadDeployment("EXA", false)?.address,
                 flashLoanAdapter: loadDeployment("FlashLoanAdapter", false)?.address,
                 mockPlugin: loadBroadcast("Legacy", chainId, undefined, false)?.returns?.mockPlugin?.value,
+                payIssuerChecker: payRefunder?.transactions[0]?.contractAddress,
+                payRefunder: payRefunder?.transactions[1]?.contractAddress,
               }).map(
                 ([key, address]) =>
                   `export const ${key}Address = ${address ? `"${getAddress(address)}"` : "undefined"} as \`0x\${string}\` | undefined`,
