@@ -17,3 +17,7 @@ export type Job = {
   timestamp: number;
   withdraws?: { assets: string; receiver: Address }[];
 };
+
+export function inWindow(queued: number, timestamp: number) {
+  return queued - timestamp * 1000 <= 24 * 60 * 60_000 && timestamp * 1000 >= Date.parse("2026-12-01T00:00:00Z");
+}

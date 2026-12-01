@@ -2530,8 +2530,16 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns expired for a payment whose lock expired before the execution", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+      it("returns 404 for an expired payment the server has not processed yet", async () => {
+        vi.spyOn(publicClient, "request").mockResolvedValueOnce({
+          ...operation(account, nonce),
+          receipt: { blockNumber: "0x2a" },
+        });
+        const getBlock = vi
+          .spyOn(publicClient, "getBlock")
+          .mockResolvedValueOnce({ timestamp: BigInt(Math.floor(Date.now() / 1000) - 60) } as Awaited<
+            ReturnType<typeof publicClient.getBlock>
+          >);
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -2541,13 +2549,36 @@ describe("ramp api", () => {
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
-        expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ status: "EXPIRED" });
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
+        expect(getBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: 42n });
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
         expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
+      });
+
+      it("returns expired for an old payment without a refund check", async () => {
+        vi.spyOn(publicClient, "request").mockResolvedValueOnce({
+          ...operation(account, nonce),
+          receipt: { blockNumber: "0x2a" },
+        });
+        vi.spyOn(publicClient, "getBlock").mockResolvedValueOnce({
+          timestamp: BigInt(Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60),
+        } as Awaited<ReturnType<typeof publicClient.getBlock>>);
+        vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ status: "EXPIRED" });
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns failed for a reverted user operation", async () => {
@@ -2662,12 +2693,43 @@ describe("ramp api", () => {
           "0",
           { id: "synthetic", status: "CANCELLED" },
         ],
-      ] as const)("returns %s", async (_, current, amount, payment) => {
-        await pay.enqueue(
-          { account, amount, code, timestamp: 0, withdraws: [{ receiver: settlement, assets: "2449218" }] },
-          userOpHash,
-          3_600_000,
-        );
+        [
+          "expired while the refund check of a payment below the minimum order is pending",
+          null,
+          "99999",
+          { status: "EXPIRED" },
+        ],
+        [
+          "refunding while the refund check of a payment at the minimum order is pending",
+          null,
+          "100000",
+          { status: "REFUNDING" },
+        ],
+        [
+          "expired while the refund check of a payment to another settlement is pending and the minimum order is unavailable",
+          null,
+          "0",
+          { status: "EXPIRED" },
+          { min: undefined },
+        ],
+        [
+          "refunding while the refund check is pending and the minimum order is unavailable",
+          null,
+          "99999",
+          { status: "REFUNDING" },
+          { min: undefined },
+        ],
+        [
+          "expired while the refund check of a payment outside the refund window is pending",
+          null,
+          "2449218",
+          { status: "EXPIRED" },
+          { timestamp: 0 },
+        ],
+      ] as const)("returns %s", async (_, current, amount, payment, options?: { min?: string; timestamp?: number }) => {
+        const { min, timestamp } = { min: "0.1", timestamp: Math.floor(Date.now() / 1000), ...options };
+        await pay.enqueue({ account, amount, code, settlement, timestamp }, userOpHash, 3_600_000);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
         const getSettlements = vi.spyOn(manteca, "getSettlements");
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);

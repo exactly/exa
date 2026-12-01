@@ -6,7 +6,7 @@ import { isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, name, type Job } from "./job";
+import { attempts, inWindow, name, type Job } from "./job";
 import { decodeNonceKey, ErrorCodes, findOperation } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
@@ -113,10 +113,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       if (amount > 0n) {
         const min = await manteca.getMinimum();
         if (min === undefined) return later("pay minimum unavailable");
-        if (
-          job.timestamp - timestamp * 1000 > 24 * 60 * 60_000 ||
-          timestamp * 1000 < Date.parse("2026-12-01T00:00:00Z")
-        ) {
+        if (!inWindow(job.timestamp, timestamp)) {
           captureException(new Error("pay refund out of window"), {
             level: "error",
             contexts: { refund: { account, userOpHash, amount: String(amount), queued: job.timestamp, timestamp } },

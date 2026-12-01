@@ -42,11 +42,13 @@ import {
   PANDA_TEMPLATE,
   syncing,
 } from "../utils/persona";
+import publicClient from "../utils/publicClient";
 import * as Bridge from "../utils/ramps/bridge";
 import { decodeNonceKey, encodeNonceKey, findOperation } from "../utils/ramps/manteca";
 import * as Manteca from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
+import { inWindow } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -695,7 +697,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement or one below the minimum order, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement or one below the minimum order, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -758,10 +760,21 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             return c.json({ status: RefundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
           }
           const check = await pay.getJob(userOpHash);
+          if (!check && !synthetic) {
+            return (await publicClient
+              .getBlock({ blockNumber: operation.receipt.blockNumber })
+              .then(({ timestamp }) => inWindow(Date.now(), Number(timestamp))))
+              ? c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404)
+              : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
+          }
+          const open = check && !check.finishedOn && inWindow(check.timestamp, check.data.timestamp);
+          const amount =
+            open && is(object({ amount: pipe(string(), digits()) }), check.data)
+              ? BigInt(check.data.amount)
+              : undefined;
+          const min = amount ? await manteca.getMinimum() : undefined;
           const pending =
-            check &&
-            !check.finishedOn &&
-            (!is(object({ amount: pipe(string(), digits()) }), check.data) || BigInt(check.data.amount) > 0n);
+            open && (amount === undefined || (amount > 0n && (min === undefined || amount >= parseUnits(min, 6))));
           if (synthetic && !pending) {
             return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
           }
