@@ -2748,6 +2748,36 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("reads the refund check of a mixed-case hash", async () => {
+        await pay.enqueue(
+          { account, amount: "2449218", code, settlement, timestamp: Math.floor(Date.now() / 1000) },
+          userOpHash,
+          3_600_000,
+        );
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+        const response = await appClient.pay[":userOpHash"]
+          .$get(
+            { param: { userOpHash: `0x${userOpHash.slice(2).toUpperCase()}` } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          )
+          .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ status: "REFUNDING" });
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+          { method: "eth_getUserOperationReceipt", params: [userOpHash] },
+          { dedupe: true },
+        );
+        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns the refund of a payment whose lock is not found", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unknown lock

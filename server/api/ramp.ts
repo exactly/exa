@@ -16,6 +16,7 @@ import {
   pipe,
   safeParse,
   string,
+  toLowerCase,
   union,
   url,
   ValiError,
@@ -730,7 +731,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           },
         },
       }),
-      vValidator("param", object({ userOpHash: Hash }), validatorHook()),
+      vValidator("param", object({ userOpHash: pipe(string(), toLowerCase(), Hash) }), validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const { userOpHash } = c.req.valid("param");
