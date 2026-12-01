@@ -20,7 +20,9 @@ export default function queue<Job extends Trace>(
     },
   });
   return {
-    close: () => instance.close(),
+    async close() {
+      await instance.waitUntilReady().finally(() => instance.close());
+    },
     ready: (): Promise<unknown> => instance.waitUntilReady(),
     getJob: (id: string) => instance.getJob(id),
     async enqueue(data: Payload<Job>, jobId: string, schedule?: { delay: number }) {
