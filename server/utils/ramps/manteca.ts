@@ -188,6 +188,7 @@ export default function manteca(key: string, url: string) {
     if (currency === "USD") return min;
     captureException(new Error("unsupported pay minimum currency"), {
       level: "warning",
+      fingerprint: ["unsupported-pay-minimum-currency", currency],
       contexts: { order: { currency, min } },
     });
   }

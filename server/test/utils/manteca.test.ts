@@ -1107,6 +1107,7 @@ describe("manteca utils", () => {
       await expect(manteca.getMinimum()).resolves.toBeUndefined();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unsupported pay minimum currency"), {
         level: "warning",
+        fingerprint: ["unsupported-pay-minimum-currency", "ARS"],
         contexts: { order: { currency: "ARS", min: "100" } },
       });
     });

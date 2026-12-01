@@ -2294,6 +2294,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "no quote" });
         expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unsupported pay minimum currency"), {
           level: "warning",
+          fingerprint: ["unsupported-pay-minimum-currency", "ARS"],
           contexts: { order: { currency: "ARS", min: "100" } },
         });
       });
