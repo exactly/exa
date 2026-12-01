@@ -45,7 +45,9 @@ import type createPersona from "../persona";
 export const name = "manteca" as const;
 
 export default function manteca(key: string, url: string) {
-  let company: undefined | { expiry: number; response: Promise<InferOutput<typeof CompanyResponse>> };
+  let company:
+    | undefined
+    | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   return {
     acceptTermsAndConditions,
@@ -345,19 +347,24 @@ export default function manteca(key: string, url: string) {
       const previous = company?.response;
       company = {
         expiry: Date.now() + 10 * 60_000,
-        response: request(CompanyResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000).catch(
-          (error: unknown) => {
-            if (!previous) {
+        response: request(CompanyResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000).then(
+          (value) => ({ at: Date.now(), value }),
+          async (error: unknown) => {
+            const last = await previous;
+            if (!last || Date.now() - last.at >= 60 * 60_000) {
               company = undefined;
               throw error;
             }
             captureException(error, { level: "warning" });
-            return previous;
+            if (company) company.expiry = Math.min(company.expiry, last.at + 60 * 60_000);
+            return last;
           },
         ),
       };
     }
-    const { banking } = await company.response;
+    const {
+      value: { banking },
+    } = await company.response;
     const network = Supported[chain.id];
     return Object.fromEntries(
       Object.entries(SettlementEntity).flatMap(([asset, entity]) => {

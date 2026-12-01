@@ -1672,6 +1672,28 @@ describe("manteca utils", () => {
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
       vi.useRealTimers();
     });
+
+    it("drops the previous company an hour after the last refresh", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(company(padHex("0xa5", { size: 20 })))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await settlements.getSettlements();
+      vi.setSystemTime(55 * 60_000);
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      vi.setSystemTime(60 * 60_000);
+      await expect(settlements.getSettlements()).rejects.toThrow(ServiceError);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      vi.useRealTimers();
+    });
   });
 
   describe("nonce key", () => {
