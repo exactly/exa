@@ -4209,6 +4209,8 @@ describe("pay", () => {
       const refundPayment = vi.spyOn(manteca, "refundPayment");
 
       await appClient.index.$post(withLogs([payment]));
+      await retry();
+      vi.setSystemTime((timestamp + 300) * 1000);
       await run();
 
       expect(getPaymentLock.mock.calls).toStrictEqual([[recorded], [recorded]]);
@@ -4275,6 +4277,7 @@ describe("pay", () => {
 
       expect(job?.failedReason).toBeUndefined();
       expect(job?.delay).toBe(600_000);
+      expect(job?.data.expireAt).toBe(lock.expireAt);
       expect(getPaymentLock.mock.calls).toStrictEqual([[recorded], [recorded]]);
       expect(refundPayment).not.toHaveBeenCalled();
     });
@@ -4862,6 +4865,10 @@ describe("pay", () => {
 
       const failed = await appClient.index.$post(withLogs([payment]));
       const redelivered = await appClient.index.$post(withLogs([payment]));
+      if (!expireAt) {
+        await retry();
+        vi.setSystemTime((timestamp + 300) * 1000);
+      }
       await run();
 
       expect(failed.status).toBe(500);
@@ -4885,6 +4892,10 @@ describe("pay", () => {
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
 
       const response = await appClient.index.$post(withLogs([payment]));
+      const job = await retry();
+      vi.setSystemTime((timestamp + 300) * 1000 - 1);
+      await retry();
+      vi.setSystemTime((timestamp + 300) * 1000);
       await run();
 
       expect(response.status).toBe(500);
@@ -4900,6 +4911,7 @@ describe("pay", () => {
         opHash,
         900_000,
       );
+      expect(job?.data.expireAt).toBe(new Date(timestamp * 1000).toISOString());
       expect(executePayment).not.toHaveBeenCalled();
       expect(getPaymentLock.mock.calls).toStrictEqual([[recorded], [recorded]]);
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
@@ -5032,7 +5044,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(current);
       const refundPayment = vi.spyOn(manteca, "refundPayment");
       const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
-      await pay.enqueue({ account: payer, code: recorded, timestamp, withdraws: [] }, opHash, 900_000);
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp, withdraws: [] }, opHash, 900_000);
       mockOperation({ success: true, logs: [] });
       await run();
 

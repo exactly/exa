@@ -37,13 +37,14 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       setUser({ id: account });
       setTag("userOpHash", userOpHash);
       if (await settled(await manteca.getSynthetic(userOpHash))) return;
-      if (
-        expireAt === undefined
-          ? await manteca.getPaymentLock(code)
-          : expireAt !== null && Date.now() < Date.parse(expireAt) + 5 * 60_000
-      ) {
+      if (expireAt === undefined) {
+        await job.updateData({
+          ...job.data,
+          expireAt: await manteca.getPaymentLock(code).then((lock) => lock?.expireAt ?? new Date().toISOString()),
+        });
         return later("pay lock valid");
       }
+      if (expireAt !== null && Date.now() < Date.parse(expireAt) + 5 * 60_000) return later("pay lock valid");
       const synthetic = await manteca.getSynthetic(userOpHash);
       if (await settled(synthetic)) return;
       const operation = await findOperation(userOpHash);
