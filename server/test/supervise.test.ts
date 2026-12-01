@@ -3,6 +3,8 @@ import "./mocks/sentry";
 import { serve } from "@hono/node-server";
 import { captureException, close as closeSentry } from "@sentry/node";
 import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import { exit } from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -154,6 +156,54 @@ describe("supervise", () => {
       level: "error",
       tags: { unhandled: true },
       fingerprint,
+    });
+    await close();
+  });
+
+  it("answers client http exceptions with their own response without capturing", async () => {
+    const app = new Hono().post("/", () => {
+      throw new HTTPException(403, { res: new Response("Forbidden", { status: 403 }) });
+    });
+    const close = supervise("test", Promise.resolve({ ...createHandle(), app }));
+    await settle();
+
+    const response = await app.request("/", { method: "POST" });
+
+    expect(response.status).toBe(403);
+    await expect(response.text()).resolves.toBe("Forbidden");
+    expect(captureException).not.toHaveBeenCalled();
+    await close();
+  });
+
+  it("answers middleware http exceptions without capturing", async () => {
+    const app = new Hono().use(csrf()).post("/", (c) => c.text("ok"));
+    const close = supervise("test", Promise.resolve({ ...createHandle(), app }));
+    await settle();
+
+    const response = await app.request("http://localhost/", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://example.com" },
+      body: "a=1",
+    });
+
+    expect(response.status).toBe(403);
+    expect(captureException).not.toHaveBeenCalled();
+    await close();
+  });
+
+  it("captures server http exceptions", async () => {
+    const error = new HTTPException(503, { message: "unavailable" });
+    const app = new Hono().get("/", () => Promise.reject(error));
+    const close = supervise("test", Promise.resolve({ ...createHandle(), app }));
+    await settle();
+
+    const response = await app.request("/");
+
+    expect(response.status).toBe(555);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      tags: { unhandled: true },
+      fingerprint: undefined,
     });
     await close();
   });

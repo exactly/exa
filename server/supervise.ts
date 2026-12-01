@@ -18,6 +18,10 @@ export default function supervise<App extends Hono | undefined = undefined>(
     .then(async (handle) => {
       const { app } = handle;
       app?.onError((error, c) => {
+        if ("getResponse" in error) {
+          const response = error.getResponse();
+          if (response.status < 500) return response;
+        }
         captureException(error, {
           level: "error",
           tags: { unhandled: true },
