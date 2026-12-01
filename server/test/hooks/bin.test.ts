@@ -211,6 +211,8 @@ describe("hook bin", () => {
         "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
+        "panda-panda-base-api-key",
+        "panda-base-api-url",
         "panda-webhooks-key",
         "redis-url",
         "panda-sardine-api-key",
@@ -235,6 +237,8 @@ describe("hook bin", () => {
         "persona-postgres-url",
         "persona-panda-api-key",
         "panda-api-url",
+        "persona-panda-base-api-key",
+        "panda-base-api-url",
         "persona-pax-associate-id-key",
         "persona-pax-api-key",
         "pax-api-url",
@@ -276,6 +280,16 @@ describe("hook bin", () => {
       expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual(secrets);
       expect(new Set(mocks.secret.mock.calls.map(([, client]) => client)).size).toBe(1);
       expect(mocks.signer.mock.calls.map(([role]) => role)).toStrictEqual(accounts);
+      expect(mocks.panda.mock.calls).toStrictEqual(
+        name === "panda" || name === "persona"
+          ? [
+              [
+                { key: `${name}-panda-api-key`, url: "panda-api-url" },
+                { key: `${name}-panda-base-api-key`, url: "panda-base-api-url" },
+              ],
+            ]
+          : [],
+      );
       const response = await handle.app.request("/");
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ status: "ok" });
@@ -303,6 +317,8 @@ describe("hook bin", () => {
       "persona-postgres-url",
       "persona-panda-api-key",
       "panda-api-url",
+      "persona-panda-base-api-key",
+      "panda-base-api-url",
       "persona-persona-api-key",
       "persona-api-url",
       "persona-persona-webhook-secret",

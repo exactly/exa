@@ -25,9 +25,12 @@ supervise(
     secret("panda-postgres-url", secrets).then((url) => publisher(drizzle(url, { schema }))),
     signer("issuer", kms),
     secret("panda-onesignal-api-keys", secrets).then((key) => createOnesignal(key)),
-    Promise.all([secret("panda-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
-      createPanda({ key, url }),
-    ),
+    Promise.all([
+      secret("panda-panda-api-key", secrets),
+      secret("panda-api-url", secrets),
+      secret("panda-panda-base-api-key", secrets),
+      secret("panda-base-api-url", secrets),
+    ]).then(([key, url, baseKey, baseUrl]) => createPanda({ key, url }, { key: baseKey, url: baseUrl })),
     secret("panda-webhooks-key", secrets),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
