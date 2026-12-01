@@ -332,21 +332,59 @@ describe("instrument", () => {
   });
 
   it("stops grpc fingerprints at cyclic causes", () => {
-    const error = Object.assign(new Error("outer"), { query: "select 1" });
-    const inner = new Error("inner", { cause: error });
-    let reads = 0;
-    Object.defineProperty(error, "cause", {
-      get() {
-        if (++reads > 8) throw new Error("cause walk did not stop");
-        return inner;
-      },
-    });
+    const error = cyclic();
     const event = { exception: { values: [{ type: "Error", value: "outer" }] } };
 
     const result = config.beforeSend?.(event as never, { originalException: error });
 
     expect(result).toBe(event);
     expect(event).toStrictEqual({ exception: { values: [{ type: "Error", value: "outer" }] } });
+  });
+
+  it("stops at cyclic causes", () => {
+    const error = cyclic();
+    const event = { exception: { values: [{ type: "Error", value: "outer" }] } };
+
+    const result = config.beforeSend?.(event as never, { originalException: error });
+
+    expect(result).toBe(event);
+    expect(event).toStrictEqual({ exception: { values: [{ type: "Error", value: "outer" }] } });
+  });
+
+  it("stops at cyclic causes of reverts", () => {
+    const error = cyclic();
+    const event = { exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] } };
+
+    const result = config.beforeSend?.(event as never, { originalException: error });
+
+    expect(result).toBe(event);
+    expect(event).toStrictEqual({
+      exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] },
+    });
+  });
+
+  it("names reverts after the first reason in the cause chain", () => {
+    const error = new Error("outer", {
+      cause: Object.assign(new Error("inner"), { data: { errorName: "Disagreement" } }),
+    });
+    const event = { exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] } };
+
+    const result = config.beforeSend?.(event as never, { originalException: error });
+
+    expect(result).toBe(event);
+    expect(event).toStrictEqual({ exception: { values: [{ type: "Disagreement", value: "outer" }] } });
+  });
+
+  it("keeps reverts without a reason in the cause chain", () => {
+    const error = new Error("outer", { cause: new Error("inner") });
+    const event = { exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] } };
+
+    const result = config.beforeSend?.(event as never, { originalException: error });
+
+    expect(result).toBe(event);
+    expect(event).toStrictEqual({
+      exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] },
+    });
   });
 
   it("moves synthetic message stacks to threads", () => {
@@ -438,4 +476,17 @@ function grpcError(code: number, details: string) {
 
 function gaxError(message: string) {
   return Object.assign(new Error(message), { code: 4, metadata: undefined, statusDetails: undefined });
+}
+
+function cyclic() {
+  const error = new Error("outer");
+  const inner = new Error("inner", { cause: error });
+  let reads = 0;
+  Object.defineProperty(error, "cause", {
+    get() {
+      if (++reads > 8) throw new Error("cause walk did not stop");
+      return inner;
+    },
+  });
+  return error;
 }

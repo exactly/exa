@@ -33,11 +33,13 @@ const config = {
         exception.type === "BaseError")
     ) {
       /** @typedef {{ cause?: unknown; data?: { errorName?: string }; reason?: string; signature?: string }} RevertError */
+      const visited = new Set();
       for (
         let error = /** @type {RevertError | undefined} */ (hint.originalException);
-        error;
+        error && !visited.has(error);
         error = /** @type {RevertError | undefined} */ (error.cause)
       ) {
+        visited.add(error);
         const reason = error.data?.errorName ?? error.reason ?? error.signature;
         if (reason) {
           exception.type = reason;
@@ -45,11 +47,13 @@ const config = {
         }
       }
     }
+    const visited = new Set();
     for (
       let error = /** @type {{ cause?: unknown; query?: unknown } | undefined} */ (hint.originalException);
-      error;
+      error && !visited.has(error);
       error = /** @type {{ cause?: unknown; query?: unknown } | undefined} */ (error.cause)
     ) {
+      visited.add(error);
       if (typeof error.query === "string" && error.cause instanceof Error) {
         for (const value of event.exception?.values ?? []) {
           if (value.value?.startsWith("Failed query: ")) {
