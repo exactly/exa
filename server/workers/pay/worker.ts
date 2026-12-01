@@ -126,7 +126,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         } else {
           const withdraw = await manteca.refundPayment(userOpHash, account, amount).catch(async (error: unknown) => {
             if (error instanceof Error && error.message === ErrorCodes.NO_FUNDS) {
-              captureException(new Error("pay refund no funds"), {
+              captureException(new Error("pay refund principal underfunded", { cause: error }), {
                 level: "error",
                 fingerprint: ["pay-refund-no-funds"],
                 contexts: { refund: { account, userOpHash, amount: String(amount) } },

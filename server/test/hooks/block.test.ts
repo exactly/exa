@@ -4459,13 +4459,12 @@ describe("pay", () => {
     it("reports every check that finds no funds and checks again", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(
-        new Error(ErrorCodes.NO_FUNDS, {
-          cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
-        }),
-      );
+      const noFunds = new Error(ErrorCodes.NO_FUNDS, {
+        cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
+      });
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
       const report = [
-        new Error("pay refund no funds"),
+        new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
