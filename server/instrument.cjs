@@ -78,6 +78,9 @@ const config = {
               ]),
             );
           }
+          for (const value of event.exception?.values ?? []) {
+            for (const frame of value.stacktrace?.frames ?? []) if (frame.in_app) delete frame.module;
+          }
           return event;
         } catch {
           return event;

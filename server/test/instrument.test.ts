@@ -671,6 +671,32 @@ describe("instrument", () => {
         empty: undefined,
       });
     });
+
+    it("drops bundle chunk names from in-app frames", () => {
+      const event = {
+        exception: {
+          values: [
+            {
+              type: "Error",
+              value: "failed",
+              stacktrace: {
+                frames: [
+                  { filename: "/prod/server/node_modules/bullmq/worker.js", module: "bullmq:worker", in_app: false },
+                  { filename: "/prod/server/dist/index.cjs", module: "index", function: "withdraw", in_app: true },
+                ],
+              },
+            },
+          ],
+        },
+      };
+
+      const result = describeCauses(event, {});
+
+      expect(result.exception?.values?.[0]?.stacktrace?.frames).toStrictEqual([
+        { filename: "/prod/server/node_modules/bullmq/worker.js", module: "bullmq:worker", in_app: false },
+        { filename: "/prod/server/dist/index.cjs", function: "withdraw", in_app: true },
+      ]);
+    });
   });
 
   it("adds the cloud run service to transaction names", () => {
