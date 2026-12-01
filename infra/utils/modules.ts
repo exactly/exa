@@ -74,7 +74,7 @@ export default define({
         "segment-write-key",
         "webhooks-key",
       ],
-      shared: ["manteca-api-url", "sardine-api-url"],
+      shared: ["manteca-api-url", "redis-url", "sardine-api-url"],
     },
     mockfi: { secrets: ["postgres-url"] },
     panda: {
