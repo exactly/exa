@@ -34,7 +34,8 @@ import { sha256, verifyMessage } from "viem";
 import { parseSiweMessage } from "viem/siwe";
 
 import accountInit from "@exactly/common/accountInit";
-import chain, {
+import {
+  chains,
   exaAccountFactoryAddress,
   exaPluginAddress,
   upgradeableModularAccountAbi,
@@ -878,8 +879,8 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
           return c.json({ code: "no permission", message: "invalid domain" }, 403);
 
-        if (siweMessage.chainId !== chain.id)
-          return c.json({ code: "bad chain", message: `expected ${chain.id} but got ${siweMessage.chainId}` }, 400);
+        if (!siweMessage.chainId || !chains.has(siweMessage.chainId))
+          return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
 
         const { verify, ...body } = payload;
         const hash =
