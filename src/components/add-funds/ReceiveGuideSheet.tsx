@@ -24,6 +24,7 @@ export default function ReceiveGuideSheet({
   onContinue,
   open,
   symbol,
+  target,
   variant,
 }: {
   asset: string;
@@ -33,6 +34,7 @@ export default function ReceiveGuideSheet({
   onContinue: (hide: boolean) => void;
   open: boolean;
   symbol: string;
+  target: string;
   variant: "bridge" | "bridgeSwap" | "swap";
 }) {
   const { t } = useTranslation();
@@ -42,9 +44,9 @@ export default function ReceiveGuideSheet({
       title: t("Bridge needed after receiving"),
       description: t(
         "{{asset}} on {{network}} won’t count toward payments, collateral or yield until you bridge it to {{chain}}.",
-        { asset: symbol, network, chain: chain.name },
+        { asset: symbol, network, chain: target },
       ),
-      step: t("Bridge it to {{asset}} on {{chain}}.", { asset, chain: chain.name }),
+      step: t("Bridge it to {{asset}} on {{chain}}.", { asset, chain: target }),
     },
     swap: {
       title: t("Swap needed after receiving"),
@@ -58,9 +60,9 @@ export default function ReceiveGuideSheet({
       title: t("Bridge and swap needed after receiving"),
       description: t(
         "{{asset}} on {{network}} won’t count toward payments, collateral or yield until you bridge it to {{chain}} and swap it to a collateral asset.",
-        { asset: symbol, network, chain: chain.name },
+        { asset: symbol, network, chain: target },
       ),
-      step: t("Bridge and swap it to a collateral asset on {{chain}}.", { chain: chain.name }),
+      step: t("Bridge and swap it to a collateral asset on {{chain}}.", { chain: target }),
     },
   }[variant];
   return (
