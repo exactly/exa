@@ -543,17 +543,17 @@ export default function route({
       "/pay",
       auth,
       describeRoute({
-        summary: "Lock QR payment",
+        summary: "Lock payment",
         description: `
-Lock the payment of a merchant QR code for the authenticated user, with the national id of the user as sender.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with the national id of the user as sender.
 
-Send the \`amount\` in the currency of the QR when the QR has none. Without it, such a QR returns \`206\` with the recipient and the currency of the QR as \`asset\`. A QR in a currency without settlement returns \`400\`.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the QR. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
+The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
         `,
-        tags: ["QR"],
+        tags: ["Pay"],
         security: [{ credentialAuth: [] }],
         validateResponse: true,
         responses: {
@@ -562,7 +562,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             content: { "application/json": { schema: resolver(PayLock, { errorMode: "ignore" }) } },
           },
           206: {
-            description: "QR without amount",
+            description: "Destination without amount",
             content: {
               "application/json": {
                 schema: resolver(object({ recipient: optional(string()), asset: picklist(Manteca.PayCurrency) }), {
@@ -691,13 +691,13 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
       "/pay/:userOpHash",
       auth,
       describeRoute({
-        summary: "Get QR payment",
+        summary: "Get payment",
         description: `
-Retrieve the status of the QR payment made by the user operation \`userOpHash\` of the authenticated user.
+Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
 Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement or one below the minimum order, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired.
         `,
-        tags: ["QR"],
+        tags: ["Pay"],
         security: [{ credentialAuth: [] }],
         validateResponse: true,
         responses: {
