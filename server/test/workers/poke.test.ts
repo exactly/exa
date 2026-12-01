@@ -9,13 +9,16 @@ import { v5 } from "uuid";
 import { parse } from "valibot";
 import {
   BaseError,
+  bytesToBigInt,
   ContractFunctionRevertedError,
   createTestClient,
   encodeErrorResult,
   erc20Abi,
+  hexToBytes,
   http,
   padHex,
   parseEther,
+  parseGwei,
   publicActions,
   walletActions,
   zeroAddress,
@@ -25,11 +28,13 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { moonbeamDev } from "viem/chains";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
   activityChains,
   auditorAbi,
   chains,
+  exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPreviewerAbi,
   firewallAbi,
@@ -43,6 +48,7 @@ import chain, {
 import { Address } from "@exactly/common/validation";
 
 import t from "../../i18n";
+import decodePublicKey from "../../utils/decodePublicKey";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import { bullmq } from "../../utils/redis";
@@ -853,6 +859,83 @@ describe("poke worker", () => {
     expect(mocks.track.mock.calls.filter(([event]) => (event as { userId: string }).userId === account)).toStrictEqual([
       [{ event: "AccountFunded", userId: account, properties: { source: null } }],
     ]);
+  });
+
+  it("delays deploys the keeper cannot cover with gas headroom", async () => {
+    const network = activityChains.get(chain.id);
+    if (!network?.smartAccount) throw new Error("missing anvil");
+    vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
+    const id = `${network.id}-${account}`;
+    const chainId = chain.id;
+    const keeper = walletClient.account.address;
+    const funds = await publicClient.getBalance({ address: keeper });
+    const { fees } = network;
+    const maxFeePerGas = parseGwei("10");
+    const gas = await wallet(poker, network).estimateContractGas({
+      account: poker.address,
+      address: request.factory,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [BigInt(request.salt), [decodePublicKey(new Uint8Array(hexToBytes(request.publicKey)), bytesToBigInt)]],
+      dataSuffix,
+    });
+    const captured = await spyCaptures();
+    Object.assign(chain, { id: 1 });
+
+    try {
+      Object.assign(network, {
+        fees: { estimateFeesPerGas: () => Promise.resolve({ maxFeePerGas, maxPriorityFeePerGas: maxFeePerGas }) },
+      });
+      await anvilClient.setBalance({ address: keeper, value: gas * maxFeePerGas });
+      const delayed = new Promise<void>((resolve) => {
+        const emitter: EventEmitter = events;
+        emitter.on("delayed", function listener({ jobId }: { jobId: string }) {
+          if (jobId !== id) return;
+          emitter.off("delayed", listener);
+          resolve();
+        });
+      });
+      await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
+      const job = await queue.getJob(id);
+      if (!job) throw new Error("job not found");
+      await delayed;
+
+      await expect(queue.getJobState(id)).resolves.toBe("delayed");
+      expect(await publicClient.getCode({ address: account })).toBeUndefined();
+      const pending = await queue.getJob(id);
+      expect(pending?.data.unaffordable).toBe(true);
+      const warning = [
+        [
+          new Error("unaffordable deploy"),
+          {
+            extra: {
+              account,
+              balance: String(gas * maxFeePerGas),
+              cost: String(((gas * 6n) / 5n) * maxFeePerGas),
+              id,
+            },
+            fingerprint: ["{{ default }}", String(network.id)],
+            level: "warning",
+            tags: { queue: "poke", job: "poke" },
+          },
+        ],
+      ];
+      expect(captured(job)).toStrictEqual(warning);
+
+      Object.assign(network, { fees });
+      await anvilClient.setBalance({ address: keeper, value: funds });
+      const result = finished(events, id);
+      await job.promote();
+      await result;
+      expect(captured(job)).toStrictEqual(warning);
+    } finally {
+      vi.mocked(captureException).mockRestore();
+      Object.assign(network, { fees });
+      Object.assign(chain, { id: chainId });
+      await anvilClient.setBalance({ address: keeper, value: funds });
+    }
+
+    expect(await publicClient.getCode({ address: account })).toBeDefined();
   });
 
   it("delays deploys on other chains while gas costs more than the ceiling", async () => {

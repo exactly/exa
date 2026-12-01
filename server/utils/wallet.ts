@@ -133,7 +133,7 @@ export function extender(
           const fees =
             options?.fees === "auto"
               ? await Promise.all([
-                  estimateGas(keeper, { account: keeper.account.address, to: call.address, data }),
+                  estimateGas(keeper, { account: keeper.account.address, to: call.address, data }).then(headroom),
                   estimateFeesPerGas(keeper),
                 ]).then(([gas, estimated]) => ({ gas, ...estimated }))
               : {};
@@ -297,6 +297,10 @@ export async function signer(name: string, kms: KeyManagementServiceClient) {
     });
   }
   return Object.assign(account, { nonceManager, signAuthorization });
+}
+
+export function headroom(gas: bigint) {
+  return (gas * 6n) / 5n;
 }
 
 /** @deprecated remove with the monolith */

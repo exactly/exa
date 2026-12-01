@@ -314,6 +314,29 @@ describe("fault tolerance", () => {
     });
   });
 
+  it("adds headroom to estimated gas with auto fees", async () => {
+    const call = {
+      address: auditorAddress,
+      abi: auditorAbi,
+      functionName: "enterMarket",
+      args: [marketUSDCAddress],
+    } as const;
+    if (!dataSuffix) throw new Error("missing data suffix");
+    const gas = await publicClient.estimateGas({
+      account: keeper.account.address,
+      to: auditorAddress,
+      data: concatHex([encodeFunctionData(call), dataSuffix]),
+    });
+    const receipt = await keeper.exaSend({ name: "test transfer", op: "test.transfer" }, call, { fees: "auto" });
+
+    if (!receipt) throw new Error("missing receipt");
+    expect(receipt.status).toBe("success");
+    await expect(publicClient.getTransaction({ hash: receipt.transactionHash })).resolves.toMatchObject({
+      gas: (gas * 6n) / 5n,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("traces transactions only when enabled", async () => {
     const { default: traceClient } = await vi.importActual<typeof tracing>("../../utils/traceClient");
     const traceTransaction = vi.spyOn(traceClient, "traceTransaction");

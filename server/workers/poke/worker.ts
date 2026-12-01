@@ -25,7 +25,7 @@ import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
-import createWallet from "../../utils/wallet";
+import createWallet, { headroom } from "../../utils/wallet";
 import createCredit from "../credit/queue";
 import createWorker from "../worker";
 
@@ -125,7 +125,7 @@ export default function worker({
                   },
                 ),
           ]);
-          const cost = gas * maxFeePerGas;
+          const cost = headroom(gas) * maxFeePerGas;
           const unaffordable = cost > balance;
           if (unaffordable || (price !== undefined && (gas * gasPrice * price) / WAD > MAX_DEPLOY_USD)) {
             span.setAttribute("exa.delayed", true);
