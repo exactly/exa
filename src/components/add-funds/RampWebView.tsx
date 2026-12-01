@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import type { SyntheticEvent } from "react";
 import { Platform } from "react-native";
 import { WebView } from "react-native-webview";
@@ -25,9 +25,32 @@ export default function RampWebView({
     },
     [onRedirect],
   );
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const listener = ({ source, data }: MessageEvent<unknown>) => {
+      if (source !== frameRef.current?.contentWindow || typeof data !== "object" || !data || !("name" in data)) return;
+      if (data.name === "complete" || data.name === "fail" || data.name === "exit") handleRedirect(redirectURL);
+      if (data.name === "error") {
+        onError?.();
+        const error = "error" in data && typeof data.error === "object" && data.error ? data.error : {};
+        report(uri, "code" in error ? String(error.code) : "error");
+      }
+    };
+    window.addEventListener("message", listener);
+    return () => window.removeEventListener("message", listener);
+  }, [handleRedirect, onError, redirectURL, uri]);
   if (Platform.OS === "web") {
+    const widget = new URL(uri);
+    const embed = widget.hostname.endsWith(".withpersona.com") && widget.pathname === "/verify"; // cspell:ignore withpersona
+    if (embed) {
+      widget.pathname = "/widget";
+      widget.searchParams.set("iframe-origin", window.location.origin);
+    }
     return React.createElement("iframe", {
-      src: uri,
+      ref: frameRef,
+      src: embed ? widget.href : uri,
+      allow: embed ? "camera; microphone" : undefined,
       style: { flex: 1, border: "none", width: "100%", height: "100%" },
       onLoad: (event: SyntheticEvent<HTMLIFrameElement>) => {
         try {
