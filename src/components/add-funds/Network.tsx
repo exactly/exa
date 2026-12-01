@@ -5,32 +5,33 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
-import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-query";
-import { getBytecode } from "@wagmi/core/actions";
-import { arbitrum, base, bsc, mainnet, optimism, polygon } from "viem/chains";
+import { useQuery } from "@tanstack/react-query";
+import { optimism } from "viem/chains";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import AddFundsOption from "./AddFundsOption";
 import ReceiveGuideSheet from "./ReceiveGuideSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { presentArticle } from "../../utils/intercom";
-import { lifiChainsOptions, lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
+import { lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
+import networkNames from "../../utils/networkNames";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
+import { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
-import exaConfig from "../../utils/wagmi/exa";
+import useReceiveNetworks from "../../utils/useReceiveNetworks";
 import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
+import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
 import type { CardDetails } from "../../utils/server";
-import type { Credential } from "@exactly/common/validation";
 
 export default function Network() {
   const router = useRouter();
@@ -43,16 +44,15 @@ export default function Network() {
     symbol: string;
     variant: "bridge" | "bridgeSwap" | "swap";
   }>();
-  const { data: lifiChains } = useQuery(lifiChainsOptions);
   const { data: tokens } = useQuery(lifiTokensOptions);
-  const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
   const { data: bridgeAcknowledged } = useQuery<boolean>({ queryKey: ["settings", "bridge-needed-shown"] });
   const { data: swapAcknowledged } = useQuery<boolean>({ queryKey: ["settings", "swap-needed-shown"] });
   const { data: bridgeSwapAcknowledged } = useQuery<boolean>({ queryKey: ["settings", "bridge-swap-needed-shown"] });
   const { supportedAssets, isPending } = useMarkets();
   const allowlists = useAllowlists();
-  const symbols = useMemo(() => {
+  const { markets: networkMarkets, loading } = useNetworkMarkets();
+  const matches = useMemo(() => {
     const matched = new Map<number, string>();
     for (const token of tokens ?? []) {
       const correlated =
@@ -64,54 +64,63 @@ export default function Network() {
     }
     return matched;
   }, [tokens, allowlists, asset]);
-  const sorted = useMemo(() => {
-    const others = (lifiChains ?? []).filter(
-      (c) =>
-        c.id !== chain.id &&
-        c.mainnet &&
-        symbols.has(c.id) &&
-        alchemyChains.get(c.id)?.smartAccount &&
-        !alchemyChains.get(c.id)?.testnet,
-    );
-    const pinned: number[] = [mainnet.id, base.id, arbitrum.id, polygon.id, bsc.id].filter((id) => id !== chain.id);
-    return [
-      ...pinned.flatMap((id) => others.find((c) => c.id === id) ?? []),
-      ...others.filter((c) => !pinned.includes(c.id)).sort((a, b) => a.name.localeCompare(b.name)),
-    ];
-  }, [lifiChains, symbols]);
-  const deployable = useQueries({
-    queries: sorted.map(({ id }) =>
-      queryOptions({
-        queryKey: ["factory", credential?.factory, id],
-        queryFn: credential
-          ? async () => !!(await getBytecode(exaConfig, { address: credential.factory, chainId: id }))
-          : skipToken,
-        staleTime: (query) => (query.state.data ? Infinity : 24 * 60 * 60 * 1000),
-        gcTime: Infinity,
-        retry: false,
-      }),
-    ),
-    combine: (results) => sorted.filter((c, index) => results[index]?.data),
-  });
+  const remotes = useMemo(
+    () =>
+      new Set(
+        [...networkMarkets].flatMap(([id, markets]) =>
+          id !== chain.id &&
+          markets?.some(
+            ({ isFrozen, nonCollateral, symbol }) =>
+              !isFrozen &&
+              !nonCollateral &&
+              symbol !== "exaDAI" &&
+              (symbol === "exaWETH" ? "ETH" : symbol.slice(3)) === asset,
+          )
+            ? [id]
+            : [],
+        ),
+      ),
+    [networkMarkets, asset],
+  );
+  const others = useMemo(() => new Set([...matches.keys()].filter((id) => !remotes.has(id))), [matches, remotes]);
+  const { networks: deployable } = useReceiveNetworks(others);
   if (!asset) return <Redirect href="/add-funds/assets" />;
   const collateral = supportedAssets.includes(asset);
-  const receivable = isPending || !tokens || collateral || symbols.has(chain.id);
-  function navigate(chainId: number, symbol: string) {
+  const receivable = isPending || !tokens || collateral || matches.has(chain.id);
+  const usable = [...chains.values()].filter(({ id }) => (id === chain.id ? collateral : remotes.has(id)));
+  const native = usable.length > 0 ? usable : receivable ? [chain] : [];
+  const names = networkNames(
+    t,
+    native.map(({ name }) => name),
+  );
+  const receiving = usable.length > 0 && receivable && !usable.some(({ id }) => id === chain.id) ? [chain] : [];
+  const listed = [...receiving, ...deployable];
+  const settled = !isPending && [...chains.keys()].every((id) => id === chain.id || !loading.has(id));
+  function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {
+    const target = variant === "bridge" ? { target: names } : {};
     router.push({
       pathname: "/add-funds/add-crypto",
-      params: chainId === chain.id ? { asset, symbol } : { asset, chainId: String(chainId), symbol },
+      params:
+        chainId === chain.id ? { asset, symbol, ...target } : { asset, chainId: String(chainId), symbol, ...target },
     });
   }
   function selectNetwork(chainId: number) {
     const supported = isPending || supportedAssets.includes(asset);
-    const symbol = chainId === chain.id && supported ? asset : (symbols.get(chainId) ?? asset);
-    const variant = chainId === chain.id ? (supported ? undefined : "swap") : supported ? "bridge" : "bridgeSwap";
+    const usableHere = chainId === chain.id ? supported : remotes.has(chainId);
+    const symbol = usableHere && (chainId === chain.id || asset === "ETH") ? asset : (matches.get(chainId) ?? asset);
+    const variant = usableHere
+      ? undefined
+      : usable.length > 0
+        ? "bridge"
+        : chainId === chain.id
+          ? "swap"
+          : "bridgeSwap";
     const acknowledged = { bridge: bridgeAcknowledged, bridgeSwap: bridgeSwapAcknowledged, swap: swapAcknowledged };
     if (variant && !acknowledged[variant]) {
       setPending({ chainId, symbol, variant });
       return;
     }
-    navigate(chainId, symbol);
+    navigate(chainId, symbol, variant);
   }
   return (
     <SafeView fullScreen backgroundColor="backgroundMild" paddingBottom="s0">
@@ -145,33 +154,44 @@ export default function Network() {
           contentContainerStyle={{ paddingBottom: insets.bottom + getTokens().space.s4.val }}
         >
           <YStack gap="s7">
-            {receivable && (
+            {!settled && (
+              <YStack gap="s4">
+                <Skeleton height={20} width={160} />
+                <Skeleton height={56} width="100%" />
+              </YStack>
+            )}
+            {settled && native.length > 0 && (
               <YStack gap="s4">
                 <YStack gap="s2">
                   <Text emphasized primary headline>
-                    {t("Native network")}
+                    {usable.length > 0 ? t("Exa Card networks") : t("Native network")}
                   </Text>
                   <Text footnote secondary>
                     {t(
-                      collateral
+                      usable.length > 0
                         ? card === null
                           ? "Deposit {{asset}} on {{chain}} to activate your Exa Card."
                           : "{{asset}} on {{chain}} can be used with your Exa Card. It serves as collateral, earns yield and increases your credit limit."
                         : "{{asset}} on {{chain}} can’t be used with your Exa Card. Once it arrives, swap it in-app to a collateral asset.",
-                      { asset, chain: chain.name },
+                      { asset, chain: names },
                     )}
                   </Text>
                 </YStack>
-                <AddFundsOption
-                  icon={<ChainLogo chainId={chain.id} size={24} />}
-                  title={chain.id === optimism.id ? "Optimism" : chain.name}
-                  subtitle={chain.id === optimism.id ? optimism.name : undefined}
-                  badge={t("Recommended")}
-                  onPress={() => selectNetwork(chain.id)}
-                />
+                <YStack gap="s3_5">
+                  {native.map(({ id, name }) => (
+                    <AddFundsOption
+                      key={id}
+                      icon={<ChainLogo chainId={id} size={24} />}
+                      title={id === optimism.id ? "Optimism" : name}
+                      subtitle={id === optimism.id ? optimism.name : undefined}
+                      badge={t("Recommended")}
+                      onPress={() => selectNetwork(id)}
+                    />
+                  ))}
+                </YStack>
               </YStack>
             )}
-            {deployable.length > 0 && (
+            {settled && listed.length > 0 && (
               <YStack gap="s4">
                 <YStack gap="s2">
                   <Text emphasized primary headline>
@@ -179,19 +199,20 @@ export default function Network() {
                   </Text>
                   <Text footnote secondary>
                     {t(
-                      collateral
+                      usable.length > 0
                         ? "{{asset}} on these networks can’t be used with your Exa Card. Once it arrives, bridge it in-app to {{chain}}."
                         : "{{asset}} on these networks can’t be used with your Exa Card. Once it arrives, bridge it in-app to {{chain}} and swap it to a collateral asset.",
-                      { asset, chain: chain.name },
+                      { asset, chain: usable.length > 0 ? names : chain.name },
                     )}
                   </Text>
                 </YStack>
                 <YStack gap="s3_5">
-                  {deployable.map((c) => (
+                  {listed.map((c) => (
                     <AddFundsOption
                       key={c.id}
                       icon={<ChainLogo chainId={c.id} size={24} />}
-                      title={c.name}
+                      title={c.id === optimism.id ? "Optimism" : c.name}
+                      subtitle={c.id === optimism.id ? optimism.name : undefined}
                       onPress={() => selectNetwork(c.id)}
                     />
                   ))}
@@ -205,15 +226,16 @@ export default function Network() {
           variant={pending?.variant ?? "bridge"}
           asset={asset}
           symbol={pending?.symbol ?? asset}
+          target={usable.length > 0 ? names : chain.name}
           chainId={pending && pending.chainId !== chain.id ? pending.chainId : undefined}
           network={
-            pending?.chainId === chain.id ? chain.name : (sorted.find((c) => c.id === pending?.chainId)?.name ?? "")
+            pending?.chainId === chain.id ? chain.name : (listed.find((c) => c.id === pending?.chainId)?.name ?? "")
           }
           onClose={() => setPending(undefined)}
           onContinue={(hide) => {
             if (pending) {
               if (hide) queryClient.setQueryData(["settings", settingsKeys[pending.variant]], true);
-              navigate(pending.chainId, pending.symbol);
+              navigate(pending.chainId, pending.symbol, pending.variant);
             }
             setPending(undefined);
           }}

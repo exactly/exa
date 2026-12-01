@@ -11,7 +11,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import EducationSheet from "./EducationSheet";
@@ -53,16 +53,20 @@ export default function AddCrypto() {
     asset: assetParameter,
     chainId: chainIdParameter,
     symbol: symbolParameter,
+    target: targetParameter,
   } = useLocalSearchParams();
   const currency = typeof currencyParameter === "string" ? currencyParameter : "";
   const network = typeof networkParameter === "string" ? networkParameter : "";
   const asset = typeof assetParameter === "string" ? assetParameter : "";
   const symbol = typeof symbolParameter === "string" && symbolParameter ? symbolParameter : asset;
+  const target = typeof targetParameter === "string" ? targetParameter : "";
   const parsed = Number(chainIdParameter);
   const receiveChainId =
     typeof chainIdParameter === "string" && Number.isInteger(parsed) && parsed > 0 && parsed !== chain.id
       ? parsed
       : undefined;
+  const card = !!receiveChainId && chains.has(receiveChainId);
+  const { supportedAssets: cardAssets, isPending: cardPending } = useMarkets({ enabled: card }, receiveChainId);
   const isBridge = provider === "bridge" && !!currency && !!network;
 
   const { data, isError, isFetching, refetch } = useQuery({
@@ -82,7 +86,7 @@ export default function AddCrypto() {
   const { data: receiveChain } = useQuery({
     ...lifiChainsOptions,
     enabled: !!receiveChainId,
-    select: (chains) => chains.find((c) => c.id === receiveChainId),
+    select: (list) => list.find((c) => c.id === receiveChainId),
   });
 
   const address = isBridge ? depositAddress : accountAddress;
@@ -258,23 +262,25 @@ export default function AddCrypto() {
             <View flexGrow={1} />
             <YStack gap="s3_5">
               {isBridge && <BridgeDisclaimer />}
-              {!!asset && (other || !!receiveChainId) && (
+              {!!asset && (receiveChainId ? !(card && (cardPending || cardAssets.includes(symbol))) : other) && (
                 <Callout
                   background="interactiveBaseInformationSoftDefault"
                   icon={<Info size={16} width={16} height={16} color="uiInfoSecondary" />}
                 >
                   <Text caption2 color="uiInfoSecondary">
-                    {other
-                      ? receiveChainId
-                        ? t(
-                            "Once received, you'll need to bridge and swap {{asset}} to a supported asset on {{chain}}.",
-                            { asset, chain: chain.name },
-                          )
-                        : t("Once received, you'll need to swap {{asset}} to a supported asset.", { asset })
-                      : t("Once received, you'll need to bridge to {{asset}} on {{chain}}.", {
-                          asset,
-                          chain: chain.name,
-                        })}
+                    {target
+                      ? t("Once received, you'll need to bridge to {{asset}} on {{chain}}.", { asset, chain: target })
+                      : other
+                        ? receiveChainId
+                          ? t(
+                              "Once received, you'll need to bridge and swap {{asset}} to a supported asset on {{chain}}.",
+                              { asset, chain: chain.name },
+                            )
+                          : t("Once received, you'll need to swap {{asset}} to a supported asset.", { asset })
+                        : t("Once received, you'll need to bridge to {{asset}} on {{chain}}.", {
+                            asset,
+                            chain: chain.name,
+                          })}
                   </Text>
                 </Callout>
               )}
