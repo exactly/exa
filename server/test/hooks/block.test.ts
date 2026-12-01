@@ -14,7 +14,7 @@ import { Redis } from "ioredis";
 import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
-import { parse } from "valibot";
+import { parse, ValiError } from "valibot";
 import {
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
@@ -1926,6 +1926,31 @@ describe("legacy withdraw", () => {
     expect(zadd.mock.calls.filter((call) => call[0] === "proposals" && call[2].includes(account))).toHaveLength(1);
     expect(setAttribute).not.toHaveBeenCalledWith("exa.unknown", expect.anything());
     expect(capturedFor(account)).toEqual([]);
+  });
+
+  it("reports proposals of unknown type as validation errors", async () => {
+    const account = await createFactoryAccount();
+    const payload = await payloadAtHead(1n, account);
+    const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
+    payload.json.event.data.block.logs = [
+      {
+        ...proposedLog(account),
+        data: encodeAbiParameters(
+          proposed.inputs.filter(({ indexed }) => !indexed),
+          [99, 1n, encodeAbiParameters([{ type: "address" }], [account]), 1n],
+        ),
+      },
+    ];
+    const zadd = spyZadd();
+
+    const response = await appClient.index.$post(payload);
+
+    expect(response.status).toBe(200);
+    expect(zadd.mock.calls.filter((call) => call[0] === "proposals" && call[2].includes(account))).toStrictEqual([]);
+    const reports = vi.mocked(captureException).mock.calls.filter(([error]) => error instanceof ValiError);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.[1]).toStrictEqual({ level: "error" });
+    expect(inspect(reports[0]?.[0], { depth: Infinity })).toContain("proposalType");
   });
 
   it("looks up each factory account once", async () => {

@@ -233,7 +233,7 @@ export default function hook({
           .map((event) => {
             const p = v.safeParse(Proposal, { ...event.args, timestamp });
             if (p.success) return p.output;
-            captureException(p.issues, { level: "error" });
+            captureException(new v.ValiError(p.issues), { level: "error" });
             return null;
           })
           .filter((x) => x !== null)
