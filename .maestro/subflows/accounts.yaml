@@ -22,6 +22,14 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Continue
 - assertVisible: Open your Bridge virtual account
 - tapOn: Accept and continue
+- tapOn: Continue
+- assertVisible: Bridge verification 1
+- tapOn: Save and exit
+- assertVisible: Progress saved
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- tapOn: Continue
+- assertVisible: Bridge verification 2
+- tapOn: Submit
 - assertVisible: USD Account details
 - assertVisible: "900000000001"
 - tapOn: Fees and transfer times

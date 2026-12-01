@@ -10,6 +10,8 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertVisible: Send USD using your USDC
       - tapOn: Continue
       - tapOn: Accept and continue
+      - tapOn: Continue
+      - tapOn: Submit
 - tapOn: Transfer to a new beneficiary
 - tapOn: ACH
 - tapOn: Continue
