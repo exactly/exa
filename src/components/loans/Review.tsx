@@ -6,7 +6,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, Separator, Square, XStack, YStack } from "tamagui";
 
 import { parse } from "valibot";
-import { encodeAbiParameters, encodeFunctionData, maxUint256, type Address, type Hex } from "viem";
+import { encodeAbiParameters, encodeFunctionData, type Address, type Hex } from "viem";
 import { useBytecode, useSendCalls } from "wagmi";
 
 import chain, { previewerAddress } from "@exactly/common/generated/chain";
@@ -32,6 +32,7 @@ import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useInsets from "../../utils/useInsets";
 import useInstallments from "../../utils/useInstallments";
+import useMarkets from "../../utils/useMarkets";
 import useProposalManager from "../../utils/useProposalManager";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -65,13 +66,23 @@ export default function Review() {
     maxInstallments,
     isFetching: isAssetPending,
   } = useAsset(market);
+  const { isError: isMarketsError, refetch: refetchMarkets } = useMarkets();
 
   const symbol = assetMarket?.symbol.slice(3) === "WETH" ? "ETH" : assetMarket?.symbol.slice(3);
   const singleInstallment = count === 1;
 
-  const { data: bytecode } = useBytecode({ address, chainId: chain.id, query: { enabled: !!address } });
+  const { data: bytecode, isFetching: isBytecodeFetching } = useBytecode({
+    address,
+    chainId: chain.id,
+    query: { enabled: !!address },
+  });
 
-  const { data: borrow, isPending: isBorrowPending } = useReadPreviewerPreviewBorrowAtMaturity({
+  const {
+    data: borrow,
+    isFetching: isBorrowFetching,
+    isError: isBorrowError,
+    refetch: refetchBorrow,
+  } = useReadPreviewerPreviewBorrowAtMaturity({
     address: previewerAddress,
     chainId: chain.id,
     args: market && maturity && amount ? [market, maturity, amount] : undefined,
@@ -114,7 +125,8 @@ export default function Review() {
       for (let index = 0; index < (count ?? 0); index++) {
         const borrowAmount = singleInstallment ? amount : split?.amounts[index];
         const borrowMaturity = BigInt(Number(maturity) + index * MATURITY_INTERVAL);
-        if (!borrowAmount) throw new Error("no installment amount");
+        const repayAmount = singleInstallment ? borrow?.assets : split?.installments[index];
+        if (!borrowAmount || !repayAmount) throw new Error("no installment amount");
         const data = encodeFunctionData({
           functionName: "propose",
           abi: [...upgradeableModularAccountAbi, ...exaPluginAbi],
@@ -128,7 +140,7 @@ export default function Review() {
                 { name: "maxAssets", internalType: "uint256", type: "uint256" },
                 { name: "receiver", internalType: "address", type: "address" },
               ],
-              [borrowMaturity, maxUint256, receiver],
+              [borrowMaturity, repayAmount + (repayAmount - borrowAmount + 1n) / 2n, receiver],
             ),
           ],
         });
@@ -163,7 +175,9 @@ export default function Review() {
       ? Number(split.effectiveRate) / 1e18
       : 0;
 
-  const pending = isAssetPending || (singleInstallment ? isBorrowPending : isInstallmentsPending);
+  const pending =
+    isAssetPending || isBytecodeFetching || (singleInstallment ? isBorrowFetching : isInstallmentsPending);
+  const retry = singleInstallment ? isBorrowError : isMarketsError;
   const processing = isProposingBorrowInstallments;
   const success = isProposingBorrowInstallmentsSuccess;
   const error = !!proposeBorrowInstallmentsError;
@@ -174,7 +188,7 @@ export default function Review() {
     !assetMarket ||
     !bytecode ||
     (!singleInstallment && !split) ||
-    (singleInstallment && !borrow);
+    (singleInstallment && !borrow && !retry);
   const statusMessage = error
     ? t("Funding failed")
     : success
@@ -369,15 +383,18 @@ export default function Review() {
               <Button
                 primary
                 onPress={() => {
-                  propose(undefined, {}).catch(reportError);
+                  if (retry) (singleInstallment ? refetchBorrow() : refetchMarkets()).catch(reportError);
+                  else propose(undefined, {}).catch(reportError);
                 }}
                 loading={pending}
                 disabled={disabled}
               >
                 <Button.Text>
-                  {receiver === address
-                    ? t("Confirm and receive {{symbol}}", { symbol })
-                    : t("Confirm and borrow {{symbol}}", { symbol })}
+                  {retry
+                    ? t("Retry")
+                    : receiver === address
+                      ? t("Confirm and receive {{symbol}}", { symbol })
+                      : t("Confirm and borrow {{symbol}}", { symbol })}
                 </Button.Text>
                 <Button.Icon>
                   <ArrowRight />

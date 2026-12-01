@@ -43,5 +43,9 @@ export default function useMarkets(
     get isPending() {
       return result.isPending;
     },
+    get isError() {
+      return result.isError;
+    },
+    refetch: result.refetch,
   };
 }
