@@ -1,4 +1,4 @@
-import { captureException, withScope } from "@sentry/core";
+import { captureException } from "@sentry/core";
 import {
   array,
   boolean,
@@ -272,16 +272,10 @@ export default function manteca(key: string, url: string) {
       (task) => task.required && task.status === "FAILED",
     );
     if (hasFailedTasks) {
-      withScope((scope) => {
-        scope.addEventProcessor((event) => {
-          if (event.exception?.values?.[0]) event.exception.values[0].type = "has failed tasks";
-          return event;
-        });
-        captureException(new Error("has failed tasks"), {
-          level: "warning",
-          fingerprint: ["{{ default }}", "has failed tasks"],
-          contexts: { onboarding: mantecaUser.onboarding },
-        });
+      captureException(new Error("has failed tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has failed tasks"],
+        contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
     }
@@ -289,16 +283,10 @@ export default function manteca(key: string, url: string) {
       (task) => task.required && task.status === "PENDING",
     );
     if (hasPendingTasks) {
-      withScope((scope) => {
-        scope.addEventProcessor((event) => {
-          if (event.exception?.values?.[0]) event.exception.values[0].type = "has pending tasks";
-          return event;
-        });
-        captureException(new Error("has pending tasks"), {
-          level: "warning",
-          fingerprint: ["{{ default }}", "has pending tasks"],
-          contexts: { onboarding: mantecaUser.onboarding },
-        });
+      captureException(new Error("has pending tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has pending tasks"],
+        contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
