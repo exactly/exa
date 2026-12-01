@@ -1,21 +1,29 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "react-native";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { getTokens, ScrollView, View, XStack, YStack } from "tamagui";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
+import Callout from "./Callout";
+import ChainLogo from "./ChainLogo";
+import IconButton from "./IconButton";
 import ModalSheet, { Inset } from "./ModalSheet";
 import SafeView from "./SafeView";
-import Button from "./StyledButton";
 import Text from "./Text";
-import View from "./View";
+import Logo from "../../assets/images/logo.svg";
 import { AlertTriangle } from "../../generated/icons/AlertTriangle";
+import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CheckCircle } from "../../generated/icons/CheckCircle";
-import { X } from "../../generated/icons/X";
+import { Info } from "../../generated/icons/Info";
 import { presentArticle } from "../../utils/intercom";
+import networkNames from "../../utils/networkNames";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
+import useReceiveNetworks, { useDeployable } from "../../utils/useReceiveNetworks";
+import QR from "../add-funds/QR";
 
 export default function CopyAddressSheet({
   open,
@@ -32,6 +40,7 @@ export default function CopyAddressSheet({
 }) {
   const { address: accountAddress } = useAccount();
   const { t } = useTranslation();
+  const address = overrideAddress ?? accountAddress;
   return (
     <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
@@ -42,66 +51,204 @@ export default function CopyAddressSheet({
           paddingHorizontal="s5"
           paddingTop="web:s7"
         >
-          <YStack gap="s7">
-            <YStack gap="s5">
-              <XStack gap="s3" alignItems="center">
-                <CheckCircle size={24} color="uiSuccessSecondary" />
-                <Text emphasized headline color="uiSuccessSecondary">
-                  {t("Address copied")}
-                </Text>
-              </XStack>
-              <Text secondary subHeadline>
-                {t("Double-check your address before sending funds to avoid losing them.")}
-              </Text>
-            </YStack>
-            <Text mono primary title2 textAlign="center">
-              {overrideAddress ?? accountAddress}
-            </Text>
-            <XStack
-              gap="s4"
-              alignItems="flex-start"
-              borderTopWidth={1}
-              borderTopColor="borderNeutralSoft"
-              paddingTop="s4_5"
-            >
-              <View>
-                <AlertTriangle size={16} width={16} height={16} color="uiWarningSecondary" />
-              </View>
-              <XStack flex={1}>
-                <Text caption2 color="uiNeutralPlaceholder">
-                  {asset
-                    ? t(
-                        "Only send {{crypto}} on {{network}}. Sending other assets or using other networks may cause permanent loss.",
-                        { crypto: asset, network: network ?? chain.name },
-                      )
-                    : t("Only send assets on {{chain}}. Sending funds from other networks may cause permanent loss.", {
-                        chain: network ?? chain.name,
-                      })}
-                  <Text
-                    cursor="pointer"
-                    emphasized
-                    caption2
-                    color="uiBrandSecondary"
-                    onPress={() => {
-                      presentArticle("8950801").catch(reportError);
-                    }}
-                  >
-                    {" "}
-                    {t("Learn more about adding funds.")}
-                  </Text>
-                </Text>
-              </XStack>
-            </XStack>
-            <Button secondary width="100%" onPress={onClose}>
-              <Button.Text>{t("Close")}</Button.Text>
-              <Button.Icon>
-                <X />
-              </Button.Icon>
-            </Button>
-          </YStack>
+          {asset ? (
+            <Copied
+              address={address}
+              warning={t(
+                "Only send {{crypto}} on {{network}}. Sending other assets or using other networks may cause permanent loss.",
+                { crypto: asset, network: network ?? chain.name },
+              )}
+              onClose={onClose}
+            />
+          ) : (
+            <Networks address={address} onClose={onClose} />
+          )}
         </SafeView>
         <Inset />
       </ScrollView>
     </ModalSheet>
   );
 }
+
+function Networks({ address, onClose }: { address?: string; onClose: () => void }) {
+  const { t } = useTranslation();
+  const [othersShown, setOthersShown] = useState(false);
+  const allowlists = useAllowlists();
+  const ids = useMemo(
+    () => new Set(allowedChains.filter((id) => !chains.has(id) && allowlists[String(id)]?.size)),
+    [allowlists],
+  );
+  const { networks: others, isPending } = useReceiveNetworks(ids);
+  const { deployable } = useDeployable(remotes);
+  const cardNetworks = [...chains.values()].filter(({ id }) => id === chain.id || deployable.has(id));
+  if (othersShown) {
+    return (
+      <YStack gap="s7">
+        <YStack gap="s4">
+          <XStack gap="s3" alignItems="center">
+            <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setOthersShown(false)} />
+            <Text emphasized headline primary flex={1}>
+              {t("Supported networks")}
+            </Text>
+          </XStack>
+          <Text subHeadline secondary>
+            {t(
+              "You can receive assets on these networks, but they can’t be used with your Exa Card. Once they arrive, bridge or swap them in-app to a collateral asset on {{networks}}.",
+              {
+                networks: networkNames(
+                  t,
+                  cardNetworks.map(({ name }) => name),
+                ),
+              },
+            )}
+          </Text>
+        </YStack>
+        <XStack flexWrap="wrap" gap="s4" justifyContent="center">
+          {others.map(({ id, name }) => (
+            <XStack
+              key={id}
+              gap="s2"
+              alignItems="center"
+              padding="s3"
+              borderWidth={1}
+              borderColor="borderNeutralMild"
+              borderRadius="r_0"
+            >
+              <ChainLogo chainId={id} size={24} />
+              <Text callout secondary>
+                {name}
+              </Text>
+            </XStack>
+          ))}
+        </XStack>
+        <Close onPress={onClose} />
+      </YStack>
+    );
+  }
+  return (
+    <Copied
+      address={address}
+      qr
+      warning={t("Only send on supported networks. Assets sent on any other network may be lost permanently.")}
+      onClose={onClose}
+    >
+      <YStack gap="s4" alignItems="center">
+        <YStack
+          alignSelf="stretch"
+          alignItems="center"
+          gap="s4_5"
+          paddingHorizontal="s6"
+          paddingVertical="s4"
+          borderRadius="r4"
+          backgroundColor="backgroundMild"
+        >
+          <Text emphasized footnote primary centered>
+            {t("Exa Card works with assets on")}
+          </Text>
+          <XStack flexWrap="wrap" gap="s4" justifyContent="center">
+            {cardNetworks.map(({ id, name }) => (
+              <XStack key={id} gap="s2" alignItems="center">
+                <ChainLogo chainId={id} size={32} />
+                <Text headline secondary>
+                  {name}
+                </Text>
+              </XStack>
+            ))}
+          </XStack>
+        </YStack>
+        {!isPending && others.length > 0 && (
+          <Pressable role="button" onPress={() => setOthersShown(true)} hitSlop={20}>
+            <XStack gap="s1" alignItems="center">
+              <Text footnote secondary>
+                {t("{{count}} more supported networks", { count: others.length })}
+              </Text>
+              <Info size={16} color="uiBrandSecondary" />
+            </XStack>
+          </Pressable>
+        )}
+      </YStack>
+    </Copied>
+  );
+}
+
+function Copied({
+  address,
+  children,
+  onClose,
+  qr,
+  warning,
+}: {
+  address?: string;
+  children?: React.ReactNode;
+  onClose: () => void;
+  qr?: boolean;
+  warning: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <YStack gap="s7">
+      <XStack gap="s3" alignItems="center">
+        <CheckCircle size={24} color="uiSuccessSecondary" />
+        <Text emphasized headline color="uiSuccessSecondary">
+          {t("Address copied")}
+        </Text>
+      </XStack>
+      {qr && address && (
+        <QR data={address} size={228}>
+          <View
+            width="s6"
+            height="s6"
+            borderRadius="r_0"
+            backgroundColor="grayscaleLight12"
+            alignItems="center"
+            justifyContent="center"
+          >
+            <Logo
+              width={getTokens().iconSize.sm.val}
+              height={getTokens().iconSize.sm.val}
+              color={getTokens().color.grayscaleLight1.val}
+            />
+          </View>
+        </QR>
+      )}
+      <Text mono primary title2 textAlign="center">
+        {address}
+      </Text>
+      {children}
+      <Callout
+        background="interactiveBaseWarningSoftDefault"
+        icon={<AlertTriangle size={16} width={16} height={16} color="uiWarningSecondary" />}
+      >
+        <Text caption2 primary>
+          {warning}{" "}
+          <Text
+            cursor="pointer"
+            caption2
+            color="uiWarningSecondary"
+            onPress={() => {
+              presentArticle("8950801").catch(reportError);
+            }}
+          >
+            {t("Learn more about adding funds.")}
+          </Text>
+        </Text>
+      </Callout>
+      <Close onPress={onClose} />
+    </YStack>
+  );
+}
+
+function Close({ onPress }: { onPress: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <XStack alignSelf="center">
+      <Pressable role="button" onPress={onPress} hitSlop={20}>
+        <Text emphasized footnote color="interactiveTextBrandDefault">
+          {t("Close")}
+        </Text>
+      </Pressable>
+    </XStack>
+  );
+}
+
+const remotes = [...chains.keys()].filter((id) => id !== chain.id);
