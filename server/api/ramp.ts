@@ -35,6 +35,7 @@ import { credentials } from "../database/schema";
 import { BusinessApplicationError } from "../utils/panda";
 import {
   ADDRESS_TEMPLATE,
+  getAllowedMantecaIds,
   IdClassToBridge,
   IdentificationClasses,
   isMissingOrNull,
@@ -396,11 +397,43 @@ export default function route({
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
-              captureException(error, { level: "error", contexts: { credential } });
+              if (!(error instanceof Error && error.message === Manteca.ErrorCodes.NO_DOCUMENT)) {
+                captureException(error, { level: "error", contexts: { credential } });
+              }
               if (error instanceof Error && Object.values(Manteca.ErrorCodes).includes(error.message)) {
                 switch (error.message) {
-                  case Manteca.ErrorCodes.NO_DOCUMENT:
+                  case Manteca.ErrorCodes.NO_DOCUMENT: {
+                    const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
+                    const idClass = verification?.attributes.fields?.["selected-id-class-1"];
+                    const documents = is(object({ country: string(), idClasses: array(string()) }), error.cause)
+                      ? error.cause
+                      : undefined;
+                    const allowed =
+                      !!documents && !!getAllowedMantecaIds(documents.country)?.some(({ id }) => id === idClass);
+                    const documented = allowed && verification?.attributes.status === "approved";
+                    if (
+                      ((verification?.attributes.status === "completed" ||
+                        verification?.attributes.status === "needs_review") &&
+                        (allowed || !idClass)) ||
+                      (allowed && syncing(verification))
+                    ) {
+                      return c.json({ code: "pending" }, 200);
+                    }
+                    const message = documented
+                      ? typeof idClass === "string" && documents.idClasses.includes(idClass)
+                        ? "document unusable"
+                        : "document not added"
+                      : error.message;
+                    captureException(documented ? new Error(message, { cause: error }) : error, {
+                      level: documented ? "error" : "warning",
+                      fingerprint: ["{{ default }}", message],
+                      contexts: {
+                        credential,
+                        inquiry: { id: verification?.id, status: verification?.attributes.status, idClass },
+                      },
+                    });
                     return c.json({ code: error.message }, 400);
+                  }
                   case Manteca.ErrorCodes.INVALID_LEGAL_ID: {
                     const { inquiryId, sessionToken } = await getOrCreateInquiry(
                       credentialId,

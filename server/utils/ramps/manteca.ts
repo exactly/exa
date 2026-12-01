@@ -447,11 +447,12 @@ export default function manteca(key: string, url: string) {
       countryCode,
     );
     if (!identityDocument) {
-      captureException(new Error("no identity document"), {
-        level: "error",
-        contexts: { details: { account, credentialId } },
+      throw new Error(ErrorCodes.NO_DOCUMENT, {
+        cause: {
+          country: countryCode,
+          idClasses: personaAccount.attributes.fields.documents.value.map(({ value }) => value.id_class.value),
+        },
       });
-      throw new Error(ErrorCodes.NO_DOCUMENT);
     }
 
     if (!mantecaUser) {

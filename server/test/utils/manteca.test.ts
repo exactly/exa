@@ -686,7 +686,15 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
       vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
-      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.NO_DOCUMENT);
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(
+        new Error(ErrorCodes.NO_DOCUMENT, {
+          cause: {
+            country: mockPersonaAccount.attributes["country-code"],
+            idClasses: [mockIdentityDocument.id_class.value],
+          },
+        }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws when front document URL not found", async () => {

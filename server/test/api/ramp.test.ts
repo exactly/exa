@@ -1131,7 +1131,8 @@ describe("ramp api", () => {
       });
 
       it("returns 400 with new inquiry for invalid legal id when no existing inquiry", async () => {
-        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error(manteca.ErrorCodes.INVALID_LEGAL_ID));
+        const error = new Error(manteca.ErrorCodes.INVALID_LEGAL_ID);
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
@@ -1157,6 +1158,10 @@ describe("ramp api", () => {
           sessionToken: "token_xyz",
         });
         expect(persona.createInquiry).toHaveBeenCalledTimes(1);
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "error",
+          contexts: { credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown },
+        });
       });
 
       it("resumes existing inquiry for invalid legal id when inquiry is resumable", async () => {
@@ -1219,8 +1224,11 @@ describe("ramp api", () => {
         expect(persona.createInquiry).toHaveBeenCalledTimes(1);
       });
 
-      it("returns 400 for no document error", async () => {
-        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error(manteca.ErrorCodes.NO_DOCUMENT));
+      it("returns 400 for no document error when no id class inquiry exists", async () => {
+        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getAccount");
 
         const response = await appClient.index.$post(
           { json: { provider: "manteca" } },
@@ -1229,6 +1237,256 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+        expect(persona.getAccount).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "no document"],
+          contexts: {
+            credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+            inquiry: { id: undefined, status: undefined, idClass: undefined },
+          },
+        });
+      });
+
+      it.each([
+        ["declined", 120_000, "id"],
+        ["failed", 120_000, "id"],
+        ["approved", 10_000, "dl"],
+        ["approved", 600_000, "dl"],
+      ] as const)(
+        "returns 400 for no document error when id class inquiry is %s decisioned %i ms ago with %s",
+        async (status, age, idClass) => {
+          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_doc_old",
+            type: "inquiry" as const,
+            attributes: {
+              status,
+              "reference-id": "ramp-test",
+              "decisioned-at": new Date(Date.now() - age).toISOString(),
+              fields: { "selected-id-class-1": idClass },
+            },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+            level: "warning",
+            fingerprint: ["{{ default }}", "no document"],
+            contexts: {
+              credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+              inquiry: { id: "inq_doc_old", status, idClass },
+            },
+          });
+        },
+      );
+
+      it.each([
+        ["no country", undefined],
+        ["unsupported country", { country: "XX", idClasses: ["id"] }],
+      ])("returns 400 for no document error with %s", async (_, cause) => {
+        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause });
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_doc_new",
+          type: "inquiry" as const,
+          attributes: {
+            status: "approved" as const,
+            "reference-id": "ramp-test",
+            "decisioned-at": new Date(Date.now() - 10_000).toISOString(),
+            fields: { "selected-id-class-1": "id" },
+          },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "no document"],
+          contexts: {
+            credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+            inquiry: { id: "inq_doc_new", status: "approved", idClass: "id" },
+          },
+        });
+      });
+
+      it.each([
+        ["no documents", []],
+        ["only documents of another class", ["dl"]],
+      ])(
+        "reports document not added when approved manteca document never reached an account with %s",
+        async (_, idClasses) => {
+          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses } });
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_doc_lost",
+            type: "inquiry" as const,
+            attributes: {
+              status: "approved" as const,
+              "reference-id": "ramp-test",
+              "decisioned-at": new Date(Date.now() - 600_000).toISOString(),
+              fields: { "selected-id-class-1": "id" },
+            },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("document not added", { cause: error }), {
+            level: "error",
+            fingerprint: ["{{ default }}", "document not added"],
+            contexts: {
+              credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+              inquiry: { id: "inq_doc_lost", status: "approved", idClass: "id" },
+            },
+          });
+        },
+      );
+
+      it("reports document unusable when approved manteca document reached the account unusable", async () => {
+        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: ["id"] } });
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_doc_unusable",
+          type: "inquiry" as const,
+          attributes: {
+            status: "approved" as const,
+            "reference-id": "ramp-test",
+            "decisioned-at": new Date(Date.now() - 600_000).toISOString(),
+            fields: { "selected-id-class-1": "id" },
+          },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("document unusable", { cause: error }), {
+          level: "error",
+          fingerprint: ["{{ default }}", "document unusable"],
+          contexts: {
+            credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+            inquiry: { id: "inq_doc_unusable", status: "approved", idClass: "id" },
+          },
+        });
+      });
+
+      it.each(["completed", "needs_review"] as const)(
+        "returns pending for no document when id class inquiry is %s",
+        async (status) => {
+          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_doc_done",
+            type: "inquiry" as const,
+            attributes: { status, "reference-id": "ramp-test", fields: { "selected-id-class-1": "id" } },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+          expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(["completed", "needs_review"] as const)(
+        "returns pending for no document when id class inquiry is %s without id class yet",
+        async (status) => {
+          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_doc_unknown",
+            type: "inquiry" as const,
+            attributes: { status, "reference-id": "ramp-test" },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(["completed", "needs_review"] as const)(
+        "returns 400 for no document when id class inquiry is %s with an unusable id class",
+        async (status) => {
+          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_doc_unusable",
+            type: "inquiry" as const,
+            attributes: { status, "reference-id": "ramp-test", fields: { "selected-id-class-1": "dl" } },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+            level: "warning",
+            fingerprint: ["{{ default }}", "no document"],
+            contexts: {
+              credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown,
+              inquiry: { id: "inq_doc_unusable", status, idClass: "dl" },
+            },
+          });
+        },
+      );
+
+      it("returns pending for no document while persona adds the approved document", async () => {
+        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_doc_approved",
+          type: "inquiry" as const,
+          attributes: {
+            status: "approved" as const,
+            "reference-id": "ramp-test",
+            "decisioned-at": new Date(Date.now() - 10_000).toISOString(),
+            fields: { "selected-id-class-1": "id" },
+          },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+        expect(captureException).not.toHaveBeenCalled();
       });
     });
 
