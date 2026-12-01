@@ -7,7 +7,7 @@ import { selectionAsync } from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { ScrollView, XStack, YStack, type ColorTokens } from "tamagui";
+import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -28,6 +28,7 @@ import { getRampQuote } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useMarkets from "../../utils/useMarkets";
 import AssetLogo from "../shared/AssetLogo";
+import Callout from "../shared/Callout";
 import ChainLogo from "../shared/ChainLogo";
 import CopyAddressSheet from "../shared/CopyAddressSheet";
 import IconButton from "../shared/IconButton";
@@ -402,30 +403,6 @@ function AssetChip({ assets, isPending, onPress }: { assets: string[]; isPending
         )}
       </XStack>
     </YStack>
-  );
-}
-
-function Callout({
-  background,
-  children,
-  icon,
-}: {
-  background: ColorTokens;
-  children: React.ReactNode;
-  icon: React.ReactElement;
-}) {
-  return (
-    <XStack
-      backgroundColor={background}
-      borderRadius="r5"
-      paddingHorizontal="s4"
-      paddingVertical="s3_5"
-      gap="s4"
-      alignItems="flex-start"
-    >
-      <View>{icon}</View>
-      <XStack flex={1}>{children}</XStack>
-    </XStack>
   );
 }
 
