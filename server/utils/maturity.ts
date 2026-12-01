@@ -133,18 +133,22 @@ function createWorker() {
             case "check-debts": {
               const check = parse(checkDebtsSchema, job.data);
               const maturity = (Math.floor(Date.now() / 1000 / MATURITY_INTERVAL) + 1) * MATURITY_INTERVAL;
-              const accounts = await database.query.credentials
+              const registered = await database.query.credentials
                 .findMany({ columns: { account: true }, orderBy: credentials.account })
                 .then((rows) => rows.map(({ account }) => parse(Address, account)));
+              const chunks = await scanChunks(maturity, check.window, Math.ceil(registered.length / chunkSize) + 1);
+              const planned = new Set(chunks.flatMap((chunk) => chunk ?? []));
+              const next = chunks.findLastIndex(Boolean) + 1;
+              const accounts = registered.filter((account) => !planned.has(account));
               const jobs = Array.from({ length: Math.ceil(accounts.length / chunkSize) }, (_, index) => ({
                 name: "scan-chunk",
                 data: {
                   accounts: accounts.slice(index * chunkSize, (index + 1) * chunkSize),
-                  chunkIndex: index,
+                  chunkIndex: next + index,
                   maturity,
                   window: check.window,
                 },
-                opts: { jobId: `maturity-scan-${maturity}-${check.window}-${index}` },
+                opts: { jobId: scanJobId(maturity, check.window, next + index) },
               }));
               if (jobs.length > 0)
                 await startSpan(
@@ -157,21 +161,17 @@ function createWorker() {
                     },
                   },
                   async (publishSpan) => {
-                    publishSpan.setAttribute(
-                      "messaging.message.id",
-                      await queue
-                        .addBulk(
-                          jobs.map(({ name, data, opts }) => ({
-                            name,
-                            data: {
-                              ...data,
-                              sentryBaggage: spanToBaggageHeader(publishSpan),
-                              sentryTrace: spanToTraceHeader(publishSpan),
-                            },
-                            opts,
-                          })),
-                        )
-                        .then((published) => published[0]?.id ?? job.id ?? job.name),
+                    publishSpan.setAttribute("messaging.message.id", scanJobId(maturity, check.window, next));
+                    await queue.addBulk(
+                      jobs.map(({ name, data, opts }) => ({
+                        name,
+                        data: {
+                          ...data,
+                          sentryBaggage: spanToBaggageHeader(publishSpan),
+                          sentryTrace: spanToTraceHeader(publishSpan),
+                        },
+                        opts,
+                      })),
                     );
                     publishSpan.setAttribute("messaging.message.body.size", Buffer.byteLength(JSON.stringify(jobs)));
                   },
@@ -405,4 +405,24 @@ function observe<T>(target: Worker<T>, name: typeof notificationQueueName | type
       captureException(error, { level: "error", extra: { job: job?.data } });
     });
   return target;
+}
+
+async function scanChunks(
+  maturity: number,
+  window: CheckDebts["window"],
+  width: number,
+  offset = 0,
+): Promise<(Address[] | undefined)[]> {
+  const batch = await Promise.all(
+    Array.from({ length: width }, (_, index) =>
+      queue
+        .getJob(scanJobId(maturity, window, offset + index))
+        .then((chunk) => chunk && parse(scanChunkSchema, chunk.data).accounts),
+    ),
+  );
+  return batch.some(Boolean) ? [...batch, ...(await scanChunks(maturity, window, width, offset + width))] : [];
+}
+
+function scanJobId(maturity: number, window: CheckDebts["window"], index: number) {
+  return `maturity-scan-${maturity}-${window}-${index}`;
 }

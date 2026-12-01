@@ -2,13 +2,24 @@ import sendPushNotificationMock from "../mocks/onesignal";
 import "../mocks/sentry";
 
 import { addBreadcrumb, captureException } from "@sentry/node";
-import { Queue, type Job } from "bullmq";
-import { inArray, like } from "drizzle-orm";
-import { parse } from "valibot";
-import { decodeFunctionData, encodeFunctionData, encodeFunctionResult, getAbiItem, multicall3Abi } from "viem";
+import { Queue, QueueEvents, type Job } from "bullmq";
+import { inArray, like, or } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { literal, looseObject, number, parse, parseJson, pipe, safeParse, string } from "valibot";
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  encodeFunctionResult,
+  getAbiItem,
+  hexToBytes,
+  multicall3Abi,
+  padHex,
+  zeroHash,
+} from "viem";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import deriveAddress from "@exactly/common/deriveAddress";
+import chain, { exaAccountFactoryAddress, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
@@ -16,6 +27,7 @@ import database, { credentials } from "../../database";
 import createMaturity, { closeQueue, reminders, setup } from "../../utils/maturity";
 import createOnesignal from "../../utils/onesignal";
 import { bullmq, close as closeRedis } from "../../utils/redis";
+import { finished, tip } from "../redis";
 
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
@@ -40,6 +52,7 @@ const notificationQueue = new Queue<{
   sentryTrace?: string;
   window: Window;
 }>("maturity-notifications", { connection: bullmq });
+const coordinatorEvents = new QueueEvents("maturity", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 const USDC = 1_000_000n;
 
 function insertAccounts(accounts: Address[]) {
@@ -85,6 +98,14 @@ function mockFixedBorrowPositionsMany(entries: [Address, Position][]) {
   );
 }
 
+async function readChain() {
+  const { default: publicClient } = await vi.importActual<typeof publicClientModule>("../../utils/publicClient");
+  mocks.readContract.mockImplementation((parameters: Parameters<typeof publicClient.readContract>[0]) =>
+    publicClient.readContract(parameters),
+  );
+  return publicClient;
+}
+
 function maturityFor(window: Window) {
   return Math.floor(Date.now() / 1000) + (window === "24h" ? 24 * 3600 - 1800 : 57 * 60);
 }
@@ -99,6 +120,19 @@ function testAccounts(length: number) {
     ),
   );
 }
+
+const registrations = testAccounts(768 * 3 + 1).map((owner) => {
+  const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
+  return {
+    account,
+    credential: {
+      ...credential(account, 0),
+      id: owner,
+      publicKey: new Uint8Array(hexToBytes(owner)),
+      factory: exaAccountFactoryAddress,
+    },
+  };
+});
 
 function nextMaturity() {
   const now = Math.floor(Date.now() / 1000);
@@ -142,23 +176,25 @@ async function waitForFailedJob<T extends object>(target: Queue<T>, id: string) 
   throw new Error("job timed out");
 }
 
-async function checkDone(name: string, data: CheckDebts, attempts = 1, delay = 1, wait = true) {
-  const job = await queue.add(name, data, { attempts, backoff: { type: "fixed", delay } });
-  if (!job.id) throw new Error("job id missing");
-
-  const result = await waitForCompletedJob(queue, job.id);
-  if (wait && name === "check-debts") await waitForScanJobs(nextMaturity(), data.window);
-  return result;
+async function coordinate(name: string, data: CheckDebts) {
+  const jobId = randomUUID();
+  const done = finished(coordinatorEvents, jobId);
+  await queue.add(name, data, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, jobId });
+  await done;
 }
 
-async function checkDoneAt(name: string, maturity: number, window: Window, attempts = 1, delay = 1) {
+async function checkDone(name: string, data: CheckDebts, wait = true) {
+  await coordinate(name, data);
+  if (wait && name === "check-debts") await waitForScanJobs(nextMaturity(), data.window);
+}
+
+async function checkDoneAt(name: string, maturity: number, window: Window) {
   const start = performance.now();
   vi.spyOn(Date, "now").mockImplementation(
     () => (maturity - (window === "24h" ? 23 * 3600 + 30 * 60 : 57 * 60)) * 1000 + performance.now() - start,
   );
-  let result: Awaited<ReturnType<typeof checkDone>>;
   try {
-    result = await checkDone(name, { window }, attempts, delay, false);
+    await checkDone(name, { window }, false);
     if (name === "check-debts") {
       await waitForScanJobs(maturity, window);
       if (!(await notificationQueue.isPaused()))
@@ -173,7 +209,6 @@ async function checkDoneAt(name: string, maturity: number, window: Window, attem
   } finally {
     vi.mocked(Date.now).mockRestore();
   }
-  return result;
 }
 
 async function addReminder(data: SendReminder, attempts = 1) {
@@ -204,6 +239,15 @@ function notificationJobs() {
 
 function scanJobs() {
   return queue.getJobs(["waiting", "active", "paused", "delayed", "completed", "failed"]);
+}
+
+async function scanChunks(maturity: number, window: Window) {
+  const jobs = await scanJobs();
+  return jobs
+    .filter(isScanJob)
+    .filter((job) => job.data.maturity === maturity && job.data.window === window)
+    .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex)
+    .map((job) => ({ id: job.id, accounts: job.data.accounts }));
 }
 
 function isScanJob(job: Job<CheckDebts | ScanChunk>): job is Job<ScanChunk> {
@@ -265,7 +309,12 @@ describe("worker", () => {
 
   afterAll(async () => {
     const results = [
-      ...(await Promise.allSettled([queue.close(), notificationQueue.close(), closeQueue()])),
+      ...(await Promise.allSettled([
+        coordinatorEvents.close(),
+        queue.close(),
+        notificationQueue.close(),
+        closeQueue(),
+      ])),
       ...(await Promise.allSettled([closeRedis()])),
     ];
     const errors = results.flatMap((result) => (result.status === "rejected" ? Array.of<unknown>(result.reason) : []));
@@ -280,7 +329,15 @@ describe("worker", () => {
     );
     await Promise.all(["check-debts-24h", "check-debts-1h"].map((id) => queue.removeJobScheduler(id)));
     await Promise.all([queue.obliterate(), notificationQueue.obliterate()]);
-    await database.delete(credentials).where(like(credentials.id, "maturity-test-%"));
+    await database.delete(credentials).where(
+      or(
+        like(credentials.id, "maturity-test-%"),
+        inArray(
+          credentials.id,
+          registrations.map(({ credential: { id } }) => id),
+        ),
+      ),
+    );
     await Promise.all([queue.resume(), notificationQueue.resume()]);
     vi.clearAllMocks();
     sendPushNotification.mockReset();
@@ -684,7 +741,7 @@ describe("worker", () => {
           },
         ]),
       );
-      const coordinator = await queue.add("check-debts", { window }, { attempts: 1 });
+      const coordinator = await queue.add("check-debts", { window }, coordinatorOptions);
       if (!coordinator.id) throw new Error("job id missing");
       await waitForCompletedJob(queue, coordinator.id);
       await vi.waitUntil(() => mocks.readContract.mock.calls.length === 1, 5000);
@@ -746,25 +803,136 @@ describe("worker", () => {
   it("does not duplicate scan chunks when the coordinator retries", async () => {
     const window = "24h";
     const maturity = nextMaturity();
-    const accounts = testAccounts(51);
+    const registered = registrations.slice(0, 51 + 768);
+    const accounts = registered.map(({ account }) => account);
 
     await notificationQueue.pause();
-    await insertAccounts(accounts);
-    mockFixedBorrowPositionsMany(accounts.map((account) => [account, [100n * USDC, 0n]]));
+    await database.insert(credentials).values(registered.slice(0, 51).map(({ credential: row }) => row));
+    await readChain();
 
     await checkDoneAt("check-debts", maturity, window);
+    const planned = await scanChunks(maturity, window);
+    await database.insert(credentials).values(registered.slice(51).map(({ credential: row }) => row));
     await checkDoneAt("check-debts", maturity, window);
-    await waitForScanJobs(maturity, window);
+    const chunks = await scanChunks(maturity, window);
+    const scanned = chunks.flatMap((chunk) => chunk.accounts);
 
-    const scans = await scanJobs();
-    const jobs = scans
-      .filter(isScanJob)
-      .filter((job) => job.data.maturity === maturity && job.data.window === window)
-      .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex);
-    expect(jobs.map((job) => job.id)).toStrictEqual(jobs.map((_, index) => scanJobId(maturity, window, index)));
-    expect(jobs.filter((job) => job.data.accounts.length > 768)).toStrictEqual([]);
-    const scanned = new Set(jobs.flatMap((job) => job.data.accounts));
-    expect(accounts.filter((account) => !scanned.has(account))).toStrictEqual([]);
+    expect(planned.map(({ id }) => id)).toStrictEqual(planned.map((_, index) => scanJobId(maturity, window, index)));
+    expect(
+      accounts.slice(0, 51).map((account) => planned.filter((chunk) => chunk.accounts.includes(account)).length),
+    ).toStrictEqual(accounts.slice(0, 51).map(() => 1));
+    expect(chunks.slice(0, planned.length)).toStrictEqual(planned);
+    expect(chunks.map(({ id }) => id)).toStrictEqual(chunks.map((_, index) => scanJobId(maturity, window, index)));
+    expect(chunks.filter((chunk) => chunk.accounts.length > 768)).toStrictEqual([]);
+    expect(new Set(scanned).size).toBe(scanned.length);
+    expect(accounts.filter((account) => !scanned.includes(account))).toStrictEqual([]);
+    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+  });
+
+  it("fills a chunk missing in the middle of a publish", async () => {
+    const window = "24h";
+    const maturity = nextMaturity();
+    const registered = registrations.slice(0, 768 * 2 + 1);
+    const extra = registrations.slice(768 * 2 + 1, 768 * 3 + 1);
+    const accounts = [...registered, ...extra].map(({ account }) => account);
+    const ids = [0, 1, 2].map((index) => scanJobId(maturity, window, index));
+    const error = new Error("redis error");
+    const send = bullmq.sendCommand.bind(bullmq);
+    const added: string[] = [];
+    let inserted: Promise<void> | undefined;
+    const chunkData = pipe(
+      string(),
+      parseJson(),
+      looseObject({ chunkIndex: number(), maturity: literal(maturity), window: literal(window) }),
+    );
+    const redis = vi.spyOn(bullmq, "sendCommand").mockImplementation((command, stream) => {
+      const [index] = command.args.flatMap((argument) => {
+        const chunk = safeParse(chunkData, String(argument));
+        return chunk.success ? [chunk.output.chunkIndex] : [];
+      });
+      const id = index === undefined ? undefined : ids[index];
+      if (id) added.push(id);
+      if (id !== ids[1] || added.length !== 2) return send(command, stream);
+      inserted = database
+        .insert(credentials)
+        .values(extra.map(({ credential: row }) => row))
+        .execute()
+        .then(() => {
+          command.reject(error);
+        });
+      stream?.write("");
+      return command.promise;
+    });
+    try {
+      await notificationQueue.pause();
+      await database.insert(credentials).values(registered.map(({ credential: row }) => row));
+      await readChain();
+      await checkDoneAt("check-debts", maturity, window);
+      await inserted;
+    } finally {
+      redis.mockRestore();
+    }
+    const chunks = await scanChunks(maturity, window);
+    const scanned = chunks.flatMap((chunk) => chunk.accounts);
+
+    expect(added).toStrictEqual(ids);
+    expect(chunks.map(({ id }) => id).slice(0, 2)).toStrictEqual([ids[0], ids[2]]);
+    expect(chunks.filter((chunk) => chunk.accounts.length > 768)).toStrictEqual([]);
+    expect(new Set(scanned).size).toBe(scanned.length);
+    expect(accounts.filter((account) => !scanned.includes(account))).toStrictEqual([]);
+    expect(vi.mocked(captureException)).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      extra: { job: { window } },
+    });
+  });
+
+  it("reads chunks past the first probe batch", async () => {
+    const window = "24h";
+    const maturity = nextMaturity();
+    const registered = registrations.slice(0, 4);
+
+    await notificationQueue.pause();
+    await readChain();
+    await registered.reduce(
+      (run, { credential: row }) =>
+        run.then(async () => {
+          await database.insert(credentials).values(row);
+          await checkDoneAt("check-debts", maturity, window);
+        }),
+      Promise.resolve(),
+    );
+    const chunks = await scanChunks(maturity, window);
+
+    expect(
+      registered.map(({ account }) => chunks.filter((chunk) => chunk.accounts.includes(account)).length),
+    ).toStrictEqual([1, 1, 1, 1]);
+    expect(chunks.map(({ id }) => id)).toStrictEqual(chunks.map((_, index) => scanJobId(maturity, window, index)));
+    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+  });
+
+  it("publishes the missing scan chunks of an interrupted publish", async () => {
+    const window = "24h";
+    const maturity = nextMaturity();
+    const registered = registrations.slice(0, 769);
+    const accounts = registered.map(({ account }) => account);
+
+    await notificationQueue.pause();
+    await database.insert(credentials).values(registered.map(({ credential: row }) => row));
+    await readChain();
+    await checkDoneAt("check-debts", maturity, window);
+    const planned = await scanChunks(maturity, window);
+    const missing = planned.slice(1).map(({ id }) => String(id));
+    await Promise.all(missing.map((id) => queue.remove(id)));
+    await checkDoneAt("check-debts", maturity, window);
+    const chunks = await scanChunks(maturity, window);
+    const scanned = chunks.flatMap((chunk) => chunk.accounts);
+
+    expect(missing.length).toBeGreaterThan(0);
+    expect(chunks[0]).toStrictEqual(planned[0]);
+    expect(chunks.map(({ id }) => id)).toStrictEqual(chunks.map((_, index) => scanJobId(maturity, window, index)));
+    expect(new Set(scanned).size).toBe(scanned.length);
+    expect(accounts.filter((account) => !scanned.includes(account))).toStrictEqual([]);
+    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
   });
 
   it("processes delayed scan chunks", async () => {
