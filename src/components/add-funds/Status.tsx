@@ -37,12 +37,13 @@ export default function Status() {
   const { t } = useTranslation();
   const router = useRouter();
 
-  const { currency, network, status, pending, provider, direction, acceptedTermsId } = useLocalSearchParams<{
+  const { currency, network, status, pending, poll, provider, direction, acceptedTermsId } = useLocalSearchParams<{
     acceptedTermsId?: string;
     currency?: string;
     direction?: string;
     network?: string;
     pending?: string;
+    poll?: string;
     provider?: string;
     status: string;
   }>();
@@ -69,14 +70,14 @@ export default function Status() {
 
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
   useQuery({
-    queryKey: ["ramp", "onboarding", "bridge", acceptedTermsId, currency, network, offramp],
+    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
     queryFn:
-      acceptedTermsId && currency && timedOut
+      (poll === "true" || !!acceptedTermsId) && currency && timedOut
         ? async ({ signal }) =>
             (await completeOnboarding(
               router,
               currency,
-              "bridge",
+              typedProvider,
               acceptedTermsId,
               network,
               offramp ? "offramp" : "onramp",
@@ -85,6 +86,7 @@ export default function Status() {
         : skipToken,
     refetchInterval: ({ state }) =>
       state.data === "pending" ? Math.min(5000 * 2 ** state.dataUpdateCount, 60_000) : false,
+    gcTime: 0,
   });
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });

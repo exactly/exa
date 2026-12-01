@@ -43,6 +43,7 @@ export default async function completeOnboarding(
         network,
         direction,
         acceptedTermsId: result.code === "pending" ? acceptedTermsId : undefined,
+        poll: result.code === "pending" ? "true" : undefined,
       },
     });
   } catch (error) {

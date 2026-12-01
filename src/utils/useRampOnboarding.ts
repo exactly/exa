@@ -66,7 +66,7 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
         return;
       }
 
-      if (kycCode === "ok") {
+      if (kycCode === "ok" || kycCode === "processing") {
         await completeOnboarding(router, currency, "manteca", undefined, undefined, direction);
         return;
       }
