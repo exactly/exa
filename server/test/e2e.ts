@@ -30,6 +30,7 @@ import path from "node:path";
 import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { parse } from "valibot";
 import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
@@ -159,8 +160,17 @@ describe("e2e", () => {
           const holds = new Map<string, { held: boolean; released: PromiseWithResolvers<void> }>();
           const { fetch } = app;
           app.fetch = async (request, ...rest) => {
-            const response = await fetch(request, ...rest);
             const { pathname } = new URL(request.url);
+            if (request.method === "POST" && pathname === "/hooks/panda") {
+              const payload: unknown = await request
+                .clone()
+                .json()
+                .catch(() => undefined);
+              if (payload && typeof payload === "object" && "id" in payload && typeof payload.id === "string") {
+                webhooks.set(payload.id, payload);
+              }
+            }
+            const response = await fetch(request, ...rest);
             if (request.method !== "POST" || pathname !== "/api/auth/authentication" || !response.ok) return response;
             const json = (await response.clone().json()) as { credentialId: string };
             const id = json.credentialId.toLowerCase();
@@ -317,6 +327,8 @@ async function certificate() {
   };
 }
 
+const webhooks = vi.hoisted(() => new Map<string, unknown>());
+
 vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) => {
   const original = await importOriginal();
   type Panda = ReturnType<typeof original.default>;
@@ -389,6 +401,13 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
         });
       }),
       getUser: vi.fn().mockImplementation((userId: string) => Promise.resolve(users.get(userId))),
+      getWebhook: vi.fn().mockImplementation((id: string) =>
+        Promise.resolve().then(() => ({
+          id,
+          requestBody: parse(original.Payload, webhooks.get(id)),
+          requestSentAt: new Date().toISOString(),
+        })),
+      ),
       getApplicationStatus: vi.fn().mockResolvedValue({ id: "pandaId", applicationStatus: "approved" }),
       setPIN: vi.fn().mockResolvedValue({}),
       updateCard: vi.fn().mockImplementation((update: { id: string }) => {
