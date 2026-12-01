@@ -27,7 +27,7 @@ import {
 import ProposalType from "@exactly/common/ProposalType";
 
 import InfoAlert from "./InfoAlert";
-import reportError from "../../utils/reportError";
+import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useExaPlugin from "../../utils/useExaPlugin";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -160,10 +160,12 @@ export default function PluginUpgrade() {
       }
       toast.success(t("Account upgraded!"), { duration: 1000 });
     },
+    meta: {
+      toast: (error) =>
+        classifyError(error).authKnown ? undefined : [t("Error upgrading account"), { duration: 1000 }],
+    },
     onError(error) {
-      if (!reportError(error).authKnown) {
-        toast.error(t("Error upgrading account"), { duration: 1000 });
-      }
+      reportError(error);
     },
   });
 
