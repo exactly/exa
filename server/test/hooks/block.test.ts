@@ -4199,6 +4199,34 @@ describe("pay", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("reports both synthetics and stops when the synthetic differs from the executed one", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock).mockResolvedValue(null);
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, id: "other", status: "CANCELLED" });
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
+
+      await appClient.index.$post(withLogs([payment]));
+
+      await run();
+
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund synthetic mismatch"), {
+        level: "error",
+        contexts: {
+          refund: {
+            account: payer,
+            userOpHash: opHash,
+            stored: synthetic.id,
+            current: "other",
+            status: "CANCELLED",
+          },
+        },
+      });
+    });
+
     it("doesn't refund a payment that executes after the lock read", async () => {
       const error = new ServiceError("Manteca", 503, "unavailable");
       const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockRejectedValueOnce(error).mockResolvedValue(null);

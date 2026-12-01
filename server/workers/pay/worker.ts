@@ -170,6 +170,15 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
 
       async function settled(current: Awaited<ReturnType<typeof manteca.getSynthetic>>) {
         if (!current) return job.data.synthetic ? later("pay synthetic pending") : false;
+        if (job.data.synthetic && current.id !== job.data.synthetic) {
+          captureException(new Error("pay refund synthetic mismatch"), {
+            level: "error",
+            contexts: {
+              refund: { account, userOpHash, stored: job.data.synthetic, current: current.id, status: current.status },
+            },
+          });
+          return true;
+        }
         if (current.status === "CANCELLED") return false;
         if (current.status === "COMPLETED") return true;
         return later("pay synthetic pending");
