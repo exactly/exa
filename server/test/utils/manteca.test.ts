@@ -1093,10 +1093,68 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.1", currency: "USD" } }));
 
-      await expect(manteca.getMinimum()).resolves.toBe("0.1");
+      await expect(createManteca("manteca", "https://manteca.test").getMinimum()).resolves.toBe("0.1");
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/info/operation-limits");
       expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
       expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fetches the minimum again after ten minutes", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const limits = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.1", currency: "USD" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.2", currency: "USD" } }));
+
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      vi.setSystemTime(10 * 60_000 - 1);
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      vi.setSystemTime(10 * 60_000);
+      await expect(limits.getMinimum()).resolves.toBe("0.2");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("keeps the previous minimum when the refresh fails", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const limits = createManteca("manteca", "https://manteca.test");
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.1", currency: "USD" } }))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      vi.setSystemTime(10 * 60_000);
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      vi.useRealTimers();
+    });
+
+    it("drops the previous minimum an hour after the last refresh", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const limits = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.1", currency: "USD" } }))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      vi.setSystemTime(55 * 60_000);
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
+      vi.setSystemTime(60 * 60_000);
+      await expect(limits.getMinimum()).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [expect.any(ServiceError), { level: "warning" }],
+        [expect.any(ServiceError), { level: "warning" }],
+      ]);
+      vi.useRealTimers();
     });
 
     it("warns about a minimum in another currency", async () => {
@@ -1104,7 +1162,7 @@ describe("manteca utils", () => {
         mockFetchResponse({ order: { min: "100", max: "5000000", currency: "ARS" } }),
       );
 
-      await expect(manteca.getMinimum()).resolves.toBeUndefined();
+      await expect(createManteca("manteca", "https://manteca.test").getMinimum()).resolves.toBeUndefined();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unsupported pay minimum currency"), {
         level: "warning",
         fingerprint: ["unsupported-pay-minimum-currency", "ARS"],
@@ -1112,11 +1170,15 @@ describe("manteca utils", () => {
       });
     });
 
-    it("warns on errors", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
+    it("warns on errors and retries on the next call", async () => {
+      const limits = createManteca("manteca", "https://manteca.test");
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(500, "internal"))
+        .mockResolvedValueOnce(mockFetchResponse({ order: { min: "0.1", currency: "USD" } }));
 
-      await expect(manteca.getMinimum()).resolves.toBeUndefined();
+      await expect(limits.getMinimum()).resolves.toBeUndefined();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      await expect(limits.getMinimum()).resolves.toBe("0.1");
     });
   });
 

@@ -46,6 +46,7 @@ export const name = "manteca" as const;
 
 export default function manteca(key: string, url: string) {
   let company: undefined | { expiry: number; response: Promise<InferOutput<typeof CompanyResponse>> };
+  let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   return {
     acceptTermsAndConditions,
     balances,
@@ -178,19 +179,34 @@ export default function manteca(key: string, url: string) {
     return Nationality[result.output];
   }
   async function getMinimum() {
-    const limits = await request(OperationLimits, "/crypto/v2/info/operation-limits", {}, undefined, "GET", 5000).catch(
-      (error: unknown) => {
-        captureException(error, { level: "warning" });
-      },
-    );
-    if (!limits) return;
-    const { currency, min } = limits.order;
-    if (currency === "USD") return min;
-    captureException(new Error("unsupported pay minimum currency"), {
-      level: "warning",
-      fingerprint: ["unsupported-pay-minimum-currency", currency],
-      contexts: { order: { currency, min } },
-    });
+    if (!minimum || Date.now() >= minimum.expiry) {
+      const previous = minimum?.response;
+      minimum = {
+        expiry: Date.now() + 10 * 60_000,
+        response: request(OperationLimits, "/crypto/v2/info/operation-limits", {}, undefined, "GET", 5000).then(
+          ({ order: { currency, min } }) => {
+            if (currency === "USD") return { at: Date.now(), value: min };
+            captureException(new Error("unsupported pay minimum currency"), {
+              level: "warning",
+              fingerprint: ["unsupported-pay-minimum-currency", currency],
+              contexts: { order: { currency, min } },
+            });
+            return { at: Date.now() };
+          },
+          async (error: unknown) => {
+            captureException(error, { level: "warning" });
+            const last = await previous;
+            if (!last || Date.now() - last.at >= 60 * 60_000) {
+              minimum = undefined;
+              return;
+            }
+            if (minimum) minimum.expiry = Math.min(minimum.expiry, last.at + 60 * 60_000);
+            return last;
+          },
+        ),
+      };
+    }
+    return await minimum.response.then((cached) => cached?.value);
   }
   async function getPaymentLock(code: string) {
     return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
