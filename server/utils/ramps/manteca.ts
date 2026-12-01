@@ -45,6 +45,7 @@ import type createPersona from "../persona";
 export const name = "manteca" as const;
 
 export default function manteca(key: string, url: string) {
+  let company: undefined | { expiry: number; response: Promise<InferOutput<typeof CompanyResponse>> };
   return {
     acceptTermsAndConditions,
     balances,
@@ -124,7 +125,6 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
-  // eslint-disable-next-line unicorn/consistent-function-scoping
   async function forwardFileToURL(sourceURL: string, destinationURL: string): Promise<void> {
     const abort = new AbortController();
     const timeout = setTimeout(() => {
@@ -324,7 +324,23 @@ export default function manteca(key: string, url: string) {
     return settlement;
   }
   async function getSettlements() {
-    const { banking } = await request(CompanyResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000);
+    if (!company || Date.now() >= company.expiry) {
+      const previous = company?.response;
+      company = {
+        expiry: Date.now() + 10 * 60_000,
+        response: request(CompanyResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000).catch(
+          (error: unknown) => {
+            if (!previous) {
+              company = undefined;
+              throw error;
+            }
+            captureException(error, { level: "warning" });
+            return previous;
+          },
+        ),
+      };
+    }
+    const { banking } = await company.response;
     const network = Supported[chain.id];
     return Object.fromEntries(
       Object.entries(SettlementEntity).flatMap(([asset, entity]) => {

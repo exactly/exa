@@ -1401,10 +1401,10 @@ describe("manteca utils", () => {
   });
 
   describe("getSettlement", () => {
-    it("returns the evm settlement address of the entity", async () => {
+    it("returns the evm settlement address of the entity and memoizes the company", async () => {
       const evm = ["ETHEREUM", "OPTIMISM", "BASE"];
       const settlements = createManteca("manteca", "https://manteca.test");
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchResponse({
           id: "68a6270d62a6d9f582f40c00",
           banking: {
@@ -1445,17 +1445,16 @@ describe("manteca utils", () => {
       await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       await expect(settlements.getSettlement("BRL")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
       await expect(settlements.getSettlement("USD")).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
-      expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual(
-        Array.from({ length: 4 }, () => "https://manteca.test/crypto/v2/company"),
-      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
     });
 
-    it("throws on a company failure and skips an entity without evm settlement", async () => {
+    it("skips an entity without evm settlement and retries the company after a failure", async () => {
       const settlements = createManteca("manteca", "https://manteca.test");
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchError(500, "internal"))
-        .mockResolvedValue(
+        .mockResolvedValueOnce(
           mockFetchResponse({
             banking: {
               addresses: [
@@ -1475,7 +1474,7 @@ describe("manteca utils", () => {
         BRL: parse(Address, padHex("0xb1", { size: 20 })),
       });
       await expect(settlements.getSettlement("ARS")).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -1556,6 +1555,59 @@ describe("manteca utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(company(padHex("0xa5", { size: 20 })));
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({});
+    });
+
+    it("fetches the company again after ten minutes", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(company(padHex("0xa5", { size: 20 })))
+        .mockResolvedValueOnce(company(padHex("0xa6", { size: 20 })));
+
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      vi.setSystemTime(10 * 60_000 - 1);
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      vi.setSystemTime(10 * 60_000);
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa6", { size: 20 })),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual([
+        "https://manteca.test/crypto/v2/company",
+        "https://manteca.test/crypto/v2/company",
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("keeps the previous company when the refresh fails", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const settlements = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(company(padHex("0xa5", { size: 20 })))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await settlements.getSettlements();
+      vi.setSystemTime(10 * 60_000);
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      vi.setSystemTime(20 * 60_000 - 1);
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      vi.useRealTimers();
     });
   });
 
