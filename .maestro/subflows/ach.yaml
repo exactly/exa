@@ -2,7 +2,7 @@ appId: ${APP_ID ?? "app.exactly"}
 ---
 - tapOn: Home
 - tapOn: Send
-- tapOn: Bank transfers
+- tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Dollars via ACH or WIRE
 - runFlow:
     when: { true: "${!output.bridge}" }

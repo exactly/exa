@@ -26,7 +26,7 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - tapOn: Send
-- tapOn: Bank transfers
+- tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Reals via PIX
 - tapOn: Scan QR code
 - tapOn: Enter address
@@ -55,7 +55,7 @@ env:
         "reference": "exa" }
 - tapOn: Close
 - tapOn: Send
-- tapOn: Bank transfers
+- tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Reals via PIX
 - tapOn: Test <&> Co
 - tapOn: "0.00"

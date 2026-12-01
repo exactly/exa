@@ -10,7 +10,7 @@ env:
 - runFlow: ../subflows/verifyIdentity.yaml
 - runFlow: ../subflows/ach.yaml
 - tapOn: Send
-- tapOn: Bank transfers
+- tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Dollars via ACH or WIRE
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Edit contact } }
 - tapOn: Edit contact
