@@ -27,6 +27,7 @@ const mocks = {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.doUnmock("@exactly/common/domain");
   vi.doUnmock("@hono/node-server/serve-static");
 });
 
@@ -164,8 +165,48 @@ describe("server", () => {
       [200, "no-cache"],
     ]);
   });
+
+  it.each([
+    { domain: "localhost", local: true },
+    { domain: "exa.localhost", local: true },
+    { domain: "notlocalhost", local: false }, // cspell:ignore notlocalhost
+    { domain: "web.exactly.app", local: false },
+  ])("allows local services on $domain: $local", async ({ domain, local }) => {
+    const deployed = await connectSources("web.exactly.app");
+    const sources = await connectSources(domain);
+
+    expect(deployed).toContain("https://*.g.alchemy.com");
+    expect(
+      deployed.filter((source) => source !== "'self'" && !/^(?:https|wss):\/\/(?:\*\.)?[\w-]+\.[\w.-]+$/.test(source)),
+    ).toStrictEqual([]);
+    expect(sources.filter((source) => deployed.includes(source))).toStrictEqual(deployed);
+    expect(sources.filter((source) => !deployed.includes(source))).toStrictEqual(
+      local ? ["http://localhost:3000", "http://localhost:8969", "http://127.0.0.1:8545", "http://127.0.0.1:9944"] : [],
+    );
+  });
 });
 
 type Hook = { app: Hono; ready: Promise<unknown> };
 type Worker = { close: () => Promise<void>; ready: Promise<unknown> };
 type Handle = { app: Hono; close(): Promise<unknown>; ready: Promise<unknown[]> };
+
+async function connectSources(domain: string) {
+  vi.resetModules();
+  vi.doMock("@exactly/common/domain", () => ({ default: domain }));
+  vi.doMock("@hono/node-server/serve-static", () => ({ serveStatic: () => staticPage }));
+  const { default: app } = await import("../index");
+  const response = await app.request("/");
+  expect(response.status).toBe(200);
+  return (
+    response.headers
+      .get("content-security-policy-report-only")
+      ?.split(";")
+      .map((directive) => directive.trim().split(" "))
+      .find(([name]) => name === "connect-src")
+      ?.slice(1) ?? []
+  );
+}
+
+function staticPage(c: Context) {
+  return c.body("app");
+}

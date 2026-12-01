@@ -332,6 +332,9 @@ frontend.use(
         "https://uploads.eu.intercomcdn.com",
         "https://uploads.intercomusercontent.com",
         // #endregion
+        ...(domain === "localhost" || domain.endsWith(".localhost")
+          ? ["http://localhost:3000", "http://localhost:8969", "http://127.0.0.1:8545", "http://127.0.0.1:9944"]
+          : []),
       ],
       childSrc: [
         "'self'",
