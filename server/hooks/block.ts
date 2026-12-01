@@ -371,10 +371,13 @@ export default function hook({
                                 .filter(({ receiver }) => receiver === settlements.ARS)
                                 .reduce((total, { assets }) => total + BigInt(assets), 0n),
                             ),
+                            settlement: settlements.ARS,
+                          }),
+                          ...(settlements && {
+                            withdraws: sent.filter(({ receiver }) => Object.values(settlements).includes(receiver)),
                           }),
                           code,
                           timestamp,
-                          withdraws: sent,
                         },
                         args.userOpHash,
                         Math.max(0, (timestamp + 900) * 1000 - Date.now()),

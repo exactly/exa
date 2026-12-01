@@ -3150,6 +3150,7 @@ describe("pay", () => {
         expireAt: lock.expireAt,
         amount: "2449218",
         code,
+        settlement,
         timestamp,
         withdraws: [{ receiver: settlement, assets: "2449218" }],
       },
@@ -3900,6 +3901,7 @@ describe("pay", () => {
           amount: "2449218",
           code: recorded,
           expireAt: null,
+          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
@@ -3911,6 +3913,7 @@ describe("pay", () => {
         amount: "2449218",
         code: recorded,
         expireAt: null,
+        settlement,
         timestamp,
         withdraws: [{ receiver: settlement, assets: "2449218" }],
         sentryBaggage: expect.any(String) as string,
@@ -4634,7 +4637,7 @@ describe("pay", () => {
       },
     );
 
-    it("refunds only the payment to the argentina settlement", async () => {
+    it("refunds only the payment to the argentina settlement and ignores other withdraws", async () => {
       const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement, BRL: brazil });
       mockReceipt([
@@ -4655,25 +4658,20 @@ describe("pay", () => {
           amount: "2449218",
           code: recorded,
           expireAt: null,
+          settlement,
           timestamp,
           withdraws: [
             { receiver: settlement, assets: "2449218" },
             { receiver: brazil, assets: "1000000" },
-            { receiver: stranger, assets: "5" },
           ],
         },
         opHash,
         900_000,
       );
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
-      expect(captureException).toHaveBeenCalledTimes(2);
-      expect(captureException).toHaveBeenCalledWith(new Error("pay refund unsupported entity"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unsupported entity"), {
         level: "error",
         contexts: { refund: { account: payer, userOpHash: opHash, amount: "1000000" } },
-      });
-      expect(captureException).toHaveBeenCalledWith(new Error("pay refund unknown settlement"), {
-        level: "error",
-        contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", withdraws: [`${stranger}:5`] } },
       });
     });
 
@@ -4692,7 +4690,7 @@ describe("pay", () => {
       expect(captureEvent).toHaveBeenCalledOnce();
     });
 
-    it("reports a payment to a settlement that rotated before the check", async () => {
+    it("refunds a payment to the settlement seen at the hook after it rotates", async () => {
       const rotated = parse(validation.Address, padHex("0xa75", { size: 20 }));
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
@@ -4702,27 +4700,47 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: rotated });
       await run();
 
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a payment to another settlement that rotated before the check", async () => {
+      const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement, BRL: brazil });
+      mockReceipt([receiptLog({ receiver: brazil, owner: payer })]);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
+
+      await appClient.index.$post(withLogs([payment]));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement });
+      await run();
+
       expect(refundPayment).not.toHaveBeenCalled();
       expect(captureEvent).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unknown settlement"), {
         level: "error",
         contexts: {
-          refund: { account: payer, userOpHash: opHash, amount: "0", withdraws: [`${settlement}:2449218`] },
+          refund: { account: payer, userOpHash: opHash, amount: "0", withdraws: [`${brazil}:2449218`] },
         },
       });
     });
 
     it("reports an unknown settlement once while the refund fails", async () => {
       const blocked = new ServiceError("Manteca", 409, "operation blocked");
+      const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement, BRL: brazil });
       mockReceipt([
         receiptLog({ receiver: settlement, owner: payer }),
-        receiptLog({ receiver: stranger, owner: payer, assets: 5n }),
+        receiptLog({ receiver: brazil, owner: payer, assets: 5n }),
+        receiptLog({ receiver: stranger, owner: payer, assets: 7n }),
       ]);
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(blocked);
 
       await appClient.index.$post(withLogs([payment]));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement });
       await retry();
       const second = await retry();
 
@@ -4734,7 +4752,7 @@ describe("pay", () => {
           {
             level: "error",
             contexts: {
-              refund: { account: payer, userOpHash: opHash, amount: "2449218", withdraws: [`${stranger}:5`] },
+              refund: { account: payer, userOpHash: opHash, amount: "2449218", withdraws: [`${brazil}:5`] },
             },
           },
         ],
@@ -4756,11 +4774,7 @@ describe("pay", () => {
       const refundPayment = vi.spyOn(manteca, "refundPayment");
 
       const done = finished(results, opHash);
-      await pay.enqueue(
-        { account: payer, code: recorded, timestamp, withdraws: [{ receiver: settlement, assets: "2449218" }] },
-        opHash,
-        0,
-      );
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, timestamp }, opHash, 0);
       await done;
 
       expect(refundPayment).not.toHaveBeenCalled();
@@ -4770,6 +4784,38 @@ describe("pay", () => {
         contexts: {
           refund: { account: payer, userOpHash: opHash, amount: "0", withdraws: [`${settlement}:2449218`] },
         },
+      });
+    });
+
+    it("ignores withdraws outside the settlements of a check without the argentina settlement", async () => {
+      const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: brazil });
+      mockReceipt([
+        receiptLog({ receiver: brazil, owner: payer }),
+        receiptLog({ receiver: stranger, owner: payer, assets: 5n }),
+      ]);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
+
+      await appClient.index.$post(withLogs([withdrawLog({ receiver: brazil, owner: payer, hash })]));
+      await run();
+
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          timestamp,
+          withdraws: [{ receiver: brazil, assets: "2449218" }],
+        },
+        opHash,
+        900_000,
+      );
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unsupported entity"), {
+        level: "error",
+        contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
       });
     });
 
@@ -4821,13 +4867,7 @@ describe("pay", () => {
       expect(failed.status).toBe(500);
       expect(redelivered.status).toBe(200);
       expect(enqueue.mock.calls[0]).toStrictEqual([
-        {
-          account: payer,
-          code: recorded,
-          ...(expireAt && { expireAt }),
-          timestamp,
-          withdraws: [{ receiver: settlement, assets: "2449218" }],
-        },
+        { account: payer, code: recorded, ...(expireAt && { expireAt }), timestamp },
         opHash,
         900_000,
       ]);
@@ -4853,6 +4893,7 @@ describe("pay", () => {
           account: payer,
           amount: "2449218",
           code: recorded,
+          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
@@ -4972,6 +5013,7 @@ describe("pay", () => {
           expireAt: lock.expireAt,
           amount: "2449218",
           code: recorded,
+          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
