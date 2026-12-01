@@ -81,6 +81,8 @@ const config = {
           for (const value of event.exception?.values ?? []) {
             for (const frame of value.stacktrace?.frames ?? []) if (frame.in_app) delete frame.module;
           }
+          const outer = event.exception?.values?.at(-1);
+          if (typeof outer?.value === "string") outer.value = outer.value.replace(/^([^\n]*:)\n+(?=\S)/, "$1 ");
           return event;
         } catch {
           return event;
@@ -105,7 +107,8 @@ const config = {
         error = /** @type {RevertError | undefined} */ (error.cause)
       ) {
         visited.add(error);
-        const reason = error.data?.errorName ?? error.reason ?? error.signature;
+        const reason =
+          (error.data?.errorName === "Error" ? error.reason : error.data?.errorName) ?? error.reason ?? error.signature;
         if (reason) {
           exception.type = reason;
           break;

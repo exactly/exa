@@ -422,6 +422,19 @@ describe("instrument", () => {
     expect(event.exception.values.map(({ type }) => type)).toStrictEqual(["ContractFunctionRevertedError", "Panic"]);
   });
 
+  it("renames string reverts to their reason", () => {
+    const reverted = new ContractFunctionRevertedError({
+      abi: erc20Abi,
+      data: "0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000014696e73756666696369656e742062616c616e6365000000000000000000000000",
+      functionName: "transfer",
+    });
+    const event = { exception: { values: [{ type: "ContractFunctionRevertedError", value: reverted.message }] } };
+
+    config.beforeSend?.(event as never, { originalException: reverted });
+
+    expect(event.exception.values.map(({ type }) => type)).toStrictEqual(["insufficient balance"]);
+  });
+
   it("moves synthetic message stacks to threads", () => {
     const stacktrace = { frames: [{ filename: "hooks/panda.ts", lineno: 546 }] };
     const event = {
@@ -651,6 +664,28 @@ describe("instrument", () => {
       expect(describeCauses(event, { originalException: new Error("top") })).toBe(event);
     });
 
+    it("cleans frames and titles when a cause cannot be read", () => {
+      const cause = Object.defineProperty(new Error("inner"), "data", {
+        enumerable: true,
+        get() {
+          throw new Error("unreadable");
+        },
+      });
+      const event = {
+        exception: {
+          values: [
+            { type: "Error", value: "x:\ny", stacktrace: { frames: [{ in_app: true, module: "index", lineno: 1 }] } },
+          ],
+        },
+      };
+
+      const result = describeCauses(event, { originalException: new Error("top", { cause }) });
+
+      expect(result.exception?.values).toStrictEqual([
+        { type: "Error", value: "x: y", stacktrace: { frames: [{ in_app: true, lineno: 1 }] } },
+      ]);
+    });
+
     it("keeps exception values that are not strings", () => {
       const event = { exception: { values: [{ type: "Error", value: 404 }] } };
 
@@ -695,6 +730,28 @@ describe("instrument", () => {
       expect(result.exception?.values?.[0]?.stacktrace?.frames).toStrictEqual([
         { filename: "/prod/server/node_modules/bullmq/worker.js", module: "bullmq:worker", in_app: false },
         { filename: "/prod/server/dist/index.cjs", function: "withdraw", in_app: true },
+      ]);
+    });
+
+    it("titles errors with the line their first line introduces", () => {
+      const event = {
+        exception: {
+          values: [
+            { type: "Error", value: "inner:\nkept" },
+            {
+              type: "Panic",
+              value:
+                'The contract function "collectDebit" reverted with the following reason:\nArithmetic operation resulted in underflow or overflow.\n\nVersion: viem',
+            },
+          ],
+        },
+      };
+
+      const result = describeCauses(event, {});
+
+      expect(result.exception?.values?.map(({ value }) => value)).toStrictEqual([
+        "inner:\nkept",
+        'The contract function "collectDebit" reverted with the following reason: Arithmetic operation resulted in underflow or overflow.\n\nVersion: viem',
       ]);
     });
   });
