@@ -7,7 +7,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, YStack } from "tamagui";
 
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import MantecaDisclaimer from "./MantecaDisclaimer";
@@ -24,7 +24,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { newMessage } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { getRampProviders, origin } from "../../utils/server";
+import { getBridgeLink, getRampProviders, origin } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -54,7 +54,13 @@ export default function Status() {
   const typedProvider = offramp || provider === "bridge" ? "bridge" : "manteca";
 
   const [timedOut, setTimedOut] = useState(!isPending);
-  const [openKYC, setOpenKYC] = useState(false);
+  const [verificationURI, setVerificationURI] = useState<string>();
+  useEffect(() => {
+    if (!verificationURI) return;
+    return () => {
+      queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
+    };
+  }, [verificationURI]);
   useEffect(() => {
     if (!isPending) return;
     const timeout = setTimeout(() => setTimedOut(true), 5000);
@@ -83,14 +89,17 @@ export default function Status() {
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
   const redirectURL = `${origin}/${offramp ? "send-funds" : "add-funds"}`;
-  const { data: providers, isFetching } = useQuery({
+  const providersOptions = {
     queryKey: ["ramp", "providers", countryCode, redirectURL],
     queryFn: () => getRampProviders(countryCode, redirectURL),
+  };
+  const { data: providers, isFetching } = useQuery({
+    ...providersOptions,
     enabled: (isPending ? timedOut : isOnboarding && typedProvider === "bridge") && !!countryCode,
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
-  const needsMoreInfo = isOnboarding && typedProvider === "bridge" && !!kycLink;
+  const needsMoreInfo = isOnboarding && typedProvider === "bridge" && kycLink !== undefined;
   const providerStatus = providers?.[typedProvider].status;
   const needsSupport = status === "CONTACT_SUPPORT" || providerStatus === "CONTACT_SUPPORT";
   const offrampAvailable =
@@ -128,27 +137,32 @@ export default function Status() {
 
   const ready = !isPending || (timedOut && !isFetching);
 
+  const { mutate: openKYC, isPending: openingKYC } = useMutation({
+    mutationFn: () => getBridgeLink(providersOptions, (item) => ("kycLink" in item ? item.kycLink : undefined)),
+    onSuccess: setVerificationURI,
+    onError: () => {
+      toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
+    },
+  });
+
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
 
   function handleClose() {
     router.dismissTo("/(main)/(home)");
   }
 
-  if (openKYC && kycLink) {
+  if (verificationURI) {
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setOpenKYC(false)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setVerificationURI(undefined)} />
         </View>
         <RampWebView
-          uri={kycLink}
+          uri={verificationURI}
           redirectURL={redirectURL}
-          onRedirect={() => {
-            setOpenKYC(false);
-            queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
-          }}
+          onRedirect={() => setVerificationURI(undefined)}
           onError={() => {
-            setOpenKYC(false);
+            setVerificationURI(undefined);
             toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
           }}
         />
@@ -215,7 +229,13 @@ export default function Status() {
         {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer />)}
         {ready ? (
           needsMoreInfo ? (
-            <Button onPress={() => setOpenKYC(true)} primary>
+            <Button
+              onPress={() => {
+                openKYC();
+              }}
+              loading={openingKYC}
+              primary
+            >
               <Button.Text>{t("Continue")}</Button.Text>
               <Button.Icon>
                 <ArrowRight size={24} />

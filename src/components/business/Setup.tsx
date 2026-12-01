@@ -49,10 +49,10 @@ export default function Setup() {
     locked,
     redirectURL,
     requirement,
-    refetchTransfers,
     transfers: transfersStep,
     tosLink,
     kycLink,
+    getKYCLink,
   } = useBusiness(true);
   const blocked = locked && profile !== undefined;
   const card = blocked ? "pending" : cardStep;
@@ -109,13 +109,16 @@ export default function Setup() {
     },
     onError: fail,
   });
+  const { mutate: continueKYC, isPending: continuingKYC } = useMutation({
+    mutationFn: getKYCLink,
+    onError: fail,
+  });
   const { mutate: onboard } = useMutation({
     mutationKey: ["ramp", "onboarding"],
     mutationFn: (acceptedTermsId: string) => startRampOnboarding({ provider: "bridge", acceptedTermsId }),
     onSuccess: async () => {
       setTerms(undefined);
-      const { data } = await refetchTransfers();
-      const uri = data?.bridge.status === "ONBOARDING" && "kycLink" in data.bridge ? data.bridge.kycLink : undefined;
+      const uri = await getKYCLink();
       if (uri) verify(uri);
     },
     onError: fail,
@@ -216,14 +219,19 @@ export default function Setup() {
                     : t("Get USD and EUR account details to transfer funds in and out of your Exa Account.")
                 }
                 action={transfers === "action" ? t("Continue verification") : t("Start verification")}
-                loading={onboarding}
+                loading={onboarding || continuingKYC}
                 onPress={
                   locked
                     ? undefined
                     : () => {
-                        if (onboarding) return;
-                        if (kycLink) verify(kycLink);
-                        else if (tosLink) setTerms(tosLink);
+                        if (onboarding || continuingKYC) return;
+                        if (kycLink !== undefined) {
+                          continueKYC(undefined, {
+                            onSuccess: (uri) => {
+                              if (uri) verify(uri);
+                            },
+                          });
+                        } else if (tosLink) setTerms(tosLink);
                       }
                 }
               />

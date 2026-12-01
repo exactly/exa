@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PixelRatio, Pressable, Share } from "react-native";
 import { LinearTransition } from "react-native-reanimated";
@@ -10,7 +10,7 @@ import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { createStatic } from "@pix.js/qrcode";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseISO } from "date-fns";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
@@ -29,7 +29,7 @@ import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { isValidCurrency, fees as rampFees } from "../../utils/currencies";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { getRampProviders, getRampQuote, origin } from "../../utils/server";
+import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AnimatedView from "../shared/AnimatedView";
 import IconButton from "../shared/IconButton";
@@ -58,7 +58,7 @@ export default function Ramp() {
   const fontScale = PixelRatio.getFontScale();
   const [qrSheetOpen, setQRSheetOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [verifying, setVerifying] = useState(false);
+  const [requirementURI, setRequirementURI] = useState<string>();
   const { currency, provider } = useLocalSearchParams();
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
@@ -82,9 +82,12 @@ export default function Ramp() {
   });
 
   const redirectURL = `${origin}/add-funds`;
-  const { data: providers } = useQuery({
+  const providersOptions = {
     queryKey: ["ramp", "providers", countryCode, redirectURL],
     queryFn: () => getRampProviders(countryCode, redirectURL),
+  };
+  const { data: providers } = useQuery({
+    ...providersOptions,
     enabled: business || !!countryCode,
     staleTime: 60_000,
   });
@@ -121,23 +124,38 @@ export default function Ramp() {
     }
   }, [pixDeposit]);
 
+  const { mutate: openRequirement, isPending: openingRequirement } = useMutation({
+    mutationFn: () =>
+      getBridgeLink(providersOptions, (item) =>
+        "futureRequirement" in item ? item.futureRequirement?.url : undefined,
+      ),
+    onSuccess: setRequirementURI,
+    onError: () => {
+      toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
+    },
+  });
+
+  useEffect(() => {
+    if (!requirementURI) return;
+    return () => {
+      queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
+    };
+  }, [requirementURI]);
+
   if (!typedCurrency || !typedProvider) return <Redirect href="/add-funds" />;
 
-  if (verifying && requirement) {
+  if (requirementURI) {
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setVerifying(false)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setRequirementURI(undefined)} />
         </View>
         <RampWebView
-          uri={requirement.url}
+          uri={requirementURI}
           redirectURL={redirectURL}
-          onRedirect={() => {
-            setVerifying(false);
-            queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
-          }}
+          onRedirect={() => setRequirementURI(undefined)}
           onError={() => {
-            setVerifying(false);
+            setRequirementURI(undefined);
             toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
           }}
         />
@@ -221,7 +239,10 @@ export default function Ramp() {
                 <InfoAlert
                   title={t("We need more information to keep your account active after {{date}}.", { date })}
                   actionText={t("Get started")}
-                  onPress={() => setVerifying(true)}
+                  loading={openingRequirement}
+                  onPress={() => {
+                    openRequirement();
+                  }}
                 />
               )}
               <AnimatedView layout={LinearTransition} gap="s5">

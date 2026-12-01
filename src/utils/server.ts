@@ -539,6 +539,29 @@ export async function getRampProviders(countryCode?: string, redirectURL?: strin
   }
   return response.json();
 }
+export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
+queryClient.setQueryDefaults(["ramp", "providers"], {
+  meta: {
+    persist: ({ bridge, ...providers }: RampProviders) => ({
+      ...providers,
+      bridge: {
+        ...bridge,
+        ...("kycLink" in bridge && { kycLink: "" }),
+        ...("futureRequirement" in bridge &&
+          bridge.futureRequirement && { futureRequirement: { ...bridge.futureRequirement, url: "" } }),
+      },
+    }),
+  },
+});
+
+export async function getBridgeLink(
+  options: { queryFn: () => Promise<RampProviders>; queryKey: readonly unknown[]; staleTime?: number },
+  pick: (bridge: RampProviders["bridge"]) => string | undefined,
+) {
+  const link = await queryClient.fetchQuery({ staleTime: 30_000, ...options }).then((data) => pick(data.bridge));
+  if (link !== "") return link;
+  return queryClient.fetchQuery({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
+}
 
 export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {
   await auth();

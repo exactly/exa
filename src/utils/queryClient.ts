@@ -27,6 +27,7 @@ const INVALIDATE_ON_UPGRADE = new Set([
   "lifi",
   "network",
   "estimateCalls",
+  "ramp",
 ]);
 export const isServer = typeof window === "undefined";
 

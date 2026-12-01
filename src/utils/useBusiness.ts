@@ -5,12 +5,10 @@ import { nullish, object, optional, safeParse, string } from "valibot";
 
 import queryClient from "./queryClient";
 import reportError from "./reportError";
-import { getRampProviders, origin, type KYCStatus } from "./server";
+import { getBridgeLink, getRampProviders, origin, type KYCStatus, type RampProviders } from "./server";
 import useIsBusiness from "./useIsBusiness";
 
 import type { InferOutput } from "valibot";
-
-type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 
 export default function useBusiness(poll = false) {
   const business = useIsBusiness();
@@ -30,9 +28,12 @@ export default function useBusiness(poll = false) {
       return poll && waiting(cardStep(state.success ? state.output : undefined)) ? 30_000 : false;
     },
   });
-  const providers = useQuery({
+  const providersOptions = {
     queryKey: ["ramp", "providers", redirectURL],
     queryFn: () => getRampProviders(undefined, redirectURL),
+  };
+  const providers = useQuery({
+    ...providersOptions,
     enabled: business,
     refetchOnMount: poll ? "always" : true,
     refetchInterval: (query) => (poll && waiting(transfersStep(query.state.data?.bridge)) ? 30_000 : false),
@@ -70,7 +71,6 @@ export default function useBusiness(poll = false) {
   return {
     redirectURL,
     refresh,
-    refetchTransfers: providers.refetch,
     profile: profileStep(status),
     card,
     cardLink: approved ? undefined : kybLink(application.data),
@@ -87,6 +87,12 @@ export default function useBusiness(poll = false) {
       providers.data?.bridge.status === "ONBOARDING" && "kycLink" in providers.data.bridge
         ? providers.data.bridge.kycLink
         : undefined,
+    getKYCLink: async () => {
+      await queryClient.cancelQueries({ queryKey: providersOptions.queryKey, exact: true });
+      return getBridgeLink({ ...providersOptions, staleTime: 0 }, (bridge) =>
+        bridge.status === "ONBOARDING" && "kycLink" in bridge ? bridge.kycLink : undefined,
+      );
+    },
     locked,
     current: (["action", "review", "failed", "unavailable", "pending"] as const)
       .flatMap((step) =>
@@ -177,7 +183,7 @@ function transfersStep(bridge?: { kycLink?: string; status: string }): Step | un
     case "NOT_STARTED":
       return "pending";
     case "ONBOARDING":
-      return bridge.kycLink ? "action" : "review";
+      return bridge.kycLink === undefined ? "review" : "action";
     case "ACTIVE":
       return "completed";
     case "CONTACT_SUPPORT":
