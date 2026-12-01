@@ -4536,15 +4536,16 @@ describe("pay", () => {
 
       expect(topUp).toHaveBeenCalledOnce();
       expect(refundPayment).toHaveBeenCalledTimes(2);
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded, underfunded]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded(1), underfunded(2)]);
     });
 
     it("reports a cancelled top-up once and keeps checking until the refund goes out", async () => {
@@ -4564,12 +4565,13 @@ describe("pay", () => {
         .mockRejectedValueOnce(noFunds)
         .mockRejectedValueOnce(noFunds)
         .mockResolvedValue(withdraw);
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
       const cancelled = [
@@ -4606,7 +4608,7 @@ describe("pay", () => {
         cancelled,
         [expect.objectContaining({ message: "PayRefund" })],
       ]);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded, underfunded, underfunded]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded(1), underfunded(2), underfunded(3)]);
     });
 
     it.each([
@@ -4623,12 +4625,13 @@ describe("pay", () => {
       const noFunds = new Error(ErrorCodes.NO_FUNDS);
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
 
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
 
@@ -4642,7 +4645,7 @@ describe("pay", () => {
       expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(captureEvent).not.toHaveBeenCalled();
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded, underfunded, underfunded]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded(1), underfunded(2), underfunded(3)]);
     });
 
     it("reports a top-up cancelled after it was pending", async () => {
@@ -4656,12 +4659,13 @@ describe("pay", () => {
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
       const noFunds = new Error(ErrorCodes.NO_FUNDS);
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
 
@@ -4678,7 +4682,7 @@ describe("pay", () => {
       expect(third?.data.reported).toStrictEqual(["pay top up cancelled"]);
       expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded, underfunded, underfunded]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded(1), underfunded(2), underfunded(3)]);
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           message: "pay top up cancelled",
@@ -4702,12 +4706,13 @@ describe("pay", () => {
         .mockRejectedValueOnce(noFunds)
         .mockRejectedValueOnce(noFunds)
         .mockResolvedValue(withdraw);
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
       const missing = [
@@ -4740,7 +4745,7 @@ describe("pay", () => {
         missing,
         [expect.objectContaining({ message: "PayRefund" })],
       ]);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded, underfunded, underfunded]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([underfunded(1), underfunded(2), underfunded(3)]);
     });
 
     it("reports each cause of an unreadable top-up status once and keeps checking without funds", async () => {
@@ -4774,9 +4779,14 @@ describe("pay", () => {
       const noFunds = new Error(ErrorCodes.NO_FUNDS);
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
       const refund = { account: payer, userOpHash: opHash, amount: "2449218" };
-      const underfunded = [
+      const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
-        { level: "error", fingerprint: ["pay-refund-no-funds"], contexts: { refund } },
+        {
+          level: "error",
+          fingerprint: ["pay-refund-no-funds"],
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { ...refund, attempts: made } },
+        },
       ];
       const [internal, timeout, closed] = [failures[0], failures[2], failures[3]].map((cause) => [
         new Error("pay top up status unavailable", { cause }),
@@ -4801,14 +4811,14 @@ describe("pay", () => {
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(captureEvent).not.toHaveBeenCalled();
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([
-        underfunded,
-        underfunded,
+        underfunded(1),
         internal,
-        underfunded,
-        underfunded,
+        underfunded(2),
+        underfunded(3),
         timeout,
-        underfunded,
+        underfunded(4),
         closed,
+        underfunded(5),
       ]);
     });
 
@@ -4836,19 +4846,20 @@ describe("pay", () => {
       expect(refundPayment).toHaveBeenCalledOnce();
       const reports = [
         [
-          new Error("pay refund principal underfunded", { cause: noFunds }),
-          {
-            level: "error",
-            fingerprint: ["pay-refund-no-funds"],
-            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
-          },
-        ],
-        [
           new Error("pay top up failed", { cause: failure }),
           {
             level: "error",
             fingerprint: ["pay-top-up-failed"],
             contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          },
+        ],
+        [
+          new Error("pay refund principal underfunded", { cause: noFunds }),
+          {
+            level: "error",
+            fingerprint: ["pay-refund-no-funds"],
+            tags: { withdraw: "none", automatic: "pending" },
+            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: 1 } },
           },
         ],
       ];
@@ -4893,12 +4904,17 @@ describe("pay", () => {
       expect(captureEvent).not.toHaveBeenCalled();
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([
         [
-          new Error("pay refund principal underfunded", { cause: noFunds }),
-          { level: "error", fingerprint: ["pay-refund-no-funds"], contexts: { refund } },
-        ],
-        [
           new Error("pay top up failed", { cause: failure }),
           { level: "error", fingerprint: ["pay-top-up-failed"], contexts: { refund } },
+        ],
+        [
+          new Error("pay refund principal underfunded", { cause: noFunds }),
+          {
+            level: "error",
+            fingerprint: ["pay-refund-no-funds"],
+            tags: { withdraw: "none", automatic: "pending" },
+            contexts: { refund: { ...refund, attempts: 1 } },
+          },
         ],
         [new Error("pay refund below minimum"), { level: "warning", contexts: { refund: { ...refund, min: "100" } } }],
       ]);
@@ -5086,7 +5102,58 @@ describe("pay", () => {
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: 1 } },
+        },
+      );
+
+      await run();
+
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      await expect(checks.getJob(opHash)).resolves.toHaveProperty("data.toppedUp", true);
+      expect(topUp.mock.calls).toStrictEqual([
+        [opHash, 2_449_218n, "ARS"],
+        [opHash, 2_449_218n, "ARS"],
+      ]);
+      expect(refundPayment).toHaveBeenCalledTimes(2);
+      expect(captureEvent).toHaveBeenCalledOnce();
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    it("reports the last check without funds as pending when its top-up is throttled", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const topUp = vi
+        .spyOn(manteca, "topUp")
+        .mockRejectedValueOnce(new Error(ErrorCodes.DUPLICATE_REQUEST))
+        .mockResolvedValue();
+      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const refundPayment = vi
+        .spyOn(manteca, "refundPayment")
+        .mockRejectedValueOnce(noFunds)
+        .mockResolvedValue(withdraw);
+
+      await appClient.index.$post(withLogs([payment]));
+      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1);
+      const last = await retry();
+
+      expect(last?.attemptsMade).toBe(attempts - 1);
+      expect(last?.failedReason).toBeUndefined();
+      expect(last?.delay).toBeGreaterThanOrEqual(10_000);
+      expect(last?.delay).toBeLessThan(30_000);
+      expect(last?.data.toppedUp).toBe(false);
+      expect(last?.data.refunded).toBeUndefined();
+      expect(last?.data.reported).toBeUndefined();
+      expect(topUp).toHaveBeenCalledOnce();
+      expect(refundPayment).toHaveBeenCalledOnce();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(
+        new Error("pay refund principal underfunded", { cause: noFunds }),
+        {
+          level: "error",
+          fingerprint: ["pay-refund-no-funds"],
+          tags: { withdraw: "none", automatic: "pending" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts } },
         },
       );
 
@@ -5124,7 +5191,8 @@ describe("pay", () => {
           {
             level: "error",
             fingerprint: ["pay-refund-no-funds"],
-            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+            tags: { withdraw: "none", automatic: "none" },
+            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: 1 } },
           },
         ],
         [
@@ -5206,12 +5274,13 @@ describe("pay", () => {
         cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
       });
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
-      const report = [
+      const report = (made: number, automatic = "pending") => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { withdraw: "none", automatic },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
 
@@ -5221,7 +5290,7 @@ describe("pay", () => {
       expect(first?.failedReason).toBe(ErrorCodes.NO_FUNDS);
       expect(first?.attemptsMade).toBe(1);
       expect(first?.finishedOn).toBeUndefined();
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1)]);
 
       const second = await retry();
 
@@ -5231,7 +5300,43 @@ describe("pay", () => {
         [opHash, payer, 2_449_218n, "ARS"],
         [opHash, payer, 2_449_218n, "ARS"],
       ]);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report, report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1), report(2)]);
+      expect(captureEvent).not.toHaveBeenCalled();
+    });
+
+    it("reports the last check that finds no funds as no automatic refund", async () => {
+      const noFunds = new Error(ErrorCodes.NO_FUNDS, {
+        cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
+      });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
+
+      await appClient.index.$post(withLogs([payment]));
+      await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1); // cspell:ignore hset
+
+      await expect(run()).rejects.toThrow(ErrorCodes.NO_FUNDS);
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
+      await expect(checks.getJobState(opHash)).resolves.toBe("failed");
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [
+          new Error("pay refund principal underfunded", { cause: noFunds }),
+          {
+            level: "error",
+            fingerprint: ["pay-refund-no-funds"],
+            tags: { withdraw: "none", automatic: "none" },
+            contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts } },
+          },
+        ],
+        [
+          noFunds,
+          {
+            level: "error",
+            contexts: { refund: { account: payer, userOpHash: opHash, attempts, refunded: undefined, toppedUp: true } },
+            tags: { queue: "pay", userOpHash: opHash },
+          },
+        ],
+      ]);
       expect(captureEvent).not.toHaveBeenCalled();
     });
 

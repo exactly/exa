@@ -173,11 +173,6 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
               if (error instanceof Error && error.message === ErrorCodes.NO_FUNDS) {
-                captureException(new Error("pay refund principal underfunded", { cause: error }), {
-                  level: "error",
-                  fingerprint: ["pay-refund-no-funds"],
-                  contexts: { refund: { account, userOpHash, amount: String(amount) } },
-                });
                 if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
                   await manteca.getTopUp(userOpHash).then(
                     async (sent) => {
@@ -219,6 +214,15 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
                   );
                 }
                 await topUp(amount, currency);
+                captureException(new Error("pay refund principal underfunded", { cause: error }), {
+                  level: "error",
+                  fingerprint: ["pay-refund-no-funds"],
+                  tags: {
+                    withdraw: "none",
+                    automatic: (throttled ? !expired() : job.attemptsMade + 1 < attempts) ? "pending" : "none",
+                  },
+                  contexts: { refund: { account, userOpHash, amount: String(amount), attempts: job.attemptsMade + 1 } },
+                });
                 if (throttled) return later("pay top up not sent");
               } else if (!job.data.reported?.includes(String(error)) && job.attemptsMade + 1 < attempts) {
                 captureException(error, {
@@ -296,9 +300,13 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
 
       async function later(reason: string): Promise<never> {
-        if (Date.now() - timestamp * 1000 > 7 * 24 * 60 * 60_000) throw new UnrecoverableError(reason);
+        if (expired()) throw new UnrecoverableError(reason);
         await job.moveToDelayed(Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
         throw new DelayedError();
+      }
+
+      function expired() {
+        return Date.now() - timestamp * 1000 > 7 * 24 * 60 * 60_000;
       }
     },
   });

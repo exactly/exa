@@ -5,7 +5,6 @@ import { describeRoute } from "hono-openapi";
 import { resolver, validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
-  digits,
   is,
   literal,
   nonEmpty,
@@ -50,7 +49,7 @@ import { decodeNonceKey, encodeNonceKey, findOperation } from "../utils/ramps/ma
 import * as Manteca from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
-import { inWindow } from "../workers/pay/job";
+import { inWindow, refunding } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -801,18 +800,14 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
               ? c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404)
               : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
           }
-          const open = check && !check.finishedOn && inWindow(check.timestamp, check.data.timestamp);
-          const amount =
-            open && is(object({ amount: pipe(string(), digits()) }), check.data)
-              ? BigInt(check.data.amount)
-              : undefined;
-          const min = amount ? await manteca.getMinimum() : undefined;
-          const pending =
-            open && (amount === undefined || (amount > 0n && (min === undefined || amount >= parseUnits(min, 6))));
-          if (synthetic && !pending) {
+          const automatic = await refunding(check, manteca);
+          if (synthetic && automatic === "none") {
             return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
           }
-          return c.json({ status: pending ? "REFUNDING" : "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
+          return c.json(
+            { status: automatic === "none" ? "EXPIRED" : "REFUNDING" } satisfies InferOutput<typeof Payment>,
+            200,
+          );
         }
         return c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404);
       },
