@@ -206,6 +206,15 @@ function scanJobs() {
   return queue.getJobs(["waiting", "active", "paused", "delayed", "completed", "failed"]);
 }
 
+async function scanChunks(maturity: number, window: Window) {
+  const jobs = await scanJobs();
+  return jobs
+    .filter(isScanJob)
+    .filter((job) => job.data.maturity === maturity && job.data.window === window)
+    .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex)
+    .map((job) => ({ id: job.id, accounts: job.data.accounts }));
+}
+
 function isScanJob(job: Job<CheckDebts | ScanChunk>): job is Job<ScanChunk> {
   return job.name === "scan-chunk";
 }
@@ -746,25 +755,21 @@ describe("worker", () => {
   it("does not duplicate scan chunks when the coordinator retries", async () => {
     const window = "24h";
     const maturity = nextMaturity();
-    const accounts = testAccounts(51);
+    const accounts = testAccounts(51 + 768);
 
     await notificationQueue.pause();
-    await insertAccounts(accounts);
+    await insertAccounts(accounts.slice(0, 51));
     mockFixedBorrowPositionsMany(accounts.map((account) => [account, [100n * USDC, 0n]]));
 
     await checkDoneAt("check-debts", maturity, window);
+    const planned = await scanChunks(maturity, window);
+    await database
+      .insert(credentials)
+      .values(accounts.slice(51).map((account, index) => credential(account, 51 + index)));
     await checkDoneAt("check-debts", maturity, window);
-    await waitForScanJobs(maturity, window);
 
-    const scans = await scanJobs();
-    const jobs = scans
-      .filter(isScanJob)
-      .filter((job) => job.data.maturity === maturity && job.data.window === window)
-      .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex);
-    expect(jobs.map((job) => job.id)).toStrictEqual(jobs.map((_, index) => scanJobId(maturity, window, index)));
-    expect(jobs.filter((job) => job.data.accounts.length > 768)).toStrictEqual([]);
-    const scanned = new Set(jobs.flatMap((job) => job.data.accounts));
-    expect(accounts.filter((account) => !scanned.has(account))).toStrictEqual([]);
+    expect(planned.length).toBeGreaterThan(0);
+    expect(await scanChunks(maturity, window)).toStrictEqual(planned);
   });
 
   it("processes delayed scan chunks", async () => {

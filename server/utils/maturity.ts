@@ -133,6 +133,7 @@ function createWorker() {
             case "check-debts": {
               const check = parse(checkDebtsSchema, job.data);
               const maturity = (Math.floor(Date.now() / 1000 / MATURITY_INTERVAL) + 1) * MATURITY_INTERVAL;
+              if (await queue.getJob(`maturity-scan-${maturity}-${check.window}-0`)) break;
               const accounts = await database.query.credentials
                 .findMany({ columns: { account: true }, orderBy: credentials.account })
                 .then((rows) => rows.map(({ account }) => parse(Address, account)));
