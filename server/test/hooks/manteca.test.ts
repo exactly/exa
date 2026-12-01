@@ -21,16 +21,20 @@ import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
+import redis from "../../utils/redis";
 import createSegment from "../../utils/segment";
+import createPay from "../../workers/pay/queue";
 import listen from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
+const pay = createPay(redis);
 const mantecaHook = createMantecaHook({
   database,
   manteca,
   mantecaWebhookKey: "manteca",
   onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
+  pay,
   segment: createSegment("segment"),
 });
 const appClient = testClient(mantecaHook.app);
@@ -177,6 +181,7 @@ describe("manteca hook", () => {
 
   it("returns ok for PAYMENT_REFUND", async () => {
     vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+    const getRefund = vi.spyOn(manteca, "getRefund");
     const payload = {
       event: "PAYMENT_REFUND",
       data: {
@@ -209,8 +214,10 @@ describe("manteca hook", () => {
       expect.objectContaining({
         message: "MantecaPaymentRefund",
         level: "error",
+        tags: { refund: undefined, check: undefined },
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         contexts: expect.objectContaining({
+          refund: { refund: undefined, check: undefined },
           details: {
             amount: "5000.00",
             amountToRefund: "4.00",
@@ -229,12 +236,17 @@ describe("manteca hook", () => {
       }),
     );
     expect(captureException).not.toHaveBeenCalled();
+    expect(getRefund).not.toHaveBeenCalled();
     expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
   });
 
-  it("finds the account of a payment refund by the user operation hash", async () => {
+  it("finds the account, refund and check of a payment refund by the user operation hash", async () => {
     const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
+    const getRefund = vi
+      .spyOn(manteca, "getRefund")
+      .mockResolvedValueOnce({ id: "6b058b534f2bf5256e10c47f", numberId: "1", amount: "5.92", status: "PENDING" });
+    await pay.enqueue({ account, code: "code", timestamp: 0 }, userOpHash, 3_600_000);
     const payload = {
       event: "PAYMENT_REFUND",
       data: {
@@ -244,7 +256,7 @@ describe("manteca hook", () => {
         assetToRefund: "USDC",
         networkId: "e49507ed-33f0-4189-a67c-f232f446d33f",
         partial: false,
-        paymentExternalId: userOpHash,
+        paymentExternalId: `0x${userOpHash.slice(2).toUpperCase()}`,
         paymentNumberId: "70516",
         paymentRefundedAmount: "4128.09",
         paymentTotalRefundedAmount: "4128.09",
@@ -258,28 +270,30 @@ describe("manteca hook", () => {
         userNumberId: "100114168",
       },
     };
-    const response = await appClient.index.$post({
-      header: { "md-webhook-signature": createSignature(payload) },
-      json: payload as never,
-    });
+    const response = await appClient.index
+      .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
+      .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+    expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "MantecaPaymentRefund",
         level: "error",
+        tags: { refund: "PENDING", check: "delayed" },
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         contexts: expect.objectContaining({
+          refund: { refund: "PENDING", check: "delayed" },
           details: {
             amount: "4128.09",
             amountToRefund: "5.92562980",
             asset: "ARS",
             assetToRefund: "USDC",
             partial: false,
-            paymentExternalId: userOpHash,
+            paymentExternalId: `0x${userOpHash.slice(2).toUpperCase()}`,
             paymentNumberId: "70516",
             refundId: "AAA:e49507ed-33f0-4189-a67c-f232f446d33f:4128.09",
             refundReason: "User initiated refund",
@@ -293,9 +307,13 @@ describe("manteca hook", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("captures a payment refund when the account lookup fails", async () => {
+  it("captures a payment refund when the lookups fail", async () => {
     const error = new Error("bundler down");
+    const unavailable = new Error("manteca down");
+    const missing = new Error("redis down");
     vi.spyOn(publicClient, "request").mockRejectedValueOnce(error);
+    vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(unavailable);
+    vi.spyOn(pay, "getJob").mockRejectedValueOnce(missing);
     const payload = {
       event: "PAYMENT_REFUND",
       data: {
@@ -317,20 +335,64 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+    expect(captureException).toHaveBeenCalledTimes(3);
+    expect(captureException).toHaveBeenCalledWith(error, { level: "warning" });
+    expect(captureException).toHaveBeenCalledWith(unavailable, { level: "warning" });
+    expect(captureException).toHaveBeenCalledWith(missing, { level: "warning" });
     expect(setUser).not.toHaveBeenCalled();
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "MantecaPaymentRefund",
         level: "error",
+        tags: { refund: undefined, check: undefined },
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        contexts: expect.objectContaining({ details: payload.data }),
+        contexts: expect.objectContaining({ details: payload.data, refund: { refund: undefined, check: undefined } }),
+      }),
+    );
+  });
+
+  it("tags a payment refund without refund or check", async () => {
+    const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(null);
+    const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+    const payload = {
+      event: "PAYMENT_REFUND",
+      data: {
+        amount: "4128.09",
+        asset: "ARS",
+        partial: false,
+        paymentExternalId: userOpHash,
+        paymentNumberId: "70516",
+        refundReason: "User initiated refund",
+        refundedAt: "2026-11-11T14:16:04.288-03:00",
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+      },
+    };
+    const response = await appClient.index.$post({
+      header: { "md-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+    expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(setUser).not.toHaveBeenCalled();
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "MantecaPaymentRefund",
+        level: "error",
+        tags: { refund: "none", check: "none" },
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        contexts: expect.objectContaining({ details: payload.data, refund: { refund: "none", check: "none" } }),
       }),
     );
   });
 
   it("does not look up a payment refund without external id", async () => {
     const request = vi.spyOn(publicClient, "request");
+    const getRefund = vi.spyOn(manteca, "getRefund");
     const payload = {
       event: "PAYMENT_REFUND",
       data: {
@@ -352,7 +414,18 @@ describe("manteca hook", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(request).not.toHaveBeenCalled();
+    expect(getRefund).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "MantecaPaymentRefund",
+        level: "error",
+        tags: { refund: undefined, check: undefined },
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        contexts: expect.objectContaining({ details: payload.data, refund: { refund: undefined, check: undefined } }),
+      }),
+    );
   });
 
   describe("when a synthetic status is updated", () => {
@@ -1363,7 +1436,7 @@ describe("manteca hook", () => {
 
 vi.mock("@sentry/core", { spy: true });
 
-const userOpHash = padHex("0x4337", { size: 32 });
+const userOpHash = padHex("0x4e7d", { size: 32 });
 
 const receiptQuery = { method: "eth_getUserOperationReceipt", params: [userOpHash] };
 

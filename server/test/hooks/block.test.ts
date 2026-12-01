@@ -4882,12 +4882,13 @@ describe("pay", () => {
           cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
         }),
       );
-      const report = [
+      const report = (made: number) => [
         new Error("pay refund no funds"),
         {
           level: "error",
           fingerprint: ["pay-refund-no-funds"],
-          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218" } },
+          tags: { refund: "none", check: "active" },
+          contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", attempts: made } },
         },
       ];
 
@@ -4897,7 +4898,7 @@ describe("pay", () => {
       expect(first?.failedReason).toBe(ErrorCodes.NO_FUNDS);
       expect(first?.attemptsMade).toBe(1);
       expect(first?.finishedOn).toBeUndefined();
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(0)]);
 
       const second = await retry();
 
@@ -4907,7 +4908,7 @@ describe("pay", () => {
         [opHash, payer, 2_449_218n],
         [opHash, payer, 2_449_218n],
       ]);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report, report]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(0), report(1)]);
       expect(captureEvent).not.toHaveBeenCalled();
     });
 

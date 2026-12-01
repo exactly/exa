@@ -22,6 +22,7 @@ import {
   variant,
   type InferInput,
 } from "valibot";
+import { isHash } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
@@ -44,6 +45,7 @@ import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createManteca from "../utils/ramps/manteca";
 import type createSegment from "../utils/segment";
+import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 const debug = createDebug("exa:manteca");
@@ -180,12 +182,14 @@ export default function hook({
   manteca,
   mantecaWebhookKey,
   onesignal,
+  pay,
   segment,
 }: {
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
+  pay: ReturnType<typeof createPay>;
   segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
@@ -211,11 +215,36 @@ export default function hook({
       }
 
       if (payload.event === "PAYMENT_REFUND") {
-        const operation = await findOperation(payload.data.paymentExternalId).catch((error: unknown) => {
-          captureException(error, { level: "warning" });
-        });
+        const userOpHash = payload.data.paymentExternalId?.toLowerCase();
+        const lookup = userOpHash !== undefined && isHash(userOpHash);
+        const [operation, refund, check] = await Promise.all([
+          findOperation(userOpHash).catch((error: unknown) => {
+            captureException(error, { level: "warning" });
+          }),
+          lookup
+            ? manteca
+                .getRefund(userOpHash)
+                .then((withdraw) => withdraw?.status ?? "none")
+                .catch((error: unknown): undefined => {
+                  captureException(error, { level: "warning" });
+                })
+            : undefined,
+          lookup
+            ? pay
+                .getJob(userOpHash)
+                .then((job) => job?.getState() ?? "none")
+                .catch((error: unknown): undefined => {
+                  captureException(error, { level: "warning" });
+                })
+            : undefined,
+        ]);
         if (operation) setUser({ id: operation.sender });
-        captureEvent({ message: "MantecaPaymentRefund", level: "error", contexts: { details: payload.data } });
+        captureEvent({
+          message: "MantecaPaymentRefund",
+          level: "error",
+          tags: { refund, check },
+          contexts: { details: payload.data, refund: { refund, check } },
+        });
         return c.json({ code: "ok" }, 200);
       }
 

@@ -169,7 +169,7 @@ describe("hook bin", () => {
     },
     {
       accounts: [],
-      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, segment },
+      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, pay: queue, segment },
       load: () => import("../../hooks/bin/manteca"),
       name: "manteca",
       secrets: [
@@ -178,6 +178,7 @@ describe("hook bin", () => {
         "manteca-api-url",
         "manteca-webhooks-key",
         "manteca-onesignal-api-keys",
+        "redis-url",
         "manteca-segment-write-key",
       ],
     },

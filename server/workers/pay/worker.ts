@@ -129,7 +129,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
               captureException(new Error("pay refund no funds"), {
                 level: "error",
                 fingerprint: ["pay-refund-no-funds"],
-                contexts: { refund: { account, userOpHash, amount: String(amount) } },
+                tags: { refund: "none", check: "active" },
+                contexts: { refund: { account, userOpHash, amount: String(amount), attempts: job.attemptsMade } },
               });
             } else if (!job.data.reported?.includes(String(error)) && job.attemptsMade + 1 < attempts) {
               captureException(error, {
