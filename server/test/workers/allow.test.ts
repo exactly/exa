@@ -9,7 +9,11 @@ import { parse } from "valibot";
 import {
   concatHex,
   ContractFunctionRevertedError,
+  createPublicClient,
   createTestClient,
+  custom,
+  decodeAbiParameters,
+  deploylessCallViaBytecodeBytecode,
   encodeErrorResult,
   hexToBytes,
   http,
@@ -17,6 +21,7 @@ import {
   InternalRpcError,
   keccak256,
   padHex,
+  parseAbiParameters,
   publicActions,
   toHex,
   walletActions,
@@ -181,6 +186,46 @@ function spyBackfill() {
     return addBulk.call(this, jobs);
   });
   return Object.assign(spy, { settled: () => Promise.all(settled) });
+}
+
+async function multicall3Code() {
+  let data: Hex | undefined;
+  await createPublicClient({
+    transport: custom({
+      request({ method, params }: { method: string; params: [{ data: Hex }] }) {
+        if (method === "eth_call") data = params[0].data;
+        throw new Error("captured");
+      },
+    }),
+  }).multicall({
+    contracts: [{ address: zeroAddress, functionName: "isAllowed", args: [zeroAddress], abi: firewallAbi }],
+    deployless: true,
+  });
+  if (!data) throw new Error("missing deployless call");
+  const [code] = decodeAbiParameters(
+    parseAbiParameters("bytes, bytes"),
+    `0x${data.slice(deploylessCallViaBytecodeBytecode.length)}`,
+  );
+  return code;
+}
+
+function spyCalls() {
+  const calls: { size: number; to: string | undefined }[] = [];
+  const { fetch } = globalThis;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetch(input, init);
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const requests = (Array.isArray(body) ? body : [body]) as { method?: string; params?: [{ to?: string }] }[];
+    const payload: unknown = requests.some(({ method }) => method === "eth_call") ? await response.clone().json() : [];
+    const results = (Array.isArray(payload) ? payload : [payload]) as (undefined | { result?: string })[];
+    for (const [index, { method, params }] of requests.entries()) {
+      const result = results[index]?.result;
+      if (method === "eth_call" && result)
+        calls.push({ size: (result.length - 2) / 2, to: params?.[0].to?.toLowerCase() });
+    }
+    return response;
+  });
+  return calls;
 }
 
 function backfilled(addBulk: MockInstance<Queue["addBulk"]>) {
@@ -504,6 +549,99 @@ describe("allow backfill", () => {
     expect(wallet).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { queue: "allow" } });
   });
+});
+
+describe("allow backfill at scale", () => {
+  const inserted: Address[] = [];
+
+  afterAll(async () => {
+    await database.delete(credentials).where(
+      inArray(
+        credentials.id,
+        inserted.map((current) => `allow-scale-${current}`),
+      ),
+    );
+  });
+
+  afterEach(async () => {
+    await worker.close();
+  });
+
+  it("checks more candidates than one deployless call returns", async () => {
+    const accounts = await scale();
+    const addBulk = spyBackfill();
+    const calls = spyCalls();
+
+    worker = allowWorker({ allower, bullmq, database });
+    await worker.ready;
+    await addBulk.settled();
+
+    const deployless = calls.filter(({ to }) => to === undefined).map(({ size }) => size);
+    expect(deployless.length).toBeGreaterThanOrEqual(Math.ceil(accounts.length / 153));
+    expect(Math.max(...deployless)).toBeLessThanOrEqual(24_576);
+    expect(
+      backfilled(addBulk).flatMap(({ data }) => data.accounts.map(({ account: current }) => current)),
+    ).toStrictEqual(expect.arrayContaining(accounts));
+    await expect(Promise.all(accounts.map((current) => allowlist(current)))).resolves.toStrictEqual(
+      accounts.map(() => allower.address),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("checks candidates through multicall3 when the chain has one", async () => {
+    const accounts = await scale();
+    const multicall3 = parse(Address, padHex("0xca11", { size: 20 }));
+    const { data: runtime } = await anvil2Client.call({ data: await multicall3Code() });
+    if (!runtime) throw new Error("missing multicall3 code");
+    await anvil2Client.setCode({ address: multicall3, bytecode: runtime });
+    const addBulk = spyBackfill();
+    const calls = spyCalls();
+    const create = vi.mocked(wallet).getMockImplementation();
+    if (!create) throw new Error("missing wallet");
+    vi.mocked(wallet).mockImplementation((signerAccount, network) =>
+      create(
+        signerAccount,
+        network && { ...network, contracts: { ...network.contracts, multicall3: { address: multicall3 } } },
+      ),
+    );
+
+    try {
+      worker = allowWorker({ allower, bullmq, database });
+      await worker.ready;
+      await addBulk.settled();
+    } finally {
+      vi.mocked(wallet).mockImplementation(create);
+    }
+
+    expect(calls.filter(({ to }) => to === undefined)).toStrictEqual([]);
+    expect(calls.filter(({ to }) => to === multicall3.toLowerCase()).length).toBeGreaterThan(0);
+    expect(
+      backfilled(addBulk).flatMap(({ data }) => data.accounts.map(({ account: current }) => current)),
+    ).toStrictEqual(expect.arrayContaining(accounts));
+    await expect(Promise.all(accounts.map((current) => allowlist(current)))).resolves.toStrictEqual(
+      accounts.map(() => allower.address),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  async function scale() {
+    const owners = Array.from({ length: 500 }, () => toHex(hexToBytes(privateKeyToAddress(generatePrivateKey()))));
+    const accounts = owners.map((owner) => deriveAddress(factory, { x: padHex(owner), y: zeroHash }));
+    await database.insert(credentials).values(
+      accounts.map((current, index) => ({
+        id: `allow-scale-${current}`,
+        account: current,
+        factory,
+        publicKey: new Uint8Array(hexToBytes(owners[index] ?? zeroHash)),
+        pandaId: `panda-${current}`,
+      })),
+    );
+    inserted.push(...accounts);
+    await expect(Promise.all(accounts.map((current) => allowlist(current)))).resolves.toStrictEqual(
+      accounts.map(() => zeroAddress),
+    );
+    return accounts;
+  }
 });
 
 describe("allow worker", () => {
