@@ -21,6 +21,9 @@ out/
 !/broadcast/Mocks.s.sol
 /broadcast/Mocks.s.sol/*/*
 !/broadcast/Mocks.s.sol/*/run-latest.json
+!/broadcast/PayRefunder.s.sol
+/broadcast/PayRefunder.s.sol/*/*
+!/broadcast/PayRefunder.s.sol/*/run-latest.json
 !/broadcast/ProposalManager.s.sol
 /broadcast/ProposalManager.s.sol/*/*
 !/broadcast/ProposalManager.s.sol/*/run-latest.json
