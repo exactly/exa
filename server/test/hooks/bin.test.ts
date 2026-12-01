@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { Redis } from "ioredis";
+import { once } from "node:events";
 import { env } from "node:process";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -169,7 +170,7 @@ describe("hook bin", () => {
     },
     {
       accounts: [],
-      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, segment },
+      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, pay: queue, segment },
       load: () => import("../../hooks/bin/manteca"),
       name: "manteca",
       secrets: [
@@ -178,6 +179,7 @@ describe("hook bin", () => {
         "manteca-api-url",
         "manteca-webhooks-key",
         "manteca-onesignal-api-keys",
+        "redis-url",
         "manteca-segment-write-key",
       ],
     },
@@ -269,6 +271,8 @@ describe("hook bin", () => {
   ])(
     "resolves config before constructing and supervising the $name hook",
     async ({ accounts, config, load, name, secrets }) => {
+      const connect = vi.spyOn(Redis.prototype, "connect");
+      const quit = vi.spyOn(Redis.prototype, "quit");
       await load();
       const created = mocks.supervise.mock.calls[0]?.[1];
       if (!created) throw new Error(`missing ${name} hook`);
@@ -284,9 +288,15 @@ describe("hook bin", () => {
       expect(mocks.worker.mock.calls).toStrictEqual(name === "block" ? [[worker]] : []);
       expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith(name, created);
 
+      await Promise.all(
+        connect.mock.contexts
+          .filter((redis): redis is Redis => redis instanceof Redis && redis.status !== "ready")
+          .map((redis) => once(redis, "ready")),
+      );
       await handle.close();
       expect(database.$client.end).toHaveBeenCalledTimes("database" in config ? 1 : 0);
       expect(segment.close).toHaveBeenCalledTimes("segment" in config ? 1 : 0);
+      expect(quit).toHaveBeenCalledTimes(secrets.includes("redis-url") ? (name === "block" ? 2 : 1) : 0);
       const clients = Object.values(mocks.hook.mock.calls[0]?.[0] ?? {}).filter((value) => value instanceof Redis);
       const pings = await Promise.allSettled(clients.map((client) => client.ping()));
       expect(pings.map(({ status }) => status)).toStrictEqual(clients.map(() => "rejected"));
@@ -354,6 +364,22 @@ describe("hook bin", () => {
     await handle.close();
 
     expect(pings.flat().map(({ status }) => status)).toStrictEqual(["fulfilled"]);
+  });
+
+  it("disconnects redis without waiting for the pay queue when the manteca hook closes before redis is ready", async () => {
+    const quit = vi.spyOn(Redis.prototype, "quit");
+    const disconnect = vi.spyOn(Redis.prototype, "disconnect");
+    await import("../../hooks/bin/manteca");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing manteca hook");
+
+    await handle.close();
+
+    expect(quit).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(segment.close).toHaveBeenCalledOnce();
+    expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 
   it.each([

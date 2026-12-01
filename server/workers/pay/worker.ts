@@ -129,7 +129,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
               captureException(new Error("pay refund principal underfunded", { cause: error }), {
                 level: "error",
                 fingerprint: ["pay-refund-no-funds"],
-                contexts: { refund: { account, userOpHash, amount: String(amount) } },
+                tags: { withdraw: "none", automatic: job.attemptsMade + 1 < attempts ? "pending" : "none" },
+                contexts: { refund: { account, userOpHash, amount: String(amount), attempts: job.attemptsMade + 1 } },
               });
             } else if (!job.data.reported?.includes(String(error)) && job.attemptsMade + 1 < attempts) {
               captureException(error, {

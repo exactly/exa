@@ -126,6 +126,7 @@ const hooks = {
       manteca,
       mantecaWebhookKey: parse(pipe(string("manteca webhook"), nonEmpty("manteca webhook")), env.MANTECA_WEBHOOKS_KEY),
       onesignal,
+      pay,
       segment,
     }),
   panda: () =>
