@@ -631,7 +631,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
         )?.value;
         if (!document) return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT }, 400);
-        getActiveSpan()?.setAttributes({ "qr.input": payment.amount });
+        getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
         try {
           const lock = await manteca.lockPayment({
             paymentDestination: payment.pay,
@@ -645,12 +645,12 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             },
           });
           getActiveSpan()?.setAttributes({
-            "qr.code": lock.code,
-            "qr.asset": lock.paymentAsset,
-            "qr.amount": lock.paymentAssetAmount,
-            "qr.price": lock.paymentPrice,
-            "qr.usdc": lock.paymentAgainstAmount,
-            "qr.expiry": lock.expireAt,
+            "pay.code": lock.code,
+            "pay.asset": lock.paymentAsset,
+            "pay.amount": lock.paymentAssetAmount,
+            "pay.price": lock.paymentPrice,
+            "pay.usdc": lock.paymentAgainstAmount,
+            "pay.expiry": lock.expireAt,
           });
           const asset = lock.paymentAsset;
           if (!is(picklist(Manteca.PayCurrency), asset)) {

@@ -2191,14 +2191,14 @@ describe("ramp api", () => {
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "qr.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
-          "qr.code": code,
-          "qr.asset": "ARS",
-          "qr.amount": "1706.37",
-          "qr.price": "696.70000000",
-          "qr.usdc": "2.44921774",
-          "qr.expiry": lock.expireAt,
+          "pay.code": code,
+          "pay.asset": "ARS",
+          "pay.amount": "1706.37",
+          "pay.price": "696.70000000",
+          "pay.usdc": "2.44921774",
+          "pay.expiry": lock.expireAt,
         });
       });
 
@@ -2252,14 +2252,14 @@ describe("ramp api", () => {
         );
         expect(captureException).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "qr.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
-          "qr.code": code,
-          "qr.asset": "ARS",
-          "qr.amount": "1706.37",
-          "qr.price": "696.70000000",
-          "qr.usdc": "0.05839416",
-          "qr.expiry": lock.expireAt,
+          "pay.code": code,
+          "pay.asset": "ARS",
+          "pay.amount": "1706.37",
+          "pay.price": "696.70000000",
+          "pay.usdc": "0.05839416",
+          "pay.expiry": lock.expireAt,
         });
       });
 
@@ -2298,7 +2298,7 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns 206 when the qr has no amount", async () => {
+      it("returns 206 when the destination has no amount", async () => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
         vi.mocked(getActiveSpan)
           .mockReturnValueOnce({ setAttributes } as unknown as Span)
@@ -2322,18 +2322,18 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
         expect(getMinimum).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "qr.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
-          "qr.code": "",
-          "qr.asset": "ARS",
-          "qr.amount": "0",
-          "qr.price": undefined,
-          "qr.usdc": "0",
-          "qr.expiry": lock.expireAt,
+          "pay.code": "",
+          "pay.asset": "ARS",
+          "pay.amount": "0",
+          "pay.price": undefined,
+          "pay.usdc": "0",
+          "pay.expiry": lock.expireAt,
         });
       });
 
-      it("returns 400 for a qr without settlement currency", async () => {
+      it("returns 400 for a destination without settlement currency", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USD" });
         const getSettlement = vi.spyOn(manteca, "getSettlement");
@@ -2348,7 +2348,7 @@ describe("ramp api", () => {
         expect(getSettlement).not.toHaveBeenCalled();
       });
 
-      it("returns 400 for a qr without amount in a currency without settlement", async () => {
+      it("returns 400 for a destination without amount in a currency without settlement", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USD" });
 
@@ -2424,7 +2424,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "qr.input": "0" });
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
       });
 
       it("returns 400 with an empty amount", async () => {
@@ -3619,7 +3619,7 @@ const passport = {
 };
 
 const basicAccount = {
-  id: "act_qr",
+  id: "act_pay",
   type: "account" as const,
   attributes: {
     "country-code": "AR",
@@ -3679,7 +3679,7 @@ const basicAccount = {
 };
 
 const startedAccount = {
-  id: "act_qr",
+  id: "act_pay",
   type: "account",
   attributes: {
     "country-code": null,

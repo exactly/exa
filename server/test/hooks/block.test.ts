@@ -3101,7 +3101,7 @@ describe("pay", () => {
 
   beforeAll(async () => {
     await database.insert(credentials).values({
-      id: "block-qr",
+      id: "block-pay",
       publicKey: new Uint8Array(hexToBytes(payer)),
       account: payer,
       factory: exaAccountFactoryAddress,
@@ -3120,7 +3120,7 @@ describe("pay", () => {
   afterEach(() => Promise.all(enqueue.mock.calls.map(([, id]) => checks.remove(id))));
 
   it("executes a payment made onchain", async () => {
-    const { account, receipt, operation, withdraw } = await payOnchain("block-qr-onchain", code);
+    const { account, receipt, operation, withdraw } = await payOnchain("block-pay-onchain", code);
     const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: settlement });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
     const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
@@ -3142,7 +3142,7 @@ describe("pay", () => {
     await expect(response.json()).resolves.toStrictEqual({});
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-qr-onchain", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-onchain", "basic");
     expect(getSettlement).not.toHaveBeenCalled();
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(
       {
@@ -3314,11 +3314,11 @@ describe("pay", () => {
       {},
       basicAccount,
       { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
-      { cause: "payer", persona: "act_qr" },
+      { cause: "payer", persona: "act_pay" },
     ],
-    ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_qr" }],
+    ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_pay" }],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
-    ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_qr" }],
+    ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
@@ -3335,7 +3335,7 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-qr", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
     expect(executePayment).not.toHaveBeenCalled();
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
       level: "info",
@@ -3356,7 +3356,7 @@ describe("pay", () => {
       "another payer",
       {},
       { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
-      { cause: "payer", persona: "act_qr" },
+      { cause: "payer", persona: "act_pay" },
     ],
   ] as const)("reports %s to another entity without a refund", async (_, override, paymentLock, details) => {
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
@@ -3573,7 +3573,7 @@ describe("pay", () => {
     });
     const nextHash = padHex("0x4338", { size: 32 });
     await database.insert(credentials).values({
-      id: "block-qr-settle",
+      id: "block-pay-settle",
       publicKey: new Uint8Array(hexToBytes(next)),
       account: next,
       factory: exaAccountFactoryAddress,
@@ -3699,7 +3699,7 @@ describe("pay", () => {
       y: zeroHash,
     });
     await database.insert(credentials).values({
-      id: "block-qr-next",
+      id: "block-pay-next",
       publicKey: new Uint8Array(hexToBytes(next)),
       account: next,
       factory: exaAccountFactoryAddress,
@@ -3723,7 +3723,7 @@ describe("pay", () => {
 
     expect(response.status).toBe(500);
     expect(getPaymentLock).toHaveBeenCalledTimes(2);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-qr-next", "basic");
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-next", "basic");
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, userOpHash);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -4940,7 +4940,7 @@ describe("pay", () => {
     });
 
     it("refunds a payment made onchain", async () => {
-      const { account, receipt, operation, withdraw: log } = await payOnchain("block-qr-refund", recorded);
+      const { account, receipt, operation, withdraw: log } = await payOnchain("block-pay-refund", recorded);
       opHash = operation.args.userOpHash;
       mockOperation({
         success: true,
@@ -5003,7 +5003,7 @@ describe("pay", () => {
           persona,
           pay,
         }),
-      ).pay[":userOpHash"].$get({ param: { userOpHash: opHash } }, { headers: { "test-credential-id": "block-qr" } });
+      ).pay[":userOpHash"].$get({ param: { userOpHash: opHash } }, { headers: { "test-credential-id": "block-pay" } });
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(answer);
@@ -5475,7 +5475,7 @@ function transactionReceipt(hash: Hex, logs: ReturnType<typeof operationLog>[]):
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
 
 const basicAccount = {
-  id: "act_qr",
+  id: "act_pay",
   type: "account" as const,
   attributes: {
     "country-code": "AR",

@@ -355,7 +355,7 @@ describe("manteca hook", () => {
   });
 
   describe("when a synthetic status is updated", () => {
-    it("finds the account of a qr payment by the user operation hash", async () => {
+    it("finds the account of a payment by the user operation hash", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
@@ -384,7 +384,7 @@ describe("manteca hook", () => {
       expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
     });
 
-    it("captures a qr payment when the account lookup fails", async () => {
+    it("captures a payment when the account lookup fails", async () => {
       const error = new Error("bundler down");
       const request = vi.spyOn(publicClient, "request").mockRejectedValueOnce(error);
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...refundedSynthetic, externalId: userOpHash } };
@@ -410,7 +410,7 @@ describe("manteca hook", () => {
       );
     });
 
-    it("captures a qr payment whose user operation is not found", async () => {
+    it("captures a payment whose user operation is not found", async () => {
       const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(null);
       const payload = {
         event: "SYNTHETIC_STATUS_UPDATE",
@@ -431,7 +431,7 @@ describe("manteca hook", () => {
       );
     });
 
-    it("returns ok for a qr payment", async () => {
+    it("returns ok for a payment", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       const payload = {
@@ -494,7 +494,7 @@ describe("manteca hook", () => {
       expect(setUser).not.toHaveBeenCalled();
     });
 
-    it("returns ok for a waiting qr payment of the company", async () => {
+    it("returns ok for a waiting payment of the company", async () => {
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: refundedSynthetic };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
