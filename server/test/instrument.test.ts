@@ -5,6 +5,15 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import config from "../instrument.cjs";
 import revertFingerprint from "../utils/revertFingerprint";
+import ServiceError from "../utils/ServiceError";
+
+import type { Integration } from "@sentry/core";
+import type { ErrorEvent, EventHint } from "@sentry/node";
+
+const causes = (config.integrations as Integration[]).find(({ name }) => name === "ErrorCauses");
+function describeCauses(event: unknown, hint: EventHint) {
+  return causes?.processEvent?.(event as ErrorEvent, hint, {} as never) as ErrorEvent;
+}
 
 afterAll(() => close());
 
@@ -462,6 +471,205 @@ describe("instrument", () => {
     expect(event).toStrictEqual({
       message: "failed",
       exception: { values: [{ type: "Error", value: "boom", mechanism: { type: "generic", handled: true } }] },
+    });
+  });
+
+  describe("error causes", () => {
+    it("adds the data of every cause to the contexts", () => {
+      const service = new ServiceError(
+        "Manteca",
+        400,
+        '{"internalStatus":"NO_FUNDS","message":"Insufficient funds."}',
+        "NoFunds",
+        "Insufficient funds.",
+      );
+      const error = new Error("pay refund principal underfunded", { cause: new Error("no funds", { cause: service }) });
+      const event = { contexts: { Error: {} }, exception: { values: [] } };
+
+      const result = describeCauses(event, { originalException: error });
+
+      expect(result.contexts).toStrictEqual({
+        Error: {},
+        "cause 2: MantecaNoFunds": {
+          status: 400,
+          cause: '{"internalStatus":"NO_FUNDS","message":"Insufficient funds."}',
+        },
+      });
+    });
+
+    it("keeps the body of a reported service error", () => {
+      const error = new ServiceError("Manteca", 403, '{"internalStatus":"DEBT_BLOCKED"}', "DebtBlocked");
+      const event = { contexts: { MantecaDebtBlocked: { status: 403 } } };
+
+      const result = describeCauses(event, { originalException: error });
+
+      expect(result.contexts).toStrictEqual({
+        MantecaDebtBlocked: { status: 403, cause: '{"internalStatus":"DEBT_BLOCKED"}' },
+      });
+    });
+
+    it("labels causes by their depth", () => {
+      const inner = Object.assign(new Error("inner"), { code: "57014" });
+      const outer = Object.assign(new Error("outer", { cause: inner }), { code: "40P01" });
+      const event = { contexts: {} };
+
+      const result = describeCauses(event, { originalException: new Error("top", { cause: outer }) });
+
+      expect(result.contexts).toStrictEqual({
+        "cause 1: Error": { code: "40P01" },
+        "cause 2: Error": { code: "57014" },
+      });
+    });
+
+    it("stops at a cause seen before", () => {
+      const first = Object.assign(new Error("first"), { code: "a" });
+      const second = Object.assign(new Error("second", { cause: first }), { code: "b" });
+      Object.assign(first, { cause: second });
+      const event = { contexts: {} };
+
+      const result = describeCauses(event, { originalException: first });
+
+      expect(result.contexts).toStrictEqual({ "cause 1: Error": { code: "b" } });
+    });
+
+    it("adds the context of a reported service error without others", () => {
+      const error = new ServiceError("Manteca", 403, '{"internalStatus":"DEBT_BLOCKED"}', "DebtBlocked");
+
+      const result = describeCauses({}, { originalException: error });
+
+      expect(result.contexts).toStrictEqual({ MantecaDebtBlocked: { cause: '{"internalStatus":"DEBT_BLOCKED"}' } });
+    });
+
+    it("adds cause contexts to events without others", () => {
+      const cause = Object.assign(new Error("timeout"), { code: "57014" });
+
+      const result = describeCauses({}, { originalException: new Error("failed", { cause }) });
+
+      expect(result.contexts).toStrictEqual({ "cause 1: Error": { code: "57014" } });
+    });
+
+    it("truncates long causes", () => {
+      const body = `<html>${"x".repeat(8193)}`;
+      const cause = new ServiceError("Persona", 502, body);
+
+      const result = describeCauses({}, { originalException: new ServiceError("Manteca", 500, body) });
+      const chained = describeCauses({}, { originalException: new Error("failed", { cause }) });
+
+      expect(result.contexts).toStrictEqual({ Manteca500: { cause: `${body.slice(0, 8192)}...` } });
+      expect(chained.contexts).toStrictEqual({
+        "cause 1: Persona502": { status: 502, cause: `${body.slice(0, 8192)}...` },
+      });
+    });
+
+    it("names errors without a name by their class", () => {
+      class Unnamed extends Error {
+        override name = "";
+      }
+      const cause = Object.assign(new Unnamed("inner"), { code: "a" });
+
+      const result = describeCauses({}, { originalException: new Unnamed("outer", { cause: "body" }) });
+      const chained = describeCauses({}, { originalException: new Error("top", { cause }) });
+
+      expect(result.contexts).toStrictEqual({ Unnamed: { cause: "body" } });
+      expect(chained.contexts).toStrictEqual({ "cause 1: Unnamed": { code: "a" } });
+    });
+
+    it("stringifies error properties of causes", () => {
+      const cause = Object.assign(new Error("inner"), { error: new TypeError("bad"), body: "y".repeat(8193) });
+
+      const result = describeCauses({}, { originalException: new Error("top", { cause }) });
+
+      expect(result.contexts).toStrictEqual({
+        "cause 1: Error": { error: "TypeError: bad", body: `${"y".repeat(8192)}...` },
+      });
+    });
+
+    it("drops abis from plain contexts without changing them", () => {
+      const call = { abi: erc20Abi, functionName: "transfer", args: [zeroAddress, 1n] };
+      const tx = { abi: erc20Abi, call, empty: null };
+      const bare = Object.assign(Object.create(null) as Record<string, unknown>, { abi: erc20Abi, to: zeroAddress });
+      const date = new Date(0);
+      const event = { contexts: { tx, bare, date, text: "hello", nested: { date } } };
+
+      const result = describeCauses(event, { originalException: new Error("reverted") });
+
+      expect(result.contexts).toStrictEqual({
+        tx: { call: { functionName: "transfer", args: [zeroAddress, 1n] }, empty: null },
+        bare: { to: zeroAddress },
+        date,
+        text: "hello",
+        nested: { date },
+      });
+      expect(result.contexts?.date).toBe(date);
+      expect(tx.abi).toBe(erc20Abi);
+      expect(call.abi).toBe(erc20Abi);
+    });
+
+    it("cleans the event when a cause cannot be read", () => {
+      const cause = Object.defineProperty(new Error("inner"), "data", {
+        enumerable: true,
+        get() {
+          throw new Error("unreadable");
+        },
+      });
+      const event = { contexts: { tx: { abi: erc20Abi } } };
+
+      const result = describeCauses(event, { originalException: new Error("top", { cause }) });
+
+      expect(result.contexts).toStrictEqual({ tx: {}, "cause walk": { error: "Error: unreadable" } });
+    });
+
+    it("cleans the event when a cause failure cannot be read", () => {
+      const cause = Object.defineProperty(new Error("inner"), "data", {
+        enumerable: true,
+        get() {
+          throw Object.assign(new Error("unreadable"), {
+            toString() {
+              throw new Error("unprintable");
+            },
+          });
+        },
+      });
+      const event = { contexts: { tx: { abi: erc20Abi } } };
+
+      const result = describeCauses(event, { originalException: new Error("top", { cause }) });
+
+      expect(result.contexts).toStrictEqual({ tx: {}, "cause walk": { error: "unreadable" } });
+    });
+
+    it("keeps the event when a context cannot be read", () => {
+      const event = {
+        contexts: {
+          tx: {
+            get call() {
+              throw new Error("unreadable");
+            },
+          },
+        },
+      };
+
+      expect(describeCauses(event, { originalException: new Error("top") })).toBe(event);
+    });
+
+    it("keeps exception values that are not strings", () => {
+      const event = { exception: { values: [{ type: "Error", value: 404 }] } };
+
+      const result = describeCauses(event as never, { originalException: new Error("x") });
+
+      expect(result.exception?.values).toStrictEqual([{ type: "Error", value: 404 }]);
+    });
+
+    it("drops abis from error contexts", () => {
+      const event = {
+        contexts: { ContractFunctionExecutionError: { abi: erc20Abi, functionName: "transfer" }, empty: undefined },
+      };
+
+      const result = describeCauses(event, { originalException: new Error("reverted") });
+
+      expect(result.contexts).toStrictEqual({
+        ContractFunctionExecutionError: { functionName: "transfer" },
+        empty: undefined,
+      });
     });
   });
 

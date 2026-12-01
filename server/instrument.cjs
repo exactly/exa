@@ -5,6 +5,7 @@ const { env } = require("node:process");
 const stack = require("@exactly/common/stack");
 
 const development = stack === "localhost";
+const maxValueLength = 8192;
 
 /** @type {import("@sentry/node").NodeOptions} */
 const config = {
@@ -16,12 +17,73 @@ const config = {
   streamGenAiSpans: false,
   profilesSampleRate: 1,
   attachStacktrace: true,
-  maxValueLength: 8192,
+  maxValueLength,
   normalizeDepth: 69,
   enableLogs: true,
   integrations: [
     nodeProfilingIntegration(),
-    extraErrorDataIntegration({ depth: 69 }),
+    extraErrorDataIntegration({ depth: 69, captureErrorCause: false }),
+    {
+      name: "ErrorCauses",
+      processEvent: (event, hint) => {
+        try {
+          try {
+            const seen = new Set();
+            let error = hint.originalException;
+            for (let depth = 0; error instanceof Error && !seen.has(error); ++depth) {
+              seen.add(error);
+              const name = error.name || error.constructor.name;
+              if (depth === 0) {
+                if (error.cause !== undefined && !(error.cause instanceof Error)) {
+                  event.contexts = {
+                    ...event.contexts,
+                    [name]: { ...event.contexts?.[name], cause: truncate(error.cause) },
+                  };
+                }
+              } else {
+                /** @type {Record<string, unknown>} */
+                const data = {};
+                for (const [key, value] of Object.entries(error)) {
+                  if (!["abi", "cause", "message", "name", "stack"].includes(key)) {
+                    data[key] = value instanceof Error ? String(value) : truncate(value);
+                  }
+                }
+                if (error.cause !== undefined && !(error.cause instanceof Error)) data.cause = truncate(error.cause);
+                if (Object.keys(data).length > 0)
+                  event.contexts = { ...event.contexts, [`cause ${depth}: ${name}`]: data };
+              }
+              error = error.cause;
+            }
+          } catch (error) {
+            let message;
+            try {
+              message = String(error);
+            } catch {
+              message = "unreadable";
+            }
+            event.contexts = { ...event.contexts, "cause walk": { error: message } };
+          }
+          if (event.contexts) {
+            event.contexts = Object.fromEntries(
+              Object.entries(event.contexts).map(([key, context]) => [
+                key,
+                plain(context)
+                  ? Object.fromEntries(
+                      Object.entries(omitAbi(context)).map(([field, value]) => [
+                        field,
+                        plain(value) ? omitAbi(value) : value,
+                      ]),
+                    )
+                  : context,
+              ]),
+            );
+          }
+          return event;
+        } catch {
+          return event;
+        }
+      },
+    },
     ...(development ? [consoleLoggingIntegration()] : []),
   ],
   beforeSend: (event, hint) => {
@@ -105,5 +167,27 @@ const config = {
   spotlight: development,
 };
 init(config);
+
+/** @param {Record<string, unknown>} object */
+function omitAbi(object) {
+  return /** @type {Record<string, unknown>} */ (
+    Object.fromEntries(Object.entries(object).filter(([key]) => key !== "abi"))
+  );
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>} whether the value is a plain object
+ */
+function plain(value) {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** @param {unknown} value */
+function truncate(value) {
+  return typeof value === "string" && value.length > maxValueLength ? `${value.slice(0, maxValueLength)}...` : value;
+}
 
 module.exports = config;
