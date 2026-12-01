@@ -597,11 +597,17 @@ export default function manteca(key: string, url: string) {
     });
 
     if (!response.ok) {
-      const raw = await response.text();
+      const text = await response.text();
+      const json = text.replaceAll(
+        /(?<!\bamount )has wrong value(?:\\.|[^"\\])*?(?=\. Value should |"|$)/g,
+        "has wrong value ***",
+      );
+      let raw = text.replaceAll(/(?<!\bamount )has wrong value.*?(?=\. Value should |$)/gm, "has wrong value ***");
       let type: string | undefined;
       let detail: string | undefined;
       try {
-        const payload = JSON.parse(raw) as unknown;
+        const payload = JSON.parse(json) as unknown;
+        raw = json;
         if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
           const p = payload as Record<string, unknown>;
           if (typeof p.internalStatus === "string" && p.internalStatus)

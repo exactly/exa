@@ -164,8 +164,50 @@ describe("manteca utils", () => {
         name: "MantecaBadRequest",
         status: 400,
         message: "personalData..phoneNumber has wrong value",
-        cause: body,
+        cause:
+          '{"internalStatus":"BAD_REQUEST","message":"Bad request.","errors":["personalData..phoneNumber has wrong value ***"]}',
       });
+    });
+
+    it("masks values echoed in non-json errors", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, 'legalId has wrong value "20991231239"\nretry later'),
+      );
+
+      const rejection = manteca.getUser(account);
+      await expect(rejection).rejects.toMatchObject({
+        message: "legalId has wrong value ***\nretry later",
+        cause: "legalId has wrong value ***\nretry later",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps amounts and hints echoed in errors", async () => {
+      const body = JSON.stringify({
+        internalStatus: "BAD_REQUEST",
+        errors: [
+          "amount has wrong value 0.00. Value should be valid number string in range (0,9007199254740991].",
+          "legalId has wrong value 2099. Value should be 11 digits.",
+          "personalData.name has wrong value Juan P. Perez",
+          "personalData.address has wrong value Main St. Value Heights 12",
+        ],
+      });
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, body));
+
+      const rejection = manteca.getUser(account);
+      await expect(rejection).rejects.toMatchObject({
+        message: "amount has wrong value",
+        cause: JSON.stringify({
+          internalStatus: "BAD_REQUEST",
+          errors: [
+            "amount has wrong value 0.00. Value should be valid number string in range (0,9007199254740991].",
+            "legalId has wrong value ***. Value should be 11 digits.",
+            "personalData.name has wrong value ***",
+            "personalData.address has wrong value ***",
+          ],
+        }),
+      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("falls back to message when errors array is absent", async () => {
@@ -661,20 +703,29 @@ describe("manteca utils", () => {
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("front document URL not found");
     });
 
-    it("throws INVALID_LEGAL_ID when initiateOnboarding returns legalId error", async () => {
-      vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
-        .mockResolvedValueOnce(
-          mockFetchError(
-            400,
-            '{"internalStatus":"BAD_REQUEST","message":"Bad request.","errors":["legalId has wrong value 20991231239"]}',
-          ),
-        );
-      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
-      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+    it.each(["20991231239", "20 99123123 9", String.raw`\"20991231239\"`])(
+      "throws INVALID_LEGAL_ID without legal id %s",
+      async (legalId) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+          .mockResolvedValueOnce(
+            mockFetchError(
+              400,
+              `{"internalStatus":"BAD_REQUEST","message":"Bad request.","errors":["legalId has wrong value ${legalId}"]}`,
+            ),
+          );
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+        vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
 
-      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.INVALID_LEGAL_ID);
-    });
+        const onboarding = manteca.onboarding(account, credentialId);
+
+        await expect(onboarding).rejects.toThrow(ErrorCodes.INVALID_LEGAL_ID);
+        await expect(onboarding).rejects.toHaveProperty(
+          "cause.cause",
+          '{"internalStatus":"BAD_REQUEST","message":"Bad request.","errors":["legalId has wrong value ***"]}',
+        );
+      },
+    );
 
     it("initiates onboarding for new user", async () => {
       vi.spyOn(globalThis, "fetch")
