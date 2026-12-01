@@ -25,7 +25,7 @@ const config = {
     ...(development ? [consoleLoggingIntegration()] : []),
   ],
   beforeSend: (event, hint) => {
-    const exception = event.exception?.values?.[0];
+    const exception = event.exception?.values?.at(-1);
     if (
       exception &&
       (exception.type === "ContractFunctionExecutionError" ||

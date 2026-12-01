@@ -44,6 +44,7 @@ import revertReason from "@exactly/common/revertReason";
 import stack from "@exactly/common/stack";
 import { Address, type Hash } from "@exactly/common/validation";
 
+import exceptionType from "./exceptionType";
 import nonceManager from "./nonceManager";
 import defaultPublicClient, { captureRequests, Request, Requests } from "./publicClient";
 import revertFingerprint from "./revertFingerprint";
@@ -242,10 +243,7 @@ export function extender(
               const fingerprint = revertFingerprint(error);
               if (fingerprint[1] && fingerprint[1] !== "unknown") {
                 const type = fingerprint.length > 2 ? `${fingerprint[1]}(${fingerprint[2]})` : fingerprint[1];
-                captureScope.addEventProcessor((event) => {
-                  if (event.exception?.values?.[0]) event.exception.values[0].type = type;
-                  return event;
-                });
+                captureScope.addEventProcessor(exceptionType(type));
               }
               captureException(error, { level, fingerprint });
             });

@@ -43,6 +43,7 @@ import chain from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../../database/schema";
+import exceptionType from "../exceptionType";
 import { latinAddress, latinName, normalizePostalCode } from "../identity";
 import { BusinessApplicationError } from "../panda";
 import * as Persona from "../persona";
@@ -126,10 +127,7 @@ export default function bridge(key: string, url: string) {
       if (error instanceof ServiceError && typeof error.cause === "string") {
         if (error.cause.includes(BridgeApiErrorCodes.EMAIL_ALREADY_EXISTS)) {
           withScope((scope) => {
-            scope.addEventProcessor((event) => {
-              if (event.exception?.values?.[0]) event.exception.values[0].type = "email already exists";
-              return event;
-            });
+            scope.addEventProcessor(exceptionType("email already exists"));
             captureException(error, {
               level: "error",
               fingerprint: ["{{ default }}", "email already exists"],
@@ -142,10 +140,7 @@ export default function bridge(key: string, url: string) {
           error.cause.includes("residential_address")
         ) {
           withScope((scope) => {
-            scope.addEventProcessor((event) => {
-              if (event.exception?.values?.[0]) event.exception.values[0].type = "invalid address";
-              return event;
-            });
+            scope.addEventProcessor(exceptionType("invalid address"));
             captureException(error, {
               level: "warning",
               fingerprint: ["{{ default }}", "invalid address"],

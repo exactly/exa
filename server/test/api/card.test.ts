@@ -41,6 +41,7 @@ import database, { cards, credentials } from "../../database";
 import authenticate from "../../middleware/auth";
 import createAuth from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
+import exceptionType from "../../utils/exceptionType";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
@@ -2075,19 +2076,28 @@ describe("authenticated", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("handles pax api error during signature card creation", async () => {
-    const testCredentialId = "pax-error-test";
-    const cardId = "123e4567-e89b-12d3-a456-426655440018";
+  it.each([
+    ["pax api error", "426655440018", "0x777", { level: "error" }, []],
+    [
+      "missing pax config",
+      "426655440099",
+      "0x778",
+      { level: "warning", fingerprint: ["{{ default }}", "missing pax"] },
+      [["missing pax"]],
+    ],
+  ] as const)("reports %s during signature card creation", async (message, uuid, address, options, renames) => {
+    const testCredentialId = `pax-error-${options.level}`;
+    const cardId = `123e4567-e89b-12d3-a456-${uuid}`;
     await database.insert(credentials).values({
       id: testCredentialId,
       publicKey: new Uint8Array(),
-      account: padHex("0x777", { size: 20 }),
+      account: padHex(address, { size: 20 }),
       factory: exaAccountFactoryAddress,
-      pandaId: "pax-error-panda",
+      pandaId: `pax-error-panda-${options.level}`,
     });
 
     await database.insert(cards).values({
-      id: "old-platinum-error",
+      id: `old-platinum-error-${options.level}`,
       credentialId: testCredentialId,
       tenant: "OP",
       lastFour: "0001",
@@ -2146,7 +2156,8 @@ describe("authenticated", () => {
     };
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
     vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined).mockResolvedValueOnce(mockAccount); // eslint-disable-line unicorn/no-useless-undefined
-    vi.spyOn(pax, "addCapita").mockRejectedValueOnce(new Error("pax api error"));
+    const error = new Error(message);
+    vi.spyOn(pax, "addCapita").mockRejectedValueOnce(error);
     vi.spyOn(panda, "createCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, last4: "6666" });
 
     const response = await appClient.index.$post({ header: { "test-credential-id": testCredentialId } });
@@ -2158,6 +2169,19 @@ describe("authenticated", () => {
       cardId,
       productId: SIGNATURE_PRODUCT_ID,
     });
+    await vi.waitFor(() =>
+      expect(captureException).toHaveBeenCalledWith(error, {
+        ...options,
+        extra: {
+          credentialId: testCredentialId,
+          account: checksumAddress(padHex(address, { size: 20 })),
+          productId: SIGNATURE_PRODUCT_ID,
+          scope: "basic",
+          isPaxConfigError: "fingerprint" in options,
+        },
+      }),
+    );
+    expect(vi.mocked(exceptionType).mock.calls).toStrictEqual(renames);
   });
 
   it("handles missing persona account during signature card creation", async () => {
@@ -4139,6 +4163,8 @@ vi.mock("@sentry/node", async (importOriginal) => {
   if (typeof module !== "object" || module === null) return { captureException };
   return { ...module, captureException };
 });
+
+vi.mock("../../utils/exceptionType", { spy: true });
 
 const mocks = vi.hoisted(() => ({ isBase: vi.fn<(base: boolean) => boolean>() }));
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => {

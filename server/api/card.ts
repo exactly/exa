@@ -43,6 +43,7 @@ import { Address, Base64URL, Hex } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
 import { origin } from "../utils/appOrigin";
+import exceptionType from "../utils/exceptionType";
 import { cardName, lossless } from "../utils/identity";
 import { partner } from "../utils/panda";
 import publicClient from "../utils/publicClient";
@@ -348,10 +349,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
                 const shouldCapture = issue.error.status === 404 || status === "ACTIVE";
                 if (shouldCapture) {
                   withScope((s) => {
-                    s.addEventProcessor((event) => {
-                      if (event.exception?.values?.[0]) event.exception.values[0].type = issue.type;
-                      return event;
-                    });
+                    s.addEventProcessor(exceptionType(issue.type));
                     captureException(issue.error, {
                       level: "warning",
                       fingerprint: ["{{ default }}", issue.type],
@@ -769,10 +767,7 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
               const shouldCapture = issue.error.status === 404 || hasCardHistory;
               if (shouldCapture) {
                 withScope((scope) => {
-                  scope.addEventProcessor((event) => {
-                    if (event.exception?.values?.[0]) event.exception.values[0].type = issue.type;
-                    return event;
-                  });
+                  scope.addEventProcessor(exceptionType(issue.type));
                   captureException(issue.error, {
                     level: "warning",
                     fingerprint: ["{{ default }}", issue.type],
@@ -1081,10 +1076,7 @@ function handlePlatinumUpgrade(
       const isPaxConfigError = error instanceof Error && error.message.includes("missing pax");
       if (isPaxConfigError) {
         withScope((scope) => {
-          scope.addEventProcessor((event) => {
-            if (event.exception?.values?.[0]) event.exception.values[0].type = "missing pax";
-            return event;
-          });
+          scope.addEventProcessor(exceptionType("missing pax"));
           captureException(error, {
             level: "warning",
             fingerprint: ["{{ default }}", "missing pax"],

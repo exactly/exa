@@ -1,5 +1,6 @@
 import { close } from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError, erc20Abi, zeroAddress } from "viem";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import config from "../instrument.cjs";
@@ -385,6 +386,31 @@ describe("instrument", () => {
     expect(event).toStrictEqual({
       exception: { values: [{ type: "ContractFunctionExecutionError", value: "outer" }] },
     });
+  });
+
+  it("renames the reported exception to its revert reason, not its deepest cause", () => {
+    const reverted = new ContractFunctionRevertedError({
+      abi: erc20Abi,
+      data: "0x4e487b710000000000000000000000000000000000000000000000000000000000000011",
+      functionName: "transfer",
+    });
+    const error = new ContractFunctionExecutionError(reverted, {
+      abi: erc20Abi,
+      args: [zeroAddress, 1n],
+      functionName: "transfer",
+    });
+    const event = {
+      exception: {
+        values: [
+          { type: "ContractFunctionRevertedError", value: reverted.message },
+          { type: "ContractFunctionExecutionError", value: error.message },
+        ],
+      },
+    };
+
+    config.beforeSend?.(event as never, { originalException: error });
+
+    expect(event.exception.values.map(({ type }) => type)).toStrictEqual(["ContractFunctionRevertedError", "Panic"]);
   });
 
   it("moves synthetic message stacks to threads", () => {
