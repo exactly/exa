@@ -138,7 +138,8 @@ overrides:
   typescript@5: "catalog:"
   unicorn-magic@0.3.0: ^0.2.0
   use-sync-external-store@1.4.0: ^1.6.0
-  ws@>=8 <8.21.0: ^8.22.0
+  ws@>=8 <8.23.0: ^8.23.0
+  ws@>=7 <7.5.14: ^7.5.14
   yauzl: ^3.2.1 # cspell:ignore yauzl
   "@anthropic-ai/claude-code": npm:@favware/skip-dependency@1.2.2
   "@bigmi/core": npm:@favware/skip-dependency@1.2.2
