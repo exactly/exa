@@ -125,6 +125,7 @@ overrides:
   lodash-es@4: ^4.18.0
   markdown-it@14: ^14.3.1
   nanoid@3.3.11: ^3.3.12
+  node-forge@1: ^1.4.4
   picomatch@4: ^4.0.4 # cspell:ignore picomatch
   postcss-selector-parser@6: ^7.1.6
   postcss-selector-parser@7.1.1: ^7.1.3
@@ -136,6 +137,7 @@ overrides:
   svgo@3: ^3.3.5
   tamagui: "catalog:"
   tar: ^7.5.21
+  terser@5: ^5.51.3
   typescript@5: "catalog:"
   unicorn-magic@0.3.0: ^0.2.0
   use-sync-external-store@1.4.0: ^1.6.0
