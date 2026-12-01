@@ -3,6 +3,7 @@ import { get as assert, create } from "react-native-passkeys";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
+import { onlineManager } from "@tanstack/react-query";
 import { getConnection, signMessage, watchConnection } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
@@ -13,6 +14,7 @@ import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { Credential } from "@exactly/common/validation";
 
+import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
@@ -124,9 +126,7 @@ export function isUnlinked(error: unknown) {
   );
 }
 
-export const origin = Platform.OS === "web" && !isServer ? window.location.origin : `https://${domain}`;
-
-const api = hc<ExaAPI>(new URL(origin).hostname === "localhost" ? "http://localhost:3000/api" : `${origin}/api`, {
+const api = hc<ExaAPI>(base, {
   init: { credentials: "include" },
   fetch: async (input: Request | string | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
@@ -138,9 +138,11 @@ const api = hc<ExaAPI>(new URL(origin).hostname === "localhost" ? "http://localh
     }
     const method = init?.method ?? "GET";
     const expires = queryClient.getQueryData<number>(["auth"]);
-    const response = await fetch(input, { ...init, headers }).catch((error: unknown) => {
+    const response = await fetch(input, { ...init, headers }).catch(async (error: unknown) => {
+      if (classifyError(error).network !== undefined) await ping();
       throw new NetworkError(method, input instanceof Request ? input.url : String(input), error);
     });
+    answered();
     if (
       response.status === 401 &&
       expires !== undefined &&
@@ -170,7 +172,7 @@ export function isOffboarded(error: unknown) {
 }
 
 function retryUnlessOffboarded(failureCount: number, error: unknown) {
-  return !isOffboarded(error) && failureCount < 3;
+  return !isOffboarded(error) && failureCount < 3 && onlineManager.isOnline();
 }
 
 async function getCard(sessionid?: string) {
@@ -534,6 +536,7 @@ const Auth = pipe(
   check((expires) => Date.now() < expires, "auth expired"),
 );
 
+export { origin } from "./connectivity";
 export { APIError } from "./queryClient";
 
 function stringOrLegacy(response: string | { code: string } | { legacy: string }) {
