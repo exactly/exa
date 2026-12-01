@@ -208,6 +208,8 @@ describe("hook bin", () => {
         "panda-onesignal-api-keys",
         "panda-panda-api-key",
         "panda-api-url",
+        "panda-panda-base-api-key",
+        "panda-base-api-url",
         "panda-webhooks-key",
         "redis-url",
         "panda-sardine-api-key",
@@ -282,6 +284,16 @@ describe("hook bin", () => {
         new Set(grants.secrets.filter((secret) => secret !== "sentry-dsn" && secret !== `${name}-onesignal-api-key`)),
       );
       expect(new Set(accounts)).toStrictEqual(new Set(grants.signers));
+      expect(mocks.panda.mock.calls).toStrictEqual(
+        name === "panda" || name === "persona"
+          ? [
+              [
+                { key: `${name}-panda-api-key`, url: "panda-api-url" },
+                { key: `${name}-panda-base-api-key`, url: "panda-base-api-url" },
+              ],
+            ]
+          : [],
+      );
       const response = await handle.app.request("/");
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ status: "ok" });
