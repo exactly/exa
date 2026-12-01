@@ -1,5 +1,41 @@
 # @exactly/server
 
+## 0.8.0
+
+### Minor Changes
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`2c98126`](https://github.com/exactly/exa/commit/2c981265e9ce5ed04ce339d49029f974645e008f) Thanks [@pikonha](https://github.com/pikonha)! - ✨ support base on manteca
+
+- [#1971](https://github.com/exactly/exa/pull/1971) [`4f5f5ef`](https://github.com/exactly/exa/commit/4f5f5ef4bb309070d340f2507528f6ed1dbdcf6e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ watch activity on every alchemy network
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`dd64167`](https://github.com/exactly/exa/commit/dd641674f115ff1833816c4a0c6fb56e62a39e89) Thanks [@pikonha](https://github.com/pikonha)! - ✨ return qr minimum on quotes
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`5d4de8a`](https://github.com/exactly/exa/commit/5d4de8a573813ac4245ce2d41919208e7b51aa01) Thanks [@pikonha](https://github.com/pikonha)! - ✨ refund unexecuted qr payments
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`9f918e5`](https://github.com/exactly/exa/commit/9f918e5952ca4120b0cfc4984c2a00bcadf5a817) Thanks [@pikonha](https://github.com/pikonha)! - 🚚 rename qr api to pay
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`8f88e45`](https://github.com/exactly/exa/commit/8f88e4547446919fa4d7f04a391c84a7bd1cd088) Thanks [@pikonha](https://github.com/pikonha)! - ♻️ move qr payments into manteca
+
+### Patch Changes
+
+- [#2180](https://github.com/exactly/exa/pull/2180) [`4ebf242`](https://github.com/exactly/exa/commit/4ebf24256c58db957c3e0a65e033829dc3862eb3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 stop serving stale manteca company after an hour
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`ea66564`](https://github.com/exactly/exa/commit/ea66564bb3e1714895ae689e1520a6a6bd1665a1) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 stop retrying rejected qr payments
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`9375b1c`](https://github.com/exactly/exa/commit/9375b1c4a21e390393a0984f4912b979bb70f2ca) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ support multi-network firewall allow
+
+- [#2149](https://github.com/exactly/exa/pull/2149) [`eed98e5`](https://github.com/exactly/exa/commit/eed98e5cebe9448bf390e2a606019d3ef95476ac) Thanks [@pikonha](https://github.com/pikonha)! - 👽️ disallow manteca balance on pay
+
+- [#2180](https://github.com/exactly/exa/pull/2180) [`77d5b18`](https://github.com/exactly/exa/commit/77d5b18b79870700ad7602c9b5ae719cabf10bb9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 lowercase pay status hash
+
+- [#2100](https://github.com/exactly/exa/pull/2100) [`dd88635`](https://github.com/exactly/exa/commit/dd8863505f75957f84e228459068adc9fff9545a) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 track qr lock amounts
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`053c082`](https://github.com/exactly/exa/commit/053c082d2815045fb08f00b2b059e86e17afa0d6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ poke accounts on every network
+
+- [#2180](https://github.com/exactly/exa/pull/2180) [`d74c813`](https://github.com/exactly/exa/commit/d74c813f903a4dca4cc2ee4167b63e48c81ba083) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📝 rename qr api docs to pay
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`c458b39`](https://github.com/exactly/exa/commit/c458b397b35ed065a75885e02ed715aeb1637dca) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 reject qr locks below manteca minimum
+
 ## 0.7.3
 
 ### Patch Changes

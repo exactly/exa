@@ -1,5 +1,17 @@
 # @exactly/mobile
 
+## 1.2.67
+
+### Patch Changes
+
+- [#2142](https://github.com/exactly/exa/pull/2142) [`bf72941`](https://github.com/exactly/exa/commit/bf7294161a8e80b35f778e0838274278aadf51c7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep qr codes readable in dark mode
+
+- [#2156](https://github.com/exactly/exa/pull/2156) [`a896ce9`](https://github.com/exactly/exa/commit/a896ce92354ed46d68f48c1bae543298805fc7da) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 use installed plugin proposal manager
+
+- Updated dependencies [[`8935762`](https://github.com/exactly/exa/commit/8935762365c49b77996b24e872b596684f23c47c), [`2c98126`](https://github.com/exactly/exa/commit/2c981265e9ce5ed04ce339d49029f974645e008f), [`755bb4a`](https://github.com/exactly/exa/commit/755bb4a1b90080922c411aa495397f34ff8543a0), [`4ebf242`](https://github.com/exactly/exa/commit/4ebf24256c58db957c3e0a65e033829dc3862eb3), [`ea66564`](https://github.com/exactly/exa/commit/ea66564bb3e1714895ae689e1520a6a6bd1665a1), [`9375b1c`](https://github.com/exactly/exa/commit/9375b1c4a21e390393a0984f4912b979bb70f2ca), [`4f5f5ef`](https://github.com/exactly/exa/commit/4f5f5ef4bb309070d340f2507528f6ed1dbdcf6e), [`eed98e5`](https://github.com/exactly/exa/commit/eed98e5cebe9448bf390e2a606019d3ef95476ac), [`dd64167`](https://github.com/exactly/exa/commit/dd641674f115ff1833816c4a0c6fb56e62a39e89), [`67a9d1f`](https://github.com/exactly/exa/commit/67a9d1f634942610d501e264a2b76f0c259d202f), [`7af8b02`](https://github.com/exactly/exa/commit/7af8b02477bb117c9178af1a323da83b4ddf43be), [`5d4de8a`](https://github.com/exactly/exa/commit/5d4de8a573813ac4245ce2d41919208e7b51aa01), [`77d5b18`](https://github.com/exactly/exa/commit/77d5b18b79870700ad7602c9b5ae719cabf10bb9), [`9f918e5`](https://github.com/exactly/exa/commit/9f918e5952ca4120b0cfc4984c2a00bcadf5a817), [`dd88635`](https://github.com/exactly/exa/commit/dd8863505f75957f84e228459068adc9fff9545a), [`c19c5ca`](https://github.com/exactly/exa/commit/c19c5ca6f098c43d1e3c4253f8060246c3b7b7a0), [`9375b1c`](https://github.com/exactly/exa/commit/9375b1c4a21e390393a0984f4912b979bb70f2ca), [`2194e5c`](https://github.com/exactly/exa/commit/2194e5cc023a8b6fe381630cfbed26baa2a9bb21), [`5875fe0`](https://github.com/exactly/exa/commit/5875fe0c4856aba40451396c0af97cf32484dc89), [`8f88e45`](https://github.com/exactly/exa/commit/8f88e4547446919fa4d7f04a391c84a7bd1cd088), [`053c082`](https://github.com/exactly/exa/commit/053c082d2815045fb08f00b2b059e86e17afa0d6), [`d74c813`](https://github.com/exactly/exa/commit/d74c813f903a4dca4cc2ee4167b63e48c81ba083), [`c458b39`](https://github.com/exactly/exa/commit/c458b397b35ed065a75885e02ed715aeb1637dca)]:
+  - @exactly/common@0.0.31
+  - @exactly/server@0.8.0
+
 ## 1.2.66
 
 ### Patch Changes

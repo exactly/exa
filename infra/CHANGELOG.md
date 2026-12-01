@@ -1,5 +1,15 @@
 # @exactly/infra
 
+## 0.5.0
+
+### Minor Changes
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`9375b1c`](https://github.com/exactly/exa/commit/9375b1c4a21e390393a0984f4912b979bb70f2ca) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 grant allow worker database access
+
+### Patch Changes
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`67cafad`](https://github.com/exactly/exa/commit/67cafad2d97c751c44529cb6ba0921124c9a75a5) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 set worker check timeouts per module
+
 ## 0.4.1
 
 ### Patch Changes

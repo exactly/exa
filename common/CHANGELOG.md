@@ -1,5 +1,25 @@
 # @exactly/common
 
+## 0.0.31
+
+### Patch Changes
+
+- [#2167](https://github.com/exactly/exa/pull/2167) [`8935762`](https://github.com/exactly/exa/commit/8935762365c49b77996b24e872b596684f23c47c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 update alchemy networks
+
+- [#1971](https://github.com/exactly/exa/pull/1971) [`755bb4a`](https://github.com/exactly/exa/commit/755bb4a1b90080922c411aa495397f34ff8543a0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen exa account factories
+
+- [#1971](https://github.com/exactly/exa/pull/1971) [`67a9d1f`](https://github.com/exactly/exa/commit/67a9d1f634942610d501e264a2b76f0c259d202f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen auditor and previewer per chain
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`7af8b02`](https://github.com/exactly/exa/commit/7af8b02477bb117c9178af1a323da83b4ddf43be) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen previewers per chain
+
+- [#1971](https://github.com/exactly/exa/pull/1971) [`c19c5ca`](https://github.com/exactly/exa/commit/c19c5ca6f098c43d1e3c4253f8060246c3b7b7a0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen factory chains
+
+- [#1622](https://github.com/exactly/exa/pull/1622) [`9375b1c`](https://github.com/exactly/exa/commit/9375b1c4a21e390393a0984f4912b979bb70f2ca) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ support multi-network firewall allow
+
+- [#2013](https://github.com/exactly/exa/pull/2013) [`2194e5c`](https://github.com/exactly/exa/commit/2194e5cc023a8b6fe381630cfbed26baa2a9bb21) Thanks [@pikonha](https://github.com/pikonha)! - 🔥 drop qr nonce key
+
+- [#1971](https://github.com/exactly/exa/pull/1971) [`5875fe0`](https://github.com/exactly/exa/commit/5875fe0c4856aba40451396c0af97cf32484dc89) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen activity chains
+
 ## 0.0.30
 
 ### Patch Changes
