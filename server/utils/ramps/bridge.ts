@@ -135,7 +135,7 @@ export default function bridge(key: string, url: string) {
               fingerprint: ["{{ default }}", "email already exists"],
             });
           });
-          throw new Error(ErrorCodes.EMAIL_ALREADY_EXISTS);
+          throw new Error(ErrorCodes.EMAIL_ALREADY_EXISTS, { cause: error });
         }
         if (
           error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS) &&
@@ -151,7 +151,7 @@ export default function bridge(key: string, url: string) {
               fingerprint: ["{{ default }}", "invalid address"],
             });
           });
-          throw new Error(ErrorCodes.INVALID_ADDRESS);
+          throw new Error(ErrorCodes.INVALID_ADDRESS, { cause: error });
         }
       }
       throw error;
@@ -370,11 +370,12 @@ export default function bridge(key: string, url: string) {
       .catch((error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           if (error.cause.includes(BridgeApiErrorCodes.DUPLICATE_EXTERNAL_ACCOUNT)) {
-            throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS);
+            throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS, { cause: error });
           }
           if (error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS)) {
-            if (error.cause.includes("bank_name")) throw new Error(ErrorCodes.INVALID_BANK_NAME);
-            if (error.cause.includes("address.postal_code")) throw new Error(ErrorCodes.POSTAL_CODE_REQUIRED);
+            if (error.cause.includes("bank_name")) throw new Error(ErrorCodes.INVALID_BANK_NAME, { cause: error });
+            if (error.cause.includes("address.postal_code"))
+              throw new Error(ErrorCodes.POSTAL_CODE_REQUIRED, { cause: error });
           }
         }
         throw error;
@@ -564,7 +565,7 @@ export default function bridge(key: string, url: string) {
         error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS) &&
         error.cause.includes("to_address")
       ) {
-        throw new Error(ErrorCodes.INVALID_DEPOSIT_ADDRESS);
+        throw new Error(ErrorCodes.INVALID_DEPOSIT_ADDRESS, { cause: error });
       }
       throw error;
     });
@@ -1634,7 +1635,7 @@ export default function bridge(key: string, url: string) {
         typeof error.cause === "string" &&
         error.cause.includes(BridgeApiErrorCodes.NOT_FOUND)
       ) {
-        throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND);
+        throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND, { cause: error });
       }
       throw error;
     }

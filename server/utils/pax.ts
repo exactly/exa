@@ -1,4 +1,4 @@
-import { captureException, setContext } from "@sentry/node";
+import { setContext } from "@sentry/node";
 import { flatten, object, safeParse, ValiError, type BaseIssue, type BaseSchema } from "valibot";
 import { encodePacked, keccak256 } from "viem";
 
@@ -57,8 +57,7 @@ export default function pax({ associateKey, key, url }: { associateKey: string; 
       const text = new TextDecoder().decode(rawBody);
       json = JSON.parse(text);
     } catch (error) {
-      captureException(error);
-      throw new Error("failed to parse pax response");
+      throw new Error("failed to parse pax response", { cause: error });
     }
 
     const result = safeParse(schema, json);

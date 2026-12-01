@@ -99,7 +99,7 @@ export default function manteca(key: string, url: string) {
         typeof error.cause === "string" &&
         error.cause.includes(MantecaApiErrorCodes.INVALID_ORDER_SIZE)
       ) {
-        throw new Error(ErrorCodes.INVALID_ORDER_SIZE);
+        throw new Error(ErrorCodes.INVALID_ORDER_SIZE, { cause: error });
       }
       throw error;
     });
@@ -431,8 +431,10 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT)) throw new Error(ErrorCodes.INVALID_AMOUNT);
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR)) throw new Error(ErrorCodes.INVALID_PAY);
+          if (error.cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT))
+            throw new Error(ErrorCodes.INVALID_AMOUNT, { cause: error });
+          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR))
+            throw new Error(ErrorCodes.INVALID_PAY, { cause: error });
         }
         throw error;
       },
@@ -495,7 +497,7 @@ export default function manteca(key: string, url: string) {
           typeof error.cause === "string" &&
           error.cause.includes(MantecaApiErrorCodes.INVALID_LEGAL_ID)
         ) {
-          throw new Error(ErrorCodes.INVALID_LEGAL_ID);
+          throw new Error(ErrorCodes.INVALID_LEGAL_ID, { cause: error });
         }
         throw error;
       });

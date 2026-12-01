@@ -106,6 +106,19 @@ describe("pax integration", () => {
       });
     });
 
+    it("chains the parse error of an invalid response", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(new TextEncoder().encode("<html>").buffer),
+      } as Response);
+
+      const rejection = pax.removeCapita("broken-id");
+
+      await expect(rejection).rejects.toThrow("failed to parse pax response");
+      await expect(rejection).rejects.toHaveProperty("cause", expect.any(SyntaxError));
+    });
+
     it("should throw on error", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
         ok: false,
