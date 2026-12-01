@@ -3724,7 +3724,7 @@ const withdrawProposal = {
       data: {
         block: {
           number: 24_484_514,
-          timestamp: 1_740_771_568,
+          timestamp: 1_796_126_400,
           logs: [{ topics: [], data: "0x", account: { address: zeroAddress } }],
         },
       },
