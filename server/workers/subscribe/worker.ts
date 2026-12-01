@@ -11,6 +11,7 @@ import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
 import type createAlchemy from "../../utils/alchemy";
+import type { Webhook } from "../../utils/alchemy";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -72,18 +73,12 @@ export default function worker({
       await attempt(
         own,
         async (hook) => {
-          for (let index = 0; index < accounts.length; index += 500)
-            await request(() => alchemy.addWebhookAddresses(hook.id, accounts.slice(index, index + 500)));
-          const {
-            pagination: { total_count: total },
-          } = await request(() => alchemy.getWebhookAddresses(hook.id));
-          if (total >= 90_000)
-            captureMessage("alchemy activity webhook nearing capacity", {
-              level: "warning",
-              tags: { network: hook.network, webhook: hook.id },
-              extra: { addresses: total },
-            });
-          if (total >= 100_000) throw new Error(`${hook.network} activity webhook capacity reached`);
+          let total = await count(hook);
+          if (total < accounts.length) {
+            for (let index = 0; index < accounts.length; index += 500)
+              await request(() => alchemy.addWebhookAddresses(hook.id, accounts.slice(index, index + 500)));
+            total = await count(hook);
+          }
           if (!hook.is_active && total > 0) {
             await request(() => alchemy.setWebhookActive(hook.id, true));
             hook.is_active = true;
@@ -106,6 +101,20 @@ export default function worker({
       );
     },
   });
+
+  async function count(hook: Webhook) {
+    const {
+      pagination: { total_count: total },
+    } = await request(() => alchemy.getWebhookAddresses(hook.id));
+    if (total >= 90_000)
+      captureMessage("alchemy activity webhook nearing capacity", {
+        level: "warning",
+        tags: { network: hook.network, webhook: hook.id },
+        extra: { addresses: total },
+      });
+    if (total >= 100_000) throw new Error(`${hook.network} activity webhook capacity reached`);
+    return total;
+  }
 
   async function request<T>(callback: () => Promise<T>) {
     await wait(Math.max(0, next - Date.now()));
