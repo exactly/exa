@@ -75,6 +75,8 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { InferInput, InferOutput } from "valibot";
 
+const links = vi.hoisted(() => new Map<string, { done: boolean; token: number }>());
+
 describe("e2e", () => {
   it(
     "runs server",
@@ -455,6 +457,27 @@ describe("e2e", () => {
           app.get("/e2e/redirect", (c) =>
             c.html(html`<meta http-equiv="refresh" content="0;url=${c.req.query("url")}" />`),
           );
+          app.get("/e2e/kyc", (c) => {
+            const { customer = "", token, redirect = "" } = c.req.query();
+            const link = links.get(customer);
+            if (!link || String(link.token) !== token) return c.html(html`<p>Link already used</p>`, 410);
+            const query = new URLSearchParams({ customer, token, redirect });
+            return c.html(
+              html`<p>Bridge verification ${token}</p>
+                <a href="/e2e/kyc/save?${query}">Save and exit</a>
+                <a href="/e2e/kyc/submit?${query}">Submit</a>`,
+            );
+          });
+          app.get("/e2e/kyc/:action{save|submit}", (c) => {
+            const { customer = "", token, redirect = "" } = c.req.query();
+            const link = links.get(customer);
+            if (!link || String(link.token) !== token) return c.html(html`<p>Link already used</p>`, 410);
+            const done = c.req.param("action") === "submit";
+            links.set(customer, { done, token: link.token + 1 });
+            return done
+              ? c.html(html`<meta http-equiv="refresh" content="0;url=${redirect}" />`)
+              : c.html(html`<p>Progress saved</p>`);
+          });
           app.post("/e2e/app", (c) => {
             generated = true;
             return c.json({ code: "ok" });
@@ -978,7 +1001,22 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
               case "under_review":
                 return Promise.resolve({ ...currencies, status: "ONBOARDING" });
             }
-            if (customerId) return Promise.resolve({ ...currencies, status: "ACTIVE" });
+            if (customerId && customers.has(customerId)) return Promise.resolve({ ...currencies, status: "ACTIVE" });
+            if (customerId) {
+              const link = links.get(customerId) ?? { done: false, token: 1 };
+              links.set(customerId, link);
+              if (link.done) return Promise.resolve({ ...currencies, status: "ACTIVE" });
+              const query = new URLSearchParams({
+                customer: customerId,
+                token: String(link.token),
+                redirect: redirectURL ? `${redirectURL}?provider=bridge` : "",
+              });
+              return Promise.resolve({
+                ...currencies,
+                status: "ONBOARDING",
+                kycLink: `http://localhost:3000/e2e/kyc?${String(query)}`,
+              });
+            }
             const redirect = new URL(redirectURL ?? "");
             redirect.searchParams.set("provider", "bridge");
             redirect.searchParams.set("signed_agreement_id", crypto.randomUUID());
