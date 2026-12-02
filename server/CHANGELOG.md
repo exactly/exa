@@ -1,5 +1,41 @@
 # @exactly/server
 
+## 0.8.2
+
+### Patch Changes
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`6bc84ae`](https://github.com/exactly/exa/commit/6bc84ae3edbc1a5273e2516c4eaa7c528e5555f0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 drop bundle chunk names from culprits
+
+- [#1901](https://github.com/exactly/exa/pull/1901) [`8ccb7a6`](https://github.com/exactly/exa/commit/8ccb7a6bfa4da81270a1209472a3f87c76beb96d) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 print latin name on panda cards
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`75564ea`](https://github.com/exactly/exa/commit/75564ea072c0f25eeef704f62ea65121e7f22a58) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 rename reported exception, not deepest cause
+
+- [#2117](https://github.com/exactly/exa/pull/2117) [`d483b3b`](https://github.com/exactly/exa/commit/d483b3b64729c809798d772e78f8d154e1b31af0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 show real receiver on legacy weth withdraws
+
+- [#2192](https://github.com/exactly/exa/pull/2192) [`ab2758e`](https://github.com/exactly/exa/commit/ab2758e18d7fd30c5cd24f07a96cdc69ff45c541) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 stop hang on cyclic error causes
+
+- [#2199](https://github.com/exactly/exa/pull/2199) [`eded13d`](https://github.com/exactly/exa/commit/eded13d60254df740df15a213fab20c2bc3cc590) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ allow local services
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`43a5312`](https://github.com/exactly/exa/commit/43a5312b41bdeb635bb9d0e453c8691e0a8a7325) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 drop exception types repeating their message
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`950c4f4`](https://github.com/exactly/exa/commit/950c4f424ff8c6a91da09f66b3e0b184ffa94c56) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report data of every error cause
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`871750e`](https://github.com/exactly/exa/commit/871750efd05ab550bd03d7d2ab8c03b121ed716b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report invalid proposals as validation errors
+
+- [#1901](https://github.com/exactly/exa/pull/1901) [`2c8942c`](https://github.com/exactly/exa/commit/2c8942c367c10701eb2f7ced2b26a05c9aa24501) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 send latin kyc data to bridge
+
+- [#2128](https://github.com/exactly/exa/pull/2128) [`4399bbc`](https://github.com/exactly/exa/commit/4399bbc2ec8e02f83c90b9d3150ddaa6982a14e0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 group grpc errors by code and resource
+
+- [#2115](https://github.com/exactly/exa/pull/2115) [`519f6a1`](https://github.com/exactly/exa/commit/519f6a155319dc072d7842cb3890e5aa499773dc) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 show weth withdraws executed inside account batches
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`4b40325`](https://github.com/exactly/exa/commit/4b40325e0d1878e7d8385120303e3cbcdc6656f0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 keep vendor errors as causes of ramp error codes
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`f941f38`](https://github.com/exactly/exa/commit/f941f383dd550232960703582cb1647670f241d8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 chain manteca cause to underfunded refund reports
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`151a247`](https://github.com/exactly/exa/commit/151a247ca40628668611e465c98db5f8c632f61f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 answer client http exceptions with their status
+
+- [#2196](https://github.com/exactly/exa/pull/2196) [`8b19ba9`](https://github.com/exactly/exa/commit/8b19ba9454c739a2167d32760453b676b18b51fa) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 keep revert reasons in error titles
+
 ## 0.8.1
 
 ### Patch Changes
