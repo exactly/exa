@@ -9,6 +9,7 @@ jobs:
   android_build:
     type: build
     needs: [approval]
+    env: { EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: android, profile: "${{ inputs.profile }}" }
 
   android_submit:
@@ -21,6 +22,7 @@ jobs:
     type: build
     needs: [approval]
     image: sdk-55
+    env: { EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: ios, profile: "${{ inputs.profile }}" }
 
   ios_submit:
