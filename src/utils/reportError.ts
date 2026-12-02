@@ -16,7 +16,7 @@ export default function reportError(error: unknown, hint?: Parameters<typeof cap
     const warning = classification.knownWarning || level === "warning";
     const info = classification.knownInfo || level === "info";
     const title =
-      (value?.[0] !== undefined && value[0] !== "{{ default }}" ? value[0] : value?.[1]) ??
+      value?.[0] ??
       (parsed.name && parsed.name !== "Error" && parsed.name !== "APIError" ? parsed.name : undefined) ??
       parsed.status ??
       parsed.message;
@@ -28,7 +28,7 @@ export default function reportError(error: unknown, hint?: Parameters<typeof cap
       if (warning) scope.setLevel("warning");
       else if (info) scope.setLevel("info");
       if (value !== undefined) scope.setFingerprint(value);
-      else if (warning || info) scope.setFingerprint(["{{ default }}", title ?? "unknown"]);
+      else if (warning || info) scope.setFingerprint([title ?? "unknown", ...origin]);
       const { endpoint } = parsed;
       if (endpoint !== undefined) {
         scope.setTag("endpoint", endpoint);
@@ -57,6 +57,7 @@ export default function reportError(error: unknown, hint?: Parameters<typeof cap
   return classification;
 }
 
+const origin = ["{{ stack.module }}", "{{ stack.function }}"];
 const passkeyCancelledCodes = new Set(["ERR_USER_CANCELLED", "ERR_PASSKEY_REQUEST_FAILED"]);
 const passkeyCancelledPatterns = [
   /com\.apple\.AuthenticationServices\.AuthorizationError\D+\b1001\b/i,
@@ -190,7 +191,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
       ? network === undefined
         ? message === undefined
           ? undefined
-          : ["{{ default }}", stableMessage(message)]
+          : [stableMessage(message), ...origin]
         : [network]
       : [code]);
   return {

@@ -156,7 +156,24 @@ init({
   tracePropagationTargets: [domain, origin],
   enableNativeFramesTracking: !isRunningInExpoGo(),
   enableUserInteractionTracing: true,
-  integrations: [routingInstrumentation, userFeedback, extraErrorDataIntegration()],
+  integrations: [
+    routingInstrumentation,
+    userFeedback,
+    extraErrorDataIntegration(),
+    {
+      name: "HermesInternals",
+      preprocessEvent: (event) => {
+        for (const { stacktrace } of event.exception?.values ?? []) {
+          for (const frame of stacktrace?.frames ?? []) {
+            if (frame.filename?.endsWith("InternalBytecode.js")) {
+              frame.filename = "[native code]";
+              frame.in_app = false;
+            }
+          }
+        }
+      },
+    },
+  ],
   beforeSend: (event, hint) => {
     let knownInfo = false;
     let knownWarning = false;
