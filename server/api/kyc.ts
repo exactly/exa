@@ -82,6 +82,16 @@ const KYCStatusResponse = object({
   status: pipe(string(), metadata({ examples: ["approved", "denied"] })),
 });
 
+const Language = fallback(
+  optional(
+    pipe(
+      string(),
+      transform((value) => (/^es(?:[-,;]|$)/i.test(value.trim()) ? ("es" as const) : undefined)),
+    ),
+  ),
+  () => undefined,
+);
+
 const BadRequestCodes = {
   ALREADY_STARTED: "already started",
   NOT_STARTED: "not started",
@@ -131,6 +141,7 @@ export default function route({
         }),
         validatorHook(),
       ),
+      vValidator("header", optional(object({ "accept-language": Language })), validatorHook()),
       async (c) => {
         const scope = c.req.valid("query").scope ?? "basic";
 
@@ -154,10 +165,13 @@ export default function route({
           else if (status === "denied" || status === "locked" || status === "canceled") code = "bad kyb";
           const state = {
             code,
-            completionLink: application.applicationCompletionLink ?? undefined,
+            completionLink: localize(application.applicationCompletionLink, c.req.valid("header")?.["accept-language"]),
             reason: application.applicationReason ?? "unknown",
             status,
-            verificationLink: application.applicationExternalVerificationLink ?? undefined,
+            verificationLink: localize(
+              application.applicationExternalVerificationLink,
+              c.req.valid("header")?.["accept-language"],
+            ),
           };
           if (state.code !== "ok") return c.json(state, state.code === "bad kyb" ? 400 : 200);
           for (const [step, template] of businessSteps) {
@@ -322,9 +336,11 @@ export default function route({
                 ),
                 () => undefined,
               ),
+              "accept-language": Language,
             }),
-            transform(({ "do-connecting-ip": ip, "x-forwarded-for": forwarded }) => ({
+            transform(({ "accept-language": language, "do-connecting-ip": ip, "x-forwarded-for": forwarded }) => ({
               ip: ip ?? forwarded,
+              language,
             })),
           ),
         ),
@@ -513,9 +529,12 @@ export default function route({
             return c.json(
               {
                 code,
-                completionLink: application.applicationCompletionLink ?? undefined,
+                completionLink: localize(application.applicationCompletionLink, c.req.valid("header")?.language),
                 type: "panda" as const,
-                verificationLink: application.applicationExternalVerificationLink ?? undefined,
+                verificationLink: localize(
+                  application.applicationExternalVerificationLink,
+                  c.req.valid("header")?.language,
+                ),
               },
               code === "bad kyb" ? 400 : 200,
             );
@@ -1059,6 +1078,11 @@ export async function canRetry(credentialId: string, templateId: string, persona
 async function generateInquiryTokens(inquiryId: string, persona: ReturnType<typeof createPersona>) {
   const { meta: sessionTokenMeta } = await persona.resumeInquiry(inquiryId);
   return { inquiryId, sessionToken: sessionTokenMeta["session-token"], type: "persona" };
+}
+
+function localize<T extends { params: Record<string, string> }>(link: null | T | undefined, lang?: "es") {
+  if (!link) return;
+  return lang ? { ...link, params: { ...link.params, lang } } : link;
 }
 
 function merge(account: Record<string, unknown> = {}, inquiry: Record<string, unknown> = {}) {

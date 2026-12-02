@@ -2218,10 +2218,16 @@ describe("authenticated", () => {
       params: { signature: "x".repeat(156), userId: "0e3c467c-01e3-4fe8-8778-1c88e02fd000" },
     };
 
-    function getStatus(scope: "business" | "panda-business") {
+    function getStatus(scope: "business" | "panda-business", language?: string) {
       return appClient.index.$get(
         { query: { scope } },
-        { headers: { "test-credential-id": businessId, SessionID: "fakeSession" } },
+        {
+          headers: {
+            "test-credential-id": businessId,
+            SessionID: "fakeSession",
+            ...(language && { "accept-language": language }),
+          },
+        },
       );
     }
 
@@ -2363,6 +2369,60 @@ describe("authenticated", () => {
           code: "processing",
           reason: "needs information",
           status: "needsInformation",
+        });
+      });
+
+      it.each(["es", "es-AR", "es-419,es;q=0.9"])("adds spanish to the panda links for %s", async (language) => {
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
+          id: businessId,
+          applicationStatus: "needsVerification",
+          applicationReason: "needs verification",
+          applicationCompletionLink: completionLink,
+          applicationExternalVerificationLink: verificationLink,
+        });
+
+        const getInquiry = vi.spyOn(persona, "getInquiry");
+        vi.mocked(captureException).mockClear();
+
+        const response = await getStatus("panda-business", language);
+
+        expect(response.status).toBe(200);
+        expect(getCompanyApplication).toHaveBeenCalledExactlyOnceWith(businessId);
+        expect(getInquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "processing",
+          completionLink: { ...completionLink, params: { ...completionLink.params, lang: "es" } },
+          reason: "needs verification",
+          status: "needsVerification",
+          verificationLink: { ...verificationLink, params: { ...verificationLink.params, lang: "es" } },
+        });
+      });
+
+      it.each(["en-US", "pt-BR", "estonian"])("keeps the panda links unchanged for %s", async (language) => {
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
+          id: businessId,
+          applicationStatus: "needsVerification",
+          applicationReason: "needs verification",
+          applicationCompletionLink: completionLink,
+          applicationExternalVerificationLink: verificationLink,
+        });
+
+        const getInquiry = vi.spyOn(persona, "getInquiry");
+        vi.mocked(captureException).mockClear();
+
+        const response = await getStatus("panda-business", language);
+
+        expect(response.status).toBe(200);
+        expect(getCompanyApplication).toHaveBeenCalledExactlyOnceWith(businessId);
+        expect(getInquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "processing",
+          completionLink,
+          reason: "needs verification",
+          status: "needsVerification",
+          verificationLink,
         });
       });
 
@@ -3351,12 +3411,15 @@ describe("authenticated", () => {
           applicationReason: "needs verification",
           applicationExternalVerificationLink: verificationLink,
         });
-        const pandaSubmitted = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+        const pandaSubmitted = await submit("panda-business", {
+          "accept-language": "es-AR",
+          "do-connecting-ip": "127.0.0.1",
+        });
         expect(pandaSubmitted.status).toBe(200);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, company);
         await expect(pandaSubmitted.json()).resolves.toStrictEqual({
           code: "processing",
-          verificationLink,
+          verificationLink: { ...verificationLink, params: { ...verificationLink.params, lang: "es" } },
           type: "panda",
         });
 
