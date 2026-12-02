@@ -341,7 +341,7 @@ function Navigator() {
   useEffect(() => {
     if (!href) return;
     track(href);
-    page();
+    page(href);
   }, [href]);
   useEffect(() => {
     if (!ready) return;

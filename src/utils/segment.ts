@@ -6,7 +6,6 @@ import e2e from "./e2e";
 import reportError from "./reportError";
 
 import type { Address } from "@exactly/common/validation";
-import type * as Segment from "@segment/analytics-next";
 
 const writeKey =
   process.env.EXPO_PUBLIC_SEGMENT_WRITE_KEY || // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing -- ignore empty string
@@ -19,24 +18,32 @@ const writeKey =
 
 const analytics =
   Platform.OS === "web" && writeKey && !e2e && typeof window !== "undefined"
-    ? (() => {
-        const { AnalyticsBrowser } = require("@segment/analytics-next") as typeof Segment; // eslint-disable-line unicorn/prefer-module
-        return AnalyticsBrowser.load({ writeKey });
-      })()
+    ? new Promise<void>((resolve) => {
+        if (document.readyState === "complete") resolve();
+        else window.addEventListener("load", () => resolve(), { once: true });
+      })
+        .then(() => import("@segment/analytics-next"))
+        .then(({ AnalyticsBrowser }) => ({ segment: AnalyticsBrowser.load({ writeKey }) }))
+        .catch(() => null)
     : undefined;
 
 export function identify(userId: Address) {
-  analytics?.identify(userId).catch(reportError);
+  analytics?.then((loaded) => loaded?.segment.identify(userId)).catch(reportError);
 }
 
-export function page() {
-  analytics?.page().catch(reportError);
+export function page(href: string) {
+  analytics
+    ?.then((loaded) => {
+      const url = new URL(href, location.origin);
+      return loaded?.segment.page({ path: url.pathname, url: url.href, search: url.search });
+    })
+    .catch(reportError);
 }
 
 export function track(event: string, properties?: Record<string, unknown>) {
-  analytics?.track(event, properties).catch(reportError);
+  analytics?.then((loaded) => loaded?.segment.track(event, properties)).catch(reportError);
 }
 
 export function reset() {
-  analytics?.reset().catch(reportError);
+  analytics?.then((loaded) => loaded?.segment.reset()).catch(reportError);
 }
