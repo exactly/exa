@@ -1,6 +1,5 @@
 import React, { useId, useMemo } from "react";
-import type { SvgProps } from "react-native-svg";
-import { SvgCss } from "react-native-svg/css";
+import { SvgXml, type SvgProps } from "react-native-svg";
 
 import { useTheme, useThemeName } from "tamagui";
 
@@ -17,19 +16,17 @@ export default function ThemedSvg({ xml, ...properties }: SvgProps & { xml: unkn
     () => inject(xml as string, elementId, brandHue, isBaseTheme),
     [xml, elementId, brandHue, isBaseTheme],
   );
-  return <SvgCss xml={themed} override={properties} />;
+  return <SvgXml xml={themed} override={properties} />;
 }
 
 function inject(xml: string, prefix: string, brandHue: number, isBaseTheme: boolean) {
-  const scoped = xml
+  return xml
     .replaceAll(/\bid="([^"]+)"/g, (_, id) => `id="${prefix}${id}"`)
     .replaceAll(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}${id})`)
-    .replaceAll(/(\bhref|xlink:href)="#([^"]+)"/g, (_, attribute, id) => `${attribute}="#${prefix}${id}"`);
-  const hexes = new Set<string>();
-  for (const [, hex] of scoped.matchAll(/var\(--s([0-9a-f]{6}),/g)) if (hex) hexes.add(hex);
-  if (hexes.size === 0) return scoped;
-  const variables = [...hexes].map((hex) => `--s${hex}:${isBaseTheme ? recolor(hex, brandHue) : `#${hex}`}`).join(";");
-  return scoped.replace(/<svg\b[^>]*>/, (svg) => `${svg}<style>:root{${variables}}</style>`);
+    .replaceAll(/(\bhref|xlink:href)="#([^"]+)"/g, (_, attribute, id) => `${attribute}="#${prefix}${id}"`)
+    .replaceAll(/var\(--s([0-9a-f]{6}),#[0-9a-f]{6}\)/g, (_, hex: string) =>
+      isBaseTheme ? recolor(hex, brandHue) : `#${hex}`,
+    );
 }
 
 function recolor(hex: string, brandHue: number) {
