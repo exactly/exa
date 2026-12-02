@@ -76,7 +76,8 @@ const createCredential = createCredentialFactory({
   segment: createSegment(parse(pipe(string(), nonEmpty()), env.SEGMENT_WRITE_KEY)),
   subscribe,
 });
-const intercom = createIntercom(parse(pipe(string(), nonEmpty()), env.INTERCOM_IDENTITY_KEY));
+const intercomKey = parse(pipe(string(), nonEmpty()), env.INTERCOM_IDENTITY_KEY);
+const intercom = createIntercom(intercomKey);
 const appClient = testClient(
   authentication({ authSecret, business: true, createCredential, database, intercom, redis, walletExtension }),
 );
@@ -253,6 +254,7 @@ describe("authentication", () => {
 
     expect(payload.user_id).toBe(zeroAddress);
     expect(payload.sub).toBe(zeroAddress);
+    expect(payload).not.toHaveProperty("exa_profile");
     expect(payload.exp).toBeGreaterThan(nowInSeconds + 86_000);
     expect(payload.exp).toBeLessThan(nowInSeconds + 86_500);
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -927,9 +929,11 @@ describe("authentication", () => {
     const json = parse(Authentication, await response.json());
     expect(json).toEqual(expect.objectContaining({ salt: credential.salt }));
     assert.ok(json.intercomToken);
-    expect(decodeJwt(json.intercomToken)).toStrictEqual({
+    const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
+    expect(payload).toStrictEqual({
       sub: credential.account,
       user_id: credential.account,
+      exa_profile: "business",
       iat: expect.any(Number) as unknown,
       exp: expect.any(Number) as unknown,
     });
@@ -956,6 +960,10 @@ describe("authentication", () => {
       columns: { salt: true },
     });
     expect(credential?.salt).toBe(zeroAddress);
+    const { intercomToken } = parse(Authentication, await response.json());
+    assert.ok(intercomToken);
+    const { payload } = await jwtVerify(intercomToken, new TextEncoder().encode(intercomKey));
+    expect(payload).not.toHaveProperty("exa_profile");
   });
 
   it("keeps a personal and a business account for the same owner using siwe", async () => {
@@ -984,13 +992,16 @@ describe("authentication", () => {
       const json = parse(Authentication, await response.json());
       const [credentialId, expires] = String(cookie.credential_id).split(".");
       expect(Number(expires)).toBe(json.auth);
-      return { cookie: credentialId, json };
+      assert.ok(json.intercomToken);
+      const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
+      return { cookie: credentialId, json, profile: payload.exa_profile };
     }
 
     const created = await signIn({});
     expect(created).toStrictEqual({
       cookie: personal,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: zeroAddress }) as unknown,
+      profile: undefined,
     });
     expect(sardineCustomer).toHaveBeenCalledWith(
       expect.objectContaining({ customer: expect.objectContaining({ id: personal }) as unknown }),
@@ -998,10 +1009,12 @@ describe("authentication", () => {
     await expect(signIn({ origin: business })).resolves.toStrictEqual({
       cookie: id,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: tenant }) as unknown,
+      profile: "business",
     });
     await expect(signIn({ origin: consumer })).resolves.toStrictEqual({
       cookie: personal,
       json: expect.objectContaining({ credentialId: id, factory, ...owner, salt: zeroAddress }) as unknown,
+      profile: undefined,
     });
     await expect(
       database.query.credentials.findMany({
@@ -1033,6 +1046,10 @@ describe("authentication", () => {
       columns: { salt: true },
     });
     expect(credential?.salt).toBe(zeroAddress);
+    const { intercomToken } = parse(Authentication, await response.json());
+    assert.ok(intercomToken);
+    const { payload } = await jwtVerify(intercomToken, new TextEncoder().encode(intercomKey));
+    expect(payload).not.toHaveProperty("exa_profile");
   });
 
   it("returns 400 if the siwe message is invalid", async () => {
@@ -2058,9 +2075,11 @@ describe("registration", () => {
     const json = parse(Authentication, await response.json());
     expect(json).toEqual(expect.objectContaining({ salt: credential.salt }));
     assert.ok(json.intercomToken);
-    expect(decodeJwt(json.intercomToken)).toStrictEqual({
+    const { payload } = await jwtVerify(json.intercomToken, new TextEncoder().encode(intercomKey));
+    expect(payload).toStrictEqual({
       sub: credential.account,
       user_id: credential.account,
+      exa_profile: "business",
       iat: expect.any(Number) as unknown,
       exp: expect.any(Number) as unknown,
     });
@@ -2086,6 +2105,10 @@ describe("registration", () => {
       columns: { salt: true },
     });
     expect(credential?.salt).toBe(zeroAddress);
+    const { intercomToken } = parse(Authentication, await response.json());
+    assert.ok(intercomToken);
+    const { payload } = await jwtVerify(intercomToken, new TextEncoder().encode(intercomKey));
+    expect(payload).not.toHaveProperty("exa_profile");
   });
 
   it("ignores the referer when creating a credential using webauthn", async () => {

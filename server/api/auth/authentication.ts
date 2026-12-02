@@ -451,7 +451,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
               throw error;
             });
             const account = deriveAddress(result.factory, { x: result.x, y: result.y, salt: result.salt });
-            const intercomToken = await intercom(account, result.auth);
+            const intercomToken = await intercom(account, result.auth, result.salt);
             return c.json(
               {
                 ...result,
@@ -524,7 +524,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
 
         const expires = new Date(Date.now() + AUTH_EXPIRY);
         const [intercomToken] = await Promise.all([
-          intercom(parse(Address, credential.account), expires),
+          intercom(parse(Address, credential.account), expires, parse(Address, credential.salt)),
           setSignedCookie(c, "credential_id", `${credential.id}.${expires.getTime()}`, authSecret, {
             expires,
             httpOnly: true,
