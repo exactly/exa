@@ -43,6 +43,24 @@ export const credentials = pgTable(
   ],
 );
 
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id").notNull(),
+    credentialId: text("credential_id").notNull().unique(),
+    counter: integer("counter").notNull().default(0),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    aaguid: text("aaguid"),
+  },
+  ({ userId }) => [index("passkeys_user_id_index").on(userId)],
+);
+
 export const cards = pgTable(
   "cards",
   {
