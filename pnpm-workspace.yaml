@@ -30,7 +30,6 @@ auditConfig:
     - GHSA-fxqj-rqcc-2cmp # cspell:ignore fxqj rqcc
     - GHSA-g3hv-75wg-m249
     - GHSA-gcqx-w48m-w2h4 # cspell:ignore gcqx
-    - GHSA-25mm-r35j-6hgm
     - GHSA-5p2g-fcmc-qvqq # cspell:ignore fcmc qvqq
     - GHSA-c859-jr93-m5j4
     - GHSA-fc5q-39xc-vjpf # cspell:ignore vjpf
@@ -137,7 +136,7 @@ overrides:
   smol-toml: ^1.7.1
   svgo@3: ^3.3.5
   tamagui: "catalog:"
-  tar: ^7.5.21
+  tar@<8: ^8.0.4
   terser@5: ^5.51.3
   typescript@5: "catalog:"
   unicorn-magic@0.3.0: ^0.2.0
