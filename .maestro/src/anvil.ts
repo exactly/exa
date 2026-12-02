@@ -21,6 +21,7 @@ import {
   type ReadContractParameters,
   type ReadContractReturnType,
   type RpcLog,
+  type RpcTransaction,
   type RpcTransactionReceipt,
   type RpcTransactionRequest,
   type TransactionRequest,
@@ -117,6 +118,11 @@ export default function anvil(
   params: readonly [filter: { address?: Address; fromBlock?: Hex; toBlock?: Hex; topics?: (Hex | Hex[] | null)[] }],
   network?: string,
 ): RpcLog[];
+export default function anvil(
+  method: "eth_getTransactionByHash",
+  params: readonly [hash: Hash],
+  network?: string,
+): null | RpcTransaction;
 export default function anvil(
   method: "eth_getTransactionCount",
   params: readonly [account: Address, block: BlockIdentifier | BlockNumber<number> | BlockTag],
