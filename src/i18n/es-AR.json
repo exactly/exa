@@ -273,5 +273,8 @@
   "Use it to sign in on the Exa app. Here, pick the passkey you created your business account with.": "Usala para iniciar sesión en la app de Exa. Acá, elegí la llave de acceso con la que creaste tu cuenta empresarial.",
   "Use it to sign in on the Exa business website. Here, pick the passkey you created this account with.": "Usala para iniciar sesión en el sitio web empresarial de Exa. Acá, elegí la llave de acceso con la que creaste esta cuenta.",
   "The quote expired. Review the new amount and confirm again.": "La cotización expiró. Revisá el nuevo monto y confirmá de nuevo.",
-  "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Intentalo de nuevo."
+  "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Intentalo de nuevo.",
+  "card locked. contact support.": "tarjeta bloqueada. contactá a soporte.",
+  "too many transactions. try again later.": "demasiadas transacciones. intentalo de nuevo más tarde.",
+  "transaction timed out. try again.": "se agotó el tiempo de la transacción. intentalo de nuevo."
 }
