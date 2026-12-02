@@ -195,7 +195,9 @@ export default defineConfig([
               .map(([key, value]) => `, ${key}: ${JSON.stringify(value)}`)
               .join("");
           }
-          const alchemyChains: { id: number; name?: string; source: string }[] = Object.values(infra).flatMap((c) => {
+          const alchemyChains: { id: number; multicall3?: boolean; name?: string; source: string }[] = Object.values(
+            infra,
+          ).flatMap((c) => {
             if (typeof c !== "object" || !("rpcUrls" in c)) return [];
             const { alchemy, ...rpcUrls } = c.rpcUrls;
             const slug = slugs[c.id];
@@ -211,6 +213,7 @@ export default defineConfig([
               {
                 id: c.id,
                 name,
+                multicall3: Boolean(c.contracts?.multicall3),
                 source: name
                   ? `{ ...${name}, smartAccount: true, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${alchemyNetwork}"${fieldSource(c.id)} }`
                   : `defineChain(${JSON.stringify({ ...c, smartAccount: true, rpcUrls: { ...rpcUrls, alchemy: { http: [url] } }, alchemyNetwork, ...chainFields(c.id) })})`,
@@ -219,13 +222,14 @@ export default defineConfig([
           });
           for (const [id, network] of Object.entries(slugs)) {
             if (alchemyChains.some((c) => c.id === Number(id))) continue;
-            const name = Object.entries(chains).find(([, c]) => c.id === Number(id))?.[0];
+            const [name, known] = Object.entries(chains).find(([, c]) => c.id === Number(id)) ?? [];
             const url = chain ? `https://${network}.g.alchemy.com/v2` : anvil.rpcUrls.default.http[0];
             const alchemyNetwork = networkConfig[id]?.network;
             if (!alchemyNetwork) throw new Error(`missing alchemy network ${id}`);
             alchemyChains.push({
               id: Number(id),
               name,
+              multicall3: Boolean(known?.contracts && "multicall3" in known.contracts),
               source: name
                 ? `{ ...${name}, rpcUrls: { ...${name}.rpcUrls, alchemy: { http: ["${url}"] } }, alchemyNetwork: "${alchemyNetwork}"${fieldSource(id)} }`
                 : JSON.stringify({
@@ -242,7 +246,9 @@ export default defineConfig([
             if (id === anvil.id || id === moonbeamDev.id) return chain ? [] : [{ id, startBlock }];
             const known = Object.values(chains).find((c) => c.id === id);
             if (!known) throw new Error(`unknown factory chain ${id}`);
-            if (!alchemyChains.some((c) => c.id === id)) throw new Error(`missing alchemy chain ${id}`);
+            const alchemyChain = alchemyChains.find((c) => c.id === id);
+            if (!alchemyChain) throw new Error(`missing alchemy chain ${id}`);
+            if (!alchemyChain.multicall3) throw new Error(`missing multicall3 ${id}`);
             return chain && Boolean(known.testnet) === testnet ? [{ id, startBlock }] : [];
           });
           for (const [id] of chainContracts) {
