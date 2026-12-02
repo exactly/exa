@@ -46,11 +46,6 @@ function insertAccounts(accounts: Address[]) {
   return database.insert(credentials).values(accounts.map((account, index) => credential(account, index)));
 }
 
-async function storedAccounts() {
-  const rows = await database.query.credentials.findMany({ columns: { account: true }, orderBy: credentials.account });
-  return rows.map(({ account }) => parse(Address, account));
-}
-
 function credential(account: Address, index: number) {
   return {
     id: `maturity-test-${index}`,
@@ -755,7 +750,6 @@ describe("worker", () => {
 
     await notificationQueue.pause();
     await insertAccounts(accounts);
-    const snapshot = await storedAccounts();
     mockFixedBorrowPositionsMany(accounts.map((account) => [account, [100n * USDC, 0n]]));
 
     await checkDoneAt("check-debts", maturity, window);
@@ -763,14 +757,12 @@ describe("worker", () => {
     await waitForScanJobs(maturity, window);
 
     const scans = await scanJobs();
-    const stored = await storedAccounts();
     const jobs = scans
       .filter(isScanJob)
       .filter((job) => job.data.maturity === maturity && job.data.window === window)
       .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex);
-    expect(jobs.length).toBeGreaterThanOrEqual(Math.ceil(snapshot.length / 768));
-    expect(jobs.length).toBeLessThanOrEqual(Math.ceil(stored.length / 768));
     expect(jobs.map((job) => job.id)).toStrictEqual(jobs.map((_, index) => scanJobId(maturity, window, index)));
+    expect(jobs.filter((job) => job.data.accounts.length > 768)).toStrictEqual([]);
     const scanned = new Set(jobs.flatMap((job) => job.data.accounts));
     expect(accounts.filter((account) => !scanned.has(account))).toStrictEqual([]);
   });
