@@ -104,6 +104,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       y,
       salt,
       rpId: "rpId" in result ? result.rpId : undefined,
+      signer: "signer" in result ? result.signer : undefined,
     });
     await loginIntercom(deriveAddress(factory, { x, y, salt }), intercomToken, expires);
     issued = { at: Date.now(), expires: parse(Auth, expires) };
@@ -455,28 +456,11 @@ export async function createCredential(hints?: string[]) {
           id: options.address,
           signature: await signMessage(ownerConfig, { account: options.address, message: options.message }),
         }
-      : await Promise.resolve({
+      : await createPasskey({
           ...options,
           ...(hints && { hints }),
           extensions: options.extensions as Record<string, unknown> | undefined,
-        })
-          .then((request) =>
-            create(request).catch((error: unknown) => {
-              if (
-                Platform.OS !== "ios" ||
-                AppState.currentState !== "active" ||
-                !(error instanceof Error && "code" in error && error.code === "ERR_PASSKEY_REQUEST_FAILED")
-              ) {
-                throw error;
-              }
-              reportError(error);
-              return create(request);
-            }),
-          )
-          .then((attestation) => {
-            if (!attestation) throw new Error("bad attestation");
-            return attestation;
-          });
+        });
   const post = await api.auth.registration.$post(
     { json },
     sessionId ? { headers: { "x-session-id": sessionId } } : undefined,
@@ -629,6 +613,23 @@ export function authenticated() {
   return safeParse(Auth, queryClient.getQueryData(["auth"])).success;
 }
 
+export async function registerOwner() {
+  await auth();
+  const options = await api.auth.owner.$get().then((response) => response.json());
+  const json: InferRequestType<typeof api.auth.owner.$post>["json"] = await createPasskey({
+    ...options,
+    extensions: options.extensions as Record<string, unknown> | undefined,
+  });
+  const post = await api.auth.owner.$post({ json });
+  if (!post.ok) {
+    throw Object.assign(new APIError("POST", post, stringOrLegacy(await post.json())), {
+      attestation: json.id,
+      attachment: "authenticatorAttachment" in json ? json.authenticatorAttachment : undefined,
+    });
+  }
+  return post.json();
+}
+
 export async function auth() {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
@@ -645,6 +646,25 @@ const Auth = pipe(
 );
 
 export { APIError } from "./queryClient";
+
+function createPasskey(request: Parameters<typeof create>[0]) {
+  return create(request)
+    .catch((error: unknown) => {
+      if (
+        Platform.OS !== "ios" ||
+        AppState.currentState !== "active" ||
+        !(error instanceof Error && "code" in error && error.code === "ERR_PASSKEY_REQUEST_FAILED")
+      ) {
+        throw error;
+      }
+      reportError(error);
+      return create(request);
+    })
+    .then((attestation) => {
+      if (!attestation) throw new Error("bad attestation");
+      return attestation;
+    });
+}
 
 function stringOrLegacy(response: string | { code: string } | { legacy: string }) {
   if (typeof response === "string") return response;

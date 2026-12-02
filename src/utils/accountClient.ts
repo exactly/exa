@@ -53,6 +53,7 @@ import {
   bytesToHex,
   concat,
   concatHex,
+  ContractFunctionRevertedError,
   createClient,
   custom,
   encodeAbiParameters,
@@ -102,7 +103,12 @@ import alchemyGasPolicyId from "@exactly/common/alchemyGasPolicyId";
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
-import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
+import chain, {
+  alchemyChains,
+  upgradeableModularAccountAbi,
+  webauthnOwnerPluginAbi,
+} from "@exactly/common/generated/chain";
+import { indexOf, keysOf } from "@exactly/common/owners";
 import { sum } from "@exactly/lib";
 
 import {
@@ -127,8 +133,62 @@ import type { Credential } from "@exactly/common/validation";
 import type { Token } from "@lifi/sdk";
 import type { Config, SendCallsParameters } from "@wagmi/core";
 
-export default async function createAccountClient({ credentialId, factory, x, y, salt, rpId = domain }: Credential) {
+export default async function createAccountClient({
+  credentialId,
+  factory,
+  x,
+  y,
+  salt,
+  rpId = domain,
+  signer,
+}: Credential) {
   const accountAddress = deriveAddress(factory, { x, y, salt });
+  const indexes = new Map<string, Promise<number>>();
+  function ownerIndexOn(chainId: number, key: NonNullable<Credential["signer"]>): Promise<number> {
+    const id = `${chainId}:${key.x}:${key.y}`;
+    const cached = indexes.get(id);
+    if (cached) return cached;
+    const promise: Promise<number> = (
+      chainId === chain.id
+        ? Promise.resolve(publicClient)
+        : getCrossChainAccount(smartAccountChain(chainId)).then(({ rpc }) => rpc)
+    )
+      .then((rpc) => indexOf(rpc, factory, accountAddress, key))
+      .catch((error: unknown) => {
+        indexes.delete(id);
+        if (error instanceof BaseError && error.walk((cause) => cause instanceof ContractFunctionRevertedError)) {
+          throw new OwnerError(chainId);
+        }
+        throw error;
+      });
+    indexes.set(id, promise);
+    return promise;
+  }
+  let owners: Promise<readonly { x: bigint; y: bigint }[]> | undefined;
+  async function sync(rpc: Pick<typeof publicClient, "readContract">) {
+    owners ??= keysOf(publicClient, factory, accountAddress).catch((error: unknown) => {
+      owners = undefined;
+      throw error;
+    });
+    const home = await owners;
+    if (home.length < 2) return [];
+    const remote = await keysOf(rpc, factory, accountAddress);
+    const present = remote.length > 0 ? remote : [{ x: hexToBigInt(x), y: hexToBigInt(y) }];
+    const missing = home.filter((key) => !present.some((owner) => owner.x === key.x && owner.y === key.y));
+    if (missing.length === 0) return [];
+    return [
+      {
+        from: accountAddress,
+        target: accountAddress,
+        data: encodeFunctionData({
+          abi: webauthnOwnerPluginAbi,
+          functionName: "updateOwnersPublicKeys",
+          args: [missing, []],
+        }),
+        value: 0n,
+      },
+    ];
+  }
   setUser({ id: accountAddress });
   login(accountAddress);
   identify(accountAddress);
@@ -161,10 +221,17 @@ export default async function createAccountClient({ credentialId, factory, x, y,
         }
       }
     }
+    const current = queryClient.getQueryData<Credential>(["credential"]);
+    const owner =
+      current?.factory === factory && current.x === x && current.y === y && current.salt === salt
+        ? current
+        : { credentialId, signer };
+    const index = owner.signer ? ownerIndexOn(chainId, owner.signer) : Promise.resolve(0);
+    index.catch(() => undefined);
     const credential = await get({
       rpId,
       challenge: bufferToBase64URLString(hexToBytes(hashMessage({ raw: uoHash }), { size: 32 }).buffer as ArrayBuffer),
-      allowCredentials: [{ id: credentialId, type: "public-key" }],
+      allowCredentials: [{ id: owner.credentialId, type: "public-key" }],
       userVerification: "preferred",
     });
     if (!credential) throw new Error("no credential");
@@ -177,7 +244,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     const r = bytesToBigInt(new Uint8Array(signature.r));
     let s = bytesToBigInt(new Uint8Array(signature.s));
     s += (P256_N - 2n * s) * BigInt(s > P256_N / 2n); // pass malleability guard
-    return webauthn({ authenticatorData, clientDataJSON, challengeIndex, typeIndex, r, s });
+    return webauthn({ authenticatorData, clientDataJSON, challengeIndex, typeIndex, r, s }, await index);
   }
   const accountOptions = {
     accountAddress,
@@ -475,8 +542,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               if (deadline !== undefined) throw new Error("bad deadline");
               const targetChain = smartAccountChain(targetChainId);
               const remote = await getCrossChainAccount(targetChain);
+              const owned = isSiwe() ? [] : await sync(remote.rpc);
               async function build({ approvals = [], policyId: ids, token }: Payer) {
-                const batch = [...approvals, ...uo];
+                const batch = [...approvals, ...owned, ...uo];
                 const sender = createSmartAccountClient({
                   chain: targetChain,
                   transport: remote.transport,
@@ -669,8 +737,8 @@ function noRetry(provider: Parameters<typeof custom>[0]) {
   return custom(provider, { retryCount: 0 });
 }
 
-function wrapSignature(ownerIndex: number, signature: Hex) {
-  return encodePacked(["uint8", "bytes"], [ownerIndex, signature]);
+function wrapSignature(index: number, signature: Hex) {
+  return encodePacked(["uint8", "bytes"], [index, signature]);
 }
 
 function dummySignature(
@@ -736,23 +804,26 @@ const P256_N = 0xff_ff_ff_ff_00_00_00_00_ff_ff_ff_ff_ff_ff_ff_ff_bc_e6_fa_ad_a7_
 const DUMMY_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
 const SPONSOR_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "https://exactly.app", false);
 
-function webauthn({
-  authenticatorData,
-  clientDataJSON,
-  challengeIndex,
-  typeIndex,
-  r,
-  s,
-}: {
-  authenticatorData: Hex;
-  challengeIndex: bigint;
-  clientDataJSON: string;
-  r: bigint;
-  s: bigint;
-  typeIndex: bigint;
-}) {
+function webauthn(
+  {
+    authenticatorData,
+    clientDataJSON,
+    challengeIndex,
+    typeIndex,
+    r,
+    s,
+  }: {
+    authenticatorData: Hex;
+    challengeIndex: bigint;
+    clientDataJSON: string;
+    r: bigint;
+    s: bigint;
+    typeIndex: bigint;
+  },
+  index = 0,
+) {
   return wrapSignature(
-    0,
+    index,
     encodeAbiParameters(
       [
         {
@@ -981,6 +1052,15 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
   }
   if (!hash) throw new Error("no calls");
   return { id: concat([hash, numberToHex(chainId, { size: 32 }), TX_MAGIC_ID]) };
+}
+
+export class OwnerError extends Error {
+  chainId: number;
+  constructor(chainId: number) {
+    super(`passkey not owner on ${chainId}`);
+    this.chainId = chainId;
+    this.name = "OwnerError";
+  }
 }
 
 export class DeploymentError extends Error {
