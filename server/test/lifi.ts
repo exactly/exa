@@ -226,10 +226,13 @@ export default function lifi(chains: readonly Chain[]) {
           });
         }
       } else {
-        const bridged = fromTokens.find(
-          ({ symbol }) =>
-            (to?.symbol === "USDC" && symbol === "USDC.e") || (to?.symbol === "USDC.e" && symbol === "USDC"),
-        );
+        const bridged =
+          from && from.address !== zeroAddress && from.symbol === to?.symbol
+            ? from
+            : fromTokens.find(
+                ({ symbol }) =>
+                  (to?.symbol === "USDC" && symbol === "USDC.e") || (to?.symbol === "USDC.e" && symbol === "USDC"),
+              );
         if (!from || !bridged) {
           return c.json({ code: 1002, message: "No available quotes for the requested transfer", errors: {} }, 404);
         }
@@ -257,7 +260,7 @@ export default function lifi(chains: readonly Chain[]) {
           transactionId: keccak256(toHex(`${fromChain}:${fromAddress}:${Date.now()}:${Math.random()}`)),
           bridge: "mock",
           integrator: query.integrator ?? "",
-          referrer: zeroAddress,
+          referrer: toToken,
           sendingAssetId: bridged.address,
           receiver: toAddress,
           minAmount: toAmount,
