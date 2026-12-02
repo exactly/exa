@@ -28,7 +28,7 @@ import authentication, { Authentication } from "../../api/auth/authentication";
 import registration from "../../api/auth/registration";
 import database, { credentials } from "../../database";
 import androidOrigins from "../../utils/android/origins";
-import { origins } from "../../utils/appOrigin";
+import appOrigin, { origins } from "../../utils/appOrigin";
 import authSecret from "../../utils/authSecret";
 import createCredentialFactory from "../../utils/createCredential";
 import decodePublicKey from "../../utils/decodePublicKey";
@@ -210,6 +210,64 @@ describe("authentication", () => {
     expect(verify).toHaveBeenCalledTimes(3);
     expect(sardineCustomer).toHaveBeenCalledTimes(3);
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("verifies wallet challenges issued on the wallet chain", async () => {
+    const siwe = await vi.importActual<typeof ViemSiwe>("viem/siwe");
+    const verify = vi.spyOn(publicClient.default, "verifySiweMessage");
+    onTestFinished(() => verify.mockRestore());
+    for (const client of [appClient, registrationAppClient]) {
+      const account = privateKeyToAccount(
+        keccak256(toBytes(`wallet-chain:${client === appClient ? "authentication" : "registration"}`)),
+      );
+      const response = await client.index.$get(
+        { query: { credentialId: own(account.address), chainId: "42161" } },
+        { headers: { origin: appOrigin } },
+      );
+      expect(response.status).toBe(200);
+      const message = parse(object({ message: string() }), await response.json()).message;
+      expect(siwe.parseSiweMessage(message).chainId).toBe(42_161);
+      const sessionId = response.headers.get("x-session-id");
+      assert.ok(sessionId);
+      vi.mocked(parseSiweMessage).mockImplementationOnce(siwe.parseSiweMessage);
+      vi.mocked(validateSiweMessage).mockImplementationOnce(siwe.validateSiweMessage);
+      const signed = await client.index.$post(
+        { json: { method: "siwe", id: account.address, signature: await account.signMessage({ message }) } },
+        { headers: { origin: appOrigin, "x-session-id": sessionId } },
+      );
+      expect(signed.status).toBe(200);
+    }
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["0", "chainId Invalid value: Expected >=1 but received 0"],
+    ["-1", 'chainId Invalid digits: Received "-1"'],
+    ["1.5", 'chainId Invalid digits: Received "1.5"'],
+    ["0x1", 'chainId Invalid digits: Received "0x1"'],
+    ["chain", 'chainId Invalid digits: Received "chain"'],
+    ["9007199254740992", "chainId Invalid safe integer: Received 9007199254740992"],
+  ])("rejects wallet chain %s", async (chainId, message) => {
+    for (const client of [appClient, registrationAppClient]) {
+      const response = await client.index.$get(
+        { query: { credentialId: zeroAddress, chainId } },
+        { headers: { origin: appOrigin } },
+      );
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({
+        code: "bad credential",
+        legacy: "bad credential",
+        message: [message],
+      });
+      expect(response.headers.get("x-session-id")).toBeNull();
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(captureException).toHaveBeenLastCalledWith(new Error("bad credential"), {
+        fingerprint: ["{{ default }}", "bad credential"],
+        contexts: { validation: expect.objectContaining({ success: false }) as unknown },
+      });
+    }
+    expect(captureException).toHaveBeenCalledTimes(2);
   });
 
   it.each([

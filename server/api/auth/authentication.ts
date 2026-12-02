@@ -14,10 +14,12 @@ import {
   any,
   array,
   description,
+  digits,
   fallback,
   literal,
   maxLength,
   metadata,
+  minValue,
   nullable,
   number,
   object,
@@ -26,8 +28,10 @@ import {
   picklist,
   pipe,
   record,
+  safeInteger,
   string,
   title,
+  transform,
   union,
   unknown,
   variant,
@@ -64,6 +68,16 @@ import type { Redis } from "ioredis";
 const Cookie = object({
   session_id: optional(pipe(Base64URL, title("Session identifier"), description("HTTP-only cookie."))),
 });
+
+export const WalletChain = pipe(
+  string(),
+  digits(),
+  transform(Number),
+  safeInteger(),
+  minValue(1),
+  title("Wallet chain identifier"),
+  description("Chain written into the Sign-in with Ethereum message. Defaults to the server chain."),
+);
 
 const AuthenticationOptions = variant("method", [
   pipe(
@@ -200,6 +214,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
               ),
             ]),
           ),
+          chainId: optional(WalletChain),
         }),
         validatorHook({ code: "bad credential" }),
       ),
@@ -216,7 +231,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
           secure: domain !== "localhost",
         });
         c.header("X-Session-Id", sessionId);
-        const { credentialId } = c.req.valid("query");
+        const { credentialId, chainId } = c.req.valid("query");
         if (credentialId && (isAddress as (address: string) => address is Address)(credentialId)) {
           const url = new URL(origin(c.req.raw));
           const message = createSiweMessage({
@@ -224,7 +239,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
             statement: "Sign-in to the Exa App",
             expirationTime: expires,
             address: credentialId,
-            chainId: chain.id,
+            chainId: chainId ?? chain.id,
             nonce: sessionId,
             uri: url.origin,
             version: "1",

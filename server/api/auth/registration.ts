@@ -44,7 +44,7 @@ import rpId from "@exactly/common/rpId";
 import tenants from "@exactly/common/tenants";
 import { Address, Base64URL, Hex } from "@exactly/common/validation";
 
-import { Authentication } from "./authentication";
+import { Authentication, WalletChain } from "./authentication";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
 import clientIP from "../../utils/clientIP";
@@ -200,6 +200,7 @@ export default function route({
                 description("Address to register with, if using Sign-in with Ethereum."),
               ),
             ),
+            chainId: optional(WalletChain),
           }),
         ),
         validatorHook({ code: "bad credential" }),
@@ -225,7 +226,7 @@ export default function route({
             statement: "Sign-in to the Exa App",
             expirationTime: expires,
             address: query.credentialId,
-            chainId: chain.id,
+            chainId: query.chainId ?? chain.id,
             nonce: sessionId,
             uri: url.origin,
             version: "1",
