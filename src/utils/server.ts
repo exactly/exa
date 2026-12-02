@@ -20,7 +20,7 @@ import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
-import ownerConfig, { reconnected } from "./wagmi/owner";
+import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { InferOutput } from "valibot";
@@ -44,7 +44,11 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
     if (method === "siwe" && (!owner || (current && owner.toLowerCase() !== current.toLowerCase()))) {
       return queryClient.getQueryData<number>(["auth"]) ?? 0;
     }
-    const get = await api.auth.authentication.$get({ query: { credentialId: owner } }, { init: { signal } });
+    const chainId = method === "siwe" ? walletChainId() : undefined;
+    const get = await api.auth.authentication.$get(
+      { query: { credentialId: owner, ...(chainId && { chainId: String(chainId) }) } },
+      { init: { signal } },
+    );
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
     const json: InferRequestType<typeof api.auth.authentication.$post>["json"] =
@@ -403,7 +407,10 @@ export async function createCredential(hints?: string[]) {
   const method = queryClient.getQueryData<AuthMethod>(["method"]);
   const credentialId = method === "siwe" ? getConnection(ownerConfig).address : undefined;
   if (method === "siwe" && !credentialId) throw new Error("invalid operation");
-  const get = await api.auth.registration.$get({ query: { credentialId } });
+  const chainId = credentialId ? walletChainId() : undefined;
+  const get = await api.auth.registration.$get({
+    query: { credentialId, ...(chainId && { chainId: String(chainId) }) },
+  });
   const sessionId = get.headers.get("x-session-id");
   const options = await get.json();
   const json: InferRequestType<typeof api.auth.registration.$post>["json"] =

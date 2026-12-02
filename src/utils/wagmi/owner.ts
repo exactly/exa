@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { farcasterMiniApp as miniAppConnector } from "@farcaster/miniapp-wagmi-connector";
-import { watchConnection } from "@wagmi/core";
+import { getConnection, watchConnection } from "@wagmi/core";
 import { http } from "viem";
 import * as chains from "viem/chains";
 import { createConfig, createStorage, custom, injected } from "wagmi";
@@ -59,6 +59,11 @@ export async function isAvailable() {
   if (connector.id === "injected") await connector.isAuthorized();
   const provider = await connector.getProvider({ chainId: chain.id });
   return provider !== undefined;
+}
+
+export function walletChainId() {
+  const { chainId } = getConnection(config);
+  return chainId !== undefined && chainId > 0 && Number.isSafeInteger(chainId) ? chainId : undefined;
 }
 
 export function reconnected() {
