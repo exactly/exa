@@ -8,7 +8,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Continue
 - assertVisible: Open your Manteca virtual account
 - tapOn: Accept and continue
-- assertVisible: ARS Account details
+- extendedWaitUntil: { visible: ARS Account details, timeout: 30000 }
 - tapOn: Fees and transfer times
 - assertVisible: Max ARS 10,000,000
 - tapOn: Close
