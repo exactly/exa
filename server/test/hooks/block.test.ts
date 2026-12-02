@@ -7,17 +7,18 @@ import "../mocks/wallet";
 
 import * as core from "@sentry/core";
 import { captureEvent, captureException, continueTrace, getActiveSpan, setExtra, withScope } from "@sentry/node";
-import { deserialize } from "@wagmi/core";
+import { deserialize, serialize } from "@wagmi/core";
 import { Queue, QueueEvents, type Job } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { parse, ValiError } from "valibot";
 import {
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  createTestClient,
   createWalletClient,
   decodeEventLog,
   encodeAbiParameters,
@@ -41,11 +42,14 @@ import {
   padHex,
   parseAbi,
   parseEventLogs,
+  publicActions,
   RawContractError,
   toEventSelector,
+  walletActions,
   zeroAddress,
   zeroHash,
   type Address,
+  type Chain,
   type Hash,
   type Hex,
   type Log,
@@ -53,7 +57,7 @@ import {
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
-import { anvil, optimism } from "viem/chains";
+import { anvil, moonbeamDev, optimism } from "viem/chains";
 import {
   afterAll,
   afterEach,
@@ -69,7 +73,10 @@ import {
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  activityChains,
+  alchemyChains,
   auditorAbi,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -77,6 +84,7 @@ import chain, {
   exaPreviewerAbi,
   exaPreviewerAddress,
   factories,
+  firewallAbi,
   issuerCheckerAbi,
   marketAbi,
   marketUSDCAddress,
@@ -101,7 +109,7 @@ import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
-import publicClient from "../../utils/publicClient";
+import publicClient, { alchemyClient } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey, ErrorCodes } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
@@ -114,6 +122,8 @@ import createPayWorker from "../../workers/pay/worker";
 import anvilClient from "../anvilClient";
 import { finished, tip } from "../redis";
 
+import type * as alchemyUtilities from "../../utils/alchemy";
+import type * as generatedChain from "@exactly/common/generated/chain";
 import type * as sentry from "@sentry/node";
 import type { EventEmitter } from "node:events";
 
@@ -165,12 +175,54 @@ describe("initialization", () => {
   it("starts with a discovered key when reconciliation fails", async () => {
     const error = new Error("creation failed");
     vi.mocked(findWebhook).mockResolvedValueOnce(existing);
-    vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === chain.alchemyNetwork ? Promise.reject(error) : create(options),
+    );
+    onTestFinished(() => {
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
-    expect(captureException).toHaveBeenCalledWith(error, { level: "warning" });
+    expect(captureException).toHaveBeenCalledWith(error, { level: "warning", tags: { chainId: chain.id } });
+  });
+
+  it("fails when another network has no signing key", async () => {
+    const error = new Error("creation failed");
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === chain.alchemyNetwork ? create(options) : Promise.reject(error),
+    );
+    onTestFinished(() => {
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).rejects.toBe(error);
+  });
+
+  it("starts with the discovered key of another network when reconciliation fails", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    const error = new Error("creation failed");
+    vi.mocked(findWebhook).mockImplementation((_, current) =>
+      Promise.resolve(current === network.alchemyNetwork ? { ...existing, network: current } : undefined),
+    );
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation((options) =>
+      options.network === network.alchemyNetwork ? Promise.reject(error) : create(options),
+    );
+    onTestFinished(() => {
+      vi.mocked(findWebhook).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- create path
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).resolves.toBeDefined();
+    expect(headerValidator).toHaveBeenCalledWith(new Set([existing.signing_key]));
+    expect(captureException).toHaveBeenCalledWith(error, { level: "warning", tags: { chainId: network.id } });
   });
 
   it("keeps both keys when the old webhook deletion fails", async () => {
@@ -186,17 +238,17 @@ describe("initialization", () => {
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).toHaveBeenCalledOnce();
+    expect(created()).toHaveLength(1);
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key, "mock-signing-key"]));
     expect(captureException).toHaveBeenCalledWith(
       expect.objectContaining({ name: "Alchemy503", message: "unavailable", status: 503 }),
-      { level: "warning" },
+      { level: "warning", tags: { chainId: chain.id } },
     );
   });
 
   it("keeps a webhook whose url carries its query hash", async () => {
     await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
     vi.mocked(createWebhook).mockClear();
     vi.mocked(findWebhook).mockResolvedValueOnce({ ...existing, webhook_url: options.webhook_url });
@@ -214,9 +266,9 @@ describe("initialization", () => {
     );
     expect(options.graphql_query.query).toContain(`"${withdrawTopic}" # Withdraw`);
     expect(options.graphql_query.query).toMatch(/transaction \{\s+hash\s+\}/);
-    expect(createWebhook).not.toHaveBeenCalled();
+    expect(created()).toHaveLength(0);
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
-    const predicate = vi.mocked(findWebhook).mock.lastCall?.[0];
+    const predicate = vi.mocked(findWebhook).mock.calls.find(([, network]) => network === chain.alchemyNetwork)?.[0];
     expect(
       [
         { ...existing, webhook_url: `${appOrigin}/hooks/block` },
@@ -236,7 +288,7 @@ describe("initialization", () => {
         : readContract(parameters),
     );
     await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
     expect(options.graphql_query.query).toContain(
@@ -258,7 +310,7 @@ describe("initialization", () => {
     });
     onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
     await createBlockHook({ ...defaults, chainId: optimism.id }).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
+    const options = created().at(-1);
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
     const { plugins, managers } = await factoryEmitters();
@@ -277,6 +329,47 @@ describe("initialization", () => {
         ].toSorted(),
       )}`,
     );
+  });
+
+  it("watches proposals on every network through its own webhook", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    await createBlockHook(defaults).ready;
+    const options = created(network.alchemyNetwork).at(-1);
+    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+
+    const { plugins, managers } = await factoryEmitters(network.id);
+    expect(options.webhook_url).toBe(
+      `${appOrigin}/hooks/block/${network.id}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    );
+    expect(options.graphql_query.query).toContain(
+      `addresses: ${JSON.stringify([...new Set([...plugins, ...managers])].toSorted())}`,
+    );
+    const predicate = vi
+      .mocked(findWebhook)
+      .mock.calls.findLast(([, current]) => current === network.alchemyNetwork)?.[0];
+    expect(
+      [`${appOrigin}/hooks/block/${network.id}?query=0`, `${appOrigin}/hooks/block`].map((webhook_url) =>
+        predicate?.({ ...existing, network: network.alchemyNetwork, webhook_url }),
+      ),
+    ).toStrictEqual([true, false]);
+  });
+
+  it("fails when another network has no emitters", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    const entries = [...chains.values()];
+    vi.spyOn(chains, "values").mockImplementation(() =>
+      entries
+        .values()
+        .map((current) =>
+          current.id === network.id ? { ...current, factories: { versions: [], legacy: [] } } : current,
+        ),
+    );
+    vi.mocked(createWebhook).mockClear();
+
+    await expect(createBlockHook(defaults).ready).rejects.toThrow(`no emitters on ${network.id}`);
+    expect(created(network.alchemyNetwork)).toStrictEqual([]);
   });
 
   it("fails without a signing key when initialization fails", async () => {
@@ -316,6 +409,501 @@ describe("validation", () => {
 
     expect(response.status).toBe(200);
     expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("every network", () => {
+  const anvil2 = activityChains.get(moonbeamDev.id);
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+
+  beforeAll(async () => {
+    await database.insert(credentials).values({
+      id: account,
+      publicKey: new Uint8Array(hexToBytes(owner.address)),
+      account,
+      factory: exaAccountFactoryAddress,
+    });
+  });
+
+  function proposed(emitter: Address, nonce: bigint, unlock = 1n) {
+    return {
+      type: "GRAPHQL" as const,
+      event: {
+        data: {
+          block: {
+            number: 1,
+            timestamp: 1,
+            logs: [
+              {
+                topics: encodeEventTopics({
+                  abi: proposalManagerAbi,
+                  eventName: "Proposed",
+                  args: { account, nonce, market: marketUSDCAddress },
+                }),
+                data: encodeAbiParameters(
+                  [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+                  [ProposalType.None, 1n, "0x", unlock],
+                ),
+                account: { address: emitter },
+              },
+            ],
+          },
+        },
+      },
+    };
+  }
+
+  async function queued(...accounts: Address[]) {
+    if (!anvil2) throw new Error("missing anvil2");
+    const queues = ["proposals", `proposals:${anvil2.id}`];
+    const messages = await Promise.all(queues.map((queue) => redis.zrange(queue, 0, -1)));
+    return queues.flatMap((queue, index) =>
+      (messages[index] ?? [])
+        .map((message) => ({ queue, message, proposal: deserialize<{ account: Address; nonce: bigint }>(message) }))
+        .filter(({ proposal }) => accounts.includes(proposal.account)),
+    );
+  }
+
+  function dequeue(...accounts: Address[]) {
+    onTestFinished(async () => {
+      for (const { queue, message } of await queued(...accounts)) await redis.zrem(queue, message);
+    });
+  }
+
+  it("schedules proposals on the network of their webhook", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    const { managers } = await factoryEmitters(anvil2.id);
+    const [emitter] = managers;
+    if (!emitter) throw new Error("missing anvil2 proposal manager");
+    dequeue(account);
+
+    const response = await blockHook.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(proposed(emitter, 777n, later())),
+    });
+
+    expect(response.status).toBe(200);
+    const entries = await queued(account);
+    expect(entries.map(({ queue }) => queue)).toStrictEqual([`proposals:${anvil2.id}`]);
+    expect(entries.map(({ proposal }) => proposal)).toStrictEqual([
+      expect.objectContaining({ account, chainId: anvil2.id, nonce: 777n }),
+    ]);
+  });
+
+  it("schedules proposals on the build network at the root", async () => {
+    dequeue(account);
+
+    const response = await blockHook.app.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(proposed(proposalManagerAddress, 778n, later())),
+    });
+
+    expect(response.status).toBe(200);
+    const entries = await queued(account);
+    expect(entries.map(({ queue }) => queue)).toStrictEqual(["proposals"]);
+    expect(entries.map(({ proposal }) => proposal)).toStrictEqual([
+      expect.objectContaining({ account, chainId: chain.id, nonce: 778n }),
+    ]);
+  });
+
+  it("ignores proposals from another network emitter", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    dequeue(account);
+
+    const response = await blockHook.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(proposed(padHex("0xbad", { size: 20 }), 779n, later())),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await queued(account)).toStrictEqual([]);
+  });
+
+  it("looks up accounts on each network separately", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    const stranger = privateKeyToAccount(generatePrivateKey());
+    const home = createTestClient({ account: stranger, chain, mode: "anvil", transport: http() })
+      .extend(publicActions)
+      .extend(walletActions);
+    await home.setBalance({ address: stranger.address, value: 10n ** 20n });
+    await home.waitForTransactionReceipt({
+      hash: await home.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(stranger.address), y: 0n }]],
+      }),
+    });
+    const strangerAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(stranger.address), y: zeroHash });
+    const { managers } = await factoryEmitters(anvil2.id);
+    const [emitter] = managers;
+    if (!emitter) throw new Error("missing anvil2 proposal manager");
+    dequeue(strangerAccount);
+    function proposedBy(address: Address, nonce: bigint, number: bigint) {
+      const body = proposed(address, nonce, later());
+      body.event.data.block.number = Number(number);
+      const [log] = body.event.data.block.logs;
+      if (!log) throw new Error("missing log");
+      log.topics = encodeEventTopics({
+        abi: proposalManagerAbi,
+        eventName: "Proposed",
+        args: { account: strangerAccount, nonce, market: marketUSDCAddress },
+      });
+      return JSON.stringify(body);
+    }
+
+    const remote = await blockHook.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: proposedBy(emitter, 1n, await alchemyClient(anvil2 as Chain).getBlockNumber()),
+    });
+    const local = await blockHook.app.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: proposedBy(proposalManagerAddress, 2n, await home.getBlockNumber()),
+    });
+
+    expect([remote.status, local.status]).toStrictEqual([200, 200]);
+    const entries = await queued(strangerAccount);
+    expect(entries.map(({ queue, proposal }) => [queue, proposal.nonce])).toStrictEqual([["proposals", 2n]]);
+  });
+
+  it("checks each network webhook with its own signing keys", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    const actual = await vi.importActual<typeof alchemyUtilities>("../../utils/alchemy");
+    vi.mocked(headerValidator).mockImplementation(actual.headerValidator);
+    const create = vi.mocked(createWebhook).getMockImplementation() as typeof createWebhook;
+    vi.mocked(createWebhook).mockImplementation(async (options) => ({
+      ...(await create(options)),
+      signing_key: `${options.network ?? chain.alchemyNetwork}-signing-key`,
+    }));
+    onTestFinished(() => {
+      vi.mocked(headerValidator).mockReset();
+      vi.mocked(createWebhook).mockImplementation(create);
+    });
+    const currentHook = createBlockHook({ ...defaults, blockKey: "block" });
+    await currentHook.ready;
+    const body = JSON.stringify({ type: "GRAPHQL", event: { data: { block: { number: 1, timestamp: 1, logs: [] } } } });
+    function signed(path: string, key: string) {
+      return currentHook.app.request(path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-alchemy-signature": createHmac("sha256", key).update(body).digest("hex"),
+        },
+        body,
+      });
+    }
+
+    const statuses = await Promise.all([
+      signed(`/${anvil2.id}`, `${anvil2.alchemyNetwork}-signing-key`),
+      signed(`/${anvil2.id}`, `${chain.alchemyNetwork}-signing-key`),
+      signed(`/${anvil2.id}`, "block"),
+      signed("/", `${chain.alchemyNetwork}-signing-key`),
+      signed("/", "block"),
+      signed("/", `${anvil2.alchemyNetwork}-signing-key`),
+    ]).then((responses) => responses.map(({ status }) => status));
+
+    expect(statuses).toStrictEqual([200, 401, 401, 200, 200, 401]);
+  });
+
+  it("executes weth withdraws on the network of their webhook", async () => {
+    if (!anvil2?.smartAccount) throw new Error("missing anvil2");
+    const target = createTestClient({ account: owner, chain: anvil2, mode: "anvil", transport: http() })
+      .extend(publicActions)
+      .extend(walletActions);
+    const keeper2 = wallet(owner, anvil2);
+    await target.setBalance({ address: owner.address, value: 10n ** 20n });
+    await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+      }),
+    });
+    const auditor = await target.readContract({
+      address: parse(validation.Address, chains.get(anvil2.id)?.exaPreviewer),
+      abi: exaPreviewerAbi,
+      functionName: "AUDITOR",
+    });
+    await keeper2.waitForTransactionReceipt({
+      hash: await keeper2.writeContract({
+        address: await target.readContract({ address: auditor, abi: auditorAbi, functionName: "firewall" }),
+        abi: firewallAbi,
+        functionName: "allow",
+        args: [account, true],
+      }),
+    });
+    const markets = await target.readContract({ address: auditor, abi: auditorAbi, functionName: "allMarkets" });
+    const symbols = await Promise.all(
+      markets.map((address) => target.readContract({ address, abi: marketAbi, functionName: "symbol" })),
+    );
+    const market = parse(validation.Address, markets[symbols.indexOf("exaWETH")]);
+    const amount = 10n ** 15n;
+    const receiver = privateKeyToAddress(generatePrivateKey());
+    await target.waitForTransactionReceipt({ hash: await target.sendTransaction({ to: account, value: amount }) });
+    await expect(
+      keeper2.exaSend(
+        { name: "poke account", op: "exa.poke", attributes: { account } },
+        { address: account, abi: exaPluginAbi, functionName: "pokeETH" },
+      ),
+    ).resolves.toMatchObject({ status: "success" });
+    const receipt = await target.waitForTransactionReceipt({
+      hash: await target.writeContract({
+        address: account,
+        abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+        functionName: "execute",
+        args: [
+          account,
+          0n,
+          encodeFunctionData({
+            abi: exaPluginAbi,
+            functionName: "propose",
+            args: [market, amount, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver])],
+          }),
+        ],
+        gas: 6_666_666n,
+      }),
+    });
+    const [proposal] = parseEventLogs({ abi: proposalManagerAbi, eventName: "Proposed", logs: receipt.logs });
+    if (!proposal) throw new Error("missing proposal");
+    const { timestamp } = await target.getBlock({ blockNumber: receipt.blockNumber });
+    await target.mine({ blocks: 1, interval: Number(proposal.args.unlock - timestamp) });
+    vi.setSystemTime(new Date(Number(proposal.args.unlock + 10n) * 1000));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+    sendPushNotificationMock.mockResolvedValue({});
+
+    const response = await blockHook.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "GRAPHQL",
+        event: {
+          data: {
+            block: {
+              number: Number(receipt.blockNumber),
+              timestamp: Number(timestamp),
+              logs: [{ topics: proposal.topics, data: proposal.data, account: { address: proposal.address } }],
+            },
+          },
+        },
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitUntil(async () => (await target.getBalance({ address: receiver })) === amount, {
+      timeout: 26_666,
+      interval: 200,
+    });
+    await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0, 26_666);
+    expect(sendPushNotificationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: account,
+        idempotencyKey: v5(
+          `https://exact.ly/proposal/${anvil2.id}/${proposalManagerAddress}/${account}/${proposal.args.nonce}`,
+          v5.URL,
+        ),
+      }),
+    );
+  });
+
+  it("reports proposals queued for an unsupported network", async () => {
+    const message = serialize({
+      account,
+      amount: 1n,
+      chainId: optimism.id,
+      data: "0x",
+      market: marketUSDCAddress,
+      nonce: 781n,
+      proposalType: ProposalType.None,
+      timestamp: 1,
+      unlock: 1n,
+    });
+    await redis.zadd("proposals", 782, message);
+    onTestFinished(async () => {
+      await redis.zrem("proposals", message);
+    });
+
+    await createBlockHook(defaults).ready;
+
+    await vi.waitFor(() =>
+      expect(captureException).toHaveBeenCalledWith(
+        expect.objectContaining({ message: `unsupported proposal chain ${optimism.id}` }),
+        expect.objectContaining({ level: "error" }),
+      ),
+    );
+    await vi.waitFor(async () => expect(await redis.zrange("proposals", 0, -1)).not.toContain(message));
+  });
+
+  it("reports failures removing proposals queued for an unsupported network", async () => {
+    const message = serialize({
+      account,
+      amount: 1n,
+      chainId: optimism.id,
+      data: "0x",
+      market: marketUSDCAddress,
+      nonce: 785n,
+      proposalType: ProposalType.None,
+      timestamp: 1,
+      unlock: 1n,
+    });
+    const remove = redis.zrem.bind(redis);
+    const failure = new Error("zrem failed");
+    vi.spyOn(Redis.prototype, "zrem").mockImplementation((...args) =>
+      args.flat().includes(message) ? Promise.reject(failure) : remove(...args),
+    );
+    await redis.zadd("proposals", 786, message);
+    onTestFinished(async () => {
+      await remove("proposals", message);
+    });
+
+    await createBlockHook(defaults).ready;
+
+    await vi.waitFor(() =>
+      expect(captureException).toHaveBeenCalledWith(
+        expect.objectContaining({ message: `unsupported proposal chain ${optimism.id}` }),
+        expect.objectContaining({ level: "error" }),
+      ),
+    );
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledWith(failure));
+    expect(await redis.zrange("proposals", 0, -1)).toContain(message);
+  });
+
+  it("fails proposals on another network until its emitters are found", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    const { managers } = await factoryEmitters(anvil2.id);
+    const [emitter] = managers;
+    if (!emitter) throw new Error("missing anvil2 proposal manager");
+    const deployed = chains.get(anvil2.id)?.factories;
+    if (!deployed) throw new Error("missing anvil2 factories");
+    const pending: Record<"legacy" | "versions", `0x${string}`[]> = { versions: [], legacy: [] };
+    const entries = [...chains.values()];
+    vi.spyOn(chains, "values").mockImplementation(() =>
+      entries.values().map((current) => (current.id === anvil2.id ? { ...current, factories: pending } : current)),
+    );
+    vi.mocked(findWebhook).mockImplementation((_, network) =>
+      Promise.resolve(
+        network === anvil2.alchemyNetwork
+          ? {
+              id: "existing",
+              is_active: true,
+              network,
+              signing_key: "existing-signing-key",
+              webhook_type: "GRAPHQL",
+              webhook_url: `http://localhost:8081/hooks/block/${anvil2.id}`,
+            }
+          : undefined,
+      ),
+    );
+    onTestFinished(() => {
+      vi.mocked(findWebhook).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- create path
+    });
+    dequeue(account);
+    const currentHook = createBlockHook(defaults);
+    await currentHook.ready;
+    const body = JSON.stringify(proposed(emitter, 784n, later()));
+    const path = `/${anvil2.id}`;
+    function deliver() {
+      return currentHook.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+    }
+
+    const failed = await deliver();
+    const missing = await queued(account);
+    pending.versions.push(...deployed.versions);
+    pending.legacy.push(...deployed.legacy);
+    const found = await deliver();
+
+    expect([failed.status, found.status]).toStrictEqual([500, 200]);
+    expect(missing).toStrictEqual([]);
+    const delivered = await queued(account);
+    expect(delivered.map(({ queue, proposal }) => [queue, proposal.nonce])).toStrictEqual([
+      [`proposals:${anvil2.id}`, 784n],
+    ]);
+  });
+
+  it("answers 404 on a network without smart accounts", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    const entries = [...chains.values()];
+    vi.spyOn(chains, "values").mockImplementation(() =>
+      entries.values().map((current) => (current.id === anvil2.id ? { ...current, smartAccount: undefined } : current)),
+    );
+    vi.mocked(createWebhook).mockClear();
+    const currentHook = createBlockHook(defaults);
+    await currentHook.ready;
+
+    const response = await currentHook.app.request(`/${anvil2.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(proposed(proposalManagerAddress, 780n)),
+    });
+
+    expect(created(anvil2.alchemyNetwork)).toStrictEqual([]);
+    expect(response.status).toBe(404);
+  });
+
+  it("watches only the build network outside the local stack", async () => {
+    if (!anvil2) throw new Error("missing anvil2");
+    vi.resetModules();
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof generatedChain>();
+      return {
+        ...original,
+        default: { ...original.default, id: optimism.id },
+        chains: new Map(
+          [...original.chains].map(([id, network]) =>
+            id === anvil.id ? [optimism.id, { ...network, id: optimism.id }] : [id, network],
+          ),
+        ),
+      };
+    });
+    vi.mocked(createWebhook).mockClear();
+
+    try {
+      const { default: createDeployedHook } = await import("../../hooks/block");
+      const deployedHook = createDeployedHook(defaults);
+      await deployedHook.ready;
+      const response = await deployedHook.app.request(`/${anvil2.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(proposed(proposalManagerAddress, 783n)),
+      });
+
+      expect(created(chain.alchemyNetwork)).toHaveLength(1);
+      expect(created(anvil2.alchemyNetwork)).toStrictEqual([]);
+      expect(response.status).toBe(404);
+    } finally {
+      vi.doUnmock("@exactly/common/generated/chain");
+      vi.resetModules();
+    }
+  });
+
+  it("fails without the build network", async () => {
+    vi.resetModules();
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof generatedChain>();
+      return { ...original, default: { ...original.default, id: optimism.id } };
+    });
+
+    try {
+      const { default: createDeployedHook } = await import("../../hooks/block");
+
+      expect(() => createDeployedHook(defaults)).toThrow(`missing build network ${optimism.id}`);
+    } finally {
+      vi.doUnmock("@exactly/common/generated/chain");
+      vi.resetModules();
+    }
   });
 });
 
@@ -868,7 +1456,13 @@ describe("proposal", () => {
       expect(captureException).toHaveBeenCalledWith(new Error("missing withdraw event"), {
         level: "error",
         contexts: {
-          proposal: { account: redeem.args.account, market: marketUSDCAddress, nonce: Number(redeem.args.nonce), hash },
+          proposal: {
+            account: redeem.args.account,
+            chainId: chain.id,
+            market: marketUSDCAddress,
+            nonce: Number(redeem.args.nonce),
+            hash,
+          },
         },
       });
       expect(removed).toStrictEqual([1]);
@@ -5778,18 +6372,31 @@ const legacyPlugins = [
   getAddress("0x87aF7e4892e47a7De34dF689bA5f3bCccED3e5DE"),
 ] as const;
 
-async function factoryEmitters() {
+async function factoryEmitters(chainId = chain.id) {
+  const client = chainId === chain.id ? publicClient : alchemyClient(alchemyChains.get(chainId) as Chain);
+  const { versions, legacy } = chains.get(chainId)?.factories ?? factories;
   const plugins = await Promise.all(
-    [...factories.versions, ...factories.legacy].map((address) =>
-      publicClient.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }),
+    [...versions, ...legacy].map((address) =>
+      client.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }).catch(() => zeroAddress),
     ),
-  );
+  ).then((found) => found.filter((plugin) => plugin !== zeroAddress));
   const managers = await Promise.all(
     plugins.map((address) =>
-      publicClient.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }),
+      client.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }).catch(() => zeroAddress),
     ),
-  );
+  ).then((found) => found.filter((manager) => manager !== zeroAddress));
   return { plugins, managers };
+}
+
+function later() {
+  return BigInt(Math.floor(Date.now() / 1000) + 86_400);
+}
+
+function created(network = chain.alchemyNetwork) {
+  return vi
+    .mocked(createWebhook)
+    .mock.calls.map(([options]) => options)
+    .filter((options) => options.network === network);
 }
 
 function spyZadd() {
