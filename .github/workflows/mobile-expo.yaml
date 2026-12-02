@@ -50,6 +50,7 @@ jobs:
         if: inputs.build
       - run: eas update --auto --channel ${{ inputs.profile }} --platform all --non-interactive
         name: update
+        env: { EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
       - run: echo "release=$(node -e 'console.log(require(`./src/generated/release`))')" >> $GITHUB_OUTPUT
         name: release
         id: release
