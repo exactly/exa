@@ -33,7 +33,6 @@ import {
   wrap,
 } from "@sentry/react-native";
 import { IsRestoringProvider, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { getConnection, reconnect } from "@wagmi/core";
 import { proxy } from "comlink";
 import { use as configI18n } from "i18next";
@@ -65,6 +64,7 @@ import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
 import type { Credential } from "@exactly/common/validation";
+import type * as Devtools from "@tanstack/react-query-devtools";
 
 SplashScreen.preventAutoHideAsync().catch(reportError);
 
@@ -206,7 +206,10 @@ init({
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
 const useServerAssets = isServer ? useAssets : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
 const useLayoutEffect = isServer ? () => undefined : useClientLayoutEffect; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
-const devtools = !!JSON.parse(process.env.EXPO_PUBLIC_DEVTOOLS ?? String(Platform.OS === "web" && __DEV__));
+const ReactQueryDevtools =
+  __DEV__ && !!JSON.parse(process.env.EXPO_PUBLIC_DEVTOOLS ?? String(Platform.OS === "web"))
+    ? (require("@tanstack/react-query-devtools") as typeof Devtools).ReactQueryDevtools // eslint-disable-line unicorn/prefer-module
+    : undefined;
 
 export default wrap(function RootLayout() {
   const navigationContainer = useNavigationContainerRef();
@@ -283,7 +286,7 @@ export default wrap(function RootLayout() {
               </ThemeProvider>
             </SafeAreaProvider>
           </GestureHandlerRootView>
-          {devtools && <ReactQueryDevtools initialIsOpen={false} client={queryClient} />}
+          {ReactQueryDevtools && <ReactQueryDevtools initialIsOpen={false} client={queryClient} />}
         </IsRestoringProvider>
       </QueryClientProvider>
     </WagmiProvider>
