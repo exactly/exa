@@ -4,6 +4,7 @@ import { csrf } from "hono/csrf";
 
 import activity from "./activity";
 import authentication from "./auth/authentication";
+import owner from "./auth/owner";
 import registration from "./auth/registration";
 import card from "./card";
 import cards from "./cards";
@@ -105,6 +106,7 @@ export default function api({
         walletExtension,
       }),
     )
+    .route("/auth/owner", owner({ auth, database, redis }))
     .route("/activity", activity({ auth, database, views }))
     .route("/card", card({ auth, credit, database, panda, pax, persona, sardine, segment, walletExtension }))
     .route("/cards", cards({ auth, database, panda, segment }))

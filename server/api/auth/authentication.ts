@@ -33,18 +33,19 @@ import {
   variant,
   type InferOutput,
 } from "valibot";
-import { hexToBytes, isAddress, zeroAddress } from "viem";
+import { BaseError, ContractFunctionRevertedError, hexToBytes, isAddress, zeroAddress } from "viem";
 import { createSiweMessage, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { factories } from "@exactly/common/generated/chain";
+import { indexOf } from "@exactly/common/owners";
 import rpId, { accepted } from "@exactly/common/rpId";
 import tenants from "@exactly/common/tenants";
 import { Address, Base64URL, Credential, Hex } from "@exactly/common/validation";
 
-import { credentials } from "../../database/schema";
+import { credentials, passkeys } from "../../database/schema";
 import androidOrigins from "../../utils/android/origins";
 import { origin, origins } from "../../utils/appOrigin";
 import decodePublicKey from "../../utils/decodePublicKey";
@@ -410,12 +411,39 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           return c.json({ code: "no credential", legacy: "no credential" }, 400);
         }
         let credential = found;
+        const [row] =
+          !credential && assertion.method !== "siwe"
+            ? await database
+                .select({
+                  publicKey: passkeys.publicKey,
+                  transports: passkeys.transports,
+                  credential: {
+                    id: credentials.id,
+                    publicKey: credentials.publicKey,
+                    account: credentials.account,
+                    factory: credentials.factory,
+                    salt: credentials.salt,
+                    transports: credentials.transports,
+                  },
+                })
+                .from(passkeys)
+                .innerJoin(credentials, eq(passkeys.userId, credentials.id))
+                .where(eq(passkeys.credentialId, assertion.id))
+                .limit(1)
+            : [];
+        const passkey = row && {
+          ...row,
+          publicKey: new Uint8Array(Buffer.from(row.publicKey, "base64")),
+          transports: row.transports?.split(","),
+        };
+        if (passkey?.credential.salt === salt) credential = passkey.credential;
         if (!credential) {
           if (assertion.method !== "siwe") {
-            return (await database.query.credentials.findFirst({
-              columns: { id: true },
-              where: eq(credentials.id, assertion.id),
-            }))
+            return (passkey ??
+              (await database.query.credentials.findFirst({
+                columns: { id: true },
+                where: eq(credentials.id, assertion.id),
+              })))
               ? c.json({ code: "other tenant" }, 400)
               : c.json({ code: "no credential", legacy: "no credential" }, 400);
           }
@@ -506,13 +534,36 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 expectedChallenge: challenge,
                 credential: {
                   id: assertion.id,
-                  publicKey: credential.publicKey,
-                  transports: (credential.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
+                  publicKey: (passkey ?? credential).publicKey,
+                  transports:
+                    ((passkey ?? credential).transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
                   counter: 0,
                 },
               });
               if (!verified || authenticationInfo.credentialID !== assertion.id) {
                 return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
+              }
+              if (
+                passkey &&
+                (await indexOf(
+                  publicClient,
+                  parse(Address, credential.factory),
+                  parse(Address, credential.account),
+                  decodePublicKey(passkey.publicKey),
+                ).then(
+                  () => false,
+                  (error: unknown) => {
+                    if (
+                      error instanceof BaseError &&
+                      error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+                    ) {
+                      return true;
+                    }
+                    throw error;
+                  },
+                ))
+              ) {
+                return c.json({ code: "no owner" }, 400);
               }
               rp = authenticationInfo.rpID;
             }
@@ -540,6 +591,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             factory: parse(Address, credential.factory),
             ...decodePublicKey(credential.publicKey),
             salt: parse(Address, credential.salt),
+            ...(passkey && { signer: decodePublicKey(passkey.publicKey) }),
             ...(rp && { rpId: rp }),
             auth: expires.getTime(),
             expires: expires.getTime(),

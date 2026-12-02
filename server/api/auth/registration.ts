@@ -155,6 +155,25 @@ const RegistrationOptions = variant("method", [
   ),
 ]);
 
+export const Attestation = object({
+  method: pipe(optional(literal("webauthn")), title("Method"), description("WebAuthn.")),
+  id: pipe(Base64URL, title("Credential identifier"), description("Unique identifier for the authenticator.")),
+  rawId: pipe(Base64URL, title("Raw identifier"), description("Raw bytes of the credential identifier.")),
+  response: object({
+    clientDataJSON: pipe(Base64URL, title("Client data"), description("Registration data from the client.")),
+    attestationObject: pipe(Base64URL, title("Attestation data"), description("Data from the authenticator.")),
+    transports: nullish(
+      array(pipe(string(), title("Transport methods"), description("How the authenticator can be used."))),
+    ),
+  }),
+  clientExtensionResults: pipe(
+    any(),
+    title("Extension results"),
+    description("Results of optional features enabled during registration."),
+  ),
+  type: pipe(literal("public-key"), title("Credential type"), description("Always `public-key` for WebAuthn.")),
+});
+
 export default function route({
   business,
   createCredential,
@@ -316,43 +335,7 @@ export default function route({
             }),
             title("Sign-in with Ethereum"),
           ),
-          pipe(
-            object({
-              method: pipe(optional(literal("webauthn")), title("Method"), description("WebAuthn.")),
-              id: pipe(
-                Base64URL,
-                title("Credential identifier"),
-                description("Unique identifier for the authenticator."),
-              ),
-              rawId: pipe(Base64URL, title("Raw identifier"), description("Raw bytes of the credential identifier.")),
-              response: object({
-                clientDataJSON: pipe(
-                  Base64URL,
-                  title("Client data"),
-                  description("Registration data from the client."),
-                ),
-                attestationObject: pipe(
-                  Base64URL,
-                  title("Attestation data"),
-                  description("Data from the authenticator."),
-                ),
-                transports: nullish(
-                  array(pipe(string(), title("Transport methods"), description("How the authenticator can be used."))),
-                ),
-              }),
-              clientExtensionResults: pipe(
-                any(),
-                title("Extension results"),
-                description("Results of optional features enabled during registration."),
-              ),
-              type: pipe(
-                literal("public-key"),
-                title("Credential type"),
-                description("Always `public-key` for WebAuthn."),
-              ),
-            }),
-            title("WebAuthn"),
-          ),
+          pipe(Attestation, title("WebAuthn")),
         ]),
         validatorHook({ code: "bad registration" }),
       ),
@@ -467,7 +450,7 @@ export default function route({
     );
 }
 
-function onCurve(publicKey: Uint8Array<ArrayBuffer>) {
+export function onCurve(publicKey: Uint8Array<ArrayBuffer>) {
   try {
     const { x, y } = decodePublicKey(publicKey, (bytes) => bytes);
     if (x.length !== 32 || y.length !== 32) return false;
