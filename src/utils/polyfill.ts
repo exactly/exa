@@ -6,7 +6,7 @@ import type * as buffer from "buffer"; // eslint-disable-line unicorn/prefer-nod
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 global.Buffer ??= (require("buffer") as typeof buffer).Buffer; // eslint-disable-line unicorn/prefer-module, unicorn/prefer-node-protocol
-global.crypto ??= new (require("@peculiar/webcrypto") as typeof crypto).Crypto(); // eslint-disable-line unicorn/prefer-module
+if (process.env.EXPO_OS !== "web") global.crypto ??= new (require("@peculiar/webcrypto") as typeof crypto).Crypto(); // eslint-disable-line unicorn/prefer-module
 
 if (global.window) {
   // @ts-expect-error -- enough for mipd
