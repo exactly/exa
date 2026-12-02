@@ -15,7 +15,7 @@ import domain from "@exactly/common/domain";
 import { Credential } from "@exactly/common/validation";
 
 import { answered, base, ping } from "./connectivity";
-import { login as loginIntercom } from "./intercom";
+import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
@@ -147,6 +147,9 @@ const api = hc<ExaAPI>(base, {
         queryClient.isFetching({ queryKey: ["auth"], exact: true }) === 0
       ) {
         queryClient.removeQueries({ queryKey: ["auth"], exact: true });
+        if (Platform.OS === "web") {
+          queryClient.setQueryData<Session>(["intercom"], (saved) => saved && { ...saved, expires: 0 });
+        }
       }
     }
     if (!response.ok && !response.headers.get("content-type")?.startsWith("application/json")) {
