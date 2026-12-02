@@ -69,7 +69,7 @@ catalog:
   comlink: ^4.4.2
   hono: ^4.13.18
   i18next: ^26.7.2
-  ioredis: ^5.10.1
+  ioredis: ^5.11.1
   ox: ^0.14.67
   react: &react "19.2.0"
   react-dom: *react
