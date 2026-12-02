@@ -204,7 +204,14 @@ async function exportUpdate(root: string, domain: string, platform: "android" | 
   const { NODE_ENV, EXPO_PUBLIC_ALCHEMY_API_KEY, ...rest } = env;
   const options = {
     cwd: root,
-    env: { ...rest, APP_DOMAIN: domain, EXPO_PUBLIC_ENV: "e2e", EXPO_NO_TELEMETRY: "1" },
+    env: {
+      ...rest,
+      APP_DOMAIN: domain,
+      EXPO_PUBLIC_ENV: "e2e",
+      EXPO_NO_TELEMETRY: "1",
+      EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1",
+      EXPO_UNSTABLE_TREE_SHAKING: "1",
+    },
     maxBuffer: 1 << 26,
   };
   await run(
