@@ -25,6 +25,7 @@ export default defineConfig({
       ALCHEMY_BLOCK_KEY: "block",
       ALCHEMY_WEBHOOKS_KEY: "webhooks",
       APP_ORIGINS: "http://localhost:8081,https://secondary.example,https://secondary.example:8443",
+      APP_STACK: "localhost",
       AUTH_SECRET: "auth",
       BRIDGE_API_KEY: "bridge",
       BRIDGE_API_URL: "https://bridge.test",
@@ -81,7 +82,6 @@ YQIDAQAB
         APP_DOMAIN: env.APP_DOMAIN ?? "localhost",
         APP_ORIGINS:
           "http://localhost:8081,https://business.localhost,https://secondary.example,https://secondary.example:8443",
-        APP_STACK: "localhost",
         DEBUG: "exa:*",
         ...(env.PANDA_API_KEY && {
           PANDA_API_KEY: env.PANDA_API_KEY,

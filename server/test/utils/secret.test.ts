@@ -99,6 +99,18 @@ describe("secret", () => {
     });
   });
 
+  it("loads domain stack secrets", async () => {
+    delete env.APP_STACK;
+    env.APP_DOMAIN = "base.exactly.app";
+
+    const secret = await load();
+    await secret("redis-url");
+
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
+      name: "projects/exa-test/secrets/base-redis-url/versions/latest",
+    });
+  });
+
   it("fails on missing secret payloads", async () => {
     mocks.accessSecretVersion.mockResolvedValueOnce([{}]);
 

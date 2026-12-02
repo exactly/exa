@@ -122,7 +122,7 @@ describe("signer", () => {
     await expect(source.signer("allower", kms)).rejects.toBe(error);
 
     expect(mocks.gcpHsmToAccount).toHaveBeenCalledExactlyOnceWith({
-      hsmKeyVersion: `projects/exa-test/locations/us-west1/keyRings/sandbox-signers/cryptoKeys/sandbox-allower/cryptoKeyVersions/${expected}`,
+      hsmKeyVersion: `projects/exa-test/locations/us-west1/keyRings/localhost-signers/cryptoKeys/localhost-allower/cryptoKeyVersions/${expected}`,
       kmsClient: kms,
     });
     expect(mocks.instances).toStrictEqual([kms]);

@@ -705,9 +705,9 @@ describe("hook worker", () => {
       tags: { queue: "hook", job: "hook" },
       extra: { attempts: 1, id: "wk-terminal" },
     });
-    const event = reported.find(({ extra }) => extra?.id === "wk-terminal");
-    expect(event?.user).toStrictEqual({ id: account });
-    expect(event?.contexts?.trace).toStrictEqual({
+    const event = await vi.waitUntil(() => reported.find(({ extra }) => extra?.id === "wk-terminal"));
+    expect(event.user).toStrictEqual({ id: account });
+    expect(event.contexts?.trace).toStrictEqual({
       parent_span_id: expect.stringMatching(/^[\da-f]{16}$/) as unknown,
       span_id: expect.stringMatching(/^[\da-f]{16}$/) as unknown,
       trace_id: "fedcba9876543210fedcba9876543210",
@@ -773,7 +773,7 @@ describe("hook worker", () => {
     expect(captureException).toHaveBeenCalledWith(error, { level: "error", tags: { queue: "hook" } });
   });
 
-  it("captures failed events without a job", () => {
+  it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
 
     worker.queue.emit("failed", undefined, error, "active");
@@ -784,9 +784,10 @@ describe("hook worker", () => {
       tags: { queue: "hook", job: undefined },
       extra: { attempts: undefined, id: undefined },
     });
-    const event = reported.find(({ exception }) => exception?.values?.[0]?.value === "failed event error");
-    expect(event).toBeDefined();
-    expect(event?.user).toBeUndefined();
+    const event = await vi.waitUntil(() =>
+      reported.find(({ exception }) => exception?.values?.[0]?.value === "failed event error"),
+    );
+    expect(event.user).toBeUndefined();
   });
 });
 

@@ -1,5 +1,6 @@
-import { close } from "@sentry/node";
+import * as sentry from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { createRequire } from "node:module";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, erc20Abi, zeroAddress } from "viem";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,12 +11,13 @@ import ServiceError from "../utils/ServiceError";
 import type { Integration } from "@sentry/core";
 import type { ErrorEvent, EventHint } from "@sentry/node";
 
+const require = createRequire(import.meta.url);
 const causes = (config.integrations as Integration[]).find(({ name }) => name === "ErrorCauses");
 function describeCauses(event: unknown, hint: EventHint) {
   return causes?.processEvent?.(event as ErrorEvent, hint, {} as never) as ErrorEvent;
 }
 
-afterAll(() => close());
+afterAll(() => sentry.close());
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -756,6 +758,30 @@ describe("instrument", () => {
     });
   });
 
+  it("turns on spotlight and console logs on localhost", () => {
+    expect(config.environment).toBe("localhost");
+    expect(config.spotlight).toBe(true);
+    expect((config.integrations as Integration[]).map(({ name }) => name)).toContain("ConsoleLogs");
+  });
+
+  it("keeps spotlight and console logs off outside localhost", async () => {
+    vi.stubEnv("APP_STACK", "sandbox");
+    const init = vi.spyOn(require("@sentry/node") as typeof sentry, "init").mockImplementation(() => undefined);
+    reload();
+    vi.resetModules();
+    try {
+      const { default: sandbox } = (await import("../instrument.cjs")) as { default: typeof config };
+
+      expect(init).toHaveBeenCalledExactlyOnceWith(sandbox);
+      expect(sandbox.environment).toBe("sandbox");
+      expect(sandbox.spotlight).toBe(false);
+      expect((sandbox.integrations as Integration[]).map(({ name }) => name)).not.toContain("ConsoleLogs");
+    } finally {
+      init.mockRestore();
+      reload();
+    }
+  });
+
   it("adds the cloud run service to transaction names", () => {
     vi.stubEnv("K_SERVICE", "sandbox-chat");
     const transaction = { transaction: "POST /" };
@@ -786,6 +812,12 @@ describe("instrument", () => {
     expect(transaction.transaction).toBe("POST /");
   });
 });
+
+function reload() {
+  for (const id of ["@exactly/common/domain", "@exactly/common/stack", "../instrument.cjs"]) {
+    Reflect.deleteProperty(require.cache, require.resolve(id));
+  }
+}
 
 function grpcError(code: number, details: string) {
   return Object.assign(new Error(`${code} ${details}`), { code, details, metadata: {} });
