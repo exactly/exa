@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "build": "EXPO_NO_TELEMETRY=1 expo export --platform web --no-minify --source-maps && test -s dist/index.html",
+    "build": "EXPO_NO_TELEMETRY=1 expo export --platform web --source-maps && test -s dist/index.html",
     "prepare": "GITHUB_STEP_SUMMARY= NX_DAEMON=false NX_ISOLATE_PLUGINS=false nx run-many -t prepare",
     "prepare:generated": "mkdir -p src/generated",
     "generate:expo": "expo customize tsconfig.json",
@@ -504,6 +504,24 @@
       },
       "test:deps": {
         "dependsOn": []
+      },
+      "test:build": {
+        "configurations": {
+          "minified": {
+            "script": "build"
+          }
+        },
+        "inputs": [
+          "production",
+          {
+            "dependentTasksOutputFiles": "{common,src}/generated/**/*",
+            "transitive": true
+          },
+          "^production"
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ]
       },
       "test:markdown": {
         "dependsOn": []

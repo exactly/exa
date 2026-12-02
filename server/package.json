@@ -198,7 +198,7 @@
         "dependsOn": [
           {
             "projects": "@exactly/mobile",
-            "target": "build"
+            "target": "test:build"
           }
         ],
         "cache": false,
