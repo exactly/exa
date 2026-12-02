@@ -5,7 +5,6 @@ on:
       stack: { required: true, type: string }
       chain: { required: true, type: number }
       domain: { type: string }
-      devtools: { default: false, type: boolean }
 jobs:
   docker:
     runs-on: ubuntu-latest
@@ -43,7 +42,6 @@ jobs:
           build-args: |
             CHAIN_ID=${{ inputs.chain }}
             APP_DOMAIN=${{ inputs.domain || format('{0}.exactly.app', inputs.stack) }}
-            EXPO_PUBLIC_DEVTOOLS=${{ inputs.devtools }}
       - uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.IMAGE }}

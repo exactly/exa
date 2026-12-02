@@ -5,7 +5,7 @@ jobs:
   build:
     uses: ./.github/workflows/server-build.yaml
     permissions: { artifact-metadata: write, contents: read, packages: write, attestations: write, id-token: write }
-    with: { stack: base-sepolia, chain: 84532, devtools: true }
+    with: { stack: base-sepolia, chain: 84532 }
   deploy:
     needs: build
     uses: ./.github/workflows/server-deploy.yaml
