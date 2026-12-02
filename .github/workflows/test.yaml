@@ -212,7 +212,7 @@ jobs:
         name: corepack
       - run: pnpm install --frozen-lockfile
         name: install
-      - run: GITHUB_STEP_SUMMARY= flock /tmp/apt.lock pnpm nx e2e:web:release mobile > server.log 2>&1 &
+      - run: GITHUB_STEP_SUMMARY= flock /tmp/apt.lock pnpm nx e2e:web:release mobile ${{ matrix.flow == 'credit' && '-c minified' || '' }} > server.log 2>&1 &
         name: server
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 } # cspell:ignore temurin
