@@ -332,19 +332,31 @@ export default function Swaps() {
       const home = inputs.filter((token) => (token.chainId as number) === chain.id);
       const preferred = home.length > 0 ? home : inputs;
       const input = old.fromToken?.token ?? preferred.find(({ symbol }) => symbol === "USDC") ?? preferred[0];
+      const from =
+        old.fromToken ?? (input ? { token: input, external: isExternal(input.chainId, input.address) } : undefined);
+      function pick(symbols: string[], pool: Token[]) {
+        return symbols
+          .map((symbol) => pool.find((token) => token.symbol === symbol))
+          .find((token) => token !== undefined && !sameToken(token, input));
+      }
+      const remote =
+        input && from && !from.external && (input.chainId as number) !== chain.id ? input.chainId : undefined;
       const target =
         old.toToken?.token ??
         (stocks ? candidates.find((token) => isStock(allowlists, token) && !sameToken(token, input)) : undefined) ??
-        (stocks && (isLifiLoading || isBaseLoading || isChainsLoading)
+        ((stocks || remote !== undefined) && (isLifiLoading || isBaseLoading || isChainsLoading)
           ? undefined
-          : ((input && isStock(allowlists, input) ? ["USDC", "EXA", "WETH"] : ["EXA", "WETH", "USDC"])
-              .map((symbol) => homeTokens.find((token) => token.symbol === symbol))
-              .find((token) => token !== undefined && !sameToken(token, input)) ??
+          : ((remote === undefined
+              ? undefined
+              : pick(
+                  ["USDC", "WETH"],
+                  candidates.filter((token) => token.chainId === remote),
+                )) ??
+            pick(input && isStock(allowlists, input) ? ["USDC", "EXA", "WETH"] : ["EXA", "WETH", "USDC"], homeTokens) ??
             homeTokens.find((token) => !sameToken(token, input) && !isStock(allowlists, token))));
       return {
         ...old,
-        fromToken:
-          old.fromToken ?? (input ? { token: input, external: isExternal(input.chainId, input.address) } : undefined),
+        fromToken: from,
         toToken:
           old.toToken ?? (target ? { token: target, external: isExternal(target.chainId, target.address) } : undefined),
       };
