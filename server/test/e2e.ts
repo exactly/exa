@@ -1006,15 +1006,16 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
               const link = links.get(customerId) ?? { done: false, token: 1 };
               links.set(customerId, link);
               if (link.done) return Promise.resolve({ ...currencies, status: "ACTIVE" });
-              const query = new URLSearchParams({
-                customer: customerId,
-                token: String(link.token),
-                redirect: redirectURL ? `${redirectURL}?provider=bridge` : "",
-              });
               return Promise.resolve({
                 ...currencies,
                 status: "ONBOARDING",
-                kycLink: `http://localhost:3000/e2e/kyc?${String(query)}`,
+                kycLink: `http://localhost:3000/e2e/kyc?${String(
+                  new URLSearchParams({
+                    customer: customerId,
+                    token: String(link.token),
+                    redirect: redirectURL ? `${redirectURL}?provider=bridge` : "",
+                  }),
+                )}`,
               });
             }
             const redirect = new URL(redirectURL ?? "");
