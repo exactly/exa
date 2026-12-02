@@ -127,7 +127,6 @@ never commit a message that keeps the `# Conflicts:` list or other comment lines
 👷 eas: share maestro build across runs
 🧱 server: skip redis install on docker
 🙈 global: ignore local pnpm store
-🔐 app: add intercom test workspace keys
 📝 docs: document server webhooks
 
 # bad — verbose and buries context
