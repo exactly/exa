@@ -2,6 +2,7 @@ const { consoleLoggingIntegration, extraErrorDataIntegration, init } = require("
 const { nodeProfilingIntegration } = require("@sentry/profiling-node");
 const { env } = require("node:process");
 
+const stableMessage = require("@exactly/common/stableMessage");
 const stack = require("@exactly/common/stack");
 
 const development = stack === "localhost";
@@ -157,6 +158,16 @@ const config = {
         }
         break;
       }
+    }
+    const error = /** @type {Error & { service?: unknown; status?: unknown }} */ (hint.originalException);
+    if (error instanceof Error && typeof error.service === "string" && typeof error.status === "number") {
+      if (error.status >= 500 && (!event.fingerprint || event.fingerprint[0] === "{{ default }}")) {
+        event.fingerprint = [error.service, String(error.status), ...(event.fingerprint?.slice(1) ?? [])];
+      }
+    } else if (error instanceof Error && event.exception?.values?.at(-1)?.stacktrace?.frames?.some((f) => f.in_app)) {
+      const origin = ["{{ error.type }}", "{{ stack.abs_path }}", "{{ stack.function }}"];
+      if (!event.fingerprint) event.fingerprint = [...origin, stableMessage(error.message)];
+      else if (event.fingerprint[0] === "{{ default }}") event.fingerprint = [...origin, ...event.fingerprint.slice(1)];
     }
     const synthetic = event.exception?.values?.[0];
     if (event.message && synthetic?.mechanism?.synthetic && synthetic.stacktrace) {

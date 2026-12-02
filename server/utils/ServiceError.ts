@@ -1,6 +1,6 @@
 export default class ServiceError extends Error {
   constructor(
-    service: string,
+    readonly service: string,
     readonly status: number,
     cause?: unknown,
     type?: string,

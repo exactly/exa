@@ -25,7 +25,10 @@ export default function supervise<App extends Hono | undefined = undefined>(
         captureException(error, {
           level: "error",
           tags: { unhandled: true },
-          fingerprint: error instanceof ServiceError ? ["{{ default }}", error.name, error.message] : undefined,
+          fingerprint:
+            error instanceof ServiceError && error.status < 500
+              ? ["{{ default }}", error.name, error.message]
+              : undefined,
         });
         return c.json({ code: "unexpected error", legacy: "unexpected error" }, 555 as UnofficialStatusCode);
       });

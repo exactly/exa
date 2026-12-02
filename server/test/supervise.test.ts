@@ -138,6 +138,7 @@ describe("supervise", () => {
       new ServiceError("Panda", 404, '{"error":"NotFoundError"}'),
       ["{{ default }}", "PandaNotFound", "404"],
     ],
+    ["service outage", new ServiceError("Panda", 503), undefined],
     ["plain", new Error("500 unavailable"), undefined],
   ])("captures and responds for %s errors", async (_, error, fingerprint) => {
     const app = new Hono().get("/", () => Promise.reject(error));

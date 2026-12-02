@@ -12,6 +12,13 @@ import type { Integration } from "@sentry/core";
 import type { ErrorEvent, EventHint } from "@sentry/node";
 
 const require = createRequire(import.meta.url);
+
+const app = { frames: [{ in_app: false }, { in_app: true }] };
+
+function origin(...tail: string[]) {
+  return ["{{ error.type }}", "{{ stack.abs_path }}", "{{ stack.function }}", ...tail];
+}
+
 const causes = (config.integrations as Integration[]).find(({ name }) => name === "ErrorCauses");
 function describeCauses(event: unknown, hint: EventHint) {
   return causes?.processEvent?.(event as ErrorEvent, hint, {} as never) as ErrorEvent;
@@ -87,7 +94,7 @@ describe("instrument", () => {
     },
   );
 
-  it("keeps the fingerprint of failed queries reported with one", () => {
+  it("keeps the reason of failed queries reported with a fingerprint", () => {
     const event = {
       exception: { values: [{ type: "Error", value: "Failed query: select 1" }] },
       fingerprint: ["{{ default }}", "bad collection"],
@@ -437,6 +444,99 @@ describe("instrument", () => {
     expect(event.exception.values.map(({ type }) => type)).toStrictEqual(["insufficient balance"]);
   });
 
+  it.each([
+    [
+      "generic errors",
+      new Error("request 3f2a9c1e-77b1-4c2d-9e0f-1a2b3c4d5e6f failed\nbody"),
+      origin("request <id> failed"),
+    ],
+    ["service outages", new ServiceError("Persona", 503, "<html><title>down</title></html>"), ["Persona", "503"]],
+    ["typed service outages", new ServiceError("Panda", 500, '{"error":"InternalError"}'), ["Panda", "500"]],
+    ["service client errors", new ServiceError("Persona", 404, "not found"), undefined],
+    ["errors with a service but no status", Object.assign(new Error("boom"), { service: "Persona" }), origin("boom")],
+  ])("fingerprints %s", (_, error, fingerprint) => {
+    const event: { exception: object; fingerprint?: string[] } = {
+      exception: { values: [{ type: error.name, value: error.message, stacktrace: app }] },
+    };
+
+    config.beforeSend?.(event as never, { originalException: error });
+
+    expect(event.fingerprint).toStrictEqual(fingerprint);
+  });
+
+  it.each([
+    ["default", ["{{ default }}"], ["Persona", "503"]],
+    ["labeled", ["{{ default }}", "panda.retry"], ["Persona", "503", "panda.retry"]],
+    ["custom", ["card-limit-reached"], ["card-limit-reached"]],
+  ])("handles service outages reported with a %s fingerprint", (_, fingerprint, expected) => {
+    const event = { exception: { values: [{ type: "Persona503", value: "503" }] }, fingerprint };
+
+    config.beforeSend?.(event as never, { originalException: new ServiceError("Persona", 503) });
+
+    expect(event.fingerprint).toStrictEqual(expected);
+  });
+
+  it("swaps the default of generic fingerprints for the origin frame", () => {
+    const event = {
+      exception: { values: [{ type: "Error", value: "boom", stacktrace: app }] },
+      fingerprint: ["{{ default }}", "bad collection"],
+    };
+
+    config.beforeSend?.(event as never, { originalException: new Error("boom") });
+
+    expect(event.fingerprint).toStrictEqual(origin("bad collection"));
+  });
+
+  it("swaps the default of grpc fingerprints for the origin frame", () => {
+    const details = "Secret [projects/1/secrets/sandbox-poke-onesignal-apps] not found or has no versions.";
+    const event: { exception: object; fingerprint?: string[] } = {
+      exception: { values: [{ type: "Error", value: `5 NOT_FOUND: ${details}`, stacktrace: app }] },
+    };
+
+    config.beforeSend?.(event as never, { originalException: grpcError(5, details) });
+
+    expect(event.fingerprint).toStrictEqual(origin("5", details));
+  });
+
+  it("groups reverts by their reason through the error type", () => {
+    const error = Object.assign(new Error('The contract function "propose" reverted.\nreason'), {
+      cause: { data: { errorName: "InsufficientLiquidity" } },
+    });
+    const event = {
+      exception: { values: [{ type: "ContractFunctionExecutionError", value: error.message, stacktrace: app }] },
+    };
+
+    config.beforeSend?.(event as never, { originalException: error });
+
+    expect(event).toStrictEqual({
+      exception: { values: [{ type: "InsufficientLiquidity", value: error.message, stacktrace: app }] },
+      fingerprint: origin('The contract function "propose" reverted.'),
+    });
+  });
+
+  it.each([
+    ["library frames", [{ type: "Error", value: "boom", stacktrace: { frames: [{ in_app: false }] } }]],
+    ["a stacktrace without frames", [{ type: "Error", value: "boom", stacktrace: {} }]],
+    ["no exception values", []],
+  ])("keeps default grouping for errors with %s", (_, values) => {
+    const event: { exception: object; fingerprint?: string[] } = { exception: { values } };
+
+    config.beforeSend?.(event as never, { originalException: new Error("boom") });
+
+    expect(event.fingerprint).toBeUndefined();
+  });
+
+  it("keeps explicit fingerprints of generic errors", () => {
+    const event = {
+      exception: { values: [{ type: "Error", value: "boom", stacktrace: app }] },
+      fingerprint: ["orphan-card-adopted"],
+    };
+
+    config.beforeSend?.(event as never, { originalException: new Error("boom") });
+
+    expect(event.fingerprint).toStrictEqual(["orphan-card-adopted"]);
+  });
+
   it("moves synthetic message stacks to threads", () => {
     const stacktrace = { frames: [{ filename: "hooks/panda.ts", lineno: 546 }] };
     const event = {
@@ -506,6 +606,7 @@ describe("instrument", () => {
       expect(result.contexts).toStrictEqual({
         Error: {},
         "cause 2: MantecaNoFunds": {
+          service: "Manteca",
           status: 400,
           cause: '{"internalStatus":"NO_FUNDS","message":"Insufficient funds."}',
         },
@@ -572,7 +673,7 @@ describe("instrument", () => {
 
       expect(result.contexts).toStrictEqual({ Manteca500: { cause: `${body.slice(0, 8192)}...` } });
       expect(chained.contexts).toStrictEqual({
-        "cause 1: Persona502": { status: 502, cause: `${body.slice(0, 8192)}...` },
+        "cause 1: Persona502": { service: "Persona", status: 502, cause: `${body.slice(0, 8192)}...` },
       });
     });
 
