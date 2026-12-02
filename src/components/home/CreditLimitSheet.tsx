@@ -4,6 +4,8 @@ import { Pressable } from "react-native";
 
 import { XStack, YStack } from "tamagui";
 
+import chain from "@exactly/common/generated/chain";
+
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
@@ -29,18 +31,20 @@ export default function CreditLimitSheet({ onClose, open }: { onClose: () => voi
             <YStack gap="s4">
               <Text subHeadline secondary>
                 <Trans
-                  i18nKey="The maximum amount you can spend using <highlight>Pay Later</highlight>. It’s based on the value of your collateral assets and updates as their value changes."
+                  i18nKey="The maximum amount you can spend using <highlight>Pay Later</highlight>. It’s based on the value of your collateral assets on {{chain}} and updates as their value changes."
+                  values={{ chain: chain.name }}
                   components={{ highlight: <Text subHeadline emphasized color="cardCreditInteractive" /> }}
                 />
               </Text>
               <Text subHeadline secondary>
                 {t(
-                  "Each asset has a different borrowing power, so $100 in USDC gives you more credit than $100 on OP.",
+                  "Each asset has a different borrowing power, so $100 in USDC gives you more credit than $100 in OP.",
                 )}
               </Text>
               <Text subHeadline secondary>
                 {t(
-                  "If you hold more than one asset, your limit is a weighted average across all of them. Any outstanding Pay Later balance also reduces your available credit limit.",
+                  "Your limit adds up the borrowing power of each collateral asset on {{chain}}. Deposits on other networks don’t count toward it. Any outstanding Pay Later balance also reduces your available credit limit.",
+                  { chain: chain.name },
                 )}
               </Text>
             </YStack>

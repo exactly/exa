@@ -77,9 +77,9 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Home
 - runFlow: { file: scrollTo.yaml, env: { element: Later in 1, center: true } }
 - tapOn: Credit limit
-- assertVisible: If you hold more than one asset, your limit is a weighted average across all of them. Any outstanding Pay Later balance also reduces your available credit limit.
+- assertVisible: Your limit adds up the borrowing power of each collateral asset on Anvil. Deposits on other networks don’t count toward it. Any outstanding Pay Later balance also reduces your available credit limit.
 - tapOn: Close
 - tapOn: Now
 - tapOn: Spending limit
-- assertVisible: If your balance doesn’t cover a transaction, other assets in your wallet can make up the difference.
+- assertVisible: Other assets and USDC on other networks don’t count toward this limit.
 - tapOn: Close

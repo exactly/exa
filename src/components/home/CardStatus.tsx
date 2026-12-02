@@ -22,6 +22,7 @@ import { AnimatePresence, Spinner, Square, useTheme, View, XStack, YStack } from
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 
+import chain from "@exactly/common/generated/chain";
 import { BASE_PRODUCT_ID } from "@exactly/common/panda";
 
 import BaseArt from "../../assets/images/card-bg-base.svg";
@@ -488,7 +489,8 @@ function LimitPaginator({
                 <Info size={16} color="uiInfoSecondary" />
               </XStack>
               <Text sensitive footnote secondary>
-                {t("Collateral {{value}}", {
+                {t("Collateral on {{chain}} {{value}}", {
+                  chain: chain.name,
                   value: `$${(Number(collateral) / 1e18).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                 })}
               </Text>
