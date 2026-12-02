@@ -280,6 +280,53 @@ describe("poke queue", () => {
     await Promise.all([current.remove(), mainnet.remove()]);
   });
 
+  it("publishes backfill pokes behind live pokes", async () => {
+    const other = createRequest();
+
+    await expect(poke.backfill([request, { ...other.request, assets: [token] }])).resolves.toBeUndefined();
+
+    const ids = [`backfill-${request.chainId}-${account}`, `backfill-${request.chainId}-${other.account}-${token}`];
+    const jobs = await Promise.all(
+      ids.map(async (id) => {
+        const job = await queue.getJob(id);
+        if (!job) throw new Error("job not found");
+        return job;
+      }),
+    );
+    expect(jobs.map((job) => job.id)).toStrictEqual(ids);
+    expect(jobs.map((job) => job.data)).toStrictEqual([
+      { ...request, sentryBaggage: expect.any(String) as string, sentryTrace: expect.any(String) as string },
+      {
+        ...other.request,
+        assets: [token],
+        sentryBaggage: expect.any(String) as string,
+        sentryTrace: expect.any(String) as string,
+      },
+    ]);
+    expect(jobs.map((job) => job.opts.priority)).toStrictEqual([1, 1]);
+    await expect(Promise.all(ids.map((id) => queue.getJobState(id)))).resolves.toStrictEqual([
+      "prioritized",
+      "prioritized",
+    ]);
+    await Promise.all(jobs.map((job) => job.remove()));
+  });
+
+  it("publishes live pokes apart from pending backfill pokes", async () => {
+    await poke.backfill([request]);
+    await poke.enqueue(request);
+
+    const ids = [`backfill-${request.chainId}-${account}`, `${request.chainId}-${account}`];
+    const jobs = await Promise.all(
+      ids.map(async (id) => {
+        const job = await queue.getJob(id);
+        if (!job) throw new Error("job not found");
+        return job;
+      }),
+    );
+    expect(jobs.map((job) => job.opts.priority)).toStrictEqual([1, undefined]);
+    await Promise.all(jobs.map((job) => job.remove()));
+  });
+
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);

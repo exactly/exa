@@ -25,5 +25,14 @@ export default function queue(bullmq: Redis) {
         [chainId, account, ...(assets ?? [])].join("-"),
       );
     },
+    async backfill(jobs: Omit<Job, "sentryBaggage" | "sentryTrace">[]) {
+      await instance.bulk(
+        jobs.map(({ account, assets, chainId, factory, origin, otherPandaId, pandaId, publicKey, salt, source }) => ({
+          data: { account, assets, chainId, factory, origin, otherPandaId, pandaId, publicKey, salt, source },
+          id: ["backfill", chainId, account, ...(assets ?? [])].join("-"),
+        })),
+        1,
+      );
+    },
   };
 }

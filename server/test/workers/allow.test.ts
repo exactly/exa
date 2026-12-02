@@ -121,16 +121,16 @@ async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.
   return id;
 }
 
-function poked(chainId: number, current: Address) {
+function poked(chainId: number, current: Address, backfill = false) {
   const emitter: EventEmitter = pokeEvents;
   return new Promise<Address>((resolve) => {
-    emitter.once(`added:${chainId}-${current}`, () => resolve(current));
+    emitter.once(`added:${backfill ? "backfill-" : ""}${chainId}-${current}`, () => resolve(current));
   });
 }
 
-function withoutPoke(chainId: number, current: Address) {
+function withoutPoke(chainId: number, current: Address, backfill = false) {
   const emitter: EventEmitter = pokeEvents;
-  const event = `added:${chainId}-${current}`;
+  const event = `added:${backfill ? "backfill-" : ""}${chainId}-${current}`;
   let published = false;
   function added() {
     published = true;
@@ -220,7 +220,7 @@ function spyBackfill() {
   const settled: Promise<void>[] = [];
   const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
   const spy = vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
-    settled.push(...jobs.map(({ opts }) => finished(events, String(opts?.jobId))));
+    if (this.name === "allow") settled.push(...jobs.map(({ opts }) => finished(events, String(opts?.jobId))));
     return addBulk.call(this, jobs);
   });
   return Object.assign(spy, { settled: () => Promise.all(settled) });
@@ -243,7 +243,9 @@ function spyCalls() {
 }
 
 function backfilled(addBulk: MockInstance<Queue["addBulk"]>) {
-  return addBulk.mock.calls.flatMap(([jobs]) => jobs as { data: Batch; opts: JobsOptions }[]);
+  return addBulk.mock.calls.flatMap(([jobs], index) =>
+    (addBulk.mock.contexts[index] as Queue).name === "allow" ? (jobs as { data: Batch; opts: JobsOptions }[]) : [],
+  );
 }
 
 async function spyScopeSetUser() {
@@ -411,7 +413,7 @@ describe("allow backfill", () => {
   it("allows persona-approved accounts on chains with a firewall", async () => {
     const addBulk = spyBackfill();
     const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
-    const poking = Promise.all([persona, sourced, represented].map((current) => poked(moonbeamDev.id, current)));
+    const poking = Promise.all([persona, sourced, represented].map((current) => poked(moonbeamDev.id, current, true)));
 
     worker = allowWorker({ allower, bullmq, database });
     await worker.ready;
@@ -462,6 +464,42 @@ describe("allow backfill", () => {
     expect(batched.filter(({ account: current }) => [done, partner, pending].includes(current))).toStrictEqual([]);
     expect(batched.find(({ account: current }) => current === orphan)).toBeUndefined();
     await expect(poking).resolves.toStrictEqual([persona, sourced, represented]);
+    expect(
+      addBulk.mock.calls
+        .flatMap(([published], index) =>
+          (addBulk.mock.contexts[index] as Queue).name === "poke"
+            ? (published as { data: Poke; opts: JobsOptions }[])
+            : [],
+        )
+        .filter(({ data }) => [persona, sourced, represented].includes(data.account))
+        .map(({ data, opts }) => ({
+          account: data.account,
+          id: opts.jobId,
+          origin: data.origin,
+          otherPandaId: data.otherPandaId,
+          pandaId: data.pandaId,
+          priority: opts.priority,
+        })),
+    ).toStrictEqual(
+      expect.arrayContaining([
+        ...[persona, sourced].map((current) => ({
+          account: current,
+          id: `backfill-${moonbeamDev.id}-${current}`,
+          origin: "allow",
+          otherPandaId: undefined,
+          pandaId: `panda-${current}`,
+          priority: 1,
+        })),
+        {
+          account: represented,
+          id: `backfill-${moonbeamDev.id}-${represented}`,
+          origin: "allow",
+          otherPandaId: `other-${represented}`,
+          pandaId: undefined,
+          priority: 1,
+        },
+      ]),
+    );
     expect(captures()).toStrictEqual([]);
   });
 
@@ -702,7 +740,7 @@ describe("allow worker", () => {
     await allowOnChain(done);
     await anvil2Client.setCode({ address: allower.address, bytecode: "0x" });
     const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
-    const poking = Promise.all([current, done, other].map((poke) => poked(moonbeamDev.id, poke)));
+    const poking = Promise.all([current, done, other].map((poke) => poked(moonbeamDev.id, poke, true)));
 
     const id = await batchFinished([current, done, other]);
 
@@ -723,7 +761,7 @@ describe("allow worker", () => {
       bytecode: concatHex(["0xef0100", simple7702AccountAddress]),
     });
     const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
-    const poke = poked(moonbeamDev.id, current);
+    const poke = poked(moonbeamDev.id, current, true);
 
     const id = await batchFinished([current]);
 
@@ -737,7 +775,7 @@ describe("allow worker", () => {
 
   it("retries batches when the allower delegation is skipped", async () => {
     const current = random();
-    const quiet = withoutPoke(moonbeamDev.id, current);
+    const quiet = withoutPoke(moonbeamDev.id, current, true);
     await anvil2Client.setCode({ address: allower.address, bytecode: "0x" });
     const { signAuthorization } = allower;
     vi.spyOn(allower, "signAuthorization").mockImplementationOnce((authorization) =>
@@ -768,7 +806,7 @@ describe("allow worker", () => {
     const current = random();
     await allowOnChain(current);
     const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
-    const poke = poked(moonbeamDev.id, current);
+    const poke = poked(moonbeamDev.id, current, true);
 
     const id = await batchFinished([current]);
 
@@ -779,7 +817,7 @@ describe("allow worker", () => {
 
   it("skips batches on chains without a firewall", async () => {
     const current = random();
-    const quiet = withoutPoke(chain.id, current);
+    const quiet = withoutPoke(chain.id, current, true);
 
     const id = await batchFinished([current], chain.id);
 
@@ -789,7 +827,7 @@ describe("allow worker", () => {
 
   it("fails batches on unsupported chains", async () => {
     const current = random();
-    const quiet = withoutPoke(0, current);
+    const quiet = withoutPoke(0, current, true);
 
     await expect(batchFinished([current], 0, { attempts: 2, backoff: { type: "fixed", delay: 1 } })).rejects.toThrow(
       "unsupported chain 0",
