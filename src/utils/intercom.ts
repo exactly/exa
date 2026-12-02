@@ -29,7 +29,7 @@ export const { login, loginUnidentified, logout, newMessage, present, presentArt
                 if (window.Intercom && session) shutdown();
                 (window.Intercom ? boot : Intercom)({ app_id: appId, user_id: userId, intercom_user_jwt: token });
               }
-              queryClient.setQueryData<Session>(["intercom"], { expires, userId });
+              queryClient.setQueryData<Session>(["intercom"], { expires, token, userId });
               return Promise.resolve(true);
             } catch (error: unknown) {
               reportError(error);
@@ -154,10 +154,16 @@ hydrated.then(
     const auth = queryClient.getQueryData<number>(["auth"]);
     if (!saved && auth !== undefined && auth > Date.now())
       queryClient.setQueryData<Session>(["intercom"], { expires: auth });
-    if (Platform.OS !== "web" || !appId || window.Intercom || !queryClient.getQueryData(["intercom"])) return;
-    (require("@intercom/messenger-js-sdk") as typeof IntercomWeb).Intercom({ app_id: appId }); // eslint-disable-line unicorn/prefer-module
+    const session = queryClient.getQueryData<Session>(["intercom"]);
+    if (Platform.OS !== "web" || !appId || window.Intercom || !session) return;
+    const { Intercom } = require("@intercom/messenger-js-sdk") as typeof IntercomWeb; // eslint-disable-line unicorn/prefer-module
+    Intercom(
+      session.userId && session.token
+        ? { app_id: appId, user_id: session.userId, intercom_user_jwt: session.token }
+        : { app_id: appId },
+    );
   },
   () => undefined,
 );
 
-export type Session = { expires: number; userId?: string };
+export type Session = { expires: number; token?: string; userId?: string };
