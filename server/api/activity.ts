@@ -1475,21 +1475,25 @@ export const BridgeActivity = pipe(
     chainId: number(),
     token: Token,
     usdPrice: nullable(bigint()),
+    account: optional(nullable(Address)),
     bridge: string(),
     receiver: Address,
     nonEVMReceiver: optional(nullable(Hex)),
     destinationChainId: bigint(),
   }),
-  transform(({ chainId, token, usdPrice, bridge, receiver, nonEVMReceiver, destinationChainId, ...activity }) => ({
-    ...transformActivity({ ...activity, market: { ...token, usdPrice } }),
-    id: `${chainId}:${activity.block}:${activity.transactionIndex}:${activity.logIndex}`,
-    bridge,
-    receiver,
-    ...(nonEVMReceiver && { nonEVMReceiver: nonEVM(destinationChainId, nonEVMReceiver) }),
-    sourceChainId: chainId,
-    destinationChainId: Number(destinationChainId),
-    type: "bridge" as const,
-  })),
+  transform(
+    ({ chainId, token, usdPrice, account, bridge, receiver, nonEVMReceiver, destinationChainId, ...activity }) => ({
+      ...transformActivity({ ...activity, market: { ...token, usdPrice } }),
+      id: `${chainId}:${activity.block}:${activity.transactionIndex}:${activity.logIndex}`,
+      bridge,
+      ...(account && { sender: account }),
+      receiver,
+      ...(nonEVMReceiver && { nonEVMReceiver: nonEVM(destinationChainId, nonEVMReceiver) }),
+      sourceChainId: chainId,
+      destinationChainId: Number(destinationChainId),
+      type: "bridge" as const,
+    }),
+  ),
 );
 
 function nonEVM(chainId: bigint, receiver: Hex) {
