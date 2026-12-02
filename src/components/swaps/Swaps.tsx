@@ -1207,7 +1207,12 @@ export default function Swaps() {
                               label={t(paying ? "You pay" : "You receive")}
                               token={tokenData?.token}
                               amount={paying ? fromAmount : toAmount}
-                              balance={getBalance(tokenData)}
+                              balance={
+                                getBalance(tokenData) +
+                                (!paying && tokenData?.external && toChain !== chain.id
+                                  ? (findDeposit(tokenData.token)?.floatingDepositAssets ?? 0n)
+                                  : 0n)
+                              }
                               disabled={!paying}
                               isLoading={isLifiLoading || !tokenData || isRouteLoading}
                               isActive={paying}
