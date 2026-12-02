@@ -41,9 +41,6 @@ envs:
   - key: CHAIN_ID
     scope: RUN_AND_BUILD_TIME
     value: "${{ env.CHAIN_ID }}"
-  - key: EXPO_PUBLIC_DEVTOOLS
-    scope: RUN_AND_BUILD_TIME
-    value: "${{ env.NODE_ENV == 'production' ? 'false' : 'true' }}"
   - key: NODE_ENV
     scope: RUN_AND_BUILD_TIME
     value: ${{ env.NODE_ENV }}
