@@ -9,19 +9,16 @@ import { parse } from "valibot";
 import {
   concatHex,
   ContractFunctionRevertedError,
-  createPublicClient,
   createTestClient,
-  custom,
-  decodeAbiParameters,
-  deploylessCallViaBytecodeBytecode,
+  decodeFunctionData,
   encodeErrorResult,
   hexToBytes,
   http,
   HttpRequestError,
   InternalRpcError,
   keccak256,
+  multicall3Abi,
   padHex,
-  parseAbiParameters,
   publicActions,
   toHex,
   walletActions,
@@ -188,42 +185,18 @@ function spyBackfill() {
   return Object.assign(spy, { settled: () => Promise.all(settled) });
 }
 
-async function multicall3Code() {
-  let data: Hex | undefined;
-  await createPublicClient({
-    transport: custom({
-      request({ method, params }: { method: string; params: [{ data: Hex }] }) {
-        if (method === "eth_call") data = params[0].data;
-        throw new Error("captured");
-      },
-    }),
-  }).multicall({
-    contracts: [{ address: zeroAddress, functionName: "isAllowed", args: [zeroAddress], abi: firewallAbi }],
-    deployless: true,
-  });
-  if (!data) throw new Error("missing deployless call");
-  const [code] = decodeAbiParameters(
-    parseAbiParameters("bytes, bytes"),
-    `0x${data.slice(deploylessCallViaBytecodeBytecode.length)}`,
-  );
-  return code;
-}
-
 function spyCalls() {
-  const calls: { size: number; to: string | undefined }[] = [];
+  const calls: { data?: Hex; to?: string }[] = [];
   const { fetch } = globalThis;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const response = await fetch(input, init);
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const requests = (Array.isArray(body) ? body : [body]) as { method?: string; params?: [{ to?: string }] }[];
-    const payload: unknown = requests.some(({ method }) => method === "eth_call") ? await response.clone().json() : [];
-    const results = (Array.isArray(payload) ? payload : [payload]) as (undefined | { result?: string })[];
-    for (const [index, { method, params }] of requests.entries()) {
-      const result = results[index]?.result;
-      if (method === "eth_call" && result)
-        calls.push({ size: (result.length - 2) / 2, to: params?.[0].to?.toLowerCase() });
+    for (const { method, params } of (Array.isArray(body) ? body : [body]) as {
+      method?: string;
+      params?: [{ data?: Hex; to?: string }];
+    }[]) {
+      if (method === "eth_call") calls.push({ data: params?.[0].data, to: params?.[0].to?.toLowerCase() });
     }
-    return response;
+    return fetch(input, init);
   });
   return calls;
 }
@@ -567,63 +540,27 @@ describe("allow backfill at scale", () => {
     await worker.close();
   });
 
-  it("checks more candidates than one deployless call returns", async () => {
+  it("checks candidates through multicall3", async () => {
     const accounts = await scale();
+    const multicall3 = activityChains.get(moonbeamDev.id)?.contracts?.multicall3?.address.toLowerCase();
     const addBulk = spyBackfill();
     const calls = spyCalls();
-    const create = vi.mocked(wallet).getMockImplementation();
-    if (!create) throw new Error("missing wallet");
-    vi.mocked(wallet).mockImplementation((signerAccount, network) =>
-      create(signerAccount, network && { ...network, contracts: { ...network.contracts, multicall3: undefined } }),
-    );
 
-    try {
-      worker = allowWorker({ allower, bullmq, database });
-      await worker.ready;
-      await addBulk.settled();
-    } finally {
-      vi.mocked(wallet).mockImplementation(create);
-    }
+    worker = allowWorker({ allower, bullmq, database });
+    await worker.ready;
+    await addBulk.settled();
 
-    const deployless = calls.filter(({ to }) => to === undefined).map(({ size }) => size);
-    expect(deployless.length).toBeGreaterThanOrEqual(Math.ceil(accounts.length / 153));
-    expect(Math.max(...deployless)).toBeLessThanOrEqual(24_576);
+    expect(multicall3).toBeDefined();
     expect(
-      backfilled(addBulk).flatMap(({ data }) => data.accounts.map(({ account: current }) => current)),
-    ).toStrictEqual(expect.arrayContaining(accounts));
-    await expect(Promise.all(accounts.map((current) => allowlist(current)))).resolves.toStrictEqual(
-      accounts.map(() => allower.address),
-    );
-    expect(captureException).not.toHaveBeenCalled();
-  });
-
-  it("checks candidates through multicall3 when the chain has one", async () => {
-    const accounts = await scale();
-    const multicall3 = parse(Address, padHex("0xca11", { size: 20 }));
-    const { data: runtime } = await anvil2Client.call({ data: await multicall3Code() });
-    if (!runtime) throw new Error("missing multicall3 code");
-    await anvil2Client.setCode({ address: multicall3, bytecode: runtime });
-    const addBulk = spyBackfill();
-    const calls = spyCalls();
-    const create = vi.mocked(wallet).getMockImplementation();
-    if (!create) throw new Error("missing wallet");
-    vi.mocked(wallet).mockImplementation((signerAccount, network) =>
-      create(
-        signerAccount,
-        network && { ...network, contracts: { ...network.contracts, multicall3: { address: multicall3 } } },
+      Math.max(
+        ...calls.flatMap(({ data, to }) => {
+          if (to !== multicall3 || !data) return [];
+          const call = decodeFunctionData({ abi: multicall3Abi, data });
+          return call.functionName === "aggregate3" ? [call.args[0].length] : [];
+        }),
       ),
-    );
-
-    try {
-      worker = allowWorker({ allower, bullmq, database });
-      await worker.ready;
-      await addBulk.settled();
-    } finally {
-      vi.mocked(wallet).mockImplementation(create);
-    }
-
-    expect(calls.filter(({ to }) => to === undefined)).toStrictEqual([]);
-    expect(calls.filter(({ to }) => to === multicall3.toLowerCase()).length).toBeGreaterThan(0);
+    ).toBe(1000);
+    expect(calls.map(({ to }) => to)).not.toContain(undefined);
     expect(
       backfilled(addBulk).flatMap(({ data }) => data.accounts.map(({ account: current }) => current)),
     ).toStrictEqual(expect.arrayContaining(accounts));
@@ -634,7 +571,7 @@ describe("allow backfill at scale", () => {
   });
 
   async function scale() {
-    const owners = Array.from({ length: 500 }, () => toHex(hexToBytes(privateKeyToAddress(generatePrivateKey()))));
+    const owners = Array.from({ length: 1001 }, () => toHex(hexToBytes(privateKeyToAddress(generatePrivateKey()))));
     const accounts = owners.map((owner) => deriveAddress(factory, { x: padHex(owner), y: zeroHash }));
     await database.insert(credentials).values(
       accounts.map((current, index) => ({

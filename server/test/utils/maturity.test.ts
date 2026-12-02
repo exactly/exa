@@ -602,17 +602,24 @@ describe("worker", () => {
 
     await notificationQueue.pause();
     await insertAccounts(accounts);
-    const snapshot = await storedAccounts();
     mockFixedBorrowPositionsMany(accounts.map((account) => [account, [100n * USDC, 0n]]));
 
     await checkDoneAt("check-debts", maturity, window);
 
     const jobs = await notificationJobs();
     expect(jobs.flatMap((job) => job.data.accounts).toSorted()).toStrictEqual(accounts.toSorted());
-    const scans = await scanJobs();
-    expect(
-      scans.filter((job) => isScanJob(job) && job.data.maturity === maturity && job.data.window === window),
-    ).toHaveLength(Math.ceil(snapshot.length / 768));
+    const all = await scanJobs();
+    const scans = all.filter(isScanJob).filter((job) => job.data.maturity === maturity && job.data.window === window);
+    const ordered = scans.toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex);
+    expect(ordered.length).toBeGreaterThanOrEqual(2);
+    expect(ordered.slice(0, -1).map((job) => job.data.accounts.length)).toStrictEqual(
+      ordered.slice(0, -1).map(() => 768),
+    );
+    expect(ordered.at(-1)?.data.accounts.length).toBeLessThanOrEqual(768);
+    expect(ordered.at(-1)?.data.accounts.length).toBeGreaterThan(0);
+    expect(ordered.map((job) => job.data.chunkIndex)).toStrictEqual(ordered.map((_, index) => index));
+    const scanned = ordered.flatMap((job) => job.data.accounts);
+    expect(new Set(scanned).size).toBe(scanned.length);
     expect(sendPushNotification).not.toHaveBeenCalled();
   });
 

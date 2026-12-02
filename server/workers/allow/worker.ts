@@ -244,7 +244,6 @@ async function pending<T extends { account: Address }>(
   address: `0x${string}`,
   candidates: T[],
 ) {
-  const multicall3 = Boolean(client.chain.contracts?.multicall3);
   const allowed = await client.multicall({
     contracts: candidates.map(({ account }) => ({
       address,
@@ -253,8 +252,7 @@ async function pending<T extends { account: Address }>(
       abi: firewallAbi,
     })),
     allowFailure: false,
-    batchSize: (multicall3 ? 1000 : 150) * 36,
-    deployless: !multicall3,
+    batchSize: 1000 * 36,
   });
   return candidates.filter((_, index) => !allowed[index]);
 }
