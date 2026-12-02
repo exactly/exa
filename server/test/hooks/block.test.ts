@@ -4411,7 +4411,11 @@ describe("pay", () => {
     });
 
     it.each([
-      ["more than a day after the payment", timestamp, (timestamp + 24 * 60 * 60 + 1) * 1000],
+      [
+        "more than a day after the payment",
+        Date.parse("2026-12-01T00:00:00Z") / 1000,
+        Date.parse("2026-12-02T00:00:01Z"),
+      ],
       ["for a payment before the refunds started", Date.parse("2026-12-01T00:00:00Z") / 1000 - 1, timestamp * 1000],
     ] as const)("doesn't refund a check queued %s", async (_, paid, now) => {
       vi.setSystemTime(now);
@@ -5439,8 +5443,10 @@ describe("pay", () => {
       const noFunds = new Error(ErrorCodes.NO_FUNDS);
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
 
-      await appClient.index.$post(withLogs([payment]));
-      vi.setSystemTime((timestamp + 7 * 24 * 60 * 60) * 1000 + 1);
+      const start = Date.parse("2026-12-01T00:00:00Z") / 1000;
+      vi.setSystemTime(start * 1000);
+      await appClient.index.$post(withLogs([payment], start));
+      vi.setSystemTime((start + 7 * 24 * 60 * 60) * 1000 + 1);
 
       await expect(run()).rejects.toThrow("pay top up not sent");
       await expect(checks.getJobState(opHash)).resolves.toBe("failed");
@@ -5741,28 +5747,31 @@ describe("pay", () => {
     });
 
     it.each([
-      [
-        "the lock is valid",
-        { ...lock, expireAt: new Date((timestamp + 8 * 24 * 60 * 60) * 1000).toISOString() },
-        null,
-        null,
-        "pay lock valid",
-      ],
+      ["the lock is valid", new Date((timestamp + 24 * 60 * 60) * 1000).toISOString(), null, null, "pay lock valid"],
       ["the synthetic runs", null, synthetic, { success: true }, "pay synthetic pending"],
       ["the operation receipt is not found", null, null, null, "pay refund operation not found"],
     ] as const)(
       "reports and stops the check a week after the payment while %s",
-      async (_, paymentLock, current, op, reason) => {
-        vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(paymentLock);
-        vi.spyOn(persona, "getAccount").mockResolvedValue(passportAccount);
+      async (_, expireAt, current, op, reason) => {
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(current);
         const refundPayment = vi.spyOn(manteca, "refundPayment");
-
-        await appClient.index.$post(withLogs([payment]));
         mockOperation(op);
-        vi.mocked(captureException).mockClear();
-        await retry(opHash, (timestamp + 7 * 24 * 60 * 60) * 1000);
-        vi.setSystemTime((timestamp + 7 * 24 * 60 * 60) * 1000 + 1);
+
+        const checked = delayed();
+        await pay.enqueue(
+          {
+            account: payer,
+            amount: "2449218",
+            code: recorded,
+            expireAt,
+            timestamp: timestamp - 7 * 24 * 60 * 60,
+            withdraws: [{ receiver: settlement, assets: "2449218" }],
+          },
+          opHash,
+          0,
+        );
+        await checked;
+        vi.setSystemTime(timestamp * 1000 + 1);
 
         await expect(run()).rejects.toThrow(reason);
         await expect(checks.getJobState(opHash)).resolves.toBe("failed");
@@ -5783,11 +5792,15 @@ describe("pay", () => {
       const failure = new Error("manteca down");
       const topUp = vi.spyOn(manteca, "topUp").mockRejectedValue(failure);
       const refundPayment = vi.spyOn(manteca, "refundPayment");
-      vi.setSystemTime((timestamp + 7 * 24 * 60 * 60) * 1000 + 1);
+      vi.setSystemTime(timestamp * 1000 + 1);
 
       await Promise.all([
         expect(finished(results, opHash)).rejects.toThrow("pay top up not sent"),
-        pay.enqueue({ account: payer, code: recorded, expireAt: null, refunded: true, timestamp }, opHash, 0),
+        pay.enqueue(
+          { account: payer, code: recorded, expireAt: null, refunded: true, timestamp: timestamp - 7 * 24 * 60 * 60 },
+          opHash,
+          0,
+        ),
       ]);
 
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
@@ -5821,8 +5834,10 @@ describe("pay", () => {
       const topUp = vi.spyOn(manteca, "topUp").mockRejectedValue(failure);
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
 
-      await appClient.index.$post(withLogs([payment]));
-      vi.setSystemTime((timestamp + 7 * 24 * 60 * 60) * 1000 + 1);
+      const start = Date.parse("2026-12-01T00:00:00Z") / 1000;
+      vi.setSystemTime(start * 1000);
+      await appClient.index.$post(withLogs([payment], start));
+      vi.setSystemTime((start + 7 * 24 * 60 * 60) * 1000 + 1);
 
       await expect(run()).rejects.toThrow("pay top up not sent");
       await expect(checks.getJobState(opHash)).resolves.toBe("failed");
@@ -6581,11 +6596,15 @@ describe("pay", () => {
       vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
       const topUp = vi.spyOn(manteca, "topUp");
       const refundPayment = vi.spyOn(manteca, "refundPayment");
-      vi.setSystemTime((timestamp + 7 * 24 * 60 * 60) * 1000 + 1);
+      vi.setSystemTime(timestamp * 1000 + 1);
 
       await Promise.all([
         expect(finished(results, opHash)).rejects.toThrow("pay refund not found"),
-        pay.enqueue({ account: payer, code: recorded, expireAt: null, refunded: true, timestamp }, opHash, 0),
+        pay.enqueue(
+          { account: payer, code: recorded, expireAt: null, refunded: true, timestamp: timestamp - 7 * 24 * 60 * 60 },
+          opHash,
+          0,
+        ),
       ]);
 
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
@@ -6689,7 +6708,16 @@ describe("pay", () => {
     async function retry(id = opHash, now?: number) {
       const job = await checks.getJob(id);
       if (!job) throw new Error("missing job");
-      const delayed = new Promise<void>((resolve) => {
+      const checked = delayed(id);
+      await job.promote();
+      if (now !== undefined) vi.setSystemTime(now);
+      await checked;
+      await expect(checks.getJobState(id)).resolves.toBe("delayed");
+      return checks.getJob(id);
+    }
+
+    function delayed(id = opHash) {
+      return new Promise<void>((resolve) => {
         const emitter: EventEmitter = results;
         emitter.on("active", function activated({ jobId }: { jobId: string }) {
           if (jobId !== id) return;
@@ -6700,11 +6728,6 @@ describe("pay", () => {
           });
         });
       });
-      await job.promote();
-      if (now !== undefined) vi.setSystemTime(now);
-      await delayed;
-      await expect(checks.getJobState(id)).resolves.toBe("delayed");
-      return checks.getJob(id);
     }
 
     function mockReceipt(logs: ReturnType<typeof receiptLog>[]) {
@@ -7037,6 +7060,7 @@ async function getLogs(hashes: Hex[]) {
 
 function withLogs(
   logs: { account: { address: Address }; data: Hex; topics: [Hex, ...Hex[]]; transaction?: { hash: Hex } }[],
+  timestamp = withdrawProposal.json.event.data.block.timestamp,
 ) {
   return {
     ...withdrawProposal,
@@ -7044,7 +7068,10 @@ function withLogs(
       ...withdrawProposal.json,
       event: {
         ...withdrawProposal.json.event,
-        data: { ...withdrawProposal.json.event.data, block: { ...withdrawProposal.json.event.data.block, logs } },
+        data: {
+          ...withdrawProposal.json.event.data,
+          block: { ...withdrawProposal.json.event.data.block, logs, timestamp },
+        },
       },
     },
   };
