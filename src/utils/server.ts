@@ -5,6 +5,7 @@ import { sdk } from "@farcaster/miniapp-sdk";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
 import { getConnection, signMessage, watchConnection } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
+import i18n from "i18next";
 import { check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
@@ -129,6 +130,7 @@ const api = hc<ExaAPI>(new URL(origin).hostname === "localhost" ? "http://localh
   init: { credentials: "include" },
   fetch: async (input: Request | string | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
+    if (Platform.OS !== "web" && i18n.language) headers.set("Accept-Language", i18n.language);
     if (Platform.OS === "ios") headers.set("Client-Platform", Platform.OS);
     if (await sdk.isInMiniApp()) {
       const { client } = await sdk.context;

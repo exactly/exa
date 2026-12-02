@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 
 import { useQuery } from "@tanstack/react-query";
-import { nullish, object, safeParse, string } from "valibot";
+import { nullish, object, optional, safeParse, string } from "valibot";
 
 import queryClient from "./queryClient";
 import reportError from "./reportError";
@@ -98,7 +98,10 @@ export default function useBusiness(poll = false) {
   };
 }
 
-const Link = object({ params: object({ signature: string(), userId: string() }), url: string() });
+const Link = object({
+  params: object({ lang: optional(string()), signature: string(), userId: string() }),
+  url: string(),
+});
 
 const KYB = object({
   code: string(),
