@@ -1,0 +1,11 @@
+appId: com.kunzisoft.keepass.libre # cspell:ignore kunzisoft keepass
+---
+- launchApp
+- runFlow:
+    when: { visible: { id: com.kunzisoft.keepass.libre:id/file_alias } }
+    commands:
+      - tapOn: { id: com.kunzisoft.keepass.libre:id/file_alias }
+      - tapOn: { id: com.kunzisoft.keepass.libre:id/password_text_view }
+      - inputText: "1111"
+      - tapOn: { id: com.kunzisoft.keepass.libre:id/activity_password_open_button }
+- assertVisible: { id: com.kunzisoft.keepass.libre:id/lock_button }
