@@ -118,26 +118,6 @@ contract AppPreviewerProposalManagerTest is ForkTest {
 
   // solhint-disable func-name-mixedcase
 
-  function test_proposals_returnsQueuedProposals() external {
-    PendingProposal[] memory proposals = _wallet(_mockAccount()).proposals;
-    assertEq(proposals.length, 1);
-    assertEq(proposals[0].nonce, 1);
-    assertEq(proposals[0].unlock, 1 hours + 1 minutes);
-    assertEq(proposals[0].proposal.amount, 100e6);
-    assertEq(address(proposals[0].proposal.market), makeAddr("market"));
-    assertEq(proposals[0].proposal.timestamp, 1 hours);
-    assertTrue(proposals[0].proposal.proposalType == ProposalType.WITHDRAW);
-    assertEq(abi.decode(proposals[0].proposal.data, (address)), address(0x1));
-  }
-
-  function test_proposals_returnsEmpty_whenAccountIsNotDeployed() external view {
-    assertEq(_wallet(address(0xdead)).proposals.length, 0);
-  }
-
-  function test_proposals_returnsEmpty_whenAddressIsNotAccount() external view {
-    assertEq(_wallet(address(auditor)).proposals.length, 0);
-  }
-
   function test_proposalManager_returnsPreview() external {
     address account = _mockAccount();
     ProposalManagerPreview memory preview = _proposalManager(account);
@@ -214,6 +194,73 @@ contract AppPreviewerProposalManagerTest is ForkTest {
     assertEq(preview.delay, 0);
     assertEq(preview.queueNonce, 0);
     assertEq(preview.nonce, 0);
+  }
+}
+
+contract AppPreviewerProposalsTest is ForkTest {
+  AppPreviewer internal previewer;
+  IAuditor internal auditor;
+
+  function setUp() external {
+    previewer = AppPreviewer(makeAddr("previewer"));
+    vm.etch(address(previewer), type(AppPreviewer).runtimeCode);
+
+    set("deployer", address(this));
+    DeployProtocol p = new DeployProtocol();
+    p.run();
+    auditor = IAuditor(address(p.auditor()));
+  }
+
+  // solhint-disable func-name-mixedcase
+
+  function test_proposals_returnsQueuedProposals() external {
+    address account = makeAddr("account");
+    address plugin = makeAddr("plugin");
+    address proposalManager = makeAddr("proposalManager");
+    vm.etch(account, hex"00");
+    vm.etch(plugin, hex"00");
+    vm.etch(proposalManager, hex"00");
+    vm.mockCall(
+      account,
+      abi.encodeCall(IAccountLoupe.getExecutionFunctionConfig, (IExaAccount.propose.selector)),
+      abi.encode(plugin, bytes21(0), bytes21(0))
+    );
+    vm.mockCall(plugin, abi.encodeCall(ExaPlugin(payable(plugin)).proposalManager, ()), abi.encode(proposalManager));
+    vm.mockCall(proposalManager, abi.encodeCall(IProposalManager.delay, ()), abi.encode(1 minutes));
+    vm.mockCall(proposalManager, abi.encodeCall(IProposalManager.queueNonces, (account)), abi.encode(2));
+    vm.mockCall(proposalManager, abi.encodeCall(IProposalManager.nonces, (account)), abi.encode(1));
+    vm.mockCall(
+      proposalManager,
+      abi.encodeCall(IProposalManager.proposals, (account, 1)),
+      abi.encode(100e6, makeAddr("market"), 1 hours, ProposalType.WITHDRAW, abi.encode(address(0x1)))
+    );
+
+    PendingProposal[] memory proposals = _wallet(account).proposals;
+    assertEq(proposals.length, 1);
+    assertEq(proposals[0].nonce, 1);
+    assertEq(proposals[0].unlock, 1 hours + 1 minutes);
+    assertEq(proposals[0].proposal.amount, 100e6);
+    assertEq(address(proposals[0].proposal.market), makeAddr("market"));
+    assertEq(proposals[0].proposal.timestamp, 1 hours);
+    assertTrue(proposals[0].proposal.proposalType == ProposalType.WITHDRAW);
+    assertEq(abi.decode(proposals[0].proposal.data, (address)), address(0x1));
+  }
+
+  function test_proposals_returnsEmpty_whenAccountIsNotDeployed() external view {
+    assertEq(_wallet(address(0xdead)).proposals.length, 0);
+  }
+
+  function test_proposals_returnsEmpty_whenAddressIsNotAccount() external view {
+    assertEq(_wallet(address(auditor)).proposals.length, 0);
+  }
+
+  // solhint-enable func-name-mixedcase
+
+  function _wallet(address account) internal view returns (WalletPreview memory) {
+    return previewer.preview(
+      account, new address[](0), Protocol(IAuditor(address(0)), Previewer(address(0)), RatePreviewer(address(0)))
+    )
+    .wallet;
   }
 }
 
