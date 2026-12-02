@@ -777,7 +777,7 @@
   "Sent to": "Enviado a",
   "Sent": "Enviado",
   "Sent to <em>{{recipient}}</em>": "Enviado a <em>{{recipient}}</em>",
-  "Sent to on {{date}}": "Enviado el {{date}}",
+  "Sent on {{date}}": "Enviado el {{date}}",
   "SEPA": "SEPA",
   "Session expired, please log in again": "Sesión expirada, inicia sesión de nuevo",
   "Set installments": "Configurar cuotas",

@@ -418,7 +418,7 @@ export default function ReceiverSelection() {
                                 </Text>
                                 {!!contact.date && (
                                   <Text caption secondary numberOfLines={1}>
-                                    {t("Sent to on {{date}}", {
+                                    {t("Sent on {{date}}", {
                                       date: new Date(contact.date).toLocaleDateString(language, {
                                         month: "long",
                                         day: "numeric",
