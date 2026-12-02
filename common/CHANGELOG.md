@@ -1,5 +1,17 @@
 # @exactly/common
 
+## 0.0.32
+
+### Patch Changes
+
+- [#1878](https://github.com/exactly/exa/pull/1878) [`6cf9fad`](https://github.com/exactly/exa/commit/6cf9fada2cbddb50961c04aa820cae02c90cd911) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🔥 drop stocks codegen
+
+- [#2041](https://github.com/exactly/exa/pull/2041) [`8f3da64`](https://github.com/exactly/exa/commit/8f3da6428deff7c0a2e7fc06a92116090b3d2ddb) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ codegen weth market per chain
+
+- [#1624](https://github.com/exactly/exa/pull/1624) [`1165aa7`](https://github.com/exactly/exa/commit/1165aa7eee0145325ca739dd64e5d8ab1446d69c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔥 drop exa previewer code from mainnet codegen
+
+- [`4a19c30`](https://github.com/exactly/exa/commit/4a19c305d9f15d5cc1a6bf9a9a05a6b7d85df226) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ codegen repay contracts per chain
+
 ## 0.0.31
 
 ### Patch Changes

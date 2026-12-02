@@ -1,5 +1,47 @@
 # @exactly/mobile
 
+## 1.2.68
+
+### Patch Changes
+
+- [`587b2fb`](https://github.com/exactly/exa/commit/587b2fb5fac3ad92f85d7a47ffdcd685379be3eb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ repay debt on every network
+
+- [#2220](https://github.com/exactly/exa/pull/2220) [`14e4a9c`](https://github.com/exactly/exa/commit/14e4a9cc9cca951a60338b38a1b200ad7853f208) Thanks [@franm91](https://github.com/franm91)! - 🌐 send language on api requests
+
+- [#1899](https://github.com/exactly/exa/pull/1899) [`2a95b21`](https://github.com/exactly/exa/commit/2a95b210ab7253afa995aa56b619a6c2e2271ed3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 skip arrival prompt for assets deposited on their network
+
+- [#1899](https://github.com/exactly/exa/pull/1899) [`3b2037b`](https://github.com/exactly/exa/commit/3b2037b46a9fbcb221796bc489d58668fbe22a13) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 💬 correct card limit sheets
+
+- [#2041](https://github.com/exactly/exa/pull/2041) [`f792b5b`](https://github.com/exactly/exa/commit/f792b5b54f9f72312776a170eee704ce72d2c4ed) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ send and swap deposits from every network
+
+- [#1907](https://github.com/exactly/exa/pull/1907) [`950e3a2`](https://github.com/exactly/exa/commit/950e3a2ddd8f4aa82afe90ce06ddc958213d240d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ♻️ read proposals on the given network
+
+- [#1878](https://github.com/exactly/exa/pull/1878) [`03add9d`](https://github.com/exactly/exa/commit/03add9d4cd38e5a57188ff6bb0df4a800f14b2b5) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ read allowlists onchain
+
+- [#2132](https://github.com/exactly/exa/pull/2132) [`6952e42`](https://github.com/exactly/exa/commit/6952e42c2778a4df13a446f9b40edacf76661e54) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 identify exa plugin among installed plugins
+
+- [#1624](https://github.com/exactly/exa/pull/1624) [`1165aa7`](https://github.com/exactly/exa/commit/1165aa7eee0145325ca739dd64e5d8ab1446d69c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ read pending proposals through app previewer
+
+- [#1624](https://github.com/exactly/exa/pull/1624) [`3fc135f`](https://github.com/exactly/exa/commit/3fc135f8edaad6774a1b05262c32d0b9e1d1c32f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ read proposal manager through app previewer
+
+- [#1799](https://github.com/exactly/exa/pull/1799) [`738f811`](https://github.com/exactly/exa/commit/738f811c285f93af809a4aa749af966fee5a76cc) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 boot intercom identified on reload
+
+- [#2178](https://github.com/exactly/exa/pull/2178) [`0a20fb3`](https://github.com/exactly/exa/commit/0a20fb36ac4227a0fb1fc136727a3703361b2ecd) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🦺 restrict exa receivers to supported networks
+
+- [#2140](https://github.com/exactly/exa/pull/2140) [`2cbae40`](https://github.com/exactly/exa/commit/2cbae404446133dfc040ade4398466690d857bba) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 refresh every network on pull
+
+- [#1878](https://github.com/exactly/exa/pull/1878) [`a612a61`](https://github.com/exactly/exa/commit/a612a61e9598cbe454bb5fa2ff5f56c81189e7e8) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ detect stocks by onchain allowlist
+
+- [#1967](https://github.com/exactly/exa/pull/1967) [`96fa63b`](https://github.com/exactly/exa/commit/96fa63b1a0a3346e6abf9eaadd9fdc1b3f1a04f2) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 skip proposals left pending after execution on upgrade instead of sending them again
+
+- [#1899](https://github.com/exactly/exa/pull/1899) [`89bc0a8`](https://github.com/exactly/exa/commit/89bc0a8fb86fb8574305ffa366c56fed68dd8f22) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ read price feeds on every network
+
+- [#1899](https://github.com/exactly/exa/pull/1899) [`b24b03d`](https://github.com/exactly/exa/commit/b24b03d06f53abff92b965e71bba21fc28f4abd8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ show deposits and yield on every network
+
+- Updated dependencies [[`6cf9fad`](https://github.com/exactly/exa/commit/6cf9fada2cbddb50961c04aa820cae02c90cd911), [`8f3da64`](https://github.com/exactly/exa/commit/8f3da6428deff7c0a2e7fc06a92116090b3d2ddb), [`6e2bd28`](https://github.com/exactly/exa/commit/6e2bd28976d185b62c3fa4a62527d657902bd73e), [`1165aa7`](https://github.com/exactly/exa/commit/1165aa7eee0145325ca739dd64e5d8ab1446d69c), [`1074c4a`](https://github.com/exactly/exa/commit/1074c4ae3245837997ea45e93d4ba601a3696be7), [`4a19c30`](https://github.com/exactly/exa/commit/4a19c305d9f15d5cc1a6bf9a9a05a6b7d85df226)]:
+  - @exactly/common@0.0.32
+  - @exactly/server@0.9.0
+
 ## 1.2.67
 
 ### Patch Changes

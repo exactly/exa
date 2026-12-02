@@ -19,7 +19,7 @@
     "valibot": "catalog:"
   },
   "devDependencies": {
-    "@exactly/common": "workspace:^0.0.31",
+    "@exactly/common": "workspace:^0.0.32",
     "@types/node": "^25.5.0",
     "eslint": "catalog:",
     "eslint-config-universe": "^15.0.3",

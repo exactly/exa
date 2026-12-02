@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.9.0
+
+### Minor Changes
+
+- [#1799](https://github.com/exactly/exa/pull/1799) [`6e2bd28`](https://github.com/exactly/exa/commit/6e2bd28976d185b62c3fa4a62527d657902bd73e) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ identify business accounts on intercom
+
+- [#2220](https://github.com/exactly/exa/pull/2220) [`1074c4a`](https://github.com/exactly/exa/commit/1074c4ae3245837997ea45e93d4ba601a3696be7) Thanks [@franm91](https://github.com/franm91)! - 🌐 localize panda kyb links
+
 ## 0.8.2
 
 ### Patch Changes
