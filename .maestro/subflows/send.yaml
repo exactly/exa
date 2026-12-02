@@ -156,5 +156,11 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow:
     file: ../subflows/tapWhileAria.yaml
     env: { aria: Pending proposals, tap: Home }
-- runFlow: ../subflows/readPortfolio.yaml
-- assertTrue: ${!!destination || amount === "max" || output.portfolioBefore - output.portfolio === Number(amount) || (!!pay && pay !== asset && output.portfolioBefore - output.portfolio > Number(amount))}
+- evalScript: ${output.deadline = Date.now() + 15000; output.settled = false}
+- repeat:
+    while: { true: "${!output.settled && Date.now() < output.deadline}" }
+    commands:
+      - runFlow: ../subflows/readPortfolio.yaml
+      - evalScript: ${output.cents = Math.round((output.portfolioBefore - output.portfolio) * 100)}
+      - evalScript: ${output.settled = !!destination || amount === "max" || output.cents === Math.round(Number(amount) * 100) || (!!pay && pay !== asset && output.cents > Math.round(Number(amount) * 100))}
+- assertTrue: ${output.settled}
