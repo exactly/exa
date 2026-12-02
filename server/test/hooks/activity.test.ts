@@ -57,6 +57,7 @@ const ETH = parse(AddressSchema, "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
 const alchemy = createAlchemy("webhooks");
 const onesignal = createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}');
 const poke = {
+  backfill: vi.fn<ReturnType<typeof createPokeQueue>["backfill"]>().mockResolvedValue(),
   close: vi.fn<ReturnType<typeof createPokeQueue>["close"]>().mockResolvedValue(),
   ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
   enqueue: vi.fn<ReturnType<typeof createPokeQueue>["enqueue"]>().mockResolvedValue(),
