@@ -55,6 +55,7 @@
       ],
       "default": [
         "{projectRoot}/**/*",
+        "!{projectRoot}/broadcast/*/1281/**/*",
         "!{projectRoot}/broadcast/*/31337/**/*",
         "{workspaceRoot}/common/factoryVersion.json",
         {

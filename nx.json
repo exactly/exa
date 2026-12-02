@@ -8,6 +8,7 @@
     "default": [
       "{projectRoot}/**/*",
       "!{projectRoot}/generated/**/*",
+      "!{projectRoot}/broadcast/*/1281/**/*",
       "!{projectRoot}/broadcast/*/31337/**/*",
       "sharedGlobals"
     ],
