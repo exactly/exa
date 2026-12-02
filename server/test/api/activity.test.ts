@@ -27,6 +27,7 @@ import {
   encodePacked,
   erc20Abi,
   getAbiItem,
+  getAddress,
   hexToBigInt,
   http,
   isAddressEqual,
@@ -5010,6 +5011,7 @@ describe.concurrent("authenticated", () => {
               transactionHash,
               transactionIndex,
             },
+            transaction: { to },
           }) => {
             const [{ timestamp }, token, usdPrice] = await Promise.all([
               client.getBlock({ blockNumber }),
@@ -5023,6 +5025,7 @@ describe.concurrent("authenticated", () => {
               amount: Number(bridgeData.minAmount) / 10 ** token.decimals,
               usdAmount: Number((bridgeData.minAmount * usdPrice) / WAD) / 10 ** token.decimals,
               bridge: bridgeData.bridge,
+              ...(to !== null && isAddressEqual(to, account) && { sender: getAddress(account) }),
               receiver: bridgeData.receiver,
               sourceChainId: chainId,
               destinationChainId: Number(bridgeData.destinationChainId),
