@@ -52,6 +52,7 @@ import createPanda from "../utils/panda";
 import {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../utils/persona";
@@ -532,6 +533,7 @@ async function certificate() {
 }
 
 type Inquiry = {
+  decisionedAt?: string;
   fields: Record<string, string>;
   id: string;
   referenceId: string;
@@ -814,6 +816,23 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
               },
             });
           }),
+          getLatestInquiry: vi.fn().mockImplementation((referenceId: string, templateId: string) => {
+            if (templateId !== original.MANTECA_TEMPLATE_WITH_ID_CLASS) {
+              return client.getLatestInquiry(referenceId, templateId);
+            }
+            const inquiry = inquiries.get(`${referenceId}:${templateId}`);
+            if (!inquiry) return Promise.resolve();
+            return Promise.resolve({
+              id: inquiry.id,
+              type: "inquiry" as const,
+              attributes: {
+                status: inquiry.status,
+                "reference-id": inquiry.referenceId,
+                "decisioned-at": inquiry.decisionedAt,
+                fields: inquiry.fields,
+              },
+            });
+          }),
           resumeInquiry: vi.fn().mockImplementation((inquiryId: string) => {
             for (const inquiry of inquiries.values()) {
               if (inquiry.id === inquiryId && inquiry.status === "created") {
@@ -1092,7 +1111,21 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         .mockImplementation((account: string) =>
           Promise.resolve(users.has(account) ? { exchange: "ARGENTINA", status: "ACTIVE" } : null),
         ),
-      onboarding: vi.fn().mockImplementation((account: string) => {
+      onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
+        const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
+        if (!sandbox && !inquiries.has(key)) {
+          inquiries.set(key, {
+            decisionedAt: new Date().toISOString(),
+            fields: { "selected-id-class-1": "id" },
+            id: `inq_${Math.random().toString(36).slice(2)}`,
+            referenceId: credentialId,
+            status: "approved",
+            templateId: MANTECA_TEMPLATE_WITH_ID_CLASS,
+          });
+          return Promise.reject(
+            new Error(original.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } }),
+          );
+        }
         users.add(account);
         return Promise.resolve();
       }),
