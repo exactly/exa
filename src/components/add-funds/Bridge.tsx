@@ -339,7 +339,7 @@ export default function Bridge() {
                   !isRestricted(country, allowlists, { address: asset, chainId: id }),
               )
               .map(({ asset, symbol }) =>
-                symbol === "exaWETH" && (protocols.get(id) ?? chain).nativeCurrency?.symbol === "ETH"
+                symbol === "exaWETH" && (protocols.get(id) ?? chain).nativeCurrency.symbol === "ETH"
                   ? zeroAddress
                   : asset.toLowerCase(),
               ),
