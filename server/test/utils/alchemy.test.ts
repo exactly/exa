@@ -123,6 +123,25 @@ describe("alchemy", () => {
     });
   });
 
+  it("finds the active webhook for an explicit network", async () => {
+    const hooks = [
+      webhook("compiled"),
+      webhook("inactive", "OPT_SEPOLIA", false),
+      { ...webhook("graphql", "OPT_SEPOLIA"), webhook_type: "GRAPHQL" as const },
+      webhook("explicit", "OPT_SEPOLIA"),
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(Response.json({ data: hooks })));
+    const alchemy = createAlchemy("key");
+
+    await expect(alchemy.findWebhook(activity, "OPT_SEPOLIA")).resolves.toStrictEqual(
+      webhook("explicit", "OPT_SEPOLIA"),
+    );
+    await expect(alchemy.findWebhook(activity)).resolves.toStrictEqual(webhook("compiled"));
+    await expect(alchemy.findWebhook(activity, "BNB_TESTNET")).resolves.toBeUndefined();
+
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it("fails when alchemy cannot list webhooks", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("failed", { status: 500 })));
 
@@ -221,6 +240,10 @@ function bodies() {
     if (!init || typeof init.body !== "string") throw new Error("missing body");
     return JSON.parse(init.body) as unknown;
   });
+}
+
+function activity({ webhook_type }: { webhook_type: string }) {
+  return webhook_type === "ADDRESS_ACTIVITY";
 }
 
 function webhook(id: string, current = chain.alchemyNetwork, active = true) {

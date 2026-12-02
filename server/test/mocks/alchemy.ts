@@ -27,7 +27,7 @@ const {
     pagination: { cursors: {}, total_count: 0 },
   }),
   getWebhooks: vi.fn<ReturnType<typeof alchemy.default>["getWebhooks"]>().mockResolvedValue([]),
-  headerValidator: vi.fn<(signingKeys: Set<string>) => void>(),
+  headerValidator: vi.fn<(signingKeys: Set<string>) => ReturnType<typeof alchemy.headerValidator> | undefined>(),
   setWebhookActive: vi.fn<ReturnType<typeof alchemy.default>["setWebhookActive"]>().mockResolvedValue(),
 }));
 
@@ -84,8 +84,10 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
     headerValidator: (
       signingKeys: Parameters<typeof original.headerValidator>[0],
     ): ReturnType<typeof original.headerValidator> => {
-      headerValidator(typeof signingKeys === "function" ? signingKeys() : signingKeys);
-      return vi.fn<ReturnType<typeof original.headerValidator>>(async (_c, next) => next());
+      return (
+        headerValidator(typeof signingKeys === "function" ? signingKeys() : signingKeys) ??
+        vi.fn<ReturnType<typeof original.headerValidator>>(async (_c, next) => next())
+      );
     },
   };
 });
