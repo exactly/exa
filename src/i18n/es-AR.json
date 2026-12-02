@@ -228,6 +228,8 @@
   "You send": "Enviás",
   "You've reached 90% of your weekly card spending limit.": "Alcanzaste el 90% de tu límite de gasto semanal.",
   "Your account has pending requests. Try upgrading again in a moment.": "Tu cuenta tiene solicitudes pendientes. Intentá actualizar de nuevo en un momento.",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._one": "Tus {{assets}} en {{network}} aún no están depositados. Verificá tu identidad y los depositaremos por vos.",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._other": "Tus {{assets}} en {{network}} aún no están depositados. Verificá tu identidad y los depositaremos por vos.",
   "Your account isn't set up on this network yet. Contact support to fix it.": "Tu cuenta aún no está configurada en esta red. Contactá a soporte para resolverlo.",
   "Your assets grow while you spend": "Tus activos crecen mientras gastás",
   "Your balance changed. Check the amount and try again.": "Tu saldo cambió. Revisá el monto e intentalo de nuevo.",

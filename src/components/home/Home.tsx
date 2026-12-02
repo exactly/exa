@@ -31,6 +31,7 @@ import SpendingLimitSheet from "./SpendingLimitSheet";
 import StocksIntroSheet from "./StocksIntroSheet";
 import VisaSignatureBanner from "./VisaSignatureBanner";
 import VisaSignatureModal from "./VisaSignatureSheet";
+import WaitingAlert from "./WaitingAlert";
 import { revalidateUnsupported } from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
 import { balancesOptions, restrictedCountries } from "../../utils/lifi";
@@ -122,7 +123,7 @@ export default function Home() {
     proposals: { refetch: refetchPendingProposals },
   } = usePendingOperations();
   const { markets } = useMarkets();
-  const { approved: isKYCApproved, status: kycStatus, isFetched: isKYCFetched } = useKYC();
+  const { approved: isKYCApproved, status: kycStatus, isFetched: isKYCFetched, unverified } = useKYC();
   const {
     data: card,
     error: cardError,
@@ -313,6 +314,7 @@ export default function Home() {
                 />
                 <HomeActions />
               </AnimatedView>
+              {!business && unverified && <WaitingAlert />}
             </YStack>
             {(card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
               <View paddingHorizontal="s4" gap="s5">

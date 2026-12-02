@@ -1006,6 +1006,8 @@
   "You’re all caught up! Start using your card in Pay Later mode to see payments listed here.": "Você está em dia! Comece a usar seu cartão no modo Pagar Depois para ver os pagamentos aqui.",
   "You’re trying to borrow more than your collateral allows. Please enter a lower amount.": "Você está tentando emprestar mais do que sua garantia permite. Por favor, insira um valor menor.",
   "You've reached 90% of your weekly card spending limit.": "Você atingiu 90% do seu limite de gastos semanal.",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._one": "Seus {{assets}} em {{network}} ainda não foram depositados. Verifique sua identidade e nós os depositaremos para você.",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._other": "Seus {{assets}} em {{network}} ainda não foram depositados. Verifique sua identidade e nós os depositaremos para você.",
   "Your account isn't set up on this network yet. Contact support to fix it.": "Sua conta ainda não está configurada nesta rede. Contate o suporte para resolver.",
   "Your address needs to be verified": "Seu endereço precisa ser verificado",
   "Your card is awaiting activation. Follow the steps to enable it.": "Seu cartão está aguardando ativação. Siga os passos para ativá-lo.",

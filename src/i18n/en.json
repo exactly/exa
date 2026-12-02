@@ -11,6 +11,8 @@
   "Installments selected_other": "{{count}} installments selected",
   "Pending requests → {{count}}_one": "Pending request → {{count}}",
   "Pending requests → {{count}}_other": "Pending requests → {{count}}",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._one": "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you.",
+  "Your {{assets}} on {{network}} is not deposited yet. Verify your identity and we deposit it for you._other": "Your {{assets}} on {{network}} are not deposited yet. Verify your identity and we deposit them for you.",
   "You repay {{count}} installments of_one": "You repay {{count}} installment of",
   "You repay {{count}} installments of_other": "You repay {{count}} installments of"
 }
