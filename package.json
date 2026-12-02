@@ -25,7 +25,7 @@
     "test": "nx test mobile",
     "test:spell": "cspell --gitignore '**' '.agents/**' '.changeset/**' '.do/**' '.eas/**' '.github/**' '.maestro/**'",
     "test:deps": "pnpm audit",
-    "test:build": "EXPO_NO_TELEMETRY=1 expo export --platform web --no-minify && test -s dist/index.html",
+    "test:build": "EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --no-minify && test -s dist/index.html",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}",
     "test:markdown": "markdownlint-cli2 --config package.json --configPointer /markdownlint-cli2",
     "test:changeset": "changeset status --since origin/main"
