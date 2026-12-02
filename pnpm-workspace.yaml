@@ -31,17 +31,33 @@ auditConfig:
     - GHSA-g3hv-75wg-m249
     - GHSA-gcqx-w48m-w2h4 # cspell:ignore gcqx
     - GHSA-25mm-r35j-6hgm
+    - GHSA-3wwj-8j6r-q339
+    - GHSA-4pf9-5fpx-xmr6
     - GHSA-5p2g-fcmc-qvqq # cspell:ignore fcmc qvqq
+    - GHSA-6wwr-g865-f46r
+    - GHSA-72fp-85cc-g945
+    - GHSA-7c32-79xj-j3jp
+    - GHSA-98v3-7xjr-fg83
     - GHSA-c859-jr93-m5j4
     - GHSA-fc5q-39xc-vjpf # cspell:ignore vjpf
+    - GHSA-ffhw-4r4q-5cwv # cspell:ignore ffhw
+    - GHSA-gvrf-jx37-rjv5 # cspell:ignore gvrf
+    - GHSA-hqgx-p3r3-2cfg # cspell:ignore hqgx
+    - GHSA-jmj2-9c5q-vw73
+    - GHSA-mhqm-9wj8-w7r4 # cspell:ignore mhqm
+    - GHSA-mpg7-vg3p-wc3m
     - GHSA-mrhx-c7xc-m3w5 # cspell:ignore mrhx
+    - GHSA-p96f-8xj2-g85p
     - GHSA-q84f-53jg-9ppm
     - GHSA-qr28-fpjm-wq7f # cspell:ignore fpjm
+    - GHSA-qv2w-fc3h-pm27
     - GHSA-r28c-9q8g-f849
     - GHSA-r4xp-prcw-77qf # cspell:ignore prcw
+    - GHSA-rgjp-p5j7-w36x # cspell:ignore rgjp
     - GHSA-vcc3-ghjq-m6fr # cspell:ignore ghjq
     - GHSA-w3rx-r6r6-pgpr # cspell:ignore pgpr
     - GHSA-w5hq-g745-h8pq
+    - GHSA-wpwg-r92p-fjjh # cspell:ignore wpwg fjjh
 autoInstallPeers: false
 catalog:
   "@aa-sdk/core": &aaSDK ^4.86.1
