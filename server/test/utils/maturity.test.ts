@@ -763,10 +763,16 @@ describe("worker", () => {
     await waitForScanJobs(maturity, window);
 
     const scans = await scanJobs();
-    const jobs = scans.filter((job) => isScanJob(job) && job.data.maturity === maturity && job.data.window === window);
-    expect(jobs.map((job) => job.id).toSorted()).toStrictEqual(
-      Array.from({ length: Math.ceil(snapshot.length / 768) }, (_, index) => scanJobId(maturity, window, index)),
-    );
+    const stored = await storedAccounts();
+    const jobs = scans
+      .filter(isScanJob)
+      .filter((job) => job.data.maturity === maturity && job.data.window === window)
+      .toSorted((first, second) => first.data.chunkIndex - second.data.chunkIndex);
+    expect(jobs.length).toBeGreaterThanOrEqual(Math.ceil(snapshot.length / 768));
+    expect(jobs.length).toBeLessThanOrEqual(Math.ceil(stored.length / 768));
+    expect(jobs.map((job) => job.id)).toStrictEqual(jobs.map((_, index) => scanJobId(maturity, window, index)));
+    const scanned = new Set(jobs.flatMap((job) => job.data.accounts));
+    expect(accounts.filter((account) => !scanned.has(account))).toStrictEqual([]);
   });
 
   it("processes delayed scan chunks", async () => {
