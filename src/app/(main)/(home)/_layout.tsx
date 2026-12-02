@@ -4,8 +4,8 @@ import { AppState, Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
 import { useNavigation } from "expo-router";
+import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui";
 import Head from "expo-router/head";
-import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/ui";
 
 import { getTokens, XStack, YStack } from "tamagui";
 
