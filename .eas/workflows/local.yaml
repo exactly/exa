@@ -113,14 +113,12 @@ jobs:
             .maestro/.gradle/wrapper/dists
       - run: GRADLE_USER_HOME=$PWD/.maestro/.gradle pnpm nx maestro e2e && set-env PATH "$PWD/.maestro/build/bin:$PATH"
         name: maestro
-      - name: prepare passkeys # cspell:ignore getprop stayon
+      - name: prepare passkeys # cspell:ignore getprop
         run: |
           {
             trap 'echo $? > passkeys.status' EXIT
             set -e
             adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
-            for key in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $key 0; done
-            adb shell svc power stayon true
             pnpm e2e:android:passkeys
           } > passkeys.log 2>&1 &
       - uses: eas/save_cache
