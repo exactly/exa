@@ -6726,6 +6726,49 @@ describe("concurrency", () => {
       ).toStrictEqual({ type: "authorization", status: "network_declined", reason: "merchant_blocked" });
     });
 
+    it("uses the requested reason for tagged webhook declines", async () => {
+      const sendPushNotificationSpy = sendPushNotificationMock;
+      const cardId = `${account2}-card`;
+      const txId = `tagged-webhook-declined-${crypto.randomUUID()}`;
+      await database.insert(transactions).values({
+        id: txId,
+        cardId,
+        hashes: [zeroHash],
+        payload: {
+          type: "panda",
+          bodies: [{ action: "requested", status: "declined", body: { spend: { declinedReason: "frozen card" } } }],
+        },
+      });
+
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: txId,
+            spend: {
+              ...authorization.json.body.spend,
+              cardId,
+              status: "declined",
+              declinedReason: "webhook declined [v3-correlation]",
+            },
+          },
+        },
+      });
+
+      await vi.waitFor(() => expect(sendPushNotificationSpy).toHaveBeenCalled());
+      expect(response.status).toBe(200);
+      expect(sendPushNotificationSpy.mock.calls[0]?.[0]).toMatchObject({
+        contents: t("Transaction at {{merchantName}} for {{amount}} rejected: {{reason}}", {
+          amount: f(authorization.json.body.spend.localAmount / 100, authorization.json.body.spend.localCurrency),
+          merchantName: authorization.json.body.spend.merchantName,
+          reason: t("frozen card"),
+        }),
+      });
+    });
+
     it("uses a generic reason for malformed saved payloads", async () => {
       const sendPushNotificationSpy = sendPushNotificationMock;
       const cardId = `${account2}-card`;
@@ -7021,9 +7064,13 @@ describe("concurrency", () => {
       ["expiry mismatch", "transaction declined"],
       ["insufficientaccountliquidity", "insufficient funds"], // cspell:ignore insufficientaccountliquidity
       ["insufficient_funds", "insufficient funds"],
-      ["invalid pin", "invalid pin"],
+      ["invalid pin", "transaction declined"],
       ["invalid pin attempt limit exceeded", "too many invalid pin attempts"],
       ["triggers for transactions from mcc 6050 and 6051", "this merchant is not accepted"],
+      ["block transaction from restricted countries [v3-correlation]", "merchants from this country are not accepted"],
+      ["webhook timeout", "transaction timed out. try again.", "panda webhook timeout"],
+      ["webhook timeout [v3-correlation]", "transaction timed out. try again.", "panda webhook timeout"],
+      ["Webhook [v3-correlation]  Timeout", "transaction timed out. try again.", "panda webhook timeout"],
       ["", "transaction declined", false],
       ["webhook declined", "transaction declined", false],
       ["unknown provider decline", "unknown provider decline", true],
@@ -7073,7 +7120,11 @@ describe("concurrency", () => {
         }),
       });
       expect(vi.mocked(captureMessage).mock.calls).toStrictEqual(
-        unknown ? [["unknown panda decline reason", { level: "warning", tags: { reason } }]] : [],
+        typeof unknown === "string"
+          ? [[unknown, { level: "warning" }]]
+          : unknown
+            ? [["unknown panda decline reason", { level: "warning", tags: { reason } }]]
+            : [],
       );
     });
 

@@ -7,7 +7,7 @@ import * as v from "valibot";
 
 import { attempts, name, type Job } from "./job";
 import { cards, credentials, transactions } from "../../database/schema";
-import { declineMessage } from "../../utils/panda";
+import { declineKey, declineMessage } from "../../utils/panda";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
@@ -83,7 +83,7 @@ export default function worker({
       if (
         payload.resource === "transaction" &&
         payload.action !== "completed" &&
-        payload.body.spend.declinedReason?.toLowerCase() === "webhook declined"
+        declineKey(payload.body.spend.declinedReason) === "webhook declined"
       ) {
         const stored = v.safeParse(
           v.object({

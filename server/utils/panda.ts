@@ -767,38 +767,63 @@ export const collectors: Address[] = (
   }[chain.id] ?? ["0xDb90CDB64CfF03f254e4015C4F705C3F3C834400"]
 ).map((address) => parse(Address, address));
 
-export function declineMessage(reason?: null | string) {
+const declines = new Map(
+  Object.entries({
+    "account credit limit exceeded": "transaction declined",
+    "associated original auth not found": "transaction declined",
+    "bad collection": "transaction declined",
+    "block atm (mcc 6011) transaction exceeding 250.00 usd": "atm limit reached. maximum 250 usd per transaction.",
+    "block transaction from high-risk merchant category codes": "this merchant is not accepted",
+    "block transaction from restricted countries": "merchants from this country are not accepted",
+    "block transactions from specified high ecom merchant": "this merchant is not accepted", // cspell:ignore ecom
+    "block transactions from specified high-risk e-commerce merchants": "this merchant is not accepted",
+    "blocked merchant": "this merchant is not accepted",
+    "blocked mcc": "this merchant is not accepted",
+    "card canceled": "card canceled",
+    "card enrolled to 3ds verification but verification failed": "transaction declined",
+    "card locked": "card locked. contact support.",
+    "card not activated": "card not active",
+    "card spending limit exceeded": "card limit exceeded",
+    "cvv mismatch": "transaction declined",
+    "cvv2 match fail": "transaction declined",
+    "expiry in de14 not matching database stored expiry for this card": "transaction declined",
+    "expiry mismatch": "transaction declined",
+    frozencard: "frozen card", // cspell:ignore frozencard
+    "frozen card": "frozen card",
+    "incorrect pin": "transaction declined",
+    insufficientaccountliquidity: "insufficient funds", // cspell:ignore insufficientaccountliquidity
+    insufficient_funds: "insufficient funds",
+    "invalid pin": "transaction declined",
+    "invalid pin attempt limit exceeded": "too many invalid pin attempts",
+    merchant_blocked: "this merchant is not accepted",
+    "no cvv, not chip, is recurring => de39=00": "transaction declined",
+    "triggers for transactions from mcc 6050 and 6051": "this merchant is not accepted",
+    "unexpected error": "transaction declined",
+    "webhook declined": "transaction declined",
+    "webhook timeout": "transaction timed out. try again.",
+  }),
+);
+
+export function declineKey(reason?: null | string) {
   return reason
-    ? ({
-        "account credit limit exceeded": "transaction declined",
-        "bad collection": "transaction declined",
-        "block atm (mcc 6011) transaction exceeding 250.00 usd": "atm limit reached. maximum 250 usd per transaction.",
-        "blocked merchant": "this merchant is not accepted",
-        "blocked mcc": "this merchant is not accepted",
-        "card canceled": "card canceled",
-        "card not activated": "card not active",
-        "card spending limit exceeded": "card limit exceeded",
-        "cvv mismatch": "transaction declined",
-        "cvv2 match fail": "transaction declined",
-        "expiry mismatch": "transaction declined",
-        frozencard: "frozen card", // cspell:ignore frozencard
-        "frozen card": "frozen card",
-        insufficientaccountliquidity: "insufficient funds", // cspell:ignore insufficientaccountliquidity
-        insufficient_funds: "insufficient funds",
-        "invalid pin": "invalid pin",
-        "invalid pin attempt limit exceeded": "too many invalid pin attempts",
-        merchant_blocked: "this merchant is not accepted",
-        "triggers for transactions from mcc 6050 and 6051": "this merchant is not accepted",
-        "unexpected error": "transaction declined",
-        "webhook declined": "transaction declined",
-      }[reason.toLowerCase()] ??
+    ?.toLowerCase()
+    .replaceAll(/\[[^\]]*\]/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+}
+
+export function declineMessage(reason?: null | string) {
+  const key = declineKey(reason);
+  return key
+    ? (declines.get(key) ??
         (
           [
             ["advertising services (mcc 7311) transaction velocity limit reached", "advertising limit reached"],
             ["atm (mcc 6011) transaction velocity limit reached", "atm limit reached"],
             ["automatic fuel dispenser velocity limit reached", "fuel limit reached"],
+            ["transaction velocity limit reached", "too many transactions. try again later."],
           ] as const
-        ).find(([pattern]) => reason.toLowerCase().includes(pattern))?.[1])
+        ).find(([pattern]) => key.includes(pattern))?.[1])
     : undefined;
 }
 

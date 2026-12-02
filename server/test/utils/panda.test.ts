@@ -43,8 +43,29 @@ describe("decline reasons", () => {
     ["frozen card", "frozen card"],
     ["bad collection", "transaction declined"],
     ["unexpected error", "transaction declined"],
+    ["webhook timeout", "transaction timed out. try again."],
+    ["expiry in de14 not matching database stored expiry for this card", "transaction declined"],
+    ["Incorrect PIN", "transaction declined"],
+    ["card locked", "card locked. contact support."],
+    ["card enrolled to 3ds verification but verification failed", "transaction declined"],
+    ["block transaction from high-risk merchant category codes", "this merchant is not accepted"],
+    ["block transaction from high-risk merchant category codes [v3-correlation]", "this merchant is not accepted"],
+    ["triggers for transactions from mcc 6050 and 6051 [v3-correlation]", "this merchant is not accepted"],
+    ["block transactions from specified high ecom merchant [v3-correlation]", "this merchant is not accepted"], // cspell:ignore ecom
+    ["block transactions from specified high-risk e-commerce merchants", "this merchant is not accepted"],
+    ["block transaction from restricted countries [v3-correlation]", "merchants from this country are not accepted"],
+    ["incorrect [v3-correlation] pin", "transaction declined"],
+    ["atm (mcc 6011) transaction velocity limit reached", "atm limit reached"],
+    [
+      "transaction velocity limit reached, more than 25 transactions were attempted within a 2-day period",
+      "too many transactions. try again later.",
+    ],
   ])("maps %s to %s", (reason, message) => {
     expect(Panda.declineMessage(reason)).toStrictEqual(message);
+  });
+
+  it.each([undefined, null, "", "some new reason", "constructor", "__proto__"])("leaves %s unmapped", (reason) => {
+    expect(Panda.declineMessage(reason)).toBeUndefined();
   });
 });
 

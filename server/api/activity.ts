@@ -67,7 +67,7 @@ import { effectiveRate, WAD } from "@exactly/lib";
 
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
-import { declineMessage, collectors as pandaCollectors } from "../utils/panda";
+import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
@@ -723,8 +723,8 @@ export const PandaActivity = pipe(
         const borrow = borrows[index];
         const body = bodies[index];
         const declinedReason =
-          body?.body.spend.declinedReason?.toLowerCase() === "webhook declined"
-            ? (requestedReason ?? body.body.spend.declinedReason)
+          declineKey(body?.body.spend.declinedReason) === "webhook declined"
+            ? (requestedReason ?? body?.body.spend.declinedReason)
             : body?.body.spend.declinedReason;
         const validation = safeParse(
           { 0: DebitActivity, 1: CreditActivity }[borrow?.events.length ?? 0] ?? InstallmentsActivity,

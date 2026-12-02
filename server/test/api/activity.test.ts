@@ -3238,37 +3238,40 @@ describe.concurrent("authenticated", () => {
       expect(result.output.reason).toBe("transaction declined");
     });
 
-    it("uses the requested raw reason for a webhook-declined created operation", () => {
-      const result = safeParse(PandaActivity, {
-        type: "panda",
-        hashes: [zeroHash, zeroHash],
-        borrows: [null, null],
-        bodies: [
-          {
-            action: "requested",
-            createdAt: "2024-01-15T10:59:00.000Z",
-            status: "declined",
-            body: {
-              id: "declined-tx-local-reason",
-              spend: { ...spendTemplate, declinedReason: "frozenCard" },
+    it.each(["webhook declined", "Webhook Declined [v3-correlation]"])(
+      "uses the requested raw reason for a %s created operation",
+      (declinedReason) => {
+        const result = safeParse(PandaActivity, {
+          type: "panda",
+          hashes: [zeroHash, zeroHash],
+          borrows: [null, null],
+          bodies: [
+            {
+              action: "requested",
+              createdAt: "2024-01-15T10:59:00.000Z",
+              status: "declined",
+              body: {
+                id: "declined-tx-local-reason",
+                spend: { ...spendTemplate, declinedReason: "frozenCard" },
+              },
             },
-          },
-          {
-            action: "created",
-            createdAt: "2024-01-15T11:00:00.000Z",
-            status: "declined",
-            body: {
-              id: "declined-tx-local-reason",
-              spend: { ...spendTemplate, declinedReason: "webhook declined" },
+            {
+              action: "created",
+              createdAt: "2024-01-15T11:00:00.000Z",
+              status: "declined",
+              body: {
+                id: "declined-tx-local-reason",
+                spend: { ...spendTemplate, declinedReason },
+              },
             },
-          },
-        ],
-      });
+          ],
+        });
 
-      expect(result.success).toBe(true);
-      assert.ok(result.success);
-      expect(result.output.reason).toBe("frozen card");
-    });
+        expect(result.success).toBe(true);
+        assert.ok(result.success);
+        expect(result.output.reason).toBe("frozen card");
+      },
+    );
 
     it("ignores a non-declined requested operation when finding a decline reason", () => {
       const result = safeParse(PandaActivity, {

@@ -58,6 +58,7 @@ import {
   claimMutex,
   collectors,
   createMutex,
+  declineKey,
   declineMessage,
   declineMutex,
   E_DECLINED,
@@ -616,7 +617,7 @@ export default function hook({
             setContext("mutex", { locked: mutex?.isLocked() });
 
             const provider = payload.body.spend.declinedReason === "" ? undefined : payload.body.spend.declinedReason;
-            const webhookDeclined = provider?.toLowerCase() === "webhook declined";
+            const webhookDeclined = declineKey(provider) === "webhook declined";
             const requested = webhookDeclined
               ? await database.query.transactions
                   .findFirst({
@@ -638,6 +639,8 @@ export default function hook({
                   tags: { reason: raw },
                 });
               }
+              if (declineKey(provider) === "webhook timeout")
+                captureMessage("panda webhook timeout", { level: "warning" });
               sendDeclinedNotification(
                 account,
                 payload.id,

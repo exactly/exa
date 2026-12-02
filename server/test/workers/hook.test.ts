@@ -419,10 +419,13 @@ describe("hook worker", () => {
     ]);
   });
 
-  it("delivers the saved local reason when panda sends webhook declined", async () => {
+  it.each([
+    ["wk-reason", "webhook declined"],
+    ["wk-tagged-reason", "webhook declined [v3-correlation]"],
+  ])("delivers the saved local reason for %s when panda sends %s", async (id, declinedReason) => {
     await database.insert(transactions).values([
       {
-        id: "tx-wk-reason",
+        id: `tx-${id}`,
         cardId: "webhook-card",
         hashes: [zeroHash],
         payload: {
@@ -431,10 +434,10 @@ describe("hook worker", () => {
         },
       },
     ]);
-    transaction("wk-reason", { declinedReason: "webhook declined", status: "declined" });
+    transaction(id, { declinedReason, status: "declined" });
     const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
 
-    await jobFinished("wk-reason");
+    await jobFinished(id);
 
     const body = parse(string(), mockFetch.mock.calls[0]?.[1]?.body);
     expect(JSON.parse(body)).toMatchObject({ body: { spend: { declinedReason: "frozenCard", status: "declined" } } });
