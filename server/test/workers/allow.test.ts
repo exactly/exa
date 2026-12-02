@@ -209,7 +209,7 @@ function spyBackfill() {
   const settled: Promise<void>[] = [];
   const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
   const spy = vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
-    settled.push(...jobs.map(({ opts }) => finished(events, String(opts?.jobId))));
+    if (this.name === "allow") settled.push(...jobs.map(({ opts }) => finished(events, String(opts?.jobId))));
     return addBulk.call(this, jobs);
   });
   return Object.assign(spy, { settled: () => Promise.all(settled) });
@@ -232,7 +232,9 @@ function spyCalls() {
 }
 
 function backfilled(addBulk: MockInstance<Queue["addBulk"]>) {
-  return addBulk.mock.calls.flatMap(([jobs]) => jobs as { data: Batch; opts: JobsOptions }[]);
+  return addBulk.mock.calls.flatMap(([jobs], index) =>
+    (addBulk.mock.contexts[index] as Queue).name === "allow" ? (jobs as { data: Batch; opts: JobsOptions }[]) : [],
+  );
 }
 
 async function spyScopeSetUser() {
@@ -427,6 +429,20 @@ describe("allow backfill", () => {
     expect(batched.filter(({ account: current }) => [done, partner, pending].includes(current))).toStrictEqual([]);
     expect(batched.find(({ account: current }) => current === orphan)).toBeUndefined();
     await expect(poking).resolves.toStrictEqual([persona, sourced, represented]);
+    expect(
+      addBulk.mock.calls
+        .flatMap(([published], index) =>
+          (addBulk.mock.contexts[index] as Queue).name === "poke"
+            ? (published as { data: Poke; opts: JobsOptions }[])
+            : [],
+        )
+        .filter(({ data }) => [persona, sourced, represented].includes(data.account))
+        .map(({ data, opts }) => ({ account: data.account, origin: data.origin, priority: opts.priority })),
+    ).toStrictEqual(
+      expect.arrayContaining(
+        [persona, sourced, represented].map((current) => ({ account: current, origin: "allow", priority: 1 })),
+      ),
+    );
     expect(captures()).toStrictEqual([]);
   });
 
