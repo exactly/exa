@@ -6,7 +6,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains as protocols } from "@exactly/common/generated/chain";
 
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
@@ -21,6 +21,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function AssetMatchSheet({
+  destinationChainId,
   destinationSymbol,
   onClose,
   onConfirm,
@@ -29,6 +30,7 @@ export default function AssetMatchSheet({
   sourceChainId,
   sourceSymbol,
 }: {
+  destinationChainId?: number;
   destinationSymbol: string;
   onClose: () => void;
   onConfirm: () => void;
@@ -38,10 +40,9 @@ export default function AssetMatchSheet({
   sourceSymbol: string;
 }) {
   const { t } = useTranslation();
-  const { data: sourceNetwork } = useQuery({
-    ...lifiChainsOptions,
-    select: (chains) => chains.find((c) => c.id === (sourceChainId ?? chain.id))?.name,
-  });
+  const { data: lifiChains } = useQuery(lifiChainsOptions);
+  const networkName = (id = chain.id) =>
+    lifiChains?.find((c) => c.id === id)?.name ?? (protocols.get(id) ?? chain).name;
   return (
     <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
       <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
@@ -64,9 +65,9 @@ export default function AssetMatchSheet({
                 "{{source}} on {{network}} matches {{destination}} on {{chain}}. You can swap and bridge between these assets or just select another supported asset.",
                 {
                   source: sourceSymbol,
-                  network: sourceNetwork ?? chain.name,
+                  network: networkName(sourceChainId),
                   destination: destinationSymbol,
-                  chain: chain.name,
+                  chain: networkName(destinationChainId),
                 },
               )}
             </Text>
@@ -83,7 +84,7 @@ export default function AssetMatchSheet({
               <View position="relative">
                 <AssetLogo symbol={destinationSymbol} width={48} height={48} />
                 <View position="absolute" bottom={-4} right={-4}>
-                  <ChainLogo size={20} borderRadius="r_0" />
+                  <ChainLogo chainId={destinationChainId} size={20} borderRadius="r_0" />
                 </View>
               </View>
             </XStack>

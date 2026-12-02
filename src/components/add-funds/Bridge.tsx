@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { switchChain } from "@wagmi/core";
 import { is, literal, object } from "valibot";
 import {
@@ -23,7 +23,7 @@ import {
 import { mainnet } from "viem/chains";
 import { useCapabilities, useEnsName, useReadContract, useSendCalls, useSimulateContract } from "wagmi";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains as protocols } from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 import { WAD } from "@exactly/lib";
 
@@ -44,6 +44,7 @@ import {
   gasReserveBuffer,
   getBridgeSources,
   getRouteFrom,
+  isRestricted,
   lifiChainsOptions,
   lifiTokensOptions,
   quoteValidity,
@@ -53,11 +54,15 @@ import {
   type RouteFrom,
   type TokenBalance,
 } from "../../utils/lifi";
+import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useAllowlists from "../../utils/useAllowlists";
+import useDeployments from "../../utils/useDeployments";
+import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
@@ -91,7 +96,11 @@ export default function Bridge() {
   } = useTranslation();
 
   const [assetSheetOpen, setAssetSheetOpen] = useState(false);
-  const [assetMatch, setAssetMatch] = useState<{ chainId: number; destinationSymbol: string; token: Token }>();
+  const [assetMatch, setAssetMatch] = useState<{
+    chainId: number;
+    destination: { address: string; chain: number; symbol: string };
+    token: Token;
+  }>();
   const [destinationModalOpen, setDestinationModalOpen] = useState(false);
 
   const { address: account } = useAccount();
@@ -103,7 +112,7 @@ export default function Bridge() {
     if (!isAddress(params.sourceToken)) return;
     return { chain: chainId, address: params.sourceToken.toLowerCase() };
   });
-  const [selectedDestinationAddress, setSelectedDestinationAddress] = useState<string | undefined>();
+  const [selectedDestination, setSelectedDestination] = useState<{ address: string; chain: number; source: string }>();
   const [sourceAmount, setSourceAmount] = useState(0n);
 
   const [bridgeStatus, setBridgeStatus] = useState<string | undefined>();
@@ -135,6 +144,19 @@ export default function Bridge() {
   });
   const { mutateAsync: sendCallsTx } = useSendCalls({ config: senderConfig });
   const { protocolSymbols, protocolAssets, externalAssets, markets } = usePortfolio();
+  const { data: accountBalances } = useQuery(balancesOptions(account));
+  const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
+  const allowlists = useAllowlists();
+  const { approved, legacy, isFetched: isKYCFetched } = useKYC();
+  const isKYCApproved = approved && !legacy;
+  const { data: remoteMarkets, isLoading: isRemoteMarketsLoading } = useQueries({
+    queries: remotes.map((chainId) => networkOptions(account, chainId)),
+    combine: byNetwork,
+  });
+  const marketsOn = useCallback(
+    (id: number) => (id === chain.id ? markets : remoteMarkets[id]),
+    [markets, remoteMarkets],
+  );
 
   const {
     data: balances,
@@ -159,7 +181,7 @@ export default function Bridge() {
     if (!senderAddress) return;
     await refetchTokens();
     if (isChainsError) await refetchChains();
-    await refetchBalances();
+    await Promise.all([refetchBalances(), queryClient.refetchQueries({ queryKey: ["network"], type: "active" })]);
   }
   const sameChainBalances = balances?.[chain.id];
 
@@ -189,8 +211,6 @@ export default function Bridge() {
     return next;
   }, [chains, balancesByChain, sameChainAssets]);
 
-  const previousSourceRef = useRef<string | undefined>(undefined);
-
   const source = useMemo(() => {
     if (assetGroups.length === 0) return;
     if (selectedSource) {
@@ -218,10 +238,100 @@ export default function Bridge() {
 
   const sourceToken = selectedAsset?.token;
   const sourceBalance = selectedAsset?.balance ?? 0n;
-  const sourceTokenAddress = sourceToken?.address;
-  const sourceTokenSymbol = sourceToken?.symbol;
 
-  const isSameChain = source?.chain === chain.id;
+  const { deployedChains, pendingChains, deployableChains } = useDeployments(account, remotes);
+  const collateralAssets = useMemo(
+    () =>
+      new Map(
+        networks.map((id) => [
+          id,
+          new Set(
+            (id === chain.id || deployedChains.get(id) || deployableChains.has(id) ? (marketsOn(id) ?? []) : [])
+              .filter(
+                ({ asset, isFrozen, nonCollateral, symbol }) =>
+                  !isFrozen &&
+                  !nonCollateral &&
+                  symbol !== "exaDAI" &&
+                  !isRestricted(country, allowlists, { address: asset, chainId: id }),
+              )
+              .map(({ asset, symbol }) =>
+                symbol === "exaWETH" && (protocols.get(id) ?? chain).nativeCurrency?.symbol === "ETH"
+                  ? zeroAddress
+                  : asset.toLowerCase(),
+              ),
+          ),
+        ]),
+      ),
+    [marketsOn, country, allowlists, deployedChains, deployableChains],
+  );
+  const tokensByChain = bridge?.tokensByChain;
+  const collateralTokens = useMemo(
+    () =>
+      new Map(
+        networks.map((id) => [
+          id,
+          (tokensByChain?.[id] ?? []).filter((token) => collateralAssets.get(id)?.has(token.address.toLowerCase())),
+        ]),
+      ),
+    [tokensByChain, collateralAssets],
+  );
+  const destinationFor = useCallback(
+    (chainId: number, { address, symbol }: Token) => {
+      if (!isExaSender && chainId === chain.id) return { address, chain: chainId, symbol };
+      if (!markets) return;
+      const correlated =
+        symbol in tokenCorrelation ? tokenCorrelation[symbol as keyof typeof tokenCorrelation] : undefined;
+      const wanted = [...new Set([symbol, correlated ?? symbol])];
+      for (const target of wanted) {
+        const found = pick(chain.id, collateralTokens.get(chain.id), target);
+        if (found) return found;
+      }
+      if (isRemoteMarketsLoading || pendingChains.size > 0 || !isKYCFetched) return;
+      for (const id of isKYCApproved ? remotes : []) {
+        if (!isExaSender && id === chainId) {
+          if (collateralAssets.get(id)?.has(address.toLowerCase())) return { address, chain: id, symbol };
+          continue;
+        }
+        for (const target of wanted) {
+          const found = pick(id, collateralTokens.get(id), target);
+          if (found) return found;
+        }
+      }
+      const local = tokensByChain?.[chain.id];
+      return (correlated ? pick(chain.id, local, correlated) : undefined) ?? pick(chain.id, local, "USDC");
+    },
+    [
+      tokensByChain,
+      collateralAssets,
+      collateralTokens,
+      markets,
+      isRemoteMarketsLoading,
+      pendingChains,
+      isKYCFetched,
+      isKYCApproved,
+      isExaSender,
+    ],
+  );
+
+  const sourceKey = source && keyOf(source.chain, source.address);
+  const effectiveDestination =
+    selectedDestination &&
+    selectedDestination.source === sourceKey &&
+    ((!isExaSender &&
+      selectedDestination.chain === chain.id &&
+      keyOf(selectedDestination.chain, selectedDestination.address) === sourceKey) ||
+      collateralAssets.get(selectedDestination.chain)?.has(selectedDestination.address.toLowerCase()))
+      ? selectedDestination
+      : source && sourceToken
+        ? destinationFor(source.chain, sourceToken)
+        : undefined;
+
+  const destinationChainId = effectiveDestination?.chain ?? chain.id;
+  const destinationNetwork =
+    chains?.find(({ id }) => id === destinationChainId)?.name ?? (protocols.get(destinationChainId) ?? chain).name;
+  const isRemoteDestination = destinationChainId !== chain.id;
+  const destinationTokens = tokensByChain?.[destinationChainId] ?? [];
+  const isSameChain = !!effectiveDestination && source?.chain === effectiveDestination.chain;
   const isSwap = isSameChain && isExaSender;
   const isTransfer = isSameChain && !isExaSender;
   const sourceChain = chains?.find((chainItem) => chainItem.id === source?.chain);
@@ -232,60 +342,74 @@ export default function Bridge() {
   const sourceCapabilities: unknown =
     !isExaSender && source ? { ...capabilities?.[0], ...capabilities?.[source.chain] } : undefined;
 
-  const destinationTokens = useMemo(
-    () =>
-      bridge?.tokensByChain[chain.id]?.filter((token) => token.chainId === (chain.id as typeof token.chainId)) ?? [],
-    [bridge?.tokensByChain],
-  );
-
-  const effectiveDestinationAddress = useMemo(() => {
-    if (!sourceTokenAddress) return;
-    if (previousSourceRef.current === sourceTokenAddress && selectedDestinationAddress) {
-      return selectedDestinationAddress;
-    }
-    const correlatedSymbol = sourceTokenSymbol && tokenCorrelation[sourceTokenSymbol as keyof typeof tokenCorrelation];
-    const correlatedToken = correlatedSymbol
-      ? destinationTokens.find((token) => token.symbol === correlatedSymbol)
-      : undefined;
-    const nextToken = correlatedToken ?? destinationTokens.find((token) => token.symbol === "USDC");
-    return nextToken?.address ?? selectedDestinationAddress;
-  }, [sourceTokenAddress, sourceTokenSymbol, selectedDestinationAddress, destinationTokens]);
-
-  useEffect(() => {
-    previousSourceRef.current = sourceTokenAddress;
-  }, [sourceTokenAddress]);
-
-  const destinationToken = destinationTokens.find((token) => token.address === effectiveDestinationAddress);
-  const quoteInputs = `${source?.chain}:${sourceToken?.address}:${destinationToken?.address}:${sourceAmount}`;
-  const destinationMarketSymbol = destinationToken?.symbol === "WETH" ? "ETH" : destinationToken?.symbol;
-  const destinationBalance = destinationToken
-    ? (externalAssets.find((asset) => asset.address.toLowerCase() === destinationToken.address.toLowerCase())?.amount ??
-        0n) + (protocolAssets.find((asset) => asset.symbol === destinationMarketSymbol)?.floatingDepositAssets ?? 0n)
+  const destinationToken = destinationTokens.find((token) => token.address === effectiveDestination?.address);
+  const receiveToken = isTransfer ? sourceToken : destinationToken;
+  const quoteInputs = `${source?.chain}:${sourceToken?.address}:${destinationChainId}:${destinationToken?.address}:${sourceAmount}`;
+  const destinationMarketSymbol = receiveToken?.symbol === "WETH" ? "ETH" : receiveToken?.symbol;
+  const destinationBalance = receiveToken
+    ? destinationChainId === chain.id
+      ? (externalAssets.find((asset) => asset.address.toLowerCase() === receiveToken.address.toLowerCase())?.amount ??
+          0n) + (protocolAssets.find((asset) => asset.symbol === destinationMarketSymbol)?.floatingDepositAssets ?? 0n)
+      : (accountBalances?.[destinationChainId]?.find(
+          (item) => item.address.toLowerCase() === receiveToken.address.toLowerCase(),
+        )?.amount ?? 0n) +
+        (remoteMarkets[destinationChainId]?.find(({ asset, symbol }) =>
+          receiveToken.address === zeroAddress
+            ? symbol === "exaWETH"
+            : asset.toLowerCase() === receiveToken.address.toLowerCase(),
+        )?.floatingDepositAssets ?? 0n)
     : 0n;
 
-  const destinationAssetGroups = useMemo(() => {
-    if (destinationTokens.length === 0) return [];
-    const chainMatch = chains?.find((item) => item.id === chain.id);
-    const chainData: Pick<Chain, "id" | "logoURI" | "name"> = chainMatch ?? {
-      id: chain.id,
-      name: chain.name,
-      logoURI: undefined,
-    };
-    const assets = destinationTokens
-      .filter((token) => token.logoURI && protocolSymbols.includes(token.symbol))
-      .map((token) => {
-        const tokenAddress = token.address.toLowerCase();
-        const balance = sameChainBalances?.find((item) => item.address.toLowerCase() === tokenAddress)?.amount ?? 0n;
-        const usdKey = `${chain.id}:${tokenAddress}`;
-        const usdValue = usdByToken?.[usdKey] ?? 0;
-        return {
-          token: token.symbol === "wstETH" ? { ...token, name: "Wrapped Staked ETH" } : token,
-          balance,
-          usdValue,
+  const destinationAssetGroups = useMemo(
+    () =>
+      networks.flatMap((id) => {
+        const collateral = collateralAssets.get(id);
+        const assets = (
+          !isExaSender && id === source?.chain
+            ? sourceToken && (id === chain.id || collateral?.has(sourceToken.address.toLowerCase()))
+              ? [sourceToken]
+              : []
+            : (collateralTokens.get(id) ?? []).filter((token) => token.logoURI)
+        ).map((token) => {
+          const tokenAddress = token.address.toLowerCase();
+          return {
+            token: token.symbol === "wstETH" ? { ...token, name: "Wrapped Staked ETH" } : token,
+            balance: balances?.[id]?.find((item) => item.address.toLowerCase() === tokenAddress)?.amount ?? 0n,
+            usdValue: usdByToken?.[`${id}:${tokenAddress}`] ?? 0,
+          };
+        });
+        if (assets.length === 0) return [];
+        const chainData: Pick<Chain, "id" | "logoURI" | "name"> = chains?.find((item) => item.id === id) ?? {
+          id,
+          name: (protocols.get(id) ?? chain).name,
+          logoURI: undefined,
         };
-      });
-    return [{ chain: chainData, assets }];
-  }, [chains, sameChainBalances, destinationTokens, protocolSymbols, usdByToken]);
+        return [
+          {
+            chain: chainData,
+            assets,
+            note:
+              id === chain.id || !isKYCApproved
+                ? undefined
+                : t("Deposits on {{network}} earn yield. They are not used for your Exa Card.", {
+                    network: chainData.name,
+                  }),
+          },
+        ];
+      }),
+    [
+      chains,
+      balances,
+      collateralTokens,
+      collateralAssets,
+      usdByToken,
+      isExaSender,
+      sourceToken,
+      source?.chain,
+      isKYCApproved,
+      t,
+    ],
+  );
 
   const bridgeQuoteEnabled =
     !!senderAddress &&
@@ -311,6 +435,7 @@ export default function Bridge() {
       account,
       source,
       sourceToken,
+      destinationChainId,
       destinationToken,
       sourceAmount,
       isTransfer,
@@ -328,7 +453,7 @@ export default function Bridge() {
         throw new Error("invalid bridge parameters");
       return getRouteFrom({
         fromChainId: source.chain,
-        toChainId: chain.id,
+        toChainId: destinationChainId,
         fromTokenAddress: sourceToken.address,
         toTokenAddress: destinationToken.address,
         fromAmount: sourceAmount,
@@ -359,7 +484,13 @@ export default function Bridge() {
       if (sourceKeptRef.current) switchChain(ownerConfig, { chainId: chain.id }).catch(reportError);
     };
   }, []);
-  const toAmount = quote ? BigInt(quote.estimate.toAmount) : sourceAmount === 0n ? 0n : undefined;
+  const toAmount = isTransfer
+    ? sourceAmount
+    : quote
+      ? BigInt(quote.estimate.toAmount)
+      : sourceAmount === 0n
+        ? 0n
+        : undefined;
   const approvalTokenAddress = source?.address && isAddress(source.address) ? source.address : undefined;
   const approvalSpenderAddress = quote?.estimate.approvalAddress;
   const approvalChainId = quote?.chainId;
@@ -656,20 +787,26 @@ export default function Bridge() {
     mutationFn: async () => {
       if (!senderAddress || !source || !account) throw new Error("missing transfer context");
       if (!isTransfer) throw new Error("transfer mutation invoked for different chains");
-      await switchChain(senderConfig, { chainId: chain.id });
-      setBridgeStatus(t("Submitting transfer transaction..."));
-      if (!isNativeSource && !transferSimulation) throw new Error("missing transfer simulation");
-      const call =
-        transferSimulation && !isNativeSource
-          ? {
-              to: transferSimulation.request.address,
-              data: encodeFunctionData(transferSimulation.request),
-              dataSuffix: transferSimulation.request.dataSuffix,
-            }
-          : { to: getAddress(account), value: sourceAmount };
-      const { id } = await sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] });
-      if ((await callsStatus(senderConfig, id)) === "failure") throw new Error("failed to submit transfer transaction");
-      setBridgeStatus(t("Transfer transaction submitted"));
+      await switchChain(senderConfig, { chainId: source.chain });
+      try {
+        setBridgeStatus(t("Submitting transfer transaction..."));
+        if (!isNativeSource && !transferSimulation) throw new Error("missing transfer simulation");
+        const call =
+          transferSimulation && !isNativeSource
+            ? {
+                to: transferSimulation.request.address,
+                data: encodeFunctionData(transferSimulation.request),
+                dataSuffix: transferSimulation.request.dataSuffix,
+              }
+            : { to: getAddress(account), value: sourceAmount };
+        const { id } = await sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] });
+        if ((await callsStatus(senderConfig, id)) === "failure") {
+          throw new Error("failed to submit transfer transaction");
+        }
+        setBridgeStatus(t("Transfer transaction submitted"));
+      } finally {
+        if (source.chain !== chain.id) await switchChain(senderConfig, { chainId: chain.id }).catch(reportError);
+      }
     },
     onSuccess: async () => {
       toast.success(t("Transfer transaction submitted"), { duration: 1000 });
@@ -678,7 +815,8 @@ export default function Bridge() {
         queryClient.invalidateQueries({
           queryKey: balancesOptions(account).queryKey,
           refetchType:
-            isNativeSource || markets?.some(({ asset }) => asset.toLowerCase() === source?.address.toLowerCase())
+            isNativeSource ||
+            marketsOn(destinationChainId)?.some(({ asset }) => asset.toLowerCase() === source?.address.toLowerCase())
               ? "none"
               : "active",
         }),
@@ -720,6 +858,7 @@ export default function Bridge() {
     sourceAmount === 0n ||
     insufficientBalance ||
     (!!batch && (!exaEstimate || stale)) ||
+    (isRemoteDestination && !isKYCFetched) ||
     (!isTransfer && (!bridgeQuoteReady || quoteExpired));
 
   const statusMessage =
@@ -884,7 +1023,7 @@ export default function Bridge() {
                   {feeMessage}
                 </Text>
               )}
-              {destinationToken && (
+              {receiveToken && (
                 <YStack
                   borderWidth={1}
                   borderColor={destinationModalOpen ? "borderBrandStrong" : "borderNeutralSoft"}
@@ -899,105 +1038,105 @@ export default function Bridge() {
                         {t("Receive on")}
                       </Text>
                       <Text footnote color="uiNeutralSecondary">
-                        {t("Exa Account")} | {shortenHex(account ?? zeroAddress, 4, 6)}
+                        {t("Exa Account on {{network}}", { network: destinationNetwork })} |{" "}
+                        {shortenHex(account ?? zeroAddress, 4, 6)}
                       </Text>
                     </YStack>
                   </XStack>
-                  {!isTransfer && (
-                    <YStack gap="s3_5">
-                      <Pressable
-                        onPress={() => {
-                          if (destinationTokens.length > 0) setDestinationModalOpen(true);
-                        }}
-                        hitSlop={10}
-                        style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, width: "100%" })}
-                      >
-                        <XStack gap="s3_5" alignItems="center" justifyContent="space-between" flex={1}>
-                          <XStack gap="s3_5" alignItems="center" flex={1}>
-                            <View width="s7" height="s7" position="relative">
-                              <AssetLogo
-                                symbol={destinationToken.symbol}
-                                uri={destinationToken.logoURI}
-                                width={40}
-                                height={40}
-                              />
-                              <View
-                                position="absolute"
-                                bottom="s0"
-                                right="s0"
-                                borderWidth={1}
-                                borderColor="white"
-                                borderRadius="r_0"
-                                overflow="hidden"
-                              >
-                                <ChainLogo size={20} />
-                              </View>
+                  <YStack gap="s3_5">
+                    <Pressable
+                      role="button"
+                      aria-label={t("Select asset to receive")}
+                      onPress={() => {
+                        if (destinationTokens.length > 0) setDestinationModalOpen(true);
+                      }}
+                      hitSlop={10}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, width: "100%" })}
+                    >
+                      <XStack gap="s3_5" alignItems="center" justifyContent="space-between" flex={1}>
+                        <XStack gap="s3_5" alignItems="center" flex={1}>
+                          <View width="s7" height="s7" position="relative">
+                            <AssetLogo symbol={receiveToken.symbol} uri={receiveToken.logoURI} width={40} height={40} />
+                            <View
+                              position="absolute"
+                              bottom="s0"
+                              right="s0"
+                              borderWidth={1}
+                              borderColor="white"
+                              borderRadius="r_0"
+                              overflow="hidden"
+                            >
+                              <ChainLogo chainId={destinationChainId} size={20} />
                             </View>
-                            <YStack flex={1}>
+                          </View>
+                          <YStack flex={1}>
+                            {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
+                              <Skeleton height={28} width="60%" />
+                            ) : (
+                              <Text
+                                primary
+                                emphasized
+                                title
+                                textAlign="left"
+                                flex={1}
+                                width="100%"
+                                color="uiNeutralSecondary"
+                              >
+                                {toAmount === undefined
+                                  ? "—"
+                                  : Number(formatUnits(toAmount, receiveToken.decimals)).toLocaleString(language, {
+                                      minimumFractionDigits: 0,
+                                      maximumFractionDigits: receiveToken.decimals,
+                                      useGrouping: false,
+                                    })}
+                              </Text>
+                            )}
+                            <XStack justifyContent="space-between" alignItems="center" flex={1}>
                               {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
-                                <Skeleton height={28} width="60%" />
+                                <Skeleton height={16} width={100} />
                               ) : (
-                                <Text
-                                  primary
-                                  emphasized
-                                  title
-                                  textAlign="left"
-                                  flex={1}
-                                  width="100%"
-                                  color="uiNeutralSecondary"
-                                >
+                                <Text callout color="uiNeutralPlaceholder">
                                   {toAmount === undefined
                                     ? "—"
-                                    : Number(formatUnits(toAmount, destinationToken.decimals)).toLocaleString(
-                                        language,
-                                        {
-                                          minimumFractionDigits: 0,
-                                          maximumFractionDigits: destinationToken.decimals,
-                                          useGrouping: false,
-                                        },
-                                      )}
+                                    : `≈$${Number(
+                                        formatUnits(
+                                          (toAmount * parseAmount(receiveToken.priceUSD, 18)) / WAD,
+                                          receiveToken.decimals,
+                                        ),
+                                      ).toLocaleString(language, {
+                                        style: "decimal",
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })}`}
                                 </Text>
                               )}
-                              <XStack justifyContent="space-between" alignItems="center" flex={1}>
-                                {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
-                                  <Skeleton height={16} width={100} />
-                                ) : (
-                                  <Text callout color="uiNeutralPlaceholder">
-                                    {toAmount === undefined
-                                      ? "—"
-                                      : `≈$${Number(
-                                          formatUnits(
-                                            (toAmount * parseAmount(destinationToken.priceUSD, 18)) / WAD,
-                                            destinationToken.decimals,
-                                          ),
-                                        ).toLocaleString(language, {
-                                          style: "decimal",
-                                          minimumFractionDigits: 2,
-                                          maximumFractionDigits: 2,
-                                        })}`}
-                                  </Text>
-                                )}
-                                <Text footnote color="uiNeutralSecondary" textAlign="right">
-                                  {t("Balance: {{value}}", {
-                                    value: `$${Number(
-                                      formatUnits(
-                                        (destinationBalance * parseAmount(destinationToken.priceUSD, 18)) / WAD,
-                                        destinationToken.decimals,
-                                      ),
-                                    ).toLocaleString(language, {
-                                      style: "decimal",
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 2,
-                                    })}`,
-                                  })}
-                                </Text>
-                              </XStack>
-                            </YStack>
-                          </XStack>
+                              <Text footnote color="uiNeutralSecondary" textAlign="right">
+                                {t("Balance: {{value}}", {
+                                  value: `$${Number(
+                                    formatUnits(
+                                      (destinationBalance * parseAmount(receiveToken.priceUSD, 18)) / WAD,
+                                      receiveToken.decimals,
+                                    ),
+                                  ).toLocaleString(language, {
+                                    style: "decimal",
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}`,
+                                })}
+                              </Text>
+                            </XStack>
+                          </YStack>
                         </XStack>
-                      </Pressable>
-                    </YStack>
-                  )}
+                      </XStack>
+                    </Pressable>
+                    {isRemoteDestination && isKYCApproved && (
+                      <Text footnote color="uiNeutralSecondary">
+                        {t("Deposits on {{network}} earn yield. They are not used for your Exa Card.", {
+                          network: destinationNetwork,
+                        })}
+                      </Text>
+                    )}
+                  </YStack>
                 </YStack>
               )}
               {senderAddress &&
@@ -1097,6 +1236,26 @@ export default function Bridge() {
                 </XStack>
               </XStack>
             )}
+            {isRemoteDestination && isKYCFetched && !isKYCApproved && (
+              <View
+                borderWidth={1}
+                borderColor="borderWarningStrong"
+                backgroundColor="interactiveBaseWarningSoftDefault"
+                borderRadius="r3"
+                padding="s4"
+                gap="s3"
+              >
+                <Text emphasized callout color="interactiveOnBaseWarningSoft">
+                  {t("Verify your identity to use these funds")}
+                </Text>
+                <Text footnote color="interactiveOnBaseWarningSoft">
+                  {t(
+                    "Funds you send to {{network}} stay in your Exa Account on {{network}}. They do not earn yield until you verify your identity.",
+                    { network: destinationNetwork },
+                  )}
+                </Text>
+              </View>
+            )}
             <Button
               primary
               width="100%"
@@ -1141,12 +1300,14 @@ export default function Bridge() {
               token.symbol in tokenCorrelation
                 ? tokenCorrelation[token.symbol as keyof typeof tokenCorrelation]
                 : undefined;
-            const correlatedToken =
-              correlatedSymbol && correlatedSymbol !== token.symbol && (isExaSender || chainId !== chain.id)
-                ? destinationTokens.find((destination) => destination.symbol === correlatedSymbol)
-                : undefined;
-            if (correlatedToken) {
-              setAssetMatch({ chainId, destinationSymbol: correlatedToken.symbol, token });
+            const destination = destinationFor(chainId, token);
+            if (
+              destination &&
+              destination.symbol === correlatedSymbol &&
+              destination.symbol !== token.symbol &&
+              (isExaSender || chainId !== destination.chain)
+            ) {
+              setAssetMatch({ chainId, destination, token });
               return;
             }
             setSourceAmount(0n);
@@ -1157,15 +1318,18 @@ export default function Bridge() {
           open={assetMatch !== undefined}
           sourceSymbol={assetMatch?.token.symbol ?? ""}
           sourceChainId={assetMatch?.chainId}
-          destinationSymbol={assetMatch?.destinationSymbol ?? ""}
+          destinationChainId={assetMatch?.destination.chain}
+          destinationSymbol={assetMatch?.destination.symbol ?? ""}
           onClose={() => setAssetMatch(undefined)}
           onConfirm={() => {
             if (!assetMatch) return;
             setSourceAmount(0n);
             setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
-            setSelectedDestinationAddress(
-              destinationTokens.find((token) => token.symbol === assetMatch.destinationSymbol)?.address,
-            );
+            setSelectedDestination({
+              address: assetMatch.destination.address,
+              chain: assetMatch.destination.chain,
+              source: keyOf(assetMatch.chainId, assetMatch.token.address),
+            });
             setAssetMatch(undefined);
           }}
           onSelectAnother={() => {
@@ -1181,9 +1345,9 @@ export default function Bridge() {
             setDestinationModalOpen(false);
           }}
           groups={destinationAssetGroups}
-          selected={destinationToken ? { chain: chain.id, address: destinationToken.address } : undefined}
-          onSelect={(_, token) => {
-            setSelectedDestinationAddress(token.address);
+          selected={receiveToken ? { chain: destinationChainId, address: receiveToken.address } : undefined}
+          onSelect={(chainId, token) => {
+            if (sourceKey) setSelectedDestination({ chain: chainId, address: token.address, source: sourceKey });
             setDestinationModalOpen(false);
           }}
         />
@@ -1281,4 +1445,26 @@ function ProcessingScreen({
       )}
     </GradientScrollView>
   );
+}
+
+const networks = [chain.id, ...[...protocols.keys()].filter((id) => id !== chain.id)];
+const remotes = networks.slice(1);
+
+function byNetwork<T>(results: { data?: { markets?: T }; isLoading: boolean }[]): {
+  data: Partial<Record<number, T>>;
+  isLoading: boolean;
+} {
+  return {
+    data: Object.fromEntries(remotes.map((chainId, index) => [chainId, results[index]?.data?.markets])),
+    isLoading: results.some(({ isLoading }) => isLoading),
+  };
+}
+
+function pick(id: number, tokens: Token[] | undefined, symbol: string) {
+  const token = tokens?.find((candidate) => candidate.symbol === symbol);
+  return token && { address: token.address, chain: id, symbol: token.symbol };
+}
+
+function keyOf(chainId: number, address: string) {
+  return `${chainId}:${address.toLowerCase()}`;
 }

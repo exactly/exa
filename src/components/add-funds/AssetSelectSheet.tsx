@@ -32,6 +32,7 @@ export default function AssetSelectSheet({
   groups: {
     assets: { balance: bigint; token: Token; usdValue: number }[];
     chain: Pick<Chain, "id" | "logoURI" | "name">;
+    note?: string;
   }[];
   hideBalances?: boolean;
   label?: string;
@@ -173,11 +174,16 @@ export default function AssetSelectSheet({
             <YStack gap="s4">
               {filteredGroups.map((group) => (
                 <YStack key={group.chain.id} gap="s4">
-                  <XStack alignItems="center" paddingHorizontal="s3">
+                  <YStack gap="s1" paddingHorizontal="s3">
                     <Text footnote color="uiNeutralPlaceholder">
                       {group.chain.name}
                     </Text>
-                  </XStack>
+                    {!!group.note && (
+                      <Text footnote color="uiNeutralSecondary">
+                        {group.note}
+                      </Text>
+                    )}
+                  </YStack>
                   <YStack gap="s3">
                     {group.assets.map(({ token, balance, usdValue }) => {
                       const isSelected = selected?.chain === group.chain.id && selected.address === token.address;

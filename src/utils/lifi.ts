@@ -69,6 +69,7 @@ import chain, {
   marketWETHAddress,
   mockSwapperAbi,
   proposalManagerAddress,
+  chains as protocols,
   swapperAddress,
 } from "@exactly/common/generated/chain";
 import { Address as AddressSchema, Hex } from "@exactly/common/validation";
@@ -645,14 +646,16 @@ export function getBridgeSources(
 ): BridgeSources {
   const usdByChain: Record<number, number> = {};
   const usdByToken: Record<string, number> = {};
-  const destinationTokens = allTokens.filter((token) => token.chainId === (chain.id as typeof token.chainId));
+  const networks = new Set<number>([chain.id, ...protocols.keys()]);
+  const tokensByChain: Record<number, Token[]> = Object.fromEntries([...networks].map((id) => [id, []]));
+  for (const token of allTokens) if (networks.has(token.chainId)) tokensByChain[token.chainId]?.push(token);
   const balancesByChain: Record<number, TokenBalance[]> = {};
 
   for (const [chainId, tokenAmounts] of Object.entries(allBalances)) {
     const id = Number(chainId);
     const balances = tokenAmountsToBalances(tokenAmounts);
 
-    if (id === chain.id) {
+    if (networks.has(id)) {
       for (const { token, usdValue } of balances) {
         const key = `${id}:${token.address.toLowerCase()}`;
         usdByToken[key] = usdValue;
@@ -685,7 +688,7 @@ export function getBridgeSources(
 
   return {
     chains,
-    tokensByChain: { [chain.id]: destinationTokens },
+    tokensByChain,
     usdByChain,
     usdByToken,
     balancesByChain,
