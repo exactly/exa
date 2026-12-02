@@ -76,22 +76,38 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}-${{ inputs.stack }}
     steps:
       - uses: actions/checkout@v7
-        if: inputs.stack == 'production'
         with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, check-latest: true, package-manager-cache: false }
+      - run: |
+          corepack enable
+          for delay in 5 10; do corepack install && exit; sleep "$delay"; done
+          corepack install
+        name: corepack
+      - run: |
+          version=$(pnpm --filter @exactly/server list @sentry/cli --lockfile-only --json | jq -er '.[0].devDependencies["@sentry/cli"].version')
+          pnpm add --dir "$RUNNER_TEMP" "@sentry/cli-linux-x64@$version"
+          echo "$RUNNER_TEMP/node_modules/@sentry/cli-linux-x64/bin" >> "$GITHUB_PATH"
+        name: cli
       - uses: docker/login-action@v4
-        if: inputs.stack == 'production'
         with: { registry: ghcr.io, username: "${{ github.repository_owner }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - run: |
           docker pull "$IMAGE:sha-$GITHUB_SHA"
           docker create --name extract "$IMAGE:sha-$GITHUB_SHA"
-          docker cp extract:/prod/server/dist ./server/dist
           mkdir -p ./server/generated
+          docker cp extract:/prod/server/dist ./server/dist
+          docker cp extract:/prod/server/app ./app
           docker cp extract:/prod/server/generated/release.js ./server/generated/release.js
           docker rm extract
           echo "release=$(node -e 'console.log(require(`./server/generated/release`))')" >> $GITHUB_OUTPUT
         name: extract
         id: extract
-        if: inputs.stack == 'production'
+      - run: sentry-cli sourcemaps upload --strict --org exactly --project server server/dist
+        name: server sourcemaps
+        env: { SENTRY_AUTH_TOKEN: "${{ secrets.SENTRY_AUTH_TOKEN }}" }
+      - run: sentry-cli sourcemaps upload --strict --org exactly --project exa app
+        name: app sourcemaps
+        env: { SENTRY_AUTH_TOKEN: "${{ secrets.SENTRY_AUTH_TOKEN }}" }
       - id: commits
         name: commits
         if: inputs.stack == 'production'
@@ -117,5 +133,3 @@ jobs:
           repo: ${{ steps.commits.outputs.repo }}
           release: ${{ steps.extract.outputs.release }}
           set_commits: ${{ steps.commits.outputs.mode }}
-          sourcemaps: server/dist
-          inject: false
