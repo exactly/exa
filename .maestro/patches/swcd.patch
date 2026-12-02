@@ -1,0 +1,560 @@
+From a6026c0f8d374d79168cb65f35084b912d922d9c Mon Sep 17 00:00:00 2001
+From: danilo neves cruz <cruzdanilo@gmail.com>
+Date: Mon, 30 Nov 2026 13:06:25 +0000
+Subject: [PATCH] fix: wait for swcd to download the associated domains again
+
+on iOS 27, the reinstall that clearState does makes swcd sync with the new launch services database. it marks each webcredentials entry for re-verification because the app changed, then downloads its apple-app-site-association file again. the sync takes 4.5 to 6.5 s from the reinstall, so the fixed 5 s sleep after opening the domains ended before the download in some runs and waited for nothing in others.
+
+the refresher now streams swcd's download log from before the uninstall, so no attempt is missed, and after opening the domains it waits until swcd has settled every one of them, up to 30 s. a domain settles when swcd downloads its file or is denied it with an HTTP status, counted only after swcd begins a download of that domain that its log times after the uninstall returned, so a download left from the uninstalled app doesn't end the wait, even a whole one logged during the uninstall. a domain swcd is denied is logged as a warning, and one it can't reach waits for the cap. a wait that starts before the uninstall is marked logs a warning, since none of its downloads can count. when the log can't be streamed, it continues without waiting.
+---
+ .../kotlin/util/AssociatedDomainsRefresher.kt | 146 ++++++++++-
+ .../main/kotlin/util/LocalSimulatorUtils.kt   |  34 ++-
+ .../util/AssociatedDomainsRefresherTest.kt    | 237 +++++++++++++++++-
+ 3 files changed, 394 insertions(+), 23 deletions(-)
+
+diff --git a/maestro-ios-driver/src/main/kotlin/util/AssociatedDomainsRefresher.kt b/maestro-ios-driver/src/main/kotlin/util/AssociatedDomainsRefresher.kt
+index 443c6992..d7e24e72 100644
+--- a/maestro-ios-driver/src/main/kotlin/util/AssociatedDomainsRefresher.kt
++++ b/maestro-ios-driver/src/main/kotlin/util/AssociatedDomainsRefresher.kt
+@@ -1,11 +1,23 @@
+ package util
+ 
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import com.fasterxml.jackson.module.kotlin.readValue
+ import org.slf4j.LoggerFactory
+ import java.io.File
++import java.io.IOException
+ import java.nio.file.Path
++import java.time.Instant
++import java.time.format.DateTimeFormatter
++import java.time.format.DateTimeFormatterBuilder
++import java.time.temporal.ChronoField
+ import java.util.concurrent.Callable
+ import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicReference
++import kotlin.concurrent.thread
+ 
+ /**
+  * On iOS 27+, reinstalling an app (what clearState does) leaves swcd's record of the app's
+@@ -20,22 +32,50 @@ internal class AssociatedDomainsRefresher(
+     private val runtimeVersion: (deviceId: String) -> String?,
+     private val openUrl: (deviceId: String, url: String) -> Unit,
+     private val terminate: (deviceId: String, bundleId: String) -> Unit,
+-    private val wait: () -> Unit = { Thread.sleep(5_000) },
++    private val watchDownloads: (deviceId: String, domains: List<String>) -> Downloads,
+ ) {
++    interface Downloads : AutoCloseable {
++        fun uninstalled()
++        fun await()
++    }
++
++    class Refresh(
++        private val run: () -> Unit = {},
++        private val release: () -> Unit = {},
++        private val markUninstalled: () -> Unit = {},
++    ) : AutoCloseable {
++        fun uninstalled() = markUninstalled()
++        operator fun invoke() = run()
++        override fun close() = release()
++    }
++
+     private val runtimeMajors = ConcurrentHashMap<String, Int>()
+ 
+-    fun refresh(deviceId: String, bundleId: String, appBundle: Path) {
+-        if (runtimeMajor(deviceId) < 27) return
++    fun refresh(deviceId: String, bundleId: String, appBundle: Path) = watch(deviceId, bundleId, appBundle).use {
++        it.uninstalled()
++        it()
++    }
++
++    fun watch(deviceId: String, bundleId: String, appBundle: Path): Refresh {
++        if (runtimeMajor(deviceId) < 27) return Refresh()
+         val domains = webCredentialsDomains(appBundle)
+-        if (domains.isEmpty() || !usesHttpsCallbacks(appBundle)) return
++        if (domains.isEmpty() || !usesHttpsCallbacks(appBundle)) return Refresh()
++        var downloads: Downloads? = null
++        ignoringErrors("watch swcd") { downloads = watchDownloads(deviceId, domains) }
+ 
+         // Opening the URL is what triggers re-verification. Close Safari, or the app if its
+         // universal links claim the path, right away, and again after the wait in case either
+         // started late, so neither is left running for the flow.
+-        openAll(deviceId, domains)
+-        closeAppAndSafari(deviceId, bundleId)
+-        wait()
+-        closeAppAndSafari(deviceId, bundleId)
++        return Refresh(
++            run = {
++                openAll(deviceId, domains)
++                closeAppAndSafari(deviceId, bundleId)
++                ignoringErrors("wait for swcd") { downloads?.await() }
++                closeAppAndSafari(deviceId, bundleId)
++            },
++            release = { ignoringErrors("stop watching swcd") { downloads?.close() } },
++            markUninstalled = { downloads?.uninstalled() },
++        )
+     }
+ 
+     // Apps can list dozens of domains, so open a few at a time; swcd downloads them in parallel.
+@@ -79,6 +119,20 @@ internal class AssociatedDomainsRefresher(
+     companion object {
+         private val logger = LoggerFactory.getLogger(AssociatedDomainsRefresher::class.java)
+         private const val REFRESH_PATH = "/__maestro_swc_refresh"
++        const val DOWNLOADS_TIMEOUT_MS = 30_000L
++        const val STREAM_START_TIMEOUT_MS = 10_000L
++        const val DOWNLOADS_PREDICATE = "subsystem == \"com.apple.swc\" AND category == \"dl\" AND (" +
++            "eventMessage BEGINSWITH \"Beginning data task \" OR " +
++            "eventMessage BEGINSWITH \"Downloaded data for domain \" OR " +
++            "eventMessage CONTAINS \" denied due to HTTP status \")"
++        private val BEGAN = Regex("""^Beginning data task \S+ \{ domain: ([^?,\s]+)""")
++        private val DOWNLOADED = Regex("""^Downloaded data for domain ([^?,\s]+)""")
++        private val DENIED = Regex("""^Request for '[^']*' denied due to HTTP status \d+ .*\{ domain: ([^?,\s]+)""")
++        private val LOG_TIMESTAMP: DateTimeFormatter = DateTimeFormatterBuilder()
++            .appendPattern("yyyy-MM-dd HH:mm:ss")
++            .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
++            .appendOffset("+HHMM", "+0000")
++            .toFormatter()
+         private const val SAFARI_BUNDLE_ID = "com.apple.mobilesafari"
+         // The host must be followed by "?" or "<", so a match cut off at a chunk end is not taken.
+         private val WEB_CREDENTIALS = Regex("""<string>\s{0,64}webcredentials:([^<?\s]{1,253})(?=[?<])""")
+@@ -100,6 +154,82 @@ internal class AssociatedDomainsRefresher(
+                 .filterNot { it.startsWith("*.") }
+                 .distinct()
+ 
++        fun downloadedDomain(message: String): String? = DOWNLOADED.find(message)?.groupValues?.get(1)
++
++        fun deniedDomain(message: String): String? = DENIED.find(message)?.groupValues?.get(1)
++
++        fun beganDomain(message: String): String? = BEGAN.find(message)?.groupValues?.get(1)
++
++        fun loggedAt(timestamp: String): Instant? = runCatching { Instant.from(LOG_TIMESTAMP.parse(timestamp)) }.getOrNull()
++
++        fun streamDownloads(
++            command: List<String>,
++            domains: List<String>,
++            startTimeoutMs: Long = STREAM_START_TIMEOUT_MS,
++            timeoutMs: Long = DOWNLOADS_TIMEOUT_MS,
++        ): Downloads {
++            val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
++            val hook = Thread(process::destroy).also(Runtime.getRuntime()::addShutdownHook)
++            val stop = {
++                process.destroy()
++                runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
++            }
++            val pending = ConcurrentHashMap.newKeySet<String>().apply { addAll(domains) }
++            val failed = ConcurrentHashMap.newKeySet<String>()
++            val downloading = ConcurrentHashMap.newKeySet<String>()
++            val uninstalled = AtomicReference<Instant>()
++            val live = AtomicBoolean()
++            val started = CountDownLatch(1)
++            val downloaded = CountDownLatch(1)
++            thread(isDaemon = true) {
++                val mapper = jacksonObjectMapper()
++                try {
++                    process.inputStream.bufferedReader().forEachLine { line ->
++                        live.set(true)
++                        started.countDown()
++                        val event = runCatching { mapper.readValue<Map<String, Any?>>(line) }.getOrNull()
++                        val message = event?.get("eventMessage") as? String
++                        val since = uninstalled.get()
++                        val at = (event?.get("timestamp") as? String)?.let(::loggedAt)
++                        message?.let(::beganDomain)?.takeIf { since != null && (at == null || !at.isBefore(since)) }?.let(downloading::add)
++                        message?.let(::downloadedDomain)?.takeIf(downloading::contains)?.let(pending::remove)
++                        message?.let(::deniedDomain)?.takeIf { it in downloading && pending.remove(it) }?.let(failed::add)
++                        if (pending.isEmpty()) downloaded.countDown()
++                    }
++                } catch (e: IOException) {
++                } finally {
++                    started.countDown()
++                    downloaded.countDown()
++                }
++            }
++            val streaming = try {
++                started.await(startTimeoutMs, TimeUnit.MILLISECONDS) && live.get()
++            } catch (e: InterruptedException) {
++                stop()
++                throw e
++            }
++            if (!streaming) {
++                stop()
++                error("swcd log did not start streaming")
++            }
++            return object : Downloads {
++                override fun uninstalled() {
++                    uninstalled.compareAndSet(null, Instant.now())
++                }
++
++                override fun await() {
++                    if (uninstalled.get() == null) logger.warn("swcd downloads are awaited before the uninstall was marked, so none will count")
++                    downloaded.await(timeoutMs, TimeUnit.MILLISECONDS)
++                    if (failed.isNotEmpty()) logger.warn("swcd could not download ${failed.joinToString()}")
++                    if (pending.isNotEmpty()) logger.warn("swcd did not download ${pending.joinToString()} again")
++                }
++
++                override fun close() {
++                    stop()
++                }
++            }
++        }
++
+         /**
+          * Whether the app, or a framework it embeds (login SDKs often are), can start a session with
+          * an HTTPS callback. Apps that list `webcredentials` only for password autofill can't.
+diff --git a/maestro-ios-driver/src/main/kotlin/util/LocalSimulatorUtils.kt b/maestro-ios-driver/src/main/kotlin/util/LocalSimulatorUtils.kt
+index b9e239e9..3ce6c90a 100644
+--- a/maestro-ios-driver/src/main/kotlin/util/LocalSimulatorUtils.kt
++++ b/maestro-ios-driver/src/main/kotlin/util/LocalSimulatorUtils.kt
+@@ -282,12 +282,15 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
+             copyDirectoryRecursively(pathToBinary, tmpBundlePath)
+ 
+             logger.info("Reinstalling and launching $bundleId")
+-            uninstall(deviceId, bundleId)
+-            try {
+-                install(deviceId, tmpBundlePath)
+-                refreshAssociatedDomains(deviceId, bundleId, tmpBundlePath)
+-            } finally {
+-                deleteFolderRecursively(tmpBundlePath.toFile())
++            watchAssociatedDomains(deviceId, bundleId, tmpBundlePath).use { refreshAssociatedDomains ->
++                uninstall(deviceId, bundleId)
++                refreshAssociatedDomains.uninstalled()
++                try {
++                    install(deviceId, tmpBundlePath)
++                    bestEffortAssociatedDomains(bundleId) { refreshAssociatedDomains() }
++                } finally {
++                    deleteFolderRecursively(tmpBundlePath.toFile())
++                }
+             }
+             logger.info("App $bundleId reinstalled and launched")
+         } else {
+@@ -306,19 +309,30 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
+         reinstallApp(deviceId, bundleId)
+     }
+ 
+-    private val associatedDomainsRefresher = AssociatedDomainsRefresher(::runtimeVersion, ::openURL, ::terminate)
++    private val associatedDomainsRefresher = AssociatedDomainsRefresher(::runtimeVersion, ::openURL, ::terminate, ::watchAssociatedDomainDownloads)
+ 
+     // Best effort: a failure here must not fail clearState, but cancellation still propagates.
+     // See AssociatedDomainsRefresher.
+-    private fun refreshAssociatedDomains(deviceId: String, bundleId: String, appBundle: Path) {
++    private fun watchAssociatedDomains(deviceId: String, bundleId: String, appBundle: Path) =
++        bestEffortAssociatedDomains(bundleId) { associatedDomainsRefresher.watch(deviceId, bundleId, appBundle) } ?: AssociatedDomainsRefresher.Refresh()
++
++    private fun <T> bestEffortAssociatedDomains(bundleId: String, block: () -> T): T? =
+         try {
+-            associatedDomainsRefresher.refresh(deviceId, bundleId, appBundle)
++            block()
+         } catch (e: InterruptedException) {
+             throw e
+         } catch (e: Exception) {
+             logger.warn("Could not refresh associated domains for $bundleId", e)
++            null
+         }
+-    }
++
++    private fun watchAssociatedDomainDownloads(deviceId: String, domains: List<String>) = AssociatedDomainsRefresher.streamDownloads(
++        listOf(
++            "xcrun", "simctl", "spawn", deviceId, "log", "stream", "--level", "debug", "--style", "ndjson",
++            "--predicate", AssociatedDomainsRefresher.DOWNLOADS_PREDICATE,
++        ),
++        domains,
++    )
+ 
+     private fun runtimeVersion(deviceId: String): String? {
+         val process = ProcessBuilder("xcrun", "simctl", "getenv", deviceId, "SIMULATOR_RUNTIME_VERSION")
+diff --git a/maestro-ios-driver/src/test/kotlin/util/AssociatedDomainsRefresherTest.kt b/maestro-ios-driver/src/test/kotlin/util/AssociatedDomainsRefresherTest.kt
+index 95817e0a..18af2992 100644
+--- a/maestro-ios-driver/src/test/kotlin/util/AssociatedDomainsRefresherTest.kt
++++ b/maestro-ios-driver/src/test/kotlin/util/AssociatedDomainsRefresherTest.kt
+@@ -1,21 +1,66 @@
+ package util
+ 
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+ import com.google.common.truth.Truth.assertThat
+ import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
+ import org.junit.jupiter.api.io.TempDir
+ import java.nio.file.Path
++import java.time.Instant
++import java.time.ZoneOffset
++import java.time.format.DateTimeFormatter
+ import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.TimeUnit
+ import java.util.concurrent.atomic.AtomicInteger
++import kotlin.concurrent.thread
+ 
+ class AssociatedDomainsRefresherTest {
+ 
+     @TempDir
+     lateinit var tempDir: Path
+ 
++    private val denied = "Request for 'https://example.com/.well-known/apple-app-site-association' denied due to HTTP status 404 on route .wk for task AASA-1 { domain: example.com?mode=developer, bytes: 0, route: .wk }"
++
++    private val downloaded = "Downloaded data for domain example.com?mode=developer (route? .wk)"
++
++    private fun began(domain: String = "example.com") = "Beginning data task AASA-1 { domain: $domain?mode=developer, bytes: 0, route: .wk }"
++
++    private fun log(vararg messages: String): List<String> = events(messages.map { mapOf("eventMessage" to it) })
++
++    private fun events(events: List<Map<String, String>>): List<String> {
++        val log = tempDir.resolve("log").toFile()
++        log.writeText(events.joinToString("") { jacksonObjectMapper().writeValueAsString(it) + "\n" })
++        return listOf("sh", "-c", "echo Filtering; sleep 0.3; cat '$log'; exec sleep 30")
++    }
++
++    private fun at(time: Instant, message: String) = mapOf(
++        "timestamp" to DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSSZ").withZone(ZoneOffset.ofHours(-3)).format(time),
++        "eventMessage" to message,
++    )
++
++    private fun awaitMs(downloads: AssociatedDomainsRefresher.Downloads): Long {
++        val started = System.nanoTime()
++        downloads.await()
++        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
++    }
++
+     private val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+     private var runtime: String? = "27.2"
+ 
++    private val downloads = object : AssociatedDomainsRefresher.Downloads {
++        override fun uninstalled() {
++            calls += "uninstalled"
++        }
++
++        override fun await() {
++            calls += "wait"
++        }
++
++        override fun close() {
++            calls += "stop"
++        }
++    }
++
+     private val refresher = AssociatedDomainsRefresher(
+         runtimeVersion = { calls += "runtime"; runtime },
+         openUrl = { _, url ->
+@@ -23,7 +68,7 @@ class AssociatedDomainsRefresherTest {
+             if ("fails" in url) throw IllegalStateException("openurl failed")
+         },
+         terminate = { _, bundleId -> calls += "terminate $bundleId" },
+-        wait = { calls += "wait" },
++        watchDownloads = { _, domains -> calls += "watch ${domains.joinToString()}"; downloads },
+     )
+ 
+     @Test
+@@ -86,7 +131,7 @@ class AssociatedDomainsRefresherTest {
+                 if ("fails" in url) throw IllegalStateException("openurl failed")
+             },
+             terminate = { _, bundleId -> calls += "terminate $bundleId" },
+-            wait = { calls += "wait" },
++            watchDownloads = { _, domains -> calls += "watch ${domains.joinToString()}"; downloads },
+         )
+ 
+         refresher.refresh("UDID", "com.example", app)
+@@ -94,9 +139,9 @@ class AssociatedDomainsRefresherTest {
+         assertThat(othersStartedDuringFirst).isFalse()
+         assertThat(maxActive.get()).isEqualTo(8)
+         val close = listOf("terminate com.example", "terminate com.apple.mobilesafari")
+-        assertThat(calls.take(2)).containsExactly("runtime", "open https://first.example.com/__maestro_swc_refresh").inOrder()
+-        assertThat(calls.subList(2, 11)).containsExactlyElementsIn(others.map { "open https://$it/__maestro_swc_refresh" })
+-        assertThat(calls.drop(11)).containsExactlyElementsIn(close + "wait" + close).inOrder()
++        assertThat(calls.take(4)).containsExactly("runtime", "watch ${(listOf("first.example.com") + others).joinToString()}", "uninstalled", "open https://first.example.com/__maestro_swc_refresh").inOrder()
++        assertThat(calls.subList(4, 13)).containsExactlyElementsIn(others.map { "open https://$it/__maestro_swc_refresh" })
++        assertThat(calls.drop(13)).containsExactlyElementsIn(close + "wait" + close + "stop").inOrder()
+ 
+         // The runtime is looked up once per device.
+         calls.clear()
+@@ -104,6 +149,188 @@ class AssociatedDomainsRefresherTest {
+         assertThat(calls).doesNotContain("runtime")
+     }
+ 
++    @Test
++    fun `watches swcd before the reinstall and waits for its downloads only in the refresh`() {
++        val refresh = refresher.watch("UDID", "com.example", fakeApp("webcredentials:example.com"))
++        assertThat(calls).containsExactly("runtime", "watch example.com").inOrder()
++
++        calls.clear()
++        refresh.uninstalled()
++        assertThat(calls).containsExactly("uninstalled")
++
++        calls.clear()
++        refresh.use { it() }
++        val close = listOf("terminate com.example", "terminate com.apple.mobilesafari")
++        assertThat(calls).containsExactlyElementsIn(listOf("open https://example.com/__maestro_swc_refresh") + close + "wait" + close + "stop").inOrder()
++    }
++
++    @Test
++    fun `stops watching swcd when the reinstall fails before the refresh`() {
++        assertThrows<IllegalStateException> {
++            refresher.watch("UDID", "com.example", fakeApp("webcredentials:example.com")).use { throw IllegalStateException("install failed") }
++        }
++
++        assertThat(calls).containsExactly("runtime", "watch example.com", "stop").inOrder()
++    }
++
++    @Test
++    fun `still refreshes, without waiting, when swcd cannot be watched`() {
++        val refresher = AssociatedDomainsRefresher(
++            runtimeVersion = { "27.2" },
++            openUrl = { _, url -> calls += "open $url" },
++            terminate = { _, bundleId -> calls += "terminate $bundleId" },
++            watchDownloads = { _, _ -> throw IllegalStateException("log stream failed") },
++        )
++
++        refresher.refresh("UDID", "com.example", fakeApp("webcredentials:example.com"))
++
++        val close = listOf("terminate com.example", "terminate com.apple.mobilesafari")
++        assertThat(calls).containsExactlyElementsIn(listOf("open https://example.com/__maestro_swc_refresh") + close + close).inOrder()
++    }
++
++    @Test
++    fun `reads the host of each domain swcd starts, downloads or is denied from its log`() {
++        assertThat(AssociatedDomainsRefresher.beganDomain(began())).isEqualTo("example.com")
++        assertThat(AssociatedDomainsRefresher.beganDomain(began("www.example.com").replace("?mode=developer", ""))).isEqualTo("www.example.com")
++        assertThat(AssociatedDomainsRefresher.beganDomain(downloaded)).isNull()
++        assertThat(AssociatedDomainsRefresher.downloadedDomain(downloaded)).isEqualTo("example.com")
++        assertThat(AssociatedDomainsRefresher.downloadedDomain("Downloaded data for domain www.example.com (route? .wk)")).isEqualTo("www.example.com")
++        assertThat(AssociatedDomainsRefresher.downloadedDomain(began())).isNull()
++        assertThat(AssociatedDomainsRefresher.deniedDomain(denied)).isEqualTo("example.com")
++        assertThat(AssociatedDomainsRefresher.deniedDomain(downloaded)).isNull()
++    }
++
++    @Test
++    fun `reads the time of a log line`() {
++        assertThat(AssociatedDomainsRefresher.loggedAt("2026-11-30 14:59:24.327123-0300")).isEqualTo(Instant.parse("2026-11-30T17:59:24.327123Z"))
++        assertThat(AssociatedDomainsRefresher.loggedAt("2026-11-30 17:59:24+0000")).isEqualTo(Instant.parse("2026-11-30T17:59:24Z"))
++        assertThat(AssociatedDomainsRefresher.loggedAt("yesterday")).isNull()
++    }
++
++    @Test
++    fun `streams each log line the wait reads`() {
++        val messages = listOf(began(), downloaded, denied)
++        val clauses = Regex("""eventMessage (BEGINSWITH|CONTAINS|ENDSWITH) "([^"]+)"""").findAll(AssociatedDomainsRefresher.DOWNLOADS_PREDICATE).toList()
++
++        val matches = { clause: MatchResult, message: String ->
++            val (operator, text) = clause.destructured
++            when (operator) {
++                "BEGINSWITH" -> message.startsWith(text)
++                "ENDSWITH" -> message.endsWith(text)
++                else -> message.contains(text)
++            }
++        }
++
++        assertThat(clauses).hasSize(messages.size)
++        clauses.forEach { clause -> assertThat(messages.filter { matches(clause, it) }).hasSize(1) }
++        messages.forEach { message -> assertThat(clauses.any { matches(it, message) }).isTrue() }
++    }
++
++    @Test
++    fun `stops a live but silent log stream at the start deadline`() {
++        val started = System.nanoTime()
++
++        assertThrows<IllegalStateException> {
++            AssociatedDomainsRefresher.streamDownloads(listOf("sh", "-c", "exec sleep 30"), listOf("example.com"), startTimeoutMs = 200)
++        }
++
++        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(5_000)
++    }
++
++    @Test
++    fun `stops the log stream when its start is interrupted`() {
++        val pidFile = tempDir.resolve("pid").toFile()
++        val caller = Thread.currentThread()
++        thread {
++            while (!pidFile.exists() || pidFile.readText().isBlank()) Thread.sleep(10)
++            caller.interrupt()
++        }
++
++        assertThrows<InterruptedException> {
++            AssociatedDomainsRefresher.streamDownloads(listOf("sh", "-c", "echo $$ > '$pidFile'; exec sleep 30"), listOf("example.com"))
++        }
++
++        val stream = ProcessHandle.of(pidFile.readText().trim().toLong())
++        assertThat(stream.map { it.onExit().get(5, TimeUnit.SECONDS).isAlive }.orElse(false)).isFalse()
++    }
++
++    @Test
++    fun `fails at once when the log stream ends before its first line`() {
++        val started = System.nanoTime()
++
++        assertThrows<IllegalStateException> {
++            AssociatedDomainsRefresher.streamDownloads(listOf("sh", "-c", "exit 1"), listOf("example.com"))
++        }
++
++        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(5_000)
++    }
++
++    @Test
++    fun `waits until swcd has downloaded every domain`() {
++        val command = log(began(), began("other.example.com"), downloaded)
++
++        AssociatedDomainsRefresher.streamDownloads(command, listOf("example.com")).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isLessThan(5_000)
++        }
++        AssociatedDomainsRefresher.streamDownloads(command, listOf("example.com", "other.example.com"), timeoutMs = 1_000).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isAtLeast(900)
++        }
++    }
++
++    @Test
++    fun `stops waiting for a domain once swcd is denied its file`() {
++        val command = log(began(), denied, began("other.example.com"), downloaded.replace("example.com", "other.example.com"))
++
++        AssociatedDomainsRefresher.streamDownloads(command, listOf("example.com", "other.example.com")).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isLessThan(5_000)
++        }
++    }
++
++    @Test
++    fun `takes a download or denial only after swcd starts downloading that domain again`() {
++        val command = log(downloaded, denied, began("other.example.com"), downloaded, denied)
++
++        AssociatedDomainsRefresher.streamDownloads(command, listOf("example.com"), timeoutMs = 1_000).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isAtLeast(900)
++        }
++    }
++
++    @Test
++    fun `takes only downloads that swcd begins after the uninstall`() {
++        val now = Instant.now()
++        val old = listOf(at(now.minusSeconds(5), began()), at(now.minusSeconds(5), downloaded))
++        val new = listOf(at(now.plusSeconds(60), began()), at(now.plusSeconds(60), downloaded))
++
++        AssociatedDomainsRefresher.streamDownloads(events(old), listOf("example.com"), timeoutMs = 1_000).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isAtLeast(900)
++        }
++        AssociatedDomainsRefresher.streamDownloads(events(old + new), listOf("example.com"), timeoutMs = 1_000).use { downloads ->
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isLessThan(900)
++        }
++        AssociatedDomainsRefresher.streamDownloads(log(began(), downloaded), listOf("example.com"), timeoutMs = 1_000).use { downloads ->
++            Thread.sleep(800)
++            downloads.uninstalled()
++            assertThat(awaitMs(downloads)).isAtLeast(900)
++        }
++    }
++
++    @Test
++    fun `stops waiting when the log stream breaks while it is read`() {
++        val downloads = AssociatedDomainsRefresher.streamDownloads(listOf("sh", "-c", "exec yes '{}'"), listOf("example.com"))
++        downloads.close()
++
++        val started = System.nanoTime()
++        downloads.await()
++
++        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(5_000)
++    }
++
+     @Test
+     fun `does nothing before iOS 27, without webcredentials domains or HTTPS callbacks, or when the runtime is unknown`() {
+         refresher.refresh("UDID-27", "com.example", fakeApp("applinks:example.com"))
+-- 
+2.43.0
+
