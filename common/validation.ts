@@ -42,6 +42,12 @@ export const Credential = pipe(
     y: pipe(Hash, title("Credential public key y coordinate")),
     rpId: optional(pipe(string(), title("Relying party identifier the passkey is bound to"))),
     salt: optional(pipe(Address, title("Credential salt"))),
+    signer: optional(
+      pipe(
+        object({ x: pipe(Hash, title("Signer x coordinate")), y: pipe(Hash, title("Signer y coordinate")) }),
+        title("Public key of the passkey that signs, when it is another owner of the account"),
+      ),
+    ),
   }),
   title("WebAuthn passkey metadata"),
 );
