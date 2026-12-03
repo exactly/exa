@@ -4,5 +4,5 @@ config:
   exa:activityMinimum: 1
   exa:apiMinimum: 1
   exa:blockMinimum: 1
-  exa:disabled: [bridge, chat, panda, pax, pay]
+  exa:disabled: [bridge, chat, pax, pay]
   exa:whatsappPhoneNumberId: "1287864854409817"
