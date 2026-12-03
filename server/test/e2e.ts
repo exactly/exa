@@ -7,6 +7,7 @@ import "./mocks/sentry";
 import "./mocks/wallet";
 
 import { serve } from "@hono/node-server";
+import { vValidator } from "@hono/valibot-validator";
 import {
   ExtendedKeyUsage,
   ExtendedKeyUsageExtension,
@@ -31,12 +32,13 @@ import path from "node:path";
 import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parse } from "valibot";
+import { array, object, parse, string, tuple } from "valibot";
 import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
+import emv from "@exactly/common/emv";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
 import { chains } from "./anvil";
@@ -76,6 +78,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { InferInput, InferOutput } from "valibot";
 
+const documents = vi.hoisted(() => new Map<string, [string, string][]>());
 const links = vi.hoisted(() => new Map<string, { done: boolean; token: number }>());
 
 describe("e2e", () => {
@@ -321,6 +324,14 @@ describe("e2e", () => {
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
           app.route("/e2e/lifi", lifi(chains));
           app.route("/e2e/updates", updates(root));
+          app.post(
+            "/e2e/documents",
+            vValidator("json", object({ credential: string(), ids: array(tuple([string(), string()])) })),
+            (c) => {
+              documents.set(c.req.valid("json").credential, c.req.valid("json").ids);
+              return c.json({ code: "ok" });
+            },
+          );
           app.get("/e2e/credential", async (c) => {
             const credential = await database.query.credentials.findFirst({
               columns: { id: true },
@@ -1099,6 +1110,29 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             : { onramp: { currencies: original.CurrenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
         ),
       ),
+      getMinimum: vi.fn().mockResolvedValue("0.01"),
+      getSettlement: vi.fn().mockResolvedValue("0x000000000000000000000000000000000000bEEF"),
+      lockPayment: vi
+        .fn()
+        .mockImplementation(({ amount, paymentDestination, sender }: InferInput<typeof original.PaymentLock>) => {
+          const qr = emv(paymentDestination);
+          const total = amount ?? qr?.amount;
+          return Promise.resolve({
+            code: total && crypto.randomUUID(),
+            type: "QR3",
+            companyId: "company",
+            userId: "user",
+            userNumberId: "1",
+            sender: { legalId: sender.legalId },
+            paymentRecipientName: qr?.merchant,
+            paymentAsset: qr?.currency ?? "ARS",
+            paymentAssetAmount: total ?? "0",
+            paymentPrice: "1400",
+            paymentAgainstAmount: (Number(total ?? 0) / 1400).toFixed(6),
+            expireAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+            creationTime: new Date().toISOString(),
+          });
+        }),
       getQuote: vi
         .fn()
         .mockImplementation((coinPair: string) =>
@@ -1135,7 +1169,62 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
 
 async function mockAccount(referenceId: string) {
   return (await approved(referenceId))
-    ? { id: `act_${referenceId}`, type: "account" as const, attributes: { "country-code": "AR", fields: {} } }
+    ? {
+        id: `act_${referenceId}`,
+        type: "account" as const,
+        attributes: {
+          "address-city": "Buenos Aires",
+          "address-postal-code": "C1043",
+          "address-street-1": "Corrientes 1000",
+          "address-street-2": null,
+          "address-subdivision": "C",
+          birthdate: "1990-01-01",
+          "country-code": "AR",
+          "email-address": "test@example.com",
+          "name-first": "Test",
+          "name-last": "Approved",
+          "name-middle": null,
+          "phone-number": "+5491100000000",
+          "social-security-number": null,
+          fields: {
+            accurate_info_confirmation: { value: true },
+            account_opening_disclosure: { value: null },
+            address: {
+              value: {
+                city: { value: "Buenos Aires" },
+                country_code: { value: "AR" },
+                postal_code: { value: "C1043" },
+                street_1: { value: "Corrientes 1000" },
+                street_2: { value: null },
+                subdivision: { value: "C" },
+              },
+            },
+            annual_salary: { value: "100000" },
+            birthdate: { value: "1990-01-01" },
+            economic_activity: { value: "Engineer" },
+            email_address: { value: "test@example.com" },
+            exa_card_tc: { value: true },
+            expected_monthly_volume: { value: "1000" },
+            name: { value: { first: { value: "Test" }, middle: { value: null }, last: { value: "Approved" } } },
+            non_illegal_activities_2: { value: "No" },
+            non_unauthorized_solicitation: { value: true },
+            phone_number: { value: "+5491100000000" },
+            privacy__policy: { value: true },
+            rain_e_sign_consent: { value: true },
+            selfie_photo: { value: { filename: "selfie.jpg", url: "https://exa.localhost/selfie.jpg" } },
+            documents: {
+              value: (documents.get(referenceId) ?? [["id", "AR"]]).map(([idClass, country]) => ({
+                value: {
+                  id_class: { value: idClass },
+                  id_issuing_country: { value: country },
+                  id_number: { value: "30123456" },
+                  id_document_id: { value: "doc_mock" },
+                },
+              })),
+            },
+          },
+        },
+      }
     : undefined;
 }
 
