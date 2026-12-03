@@ -3729,6 +3729,47 @@ describe("pay", () => {
       },
     );
 
+    it("reports a payer with the same number from another country without executing", async () => {
+      const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-country", code);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({
+        ...lock,
+        sender: { ...lock.sender, legalIdNationality: "BR" },
+      });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi.spyOn(manteca, "executePayment");
+
+      const response = await deliver(receipt, withdraw);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({});
+      expect(executePayment).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+        level: "info",
+        fingerprint: ["pay-not-executed", "automatic"],
+        tags: { refund: "automatic", userOpHash: operation.args.userOpHash, cause: "payer" },
+        contexts: {
+          payment: {
+            account: operation.args.sender,
+            userOpHash: operation.args.userOpHash,
+            amount: "2449218",
+            code,
+            cause: "payer",
+            persona: "act_pay",
+            refund: "automatic",
+          },
+        },
+      });
+      await expect(read(operation.args.userOpHash)).resolves.toStrictEqual({
+        id: operation.args.userOpHash,
+        cardId: null,
+        credentialId: "block-pay-country",
+        hashes: [receipt.transactionHash],
+        payload: { type: "pay", bodies: [born(receipt, withdraws)] },
+      });
+    });
+
     it("keeps only the withdraws of a payment in a currency without settlement", async () => {
       const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-currency", code);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });

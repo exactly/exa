@@ -1,6 +1,6 @@
 import "../mocks/sentry";
 
-import { captureException } from "@sentry/core";
+import { captureException, getActiveSpan, type Span } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
 import { parse, ValiError } from "valibot";
 import { hexToBigInt, padHex } from "viem";
@@ -1699,6 +1699,58 @@ describe("manteca utils", () => {
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
       ).rejects.toThrow(new Error(code));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["PAYER_NAME_MISMATCH", { internalStatus: "PAYER_NAME_MISMATCH" }],
+      ["RESTRICTED_NATIONALITY", { internalStatus: "RESTRICTED_NATIONALITY" }],
+      [
+        "INVALID_LEGAL_ID",
+        { internalStatus: "BAD_REQUEST", errors: ["legalId has wrong value 2099. Value should be 11 digits."] },
+      ],
+    ])("records the %s payer rejection", async (rejection, body) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toThrow(new Error("payer rejected"));
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [new Error(rejection), { level: "warning", fingerprint: ["pay-payer-rejected", rejection] }],
+      ]);
+    });
+
+    it.each([null, ""])("locks when manteca echoes %j as the issuing country", async (legalIdNationality) => {
+      const echoed = {
+        code: "fa44218d-7b3c-4a1e-bc9f-2d5e8f01c3a7",
+        type: "QR3",
+        companyId: "64a1b2c3d4e5f6a7b8c9d0e1",
+        userId: "64a1b2c3d4e5f6a7b8c9d0e2",
+        userNumberId: "12345",
+        sender: { legalId: "12345678", legalIdNationality },
+        paymentAssetAmount: "15000.00",
+        paymentAsset: "ARS",
+        paymentPrice: "1250.50",
+        paymentAgainstAmount: "12.00",
+        expireAt: "2026-02-21T15:30:00.000Z",
+        creationTime: "2026-02-21T15:25:00.000Z",
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(echoed));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).resolves.toStrictEqual(echoed);
       expect(captureException).not.toHaveBeenCalled();
     });
 

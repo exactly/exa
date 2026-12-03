@@ -63,6 +63,7 @@ import {
   decodeNonceKey,
   encodeNonceKey,
   findOperation,
+  isSender,
   payCountry,
   payCurrencies,
   payDocument,
@@ -816,7 +817,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. When manteca rejects the sender for another reason, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
 
@@ -858,6 +859,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "no persona account",
                       "not available",
                       "not supported currency",
+                      "payer rejected",
                     ]),
                     legacy: optional(string()),
                     message: optional(array(string())),
@@ -935,8 +937,9 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           return locked;
         }
         try {
+          let sender = document;
           const settled = await Promise.allSettled([
-            lockWith(document),
+            lockWith(sender),
             manteca.getMinimum(),
             manteca.getSettlements(),
             database
@@ -971,11 +974,20 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             const both = payDocument(documents, country, currencyCountry);
             if (!both) return c.json({ code: "no document" }, 400);
             getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
-            lock = await lockWith(both);
+            sender = both;
+            lock = await lockWith(sender);
             if (lock.paymentAsset !== asset) throw new Error("lock currency changed");
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
+          if (!isSender(sender, lock.sender)) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": "SENDER_MISMATCH" });
+            captureException(new Error("pay sender mismatch"), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", "SENDER_MISMATCH"],
+            });
+            return c.json({ code: "payer rejected" }, 400);
+          }
           if (read.status === "rejected") throw read.reason;
           const payments = read.value;
           const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
@@ -1033,7 +1045,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         } catch (error) {
           if (
             error instanceof Error &&
-            (error.message === "invalid amount" || error.message === "invalid pay" || error.message === "no document")
+            (error.message === "invalid amount" ||
+              error.message === "invalid pay" ||
+              error.message === "no document" ||
+              error.message === "payer rejected")
           ) {
             if (error.message === "no document") captureException(new Error("payer blocked"), { level: "warning" });
             return c.json({ code: error.message }, 400);
