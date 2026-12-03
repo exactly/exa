@@ -13,11 +13,11 @@ import {
   setUser,
   startSpan,
 } from "@sentry/node";
-import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
 import { and, arrayOverlaps, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { setTimeout } from "node:timers/promises";
+import { TimeoutError } from "redis-semaphore";
 import { v5 } from "uuid";
 import * as v from "valibot";
 import {
@@ -78,12 +78,10 @@ import {
   acquireMutex,
   claimMutex,
   collectors,
-  createMutex,
   declineKey,
   declineMessage,
   declineMutex,
   E_DECLINED,
-  getMutex,
   home,
   markup,
   other,
@@ -154,6 +152,8 @@ export default function hook({
   webhook: ReturnType<typeof createHook>;
   webhookKey: string;
 }) {
+  const locks = redis.duplicate({ commandTimeout: 1000 });
+  redis.once("end", () => locks.disconnect());
   const keys = v.parse(v.array(v.pipe(v.string(), v.trim(), v.nonEmpty("panda webhooks"))), webhookKey.split(","));
   async function owner({ userId, companyId }: { companyId?: null | string; userId?: null | string }) {
     if (userId) return eq(credentials.pandaId, userId);
@@ -652,21 +652,17 @@ export default function hook({
             }).catch((error: unknown) => captureException(error, { level: "error" }));
             return c.json({ code: "ok" });
           }
-          const mutex = getMutex(account) ?? createMutex(account);
           const transactionId = payload.body.id;
-          let release: () => void;
+          let release: () => Promise<boolean | undefined>;
           try {
             release = await startSpan({ name: "acquire mutex", op: "panda.mutex" }, () =>
               acquireMutex(
-                mutex,
+                locks,
+                account,
                 transactionId ?? payload.id,
                 transactionId === undefined
                   ? undefined
-                  : () =>
-                      isCreated(database, transactionId, payload.body.spend.cardId).catch((error: unknown) => {
-                        captureException(error, { level: "error" });
-                        return null;
-                      }),
+                  : classifier(database, transactionId, payload.body.spend.cardId),
               ),
             );
           } catch (error: unknown) {
@@ -674,7 +670,7 @@ export default function hook({
               trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "declined", segment);
               return c.json({ code: "declined", rejectionCode: "UNKNOWN" }, 554 as UnofficialStatusCode);
             }
-            if (error === E_TIMEOUT) {
+            if (error instanceof TimeoutError) {
               captureException(error, { level: "fatal", tags: { unhandled: true } });
               trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "mutex-timeout", segment);
               return c.json({ code: "mutex timeout", rejectionCode: "UNKNOWN" }, 554 as UnofficialStatusCode);
@@ -682,7 +678,7 @@ export default function hook({
             trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "unknown-error", segment);
             throw error;
           }
-          setContext("mutex", { locked: mutex.isLocked() });
+          setContext("mutex", { locked: true });
 
           try {
             const { amount, installments, maturity, sign, stamp } = await prepareCollection(
@@ -695,11 +691,9 @@ export default function hook({
               },
             );
             const authorize = async () => {
-              if (payload.body.id) {
-                await within(redis.set(`mode:${payload.body.id}`, card.mode, "EX", 4_838_400), "mode write timeout");
-              } else {
-                release();
-              }
+              await (payload.body.id
+                ? within(redis.set(`mode:${payload.body.id}`, card.mode, "EX", 4_838_400), "mode write timeout")
+                : held(release()));
               trackAuthorized(account, payload, card.mode, card.credential.source, segment);
               return c.json({ code: "ok" });
             };
@@ -716,7 +710,7 @@ export default function hook({
                   captureException(new Error("high risk verification"), { level: "error" });
                 }
               }).catch((error: unknown) => captureException(error, { level: "error" }));
-              release();
+              if (payload.body.id) await held(release());
               return await authorize();
             }
 
@@ -822,7 +816,7 @@ export default function hook({
               const { call, network, trace } = settled;
               setContext("tx", { call, chainId: network.id, trace });
               if (trace.output) {
-                release();
+                const locked = await held(release());
                 const contractError = getContractError(new RawContractError({ data: trace.output }), {
                   abi: [
                     ...exaPluginAbi,
@@ -867,7 +861,7 @@ export default function hook({
                       }
                     // falls through
                     case "InsufficientAccountLiquidity":
-                      setContext("mutex", { locked: mutex.isLocked() });
+                      setContext("mutex", { locked });
                       trackAuthorizationRejected(
                         account,
                         payload,
@@ -917,7 +911,7 @@ export default function hook({
                       ) {
                         break;
                       }
-                      setContext("mutex", { locked: mutex.isLocked() });
+                      setContext("mutex", { locked });
                       trackAuthorizationRejected(
                         account,
                         payload,
@@ -932,7 +926,7 @@ export default function hook({
                         557 as UnofficialStatusCode,
                       );
                     case "Replay":
-                      setContext("mutex", { locked: mutex.isLocked() });
+                      setContext("mutex", { locked });
                       trackAuthorizationRejected(
                         account,
                         payload,
@@ -949,7 +943,7 @@ export default function hook({
                   contexts: { tx: { call, trace } },
                   fingerprint: revertFingerprint(contractError),
                 });
-                setContext("mutex", { locked: mutex.isLocked() });
+                setContext("mutex", { locked });
                 captureException(new Error("tx reverted"), { level: "error", tags: { unhandled: true } });
                 return c.json({ code: "tx reverted", rejectionCode: "UNKNOWN" }, 550 as UnofficialStatusCode);
               }
@@ -960,8 +954,7 @@ export default function hook({
                   fingerprint: ["{{ default }}", "bad collection"],
                   contexts: { tx: { call, trace } },
                 });
-                release();
-                setContext("mutex", { locked: mutex.isLocked() });
+                setContext("mutex", { locked: await held(release()) });
                 trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
                 captureException(new Error("bad collection"), { level: "error", tags: { unhandled: true } });
                 await reject(payload, jsonBody, "bad collection");
@@ -970,16 +963,14 @@ export default function hook({
               return await authorize();
             } catch (error: unknown) {
               captureException(error);
-              release();
-              setContext("mutex", { locked: mutex.isLocked() });
+              setContext("mutex", { locked: await held(release()) });
               trackAuthorizationRejected(account, payload, card.mode, card.credential.source, "panda-error", segment);
               captureException(new Error("unexpected error"), { level: "error", tags: { unhandled: true } });
               await reject(payload, jsonBody, "unexpected error");
               return c.json({ code: "unexpected error", rejectionCode: "UNKNOWN" }, 569 as UnofficialStatusCode);
             }
           } catch (error: unknown) {
-            release();
-            setContext("mutex", { locked: mutex.isLocked() });
+            setContext("mutex", { locked: await held(release()) });
             trackAuthorizationRejected(
               account,
               payload,
@@ -1027,7 +1018,7 @@ export default function hook({
             const account = v.parse(Address, card.credential.account);
             setUser({ id: account });
             if (payload.body.spend.status === "reversed" && payload.body.spend.amount <= 0) {
-              await declineMutex(getMutex(account), payload.body.id);
+              await declineMutex(locks, account, payload.body.id);
             }
             if (
               payload.body.spend.status === "reversed" &&
@@ -1121,10 +1112,17 @@ export default function hook({
               [SENTRY_OP]: "panda.tx.declined",
               ...(payload.body.spend.declinedReason && { "span.description": payload.body.spend.declinedReason }),
             });
-            const mutex = getMutex(account);
-            if (payload.action === "created") await declineMutex(mutex, payload.body.id);
-            if (payload.action === "updated") await declineMutex(mutex, payload.body.id, (incremental) => incremental);
-            setContext("mutex", { locked: mutex?.isLocked() });
+            if (payload.action === "created") {
+              setContext("mutex", { locked: await declineMutex(locks, account, payload.body.id) });
+            }
+            if (payload.action === "updated") {
+              setContext("mutex", {
+                locked: await declineMutex(locks, account, payload.body.id, {
+                  lookup: classifier(database, payload.body.id, payload.body.spend.cardId),
+                  when: (incremental) => incremental,
+                }),
+              });
+            }
 
             const provider = payload.body.spend.declinedReason === "" ? undefined : payload.body.spend.declinedReason;
             const webhookDeclined = declineKey(provider) === "webhook declined";
@@ -1218,17 +1216,22 @@ export default function hook({
           if (payload.body.spend.status !== "pending" && payload.action !== "completed") return c.json({ code: "ok" });
           getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.collect");
 
-          const mutex = getMutex(account);
           let claim: Awaited<ReturnType<typeof claimMutex>>;
           let finished = false;
           let repeated = false;
           try {
-            claim = await claimMutex(mutex, payload.body.id, payload.id, async (incremental) =>
-              incremental
-                ? payload.action === "updated" && payload.body.spend.authorizationUpdateAmount > 0
-                : payload.action === "created" ||
-                  (payload.action === "completed" &&
-                    !(await isCreated(database, payload.body.id, payload.body.spend.cardId))),
+            claim = await claimMutex(
+              locks,
+              account,
+              payload.body.id,
+              payload.id,
+              async (incremental) =>
+                incremental
+                  ? payload.action === "updated" && payload.body.spend.authorizationUpdateAmount > 0
+                  : payload.action === "created" ||
+                    (payload.action === "completed" &&
+                      !(await isCreated(database, payload.body.id, payload.body.spend.cardId))),
+              classifier(database, payload.body.id, payload.body.spend.cardId),
             );
             const [mode, stored, planned] = await Promise.all([
               within(redis.get(`mode:${payload.body.id}`), "mode read timeout"),
@@ -1505,7 +1508,7 @@ export default function hook({
                     fees: network.fees,
                     gas: 5_000_000n,
                     onHash(hash) {
-                      claim?.sent();
+                      claim?.sent().catch((error: unknown) => captureException(error, { level: "error" }));
                       const written = withRetry(() => store(hash, part, partial), {
                         delay: 1000,
                         retryCount: 3,
@@ -2228,8 +2231,7 @@ export default function hook({
               return c.text(error instanceof Error ? error.message : String(error), 569 as UnofficialStatusCode);
             }
           } finally {
-            claim?.settle(finished, repeated);
-            setContext("mutex", { locked: mutex?.isLocked() });
+            if (claim) setContext("mutex", { locked: await held(claim.settle(finished, repeated)) });
           }
         }
         default:
@@ -2432,6 +2434,21 @@ function getCreatedAt(payload: v.InferOutput<typeof Transaction>): string | unde
     default:
       return undefined;
   }
+}
+
+function classifier(database: Database, id: string, cardId: string) {
+  return () =>
+    isCreated(database, id, cardId).catch((error: unknown) => {
+      captureException(error, { level: "error" });
+      return null;
+    });
+}
+
+function held(locked: Promise<boolean | undefined>) {
+  return locked.catch((error: unknown) => {
+    captureException(error, { level: "error" });
+    return true;
+  });
 }
 
 async function isCreated(database: Database, id: string, cardId: string) {
