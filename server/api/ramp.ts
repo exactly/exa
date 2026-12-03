@@ -244,7 +244,9 @@ export default function route({
             }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-            if (mantecaUser.status !== "ACTIVE") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            if (Manteca.classify("user", Manteca.UserStatus, mantecaUser.status, "UNKNOWN") !== "ACTIVE") {
+              return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            }
             try {
               const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = manteca.getDepositDetails(
                 query.currency,
@@ -397,6 +399,9 @@ export default function route({
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
+              if (error instanceof Error && error.message === Manteca.ErrorCodes.MANTECA_USER_INACTIVE) {
+                return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+              }
               if (!(error instanceof Error && error.message === Manteca.ErrorCodes.NO_DOCUMENT)) {
                 captureException(error, { level: "error", contexts: { credential } });
               }

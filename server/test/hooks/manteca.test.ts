@@ -14,6 +14,7 @@ import {
   startSpan,
   type Span,
 } from "@sentry/core";
+import { captureException as captureRejection } from "@sentry/node";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
@@ -79,6 +80,42 @@ describe("manteca hook", () => {
     vi.restoreAllMocks();
   });
 
+  function profile(overrides: object = {}) {
+    return {
+      addresses: { depositAddresses: {}, knownAddresses: [], withdrawAddresses: [] },
+      banking: { accounts: [], addresses: [] },
+      creationTime: "2026-12-02T10:00:00.000-03:00",
+      email: "user@example.com",
+      exchange: "ARGENTINA",
+      externalId: userExternalId,
+      id: "user123",
+      numberId: "456",
+      onboarding: {
+        BANK_ACCOUNT_DEFINITION: { required: false, status: "PENDING" },
+        BASIC_PERSONAL_DATA_DEFINITION: { required: true, status: "COMPLETED" },
+        BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+        EMAIL_VALIDATION: { required: false, status: "PENDING" },
+        EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "PENDING" },
+        FEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" },
+        IDENTITY_DECLARATION: { required: true, status: "COMPLETED" },
+        IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+        IDENTITY_VALIDATION_BUSINESS: { required: false, status: "PENDING" },
+        LEGAL_REPRESENTATIVES_ACTIVE: { required: false, status: "PENDING" },
+        PEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" },
+        POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "COMPLETED" },
+        SECURITY_VALIDATION: { required: true, status: "COMPLETED" },
+        SELFIE_VALIDATION: { required: false, status: "PENDING" },
+        SHAREHOLDERS_ACTIVE: { required: false, status: "PENDING" },
+        TYC_ACCEPTANCE: { required: false, status: "COMPLETED" },
+      },
+      platformStatus: { BROKER: "ONBOARDING", CAMBIO: "ONBOARDING", CRIPTO: "ACTIVE", WALLET: "ACTIVE" }, // cspell:ignore CAMBIO CRIPTO
+      status: "ACTIVE",
+      type: "INDIVIDUAL",
+      updatedAt: "2026-12-02T10:00:30.000-03:00",
+      ...overrides,
+    };
+  }
+
   it("returns 401 with invalid signature on valid payload", async () => {
     const payload = {
       event: "DEPOSIT_DETECTED",
@@ -136,7 +173,8 @@ describe("manteca hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "deprecated" });
   });
 
-  it("returns ok for SYSTEM_NOTICE", async () => {
+  it("returns ok for SYSTEM_NOTICE without type", async () => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = { event: "SYSTEM_NOTICE", data: { message: "system notice" } };
     const response = await appClient.index.$post({
       header: { "md-webhook-signature": createSignature(payload) },
@@ -145,9 +183,140 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaSystemNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", "null"],
+      contexts: { details: { type: null, entityType: null, entity: null } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["SYNTHETIC", "SYNTHETIC_EXPIRED", { id: "synthetic123", externalId: "external123", userExternalId: "account123" }],
+    ["DEPOSIT", "FLAGGED_AS_RISKY", { id: "deposit123", externalId: null, userExternalId: "account123" }],
+    ["WITHDRAW", "NETWORK_CONGESTION", { id: "withdraw123" }],
+    ["DEPOSIT", "WAITING_CONFIRMATIONS", undefined],
+    [null, null, null],
+  ])("captures a %s system notice of %s without personal data", async (entityType, type, entity) => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
+    const payload = {
+      event: "SYSTEM_NOTICE",
+      data: { entityType, entity: entity && { ...entity, userLegalId: "20300000003" }, type, message: "notice" },
+    };
+    const response = await appClient.index.$post({
+      header: { "md-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaSystemNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", String(type)],
+      contexts: { details: { entityType, entity: entity ?? null, type } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a text", "notice", { type: null, entityType: null, entity: null }],
+    ["no data", undefined, { type: null, entityType: null, entity: null }],
+    [
+      "an unexpected entity",
+      { entityType: "DEPOSIT", type: "FLAGGED_AS_RISKY", entity: { id: 1, userLegalId: "20300000003" } },
+      { entityType: "DEPOSIT", type: "FLAGGED_AS_RISKY", entity: null },
+    ],
+    [
+      "unexpected types",
+      { entityType: 1, type: { userLegalId: "20300000003" }, entity: "20300000003" },
+      { entityType: null, type: null, entity: null },
+    ],
+  ])("captures a system notice with %s without the raw data", async (_, data, details) => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
+    const payload = { event: "SYSTEM_NOTICE", data };
+    const response = await appClient.index.$post({
+      header: { "md-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaSystemNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", String(details.type)],
+      contexts: { details },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["USER_BLOCKED", "ARGENTINA", { platform: "GENERAL", expirationDate: "2027-03-21T00:00:00.000Z" }],
+    ["USER_BLOCKED", undefined, { platform: "WALLET", expirationDate: null }],
+    ["USER_UNBLOCKED", "BRAZIL", { platform: "QR" }],
+  ])("captures a %s notice without personal data", async (type, exchange, details) => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
+    const payload = {
+      event: "COMPLIANCE_NOTICE",
+      data: {
+        legalId: "20300000003",
+        exchange,
+        type,
+        message: "the user with legal id 20300000003 changed",
+        payload: details,
+      },
+    };
+    const response = await appClient.index.$post({
+      header: { "md-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaComplianceNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", type],
+      contexts: { details: { type, ...(exchange && { exchange }), ...details } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unknown type", "USER_REVIEWED", { platform: "GENERAL" }],
+    ["a known type of unexpected shape", "USER_BLOCKED", "GENERAL"],
+  ])("captures a compliance notice of %s with its type and exchange", async (_, type, details) => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
+    const payload = {
+      event: "COMPLIANCE_NOTICE",
+      data: {
+        type,
+        exchange: "ARGENTINA",
+        legalId: "20300000003",
+        message: "the user with legal id 20300000003 changed",
+        payload: details,
+      },
+    };
+    const response = await appClient.index.$post({
+      header: { "md-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaComplianceNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", type],
+      contexts: { details: { type, exchange: "ARGENTINA" } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("returns ok for CLOSE_TO_OPERATION_LIMIT notice", async () => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = {
       event: "COMPLIANCE_NOTICE",
       data: {
@@ -165,9 +334,17 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaComplianceNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", "CLOSE_TO_OPERATION_LIMIT"],
+      contexts: { details: { type: "CLOSE_TO_OPERATION_LIMIT", exchange: "ARGENTINA", ...payload.data.payload } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("returns ok for OPERATION_LIMIT_UPDATED notice", async () => {
+    vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = {
       event: "COMPLIANCE_NOTICE",
       data: {
@@ -189,6 +366,13 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+      message: "MantecaComplianceNotice",
+      level: "info",
+      fingerprint: ["{{ default }}", "OPERATION_LIMIT_UPDATED"],
+      contexts: { details: { type: "OPERATION_LIMIT_UPDATED", exchange: "ARGENTINA", ...payload.data.payload } },
+    });
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   describe("pay trace", () => {
@@ -1455,7 +1639,7 @@ describe("manteca hook", () => {
       };
     }
 
-    function post(data: object = {}) {
+    function postSynthetic(data: object = {}) {
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...offrampSynthetic, ...data } };
       return appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -1470,7 +1654,7 @@ describe("manteca hook", () => {
       const { getRampSynthetic, getDeposit, withdrawBalance } = spies({ stages }, network);
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1504,7 +1688,7 @@ describe("manteca hook", () => {
         .mockResolvedValueOnce(Response.json({ id: "withdraw", numberId: "1", amount: "1", status: "PENDING" }));
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1535,7 +1719,7 @@ describe("manteca hook", () => {
       });
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1566,7 +1750,7 @@ describe("manteca hook", () => {
         },
       });
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1594,7 +1778,7 @@ describe("manteca hook", () => {
         },
       });
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1617,7 +1801,7 @@ describe("manteca hook", () => {
         },
       });
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1652,7 +1836,7 @@ describe("manteca hook", () => {
         },
       });
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1687,7 +1871,7 @@ describe("manteca hook", () => {
       const { withdrawBalance } = spies({ userExternalId: "Exactly-argentina" });
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post(data);
+      const response = await postSynthetic(data);
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "credential not found" });
@@ -1706,7 +1890,7 @@ describe("manteca hook", () => {
       const { getRampSynthetic } = spies();
       vi.mocked(captureEvent).mockReturnValueOnce("info");
 
-      const response = await post({ status: "COMPLETED", userExternalId });
+      const response = await postSynthetic({ status: "COMPLETED", userExternalId });
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1728,7 +1912,7 @@ describe("manteca hook", () => {
     it("identifies the user of a refund before capturing anything", async () => {
       spies();
 
-      const response = await post({ userExternalId });
+      const response = await postSynthetic({ userExternalId });
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1745,7 +1929,7 @@ describe("manteca hook", () => {
     ])("doesn't read %s", async (_, data) => {
       const { getRampSynthetic, withdrawBalance } = spies();
 
-      const response = await post(data);
+      const response = await postSynthetic(data);
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1763,7 +1947,7 @@ describe("manteca hook", () => {
       });
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("warning");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1786,7 +1970,7 @@ describe("manteca hook", () => {
       const { getDeposit, withdrawBalance } = spies({ stages });
       vi.mocked(captureEvent).mockReturnValueOnce("info");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1808,7 +1992,7 @@ describe("manteca hook", () => {
       const { getDeposit, withdrawBalance } = spies({ stages: { ...offrampSynthetic.stages, "4": refund } });
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1828,7 +2012,7 @@ describe("manteca hook", () => {
       const { getDeposit, withdrawBalance } = spies({ userExternalId: user });
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "credential not found" });
@@ -1865,7 +2049,7 @@ describe("manteca hook", () => {
       const { withdrawBalance } = spies({ stages }, network);
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1890,7 +2074,7 @@ describe("manteca hook", () => {
       const mocks = spies();
       mocks[name].mockRejectedValue(new Error("manteca down"));
 
-      const response = await post();
+      const response = await postSynthetic();
 
       expect(response.status).toBe(500);
       expect(mocks.getDeposit).toHaveBeenCalledTimes(deposits);
@@ -3187,184 +3371,303 @@ describe("manteca hook", () => {
     });
   });
 
-  describe("when a user onboarding is updated", () => {
-    it("tracks and notifies when user is active and identity validation is completed", async () => {
+  describe("when a user is updated", () => {
+    const activation = v5("https://exact.ly/manteca-user/user123/active", v5.URL);
+    const tracked = {
+      messageId: activation,
+      userId: account,
+      event: "RampAccount",
+      properties: { provider: "manteca", source: null },
+    };
+    const notification = {
+      userId: account,
+      headings: t("Fiat onramp activated"),
+      contents: t("Your fiat onramp account has been activated"),
+      idempotencyKey: activation,
+    };
+    const brazilian = {
+      exchange: "BRAZIL",
+      onboarding: {
+        BASIC_PERSONAL_DATA_DEFINITION: { required: true, status: "COMPLETED" },
+        EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "PENDING" },
+        IDENTITY_VALIDATION: { required: false, status: "IN_PROGRESS" },
+      },
+      platformStatus: { BROKER: "ONBOARDING", CAMBIO: "ONBOARDING", CRIPTO: "ACTIVE", WALLET: "ONBOARDING" }, // cspell:ignore CAMBIO CRIPTO
+    };
+
+    it("tracks and notifies when the crypto platform becomes active", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
-      const sendPushNotification = sendPushNotificationMock;
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["IDENTITY_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ACTIVE",
-            onboarding: { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" as const } },
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
+
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
       });
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(segment.track).toHaveBeenCalledWith({
-        userId: account,
-        event: "RampAccount",
-        properties: { provider: "manteca", source: null },
-      });
-      expect(sendPushNotification).toHaveBeenCalledWith({
-        userId: account,
-        headings: t("Fiat onramp activated"),
-        contents: t("Your fiat onramp account has been activated"),
-        idempotencyKey: v5("https://exact.ly/manteca-user/user123/active", v5.URL),
-      });
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("captures onboarding notification errors", async () => {
+    it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("tracks without notifying when the exchange has no onramp currencies", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ exchange: "CHILE" }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("tracks and notifies when a legacy update completes identity validation for an active user", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post({
+          event: "USER_ONBOARDING_UPDATE",
+          data: { updatedTasks: ["IDENTITY_VALIDATION"], user: profile({ platformStatus: undefined }) },
+        }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keys the legacy and crypto activation events of a user alike", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() });
+      await post({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks: ["IDENTITY_VALIDATION"], user: profile() } });
+
+      expect(vi.mocked(segment.track).mock.calls).toStrictEqual([[tracked], [tracked]]);
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[notification], [notification]]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("activates with only the fields it reads", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      const data = {
+        id: "user123",
+        externalId: userExternalId,
+        exchange: "ARGENTINA",
+        status: "ACTIVE",
+        platformStatus: { CRIPTO: "ACTIVE" }, // cspell:ignore CRIPTO
+      };
+
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data })).resolves.toStrictEqual({ code: "ok" });
+
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(["id", "exchange", "status"])("rejects an activation without %s", async (key) => {
+      const findFirst = vi.spyOn(database.query.credentials, "findFirst");
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ [key]: undefined }) }),
+      ).resolves.toMatchObject({ code: "bad manteca" });
+
+      expect(captureRejection).toHaveBeenCalledExactlyOnceWith(
+        new Error("bad manteca"),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "bad manteca"] }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+      expect(findFirst).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("reports an activation without external id as an invalid account address", async () => {
+      const findFirst = vi.spyOn(database.query.credentials, "findFirst");
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ externalId: undefined }) }),
+      ).resolves.toStrictEqual({ code: "invalid account address" });
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
+        level: "error",
+        contexts: {
+          details: {
+            event: "USER_CRIPTO_STATUS_UPDATE",
+            id: "user123",
+            exchange: "ARGENTINA",
+            status: "ACTIVE",
+            platformStatus: { CRIPTO: "ACTIVE" }, // cspell:ignore CRIPTO
+            userExternalId: undefined,
+          },
+        },
+      });
+      expect(findFirst).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it.each(["ONBOARDING", "INACTIVE"])("does not track or notify a user in %s", async (status) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ status }) })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("captures activation notification errors", async () => {
       const error = new Error("push failed");
       vi.spyOn(segment, "track").mockReturnValue();
       sendPushNotificationMock.mockRejectedValueOnce(error);
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["IDENTITY_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ACTIVE",
-            onboarding: { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" as const } },
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
-      });
 
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
       await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
 
-      expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
     });
 
-    it("does not track or notify when updated task is not identity validation", async () => {
+    it("reports an onboarding update for an account without a credential", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
-      const sendPushNotification = sendPushNotificationMock;
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["EMAIL_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ACTIVE",
-            onboarding: { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" as const } },
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
-      });
+      const missing = "0x9999999999999999999999999999999999999999";
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(
+        post({
+          event: "USER_ONBOARDING_UPDATE",
+          data: { updatedTasks: ["IDENTITY_VALIDATION"], user: profile({ externalId: missing.slice(2) }) },
+        }),
+      ).resolves.toStrictEqual({ code: "credential not found" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: missing });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("credential not found"), {
+        level: "error",
+        contexts: { details: { account: missing } },
+      });
       expect(segment.track).not.toHaveBeenCalled();
-      expect(sendPushNotification).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("does not track or notify when identity validation task is not completed", async () => {
+    it("rejects an onboarding update with an unexpected shape", async () => {
+      const findFirst = vi.spyOn(database.query.credentials, "findFirst");
       vi.spyOn(segment, "track").mockReturnValue();
-      const sendPushNotification = sendPushNotificationMock;
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["IDENTITY_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ACTIVE",
-            onboarding: { IDENTITY_VALIDATION: { required: true, status: "IN_PROGRESS" as const } },
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
+
+      await expect(post({ event: "USER_ONBOARDING_UPDATE", data: "update" })).resolves.toMatchObject({
+        code: "bad manteca",
       });
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureRejection).toHaveBeenCalledExactlyOnceWith(
+        new Error("bad manteca"),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "bad manteca"] }),
+      );
+      expect(findFirst).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
       expect(segment.track).not.toHaveBeenCalled();
-      expect(sendPushNotification).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("does not track or notify when identity validation is missing from onboarding", async () => {
+    it.each([
+      ["an inactive user", ["IDENTITY_VALIDATION"], { status: "INACTIVE" }],
+      ["an unrelated task update", ["EMAIL_VALIDATION"], {}],
+      [
+        "an identity validation in progress",
+        ["IDENTITY_VALIDATION"],
+        { onboarding: { IDENTITY_VALIDATION: { required: true, status: "IN_PROGRESS" } } },
+      ],
+      ["a missing identity validation", ["IDENTITY_VALIDATION"], { onboarding: {} }],
+    ])("ignores a legacy onboarding update with %s", async (_, updatedTasks, overrides) => {
       vi.spyOn(segment, "track").mockReturnValue();
-      const sendPushNotification = sendPushNotificationMock;
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["IDENTITY_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ACTIVE",
-            onboarding: {},
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
-      });
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(
+        post({ event: "USER_ONBOARDING_UPDATE", data: { updatedTasks, user: profile(overrides) } }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(captureException).not.toHaveBeenCalled();
       expect(segment.track).not.toHaveBeenCalled();
-      expect(sendPushNotification).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("does not track or notify when user status is not active", async () => {
+    it.each([
+      ["an expired task", { onboarding: { IDENTITY_VALIDATION: { required: true, status: "EXPIRED" } } }],
+      [
+        "a task without the required flag",
+        { onboarding: { BASIC_PERSONAL_DATA_DEFINITION_VA: { status: "COMPLETED" } } },
+      ],
+    ])("accepts an active user with %s", async (_, overrides) => {
       vi.spyOn(segment, "track").mockReturnValue();
-      const sendPushNotification = sendPushNotificationMock;
-      const payload = {
-        event: "USER_ONBOARDING_UPDATE",
-        data: {
-          updatedTasks: ["IDENTITY_VALIDATION"],
-          user: {
-            id: "user123",
-            numberId: "456",
-            externalId: userExternalId,
-            exchange: "ARGENTINA",
-            status: "ONBOARDING",
-            onboarding: { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" as const } },
-          },
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
+
+      await expect(post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile(overrides) })).resolves.toStrictEqual({
+        code: "ok",
       });
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
+      expect(sendPushNotificationMock).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an onboarding crypto platform", { CRIPTO: "ONBOARDING", WALLET: "ACTIVE" }], // cspell:ignore CRIPTO
+      ["no crypto platform status", { WALLET: "ACTIVE" }],
+      ["no platform status", undefined],
+    ])("does not track or notify an active user with %s", async (_, platformStatus) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ platformStatus }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(segment.track).not.toHaveBeenCalled();
-      expect(sendPushNotification).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["user", "USER_CRIPTO_STATUS_UPDATE", { status: "REVIEWING" }, 0],
+      ["user", "USER_ONBOARDING_UPDATE", { status: "REVIEWING" }, 0],
+      ["exchange", "USER_CRIPTO_STATUS_UPDATE", { exchange: "REVIEWING" }, 1],
+      ["exchange", "USER_ONBOARDING_UPDATE", { exchange: "REVIEWING" }, 1],
+    ])("warns once about an unknown %s on %s after identifying it", async (field, event, overrides, trackedCount) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        post(
+          event === "USER_ONBOARDING_UPDATE"
+            ? { event, data: { updatedTasks: ["IDENTITY_VALIDATION"], user: profile(overrides) } }
+            : { event, data: profile(overrides) },
+        ),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", field, "REVIEWING"],
+        contexts: { manteca: { field, value: "REVIEWING" } },
+      });
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(vi.mocked(setUser).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(captureException).mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(vi.mocked(segment.track).mock.calls).toStrictEqual(trackedCount ? [[tracked]] : []);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
   });
 
@@ -3629,6 +3932,15 @@ const companyOrder = {
   userExternalId: "Exactly-argentina",
   userNumberId: "100114168",
 };
+
+async function post(payload: object) {
+  const response = await appClient.index.$post({
+    header: { "md-webhook-signature": createSignature(payload) },
+    json: payload as never,
+  });
+  expect(response.status).toBe(200);
+  return response.json();
+}
 
 function operation(sender: string) {
   return {
