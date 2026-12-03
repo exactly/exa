@@ -781,6 +781,7 @@
   "Pending operations → {{count}}_one": "Operación pendiente → {{count}}",
   "Pending operations → {{count}}_other": "Operaciones pendientes → {{count}}",
   "Pending operations": "Operaciones pendientes",
+  "Pending request...": "Solicitud pendiente...",
   "Performance is variable, not guaranteed, and powered by <protocol>Exactly Protocol</protocol>. Yields depend on protocol performance and network activity. Past performance does not guarantee future results.": "El rendimiento es variable, no está garantizado y es impulsado por <protocol>Exactly Protocol</protocol>. Los rendimientos dependen del desempeño del protocolo y de la actividad de la red. El rendimiento pasado no garantiza resultados futuros.",
   "Pesos": "Pesos",
   "Pesos, dollars, or euros": "Pesos, dólares o euros",

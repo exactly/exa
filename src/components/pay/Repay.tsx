@@ -132,7 +132,7 @@ export default function Repay() {
   });
 
   const proposalManager = useProposalManager(chainId);
-  const proposalPreview = useProposalPreview({ account, chainId });
+  const proposalPreview = useProposalPreview({ account, chainId, poll: true });
   const proposalPreviewFailed = !!proposalPreview.error && proposalPreview.delay === undefined;
   const proposalPreviewToastedRef = useRef(false);
   const [retryingProposalPreview, setRetryingProposalPreview] = useState(false);
@@ -528,6 +528,8 @@ export default function Repay() {
       estimateError,
     none: null,
   }[mode];
+  const { preview } = proposalPreview;
+  const queued = (mode === "repay" || mode === "crossRepay") && !!preview && preview.queueNonce > preview.nonce;
   const isSimulating = {
     repay: isSimulatingRepay,
     crossRepay: isSimulatingCrossRepay,
@@ -539,6 +541,7 @@ export default function Repay() {
   useEffect(() => {
     if (
       !simulationError ||
+      queued ||
       !route?.tool ||
       !(simulationError instanceof ContractFunctionExecutionError) ||
       !(simulationError.cause instanceof ContractFunctionRevertedError) ||
@@ -548,7 +551,7 @@ export default function Repay() {
     }
     if (expired()) return;
     addDeniedExchange(route.tool);
-  }, [addDeniedExchange, route?.tool, simulationError]);
+  }, [addDeniedExchange, queued, route?.tool, simulationError]);
 
   const isPending = mode === "external" ? isExternalRepaying : isRepaying;
   const isSuccess = mode === "external" ? isExternalRepaySuccess : isRepaySuccess;
@@ -567,13 +570,14 @@ export default function Repay() {
   const needsRoute = mode === "crossRepay" || mode === "external";
   const disabled =
     mode === "none" ||
+    queued ||
     repayAssets === 0n ||
     isSimulating ||
     !!simulationError ||
     (needsRoute && (!route || quoteExpired)) ||
     !!shortfall;
   const loading =
-    isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
+    queued || isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
   const dueDateFormatted = useMemo(
     () =>
       maturity
@@ -588,6 +592,7 @@ export default function Repay() {
 
   const handleButtonText = () => {
     if (repayAssets === 0n) return t("Enter amount");
+    if (queued) return t("Pending request...");
     if (simulationError || shortfall) return t("Cannot proceed");
     if (loading) return t("Please wait...");
     return t("Confirm payment");
