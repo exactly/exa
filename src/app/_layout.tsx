@@ -133,11 +133,12 @@ const userFeedback = feedbackIntegration({
     },
   },
 });
+const local = __DEV__ || (e2e && !process.env.EXPO_PUBLIC_CI);
 init({
   release,
   dsn:
     process.env.EXPO_PUBLIC_SENTRY_DSN ??
-    (__DEV__
+    (local
       ? `http://spotlight@${Constants.expoConfig?.hostUri?.split(":")[0] ?? "localhost"}:8969/0`
       : "https://ac8875331e4cecd67dd0a7519a36dfeb@o1351734.ingest.us.sentry.io/4506186349674496"),
   environment: e2e
@@ -203,7 +204,7 @@ init({
     }
     return event;
   },
-  spotlight: e2e || (__DEV__ && !!process.env.EXPO_PUBLIC_SENTRY_DSN),
+  spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
 const useServerFonts = isServer ? useFonts : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
 const useServerAssets = isServer ? useAssets : () => undefined; // eslint-disable-line @eslint-react/no-unnecessary-use-prefix -- ssr conditional
