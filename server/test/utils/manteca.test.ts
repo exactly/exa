@@ -1,6 +1,6 @@
 import "../mocks/sentry";
 
-import { captureException } from "@sentry/core";
+import { captureException, getActiveSpan, type Span } from "@sentry/core";
 import { parse } from "valibot";
 import { hexToBigInt, padHex } from "viem";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
@@ -10,7 +10,7 @@ import { Address } from "@exactly/common/validation";
 
 import createPersona from "../../utils/persona";
 import createManteca, * as Manteca from "../../utils/ramps/manteca";
-import { decodeNonceKey, encodeNonceKey, ErrorCodes, RefundCurrency } from "../../utils/ramps/manteca";
+import { decodeNonceKey, encodeNonceKey, ErrorCodes, payerDocuments, RefundCurrency } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -1341,6 +1341,33 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it.each([null, ""])("locks when manteca echoes %j as the issuing country", async (legalIdNationality) => {
+      const lock = {
+        code: "fa44218d-7b3c-4a1e-bc9f-2d5e8f01c3a7",
+        type: "QR3",
+        companyId: "64a1b2c3d4e5f6a7b8c9d0e1",
+        userId: "64a1b2c3d4e5f6a7b8c9d0e2",
+        userNumberId: "12345",
+        sender: { legalId: "12345678", legalIdNationality },
+        paymentAssetAmount: "15000.00",
+        paymentAsset: "ARS",
+        paymentPrice: "1250.50",
+        paymentAgainstAmount: "12.00",
+        expireAt: "2026-02-21T15:30:00.000Z",
+        creationTime: "2026-02-21T15:25:00.000Z",
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).resolves.toStrictEqual(lock);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it.each([
       [
         ErrorCodes.INVALID_AMOUNT,
@@ -1366,6 +1393,33 @@ describe("manteca utils", () => {
         }),
       ).rejects.toThrow(new Error(code));
       expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["PAYER_BLOCKED", { internalStatus: "PAYER_BLOCKED" }],
+      ["PAYER_NAME_MISMATCH", { internalStatus: "PAYER_NAME_MISMATCH" }],
+      ["RESTRICTED_NATIONALITY", { internalStatus: "RESTRICTED_NATIONALITY" }],
+      [
+        "INVALID_LEGAL_ID",
+        { internalStatus: "BAD_REQUEST", errors: ["legalId has wrong value 2099. Value should be 11 digits."] },
+      ],
+    ])("records the %s payer rejection", async (rejection, body) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toThrow(new Error(ErrorCodes.PAYER_REJECTED));
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [new Error(rejection), { level: "warning", fingerprint: ["pay-payer-rejected", rejection] }],
+      ]);
+      expect(vi.mocked(captureException).mock.calls[0]?.[0]).not.toHaveProperty("cause");
     });
 
     it.each([
@@ -2829,7 +2883,69 @@ describe("manteca utils", () => {
       expect(presignedAttempt).toBe(2);
     });
   });
+
+  describe("payer documents", () => {
+    const documents = ["BR", "AR"].map((country) => ({
+      value: {
+        id_class: { value: "id" },
+        id_number: { value: "123456789" },
+        id_issuing_country: { value: country },
+        id_document_id: { value: `doc_${country}` },
+      },
+    }));
+
+    it.each([
+      ["ARS", ["AR"]],
+      ["BRL", ["AR"]],
+      ["PEN", []],
+      ["", []],
+      [undefined, ["AR"]],
+    ])("picks national ids for %j", (currency, countries) => {
+      expect(payerDocuments(documents, currency)).toStrictEqual(
+        countries.map((legalIdNationality) => ({ legalId: "123456789", legalIdNationality })),
+      );
+    });
+
+    it("puts the newest national id first, then the newest argentine passport", () => {
+      expect(
+        payerDocuments(
+          holdings([
+            ["pp", "AR", "AAA111111"],
+            ["id", "UY", "41111111"],
+            ["pp", "AR", "AAA222222"],
+            ["id", "UY", "42222222"],
+          ]),
+          "BRL",
+        ),
+      ).toStrictEqual([
+        { legalId: "42222222", legalIdNationality: "UY" },
+        { legalId: "41111111", legalIdNationality: "UY" },
+        { legalId: "AAA222222", legalIdNationality: "AR" },
+        { legalId: "AAA111111", legalIdNationality: "AR" },
+      ]);
+    });
+
+    it.each([
+      ["a driver license", "BRL", "dl", "AR"],
+      ["a visa", "BRL", "visa", "AR"],
+      ["a passport of another country", "BRL", "pp", "UY"],
+      ["an argentine passport in pesos", "ARS", "pp", "AR"],
+    ] as const)("leaves out %s", (_, currency, idClass, country) => {
+      expect(payerDocuments(holdings([[idClass, country, "AAA123456"]]), currency)).toStrictEqual([]);
+    });
+  });
 });
+
+function holdings(documents: readonly (readonly [string, string, string])[]) {
+  return documents.map(([idClass, country, number]) => ({
+    value: {
+      id_class: { value: idClass },
+      id_number: { value: number },
+      id_issuing_country: { value: country },
+      id_document_id: { value: `doc_${number}` },
+    },
+  }));
+}
 
 const mockUserBase = {
   id: "123",

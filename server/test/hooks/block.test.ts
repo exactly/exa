@@ -3355,16 +3355,12 @@ describe("pay", () => {
   });
 
   it.each([
-    ["I1234562", "i1234562"],
-    ["30.123.456", "30123456"],
-    ["1234.5678-A", "12345678a"],
-  ])("pays a payer whose document %s manteca returns as %s", async (document, legalId) => {
-    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
-      transactionReceipt(hash, [
-        receiptLog({ receiver: settlement, owner: payer }),
-        operationLog({ sender: payer, nonce }),
-      ]),
-    );
+    ["I1234562", "i1234562", "AR"],
+    ["30.123.456", "30123456", "UY"],
+    ["1234.5678-A", "12345678a", "AR"],
+  ])("pays a payer whose document %s manteca returns as %s from %s", async (document, legalId, country) => {
+    const id = `block-pay-document-${legalId}`;
+    const { receipt, operation, withdraw } = await payOnchain(id, code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
     mockLock(
       Response.json({
@@ -3374,20 +3370,20 @@ describe("pay", () => {
         userId: "6adff3dadff8e3ababa6f482",
         userNumberId: "100114169",
         userExternalId: "Exactly-brazil",
-        sender: { exchange: "ARGENTINA", legalId, name: "ALEXANDER J", surname: "SAMPLE" },
+        sender: { legalId, legalIdNationality: country, name: "ALEXANDER J", surname: "SAMPLE" },
         paymentRecipientName: "TEST USER",
         paymentRecipientLegalId: "123******09",
         paymentAssetAmount: "1.00",
         paymentAsset: "BRL",
         paymentPrice: "5.81800000",
         paymentEffectivePrice: "5.81800004",
-        paymentAgainstAmount: "0.17188037",
+        paymentAgainstAmount: lock.paymentAgainstAmount,
         paymentAgainst: "USDC",
         expireAt: "2026-11-19T10:08:16.000-03:00",
         creationTime: "2026-11-19T10:03:16.778-03:00",
       }),
     );
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
       ...basicAccount,
       attributes: {
         ...basicAccount.attributes,
@@ -3399,7 +3395,7 @@ describe("pay", () => {
                 value: {
                   id_class: { value: "id" },
                   id_number: { value: document },
-                  id_issuing_country: { value: "AR" },
+                  id_issuing_country: { value: country },
                   id_document_id: { value: "doc_id" },
                 },
               },
@@ -3411,11 +3407,71 @@ describe("pay", () => {
     const getSettlement = vi.spyOn(manteca, "getSettlement");
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
 
-    const response = await appClient.index.$post(withLogs([payment]));
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
 
     expect(response.status).toBe(200);
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith(id, "basic");
     expect(getSettlement).not.toHaveBeenCalled();
-    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, userOpHash);
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with an argentine passport", "block-pay-passport", []],
+    ["after a national id outranks the passport of the lock", "block-pay-outranked", [["id", "UY", "123456789"]]],
+  ] as const)("executes a payment outside argentina %s", async (_, id, added) => {
+    const { receipt, operation, withdraw } = await payOnchain(id, code);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({
+      ...lock,
+      paymentAsset: "BRL",
+      sender: { ...lock.sender, legalId: "FZA123456" },
+    });
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+      ...basicAccount,
+      attributes: {
+        ...basicAccount.attributes,
+        fields: {
+          ...basicAccount.attributes.fields,
+          documents: {
+            value: [...added, ["pp", "AR", "FZA123456"] as const].map(([idClass, country, number]) => ({
+              value: {
+                id_class: { value: idClass },
+                id_number: { value: number },
+                id_issuing_country: { value: country },
+                id_document_id: { value: `doc_${idClass}` },
+              },
+            })),
+          },
+        },
+      },
+    });
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith(id, "basic");
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -3474,13 +3530,33 @@ describe("pay", () => {
       { amount: "2449217", cause: "amount", assets: "2449217", lock: "2.44921774" },
     ],
     [
-      "another payer",
+      "a payer with a different document number",
       {},
       basicAccount,
       { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
       { cause: "payer", persona: "act_pay" },
     ],
+    [
+      "a payer without documents",
+      {},
+      {
+        ...basicAccount,
+        attributes: {
+          ...basicAccount.attributes,
+          fields: { ...basicAccount.attributes.fields, documents: { value: [] } },
+        },
+      },
+      lock,
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_pay" }],
+    [
+      "an argentine payment locked with a passport",
+      {},
+      passportAccount,
+      { ...lock, sender: { ...lock.sender, legalId: "AAA123456" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
     ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
@@ -3522,6 +3598,12 @@ describe("pay", () => {
       "another payer",
       {},
       { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
+    [
+      "the same document number from a different issuing country",
+      {},
+      { ...lock, sender: { ...lock.sender, legalId: "30.123.456", legalIdNationality: "UY" } },
       { cause: "payer", persona: "act_pay" },
     ],
   ] as const)("reports %s to another entity without a refund", async (_, override, paymentLock, details) => {
