@@ -7,9 +7,10 @@ config:
   exa:bridgeMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
-  exa:disabled: [business, chat, maturity, panda, pax, pay]
+  exa:disabled: [business, chat, maturity, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
+  exa:pandaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
   exa:valkey: { nodeType: CUSTOM_PICO } # cspell:ignore pico
