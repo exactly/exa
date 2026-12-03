@@ -2024,6 +2024,78 @@ describe("manteca utils", () => {
     }
   });
 
+  describe("getRampSynthetic", () => {
+    it("reads a stage with null deposit ids", async () => {
+      vi.mocked(captureException).mockClear();
+      const synthetic = {
+        id: "6b116d3d5a21fdb97b14b78d",
+        userExternalId: "rampoff", // cspell:ignore rampoff
+        userNumberId: "100117212",
+        stages: { "1": { stageType: "DEPOSIT", legalEntity: "CRYPTO_ARG", depositIds: null } },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reads null optional fields", async () => {
+      const synthetic = {
+        id: "6b116d3d5a21fdb97b14b78d",
+        userExternalId: "rampoff", // cspell:ignore rampoff
+        userNumberId: "100117212",
+        stages: {
+          "4": {
+            stageType: "REFUND",
+            legalEntity: null,
+            assetToRefund: null,
+            amountToRefund: null,
+            internalRefund: null,
+          },
+        },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
+    });
+
+    it("reads the stages of a synthetic", async () => {
+      const synthetic = {
+        id: "6b116d3d5a21fdb97b14b78d",
+        userExternalId: "rampoff", // cspell:ignore rampoff
+        userNumberId: "100117212",
+        stages: {
+          "1": { stageType: "DEPOSIT", legalEntity: "CRYPTO_ARG", depositIds: ["6b116e825a21fdb97b14badf"] },
+          "2": { stageType: "ORDER", legalEntity: "CRYPTO_ARG" },
+          "4": { stageType: "REFUND", assetToRefund: "USDC", amountToRefund: "1.00000000" },
+        },
+      };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/6b116d3d5a21fdb97b14b78d");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+  });
+
+  describe("getDeposit", () => {
+    it("reads a null network", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ network: null }));
+
+      await expect(manteca.getDeposit("6b116e825a21fdb97b14badf")).resolves.toStrictEqual({ network: null });
+    });
+
+    it("reads the network of a deposit", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ id: "6b116e825a21fdb97b14badf", network: "BASE" }));
+
+      await expect(manteca.getDeposit("6b116e825a21fdb97b14badf")).resolves.toStrictEqual({ network: "BASE" });
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/deposits/6b116e825a21fdb97b14badf");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+  });
+
   describe("getRefund", () => {
     const userOpHash = padHex("0x4337", { size: 32 });
 
