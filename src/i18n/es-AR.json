@@ -235,7 +235,7 @@
   "You send": "Enviás",
   "You've reached 90% of your weekly card spending limit.": "Alcanzaste el 90% de tu límite de gasto semanal.",
   "Your account has pending requests. Try upgrading again in a moment.": "Tu cuenta tiene solicitudes pendientes. Intentá actualizar de nuevo en un momento.",
-  "Your account isn't set up on this network yet. Contact support to fix it.": "Tu cuenta aún no está configurada en esta red. Contactá a soporte para resolverlo.",
+  "Your account on {{network}} is being set up automatically, at no cost to you. We wait for low network fees, so this can take a while.": "Tu cuenta en {{network}} se está configurando automáticamente, sin costo para vos. Esperamos a que bajen las comisiones de red, así que puede tardar un poco.",
   "Your assets grow while you spend": "Tus activos crecen mientras gastás",
   "Your balance changed. Check the amount and try again.": "Tu saldo cambió. Revisá el monto e intentalo de nuevo.",
   "Your card is awaiting activation. Follow the steps to enable it.": "Tu tarjeta está a la espera de activación. Seguí los pasos para habilitarla.",

@@ -20,7 +20,7 @@ import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
-import deployedOptions from "../../utils/deployedOptions";
+import deployedOptions, { revalidateUnsupported, stakedOptions } from "../../utils/deployedOptions";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import { presentArticle } from "../../utils/intercom";
 import {
@@ -49,6 +49,7 @@ import InfoSheet from "../shared/InfoSheet";
 import MarketClosedBanner from "../shared/MarketClosedBanner";
 import PriceChart from "../shared/PriceChart";
 import SafeView from "../shared/SafeView";
+import SetupSheet from "../shared/SetupSheet";
 import Skeleton from "../shared/Skeleton";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -77,8 +78,15 @@ export default function Asset() {
   const { address: account } = useAccount({ config: exaConfig });
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const remote = params.success && params.output.chainId !== chain.id ? params.output.chainId : undefined;
-  const { data: deployed } = useQuery(deployedOptions(account, remote));
+  const { data: deployed, isPending: checking } = useQuery(deployedOptions(account, remote));
   const { data: factory } = useQuery(deployedOptions(credential?.factory, remote));
+  const {
+    data: staked,
+    isFetchedAfterMount: stakeChecked,
+    isFetching: stakeFetching,
+    isSuccess: stakeRead,
+  } = useQuery({ ...stakedOptions(credential?.factory, remote), enabled: deployed === false });
+  const settingUp = deployed === false && stakeChecked && stakeRead && !staked;
   const { markets: networkMarkets, loading: networkMarketsLoading } = useNetworkMarkets();
   const { data: market } = useQuery({
     ...statsOptions(params.success ? params.output.chainId : 0, params.success ? params.output.address : ""),
@@ -93,6 +101,7 @@ export default function Asset() {
   });
   const [info, setInfo] = useState<(typeof stats)[number]>();
   const [unsupported, setUnsupported] = useState(false);
+  const [setup, setSetup] = useState(false);
   if (!params.success) return <Redirect href="/(main)/(home)" />;
   const { chainId, address } = params.output;
   const token = tokens?.find(
@@ -215,7 +224,7 @@ export default function Asset() {
                         },
                       },
                     ]),
-                ...(token && (chainId === chain.id || deployed === true)
+                ...(token
                   ? [
                       {
                         key: "sell",
@@ -223,30 +232,39 @@ export default function Asset() {
                         Icon: CircleDollarSign,
                         supported: tradable,
                         onPress: () => {
+                          if (settingUp) {
+                            revalidateUnsupported().catch(reportError);
+                            setSetup(true);
+                            return;
+                          }
                           trade("fromToken", token);
                         },
                       },
                     ]
                   : []),
-                ...(chainId === chain.id || deployed === true
-                  ? [
-                      {
-                        key: "send",
-                        title: t("Send"),
-                        Icon: ArrowUpRight,
-                        supported:
-                          !!advanced || chainId !== chain.id || !!protocol || isSendable(allowlists[chain.id], address),
-                        onPress: () => {
-                          router.push({
-                            pathname: "/send-funds/receiver",
-                            params: { asset: protocol?.market ?? address, fromChain: String(chainId) },
-                          });
-                        },
-                      },
-                    ]
-                  : []),
+                {
+                  key: "send",
+                  title: t("Send"),
+                  Icon: ArrowUpRight,
+                  supported:
+                    !!advanced || chainId !== chain.id || !!protocol || isSendable(allowlists[chain.id], address),
+                  onPress: () => {
+                    if (settingUp) {
+                      revalidateUnsupported().catch(reportError);
+                      setSetup(true);
+                      return;
+                    }
+                    router.push({
+                      pathname: "/send-funds/receiver",
+                      params: { asset: protocol?.market ?? address, fromChain: String(chainId) },
+                    });
+                  },
+                },
               ].map(({ key, title, Icon, supported, onPress }) => {
-                const disabled = supported && key !== "buy" && amount === 0n;
+                const disabled =
+                  key !== "buy" &&
+                  ((supported && amount === 0n) ||
+                    (!!remote && (checking || (deployed === false && stakeFetching && !stakeChecked))));
                 return (
                   <Button.Column
                     key={key}
@@ -380,6 +398,14 @@ export default function Asset() {
         chainName={alchemyChains.get(chainId)?.name ?? chain.name}
         onClose={() => {
           setUnsupported(false);
+        }}
+      />
+      <SetupSheet
+        open={setup}
+        account={account}
+        chainId={chainId}
+        onClose={() => {
+          setSetup(false);
         }}
       />
     </SafeView>

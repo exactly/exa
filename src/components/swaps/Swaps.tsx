@@ -24,7 +24,7 @@ import {
 import { base } from "viem/chains";
 import { useReadContract, useSimulateContract } from "wagmi";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import {
   auditorAbi,
   marketAbi,
@@ -47,6 +47,7 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ChartNoAxesCombined } from "../../generated/icons/ChartNoAxesCombined";
 import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
+import { Clock } from "../../generated/icons/Clock";
 import { Coins } from "../../generated/icons/Coins";
 import { Headset } from "../../generated/icons/Headset";
 import { IdCard } from "../../generated/icons/IdCard";
@@ -56,10 +57,10 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { Repeat } from "../../generated/icons/Repeat";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { DeploymentError, estimateCalls } from "../../utils/accountClient";
-import deployedOptions, { requestDeployment } from "../../utils/deployedOptions";
+import deployedOptions, { deploymentMessage, stakedOptions } from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
 import executionOptions from "../../utils/executionOptions";
-import { present, presentArticle } from "../../utils/intercom";
+import { newMessage, present, presentArticle } from "../../utils/intercom";
 import {
   allowTokens,
   balancesOptions,
@@ -228,6 +229,16 @@ export default function Swaps() {
       [],
     ),
   });
+  const { data: accountDeployed } = useQuery({
+    ...deployedOptions(fromChain !== chain.id && deployedFactories.has(fromChain) ? account : undefined, fromChain),
+    refetchInterval: ({ state }) => (state.data === false ? quoteValidity / 3 : false),
+  });
+  const {
+    data: staked,
+    isFetchedAfterMount: stakeChecked,
+    isSuccess: stakeRead,
+  } = useQuery({ ...stakedOptions(credential?.factory, fromChain), enabled: accountDeployed === false });
+  const settingUp = accountDeployed === false && stakeChecked && stakeRead && !staked;
   const networks = useMemo(
     () =>
       allowedChains
@@ -624,7 +635,7 @@ export default function Swaps() {
     error: routedError,
     isPending: isSimulatingRouted,
   } = useQuery({
-    queryKey: ["lifi", "route", "calls", account, fromChain, fromToken, route],
+    queryKey: ["lifi", "route", "calls", account, fromChain, fromToken, route, settingUp],
     queryFn: async () => {
       if (!account || !fromToken || !route?.to) throw new Error("implementation error");
       const calls = routeCalls(
@@ -646,6 +657,7 @@ export default function Swaps() {
       routed &&
       !!account &&
       !!route &&
+      !settingUp &&
       !isInsufficientBalance &&
       Date.now() < routeUpdatedAt + quoteValidity,
     retry: false,
@@ -685,8 +697,9 @@ export default function Swaps() {
       : externalSwapError
     : (swapExecuteProposalError ?? proposalEstimateError);
   const undeployed =
-    prepareError instanceof BaseError &&
-    !!prepareError.walk((cause) => cause instanceof DeploymentError && cause.missing === "account");
+    settingUp ||
+    (prepareError instanceof BaseError &&
+      !!prepareError.walk((cause) => cause instanceof DeploymentError && cause.missing === "account"));
   const wrapped = !!route && "wrapped" in route && route.wrapped === true;
   const { data: dust } = useReadContract({
     address: wrapped && route.spend.token !== zeroAddress ? route.spend.token : undefined,
@@ -724,11 +737,11 @@ export default function Swaps() {
   }, [insufficientCollateral, overdrawn, prepareError]); // eslint-disable-line @eslint-react/exhaustive-deps -- query key changes every render
   const expired = useEffectEvent(() => !!route && Date.now() >= routeUpdatedAt + quoteValidity);
   useEffect(() => {
-    if (!prepareError || queued || insufficientCollateral) return;
+    if (!prepareError || queued || insufficientCollateral || undeployed) return;
     if (expired()) return;
     if (overdrawn && (verified !== prepareError || isInsufficientBalance)) return;
     reportError(prepareError, { level: "warning" });
-    if (!tool || stalled || undeployed || prepareError === proposalEstimateError) return;
+    if (!tool || stalled || prepareError === proposalEstimateError) return;
     updateSwap((old) => ({
       ...old,
       denied: old.denied.includes(tool) ? old.denied : [...old.denied, tool].slice(0, 3),
@@ -752,12 +765,12 @@ export default function Swaps() {
     (route ? routeErroredAt < routeUpdatedAt + quoteValidity : routeErrors < 3);
   const failure = queued
     ? "queued"
-    : routeError && !transient
-      ? classify(routeError)
-      : prepareError
-        ? undeployed
-          ? "account"
-          : (overdrawn || insufficientCollateral) && isInsufficientBalance
+    : undeployed
+      ? "account"
+      : routeError && !transient
+        ? classify(routeError)
+        : prepareError
+          ? (overdrawn || insufficientCollateral) && isInsufficientBalance
             ? "balance"
             : insufficientCollateral
               ? "collateral"
@@ -766,7 +779,7 @@ export default function Swaps() {
                 : stalled || (tool && denied.length < 3 && !denied.includes(tool))
                   ? undefined
                   : "route"
-        : undefined;
+          : undefined;
 
   const nativeToken = lifiChains?.find((item) => item.id === fromChain)?.nativeToken;
   const fromNetworkName = lifiChains?.find((item) => item.id === fromChain)?.name;
@@ -780,6 +793,7 @@ export default function Swaps() {
       : undefined;
   const deficit = estimate?.shortfall;
   const insufficientGas = !!deficit;
+  const severe = (!!failure && failure !== "account") || insufficientGas;
   const { sendCalls, ownerSent } = useSend(fromChain, { spend: routed ? routedSwap?.spend : proposalSpend });
 
   const duration =
@@ -932,7 +946,7 @@ export default function Swaps() {
     isInsufficientBalance ||
     insufficientGas;
   const buttonLabel = useMemo(() => {
-    if (failure === "account") return t("Contact support");
+    if (failure === "account") return t("Setting up your account");
     if (isInsufficientBalance) return t("Insufficient balance");
     if (insufficientGas) return t("Not enough for network fees");
     if (quoteExpired || (route ? isSimulating : !failure && (isRouteFetching || transient))) return t("Please wait...");
@@ -1313,21 +1327,17 @@ export default function Swaps() {
                 <XStack
                   gap="s4"
                   alignItems="center"
-                  backgroundColor={
-                    failure || insufficientGas
-                      ? "interactiveBaseErrorSoftDefault"
-                      : "interactiveBaseInformationSoftDefault"
-                  }
+                  backgroundColor={severe ? "interactiveBaseErrorSoftDefault" : "interactiveBaseInformationSoftDefault"}
                   borderRadius="r3"
                   paddingHorizontal="s4"
                   paddingVertical="s3"
                 >
-                  {failure || insufficientGas ? (
+                  {severe ? (
                     <OctagonX size={16} color="uiErrorSecondary" />
                   ) : (
                     <Info size={16} color="uiInfoSecondary" />
                   )}
-                  <Text caption2 color={failure || insufficientGas ? "uiErrorSecondary" : "uiInfoSecondary"} flex={1}>
+                  <Text caption2 color={severe ? "uiErrorSecondary" : "uiInfoSecondary"} flex={1}>
                     {failure === "collateral"
                       ? t("This swap would leave your collateral below what your debt requires. Try a smaller amount.")
                       : failure === "route"
@@ -1335,7 +1345,10 @@ export default function Swaps() {
                         : failure === "liquidity"
                           ? t("Not enough liquidity for this amount currently. Try a different amount.")
                           : failure === "account"
-                            ? t("Your account isn't set up on this network yet. Contact support to fix it.")
+                            ? t(
+                                "Your account on {{network}} is being set up automatically. Your funds are safe, and you can swap them as soon as setup ends.",
+                                { network: alchemyChains.get(fromChain)?.name ?? fromNetworkName ?? String(fromChain) },
+                              )
                             : failure === "queued"
                               ? t("You have a pending request. Wait for it to be processed before swapping again.")
                               : failure === "balance"
@@ -1395,22 +1408,30 @@ export default function Swaps() {
               <Button
                 primary={!(caution && acknowledged)}
                 dangerSecondary={caution && acknowledged}
-                disabled={failure !== "account" && (disabled || (caution && !acknowledged))}
-                loading={isSimulating && !!route && !isInsufficientBalance}
+                disabled={disabled || (caution && !acknowledged)}
+                loading={isSimulating && !!route && !isInsufficientBalance && !undeployed}
                 width="100%"
                 onPress={() => {
-                  if (failure === "account") {
-                    if (account) requestDeployment(t, account, fromChain).catch(reportError);
-                    return;
-                  }
                   swap();
                 }}
               >
                 <Button.Text>{buttonLabel}</Button.Text>
-                <Button.Icon>
-                  {failure === "account" ? <Headset /> : danger ? <TriangleAlert /> : <Repeat />}
-                </Button.Icon>
+                <Button.Icon>{failure === "account" ? <Clock /> : danger ? <TriangleAlert /> : <Repeat />}</Button.Icon>
               </Button>
+              {failure === "account" && account && (
+                <Button
+                  transparent
+                  width="100%"
+                  onPress={() => {
+                    newMessage(deploymentMessage(t, account, fromChain)).catch(reportError);
+                  }}
+                >
+                  <Button.Text>{t("Contact support")}</Button.Text>
+                  <Button.Icon>
+                    <Headset />
+                  </Button.Icon>
+                </Button>
+              )}
             </YStack>
             <TokenSelectModal
               key={tokenSelectionType}

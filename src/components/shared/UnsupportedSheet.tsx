@@ -103,7 +103,7 @@ export default function UnsupportedSheet({
   );
 }
 
-function PresentSupportOnHide({ pendingMessage }: { pendingMessage: { current: null | string } }) {
+export function PresentSupportOnHide({ pendingMessage }: { pendingMessage: { current: null | string } }) {
   useEffect(() => {
     return () => {
       const message = pendingMessage.current;

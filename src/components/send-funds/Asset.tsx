@@ -19,10 +19,11 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { BriefcaseBusiness } from "../../generated/icons/BriefcaseBusiness";
 import { ChartNoAxesCombined } from "../../generated/icons/ChartNoAxesCombined";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
+import { Clock } from "../../generated/icons/Clock";
 import { Ellipsis } from "../../generated/icons/Ellipsis";
 import { Search } from "../../generated/icons/Search";
 import { TrendingUp } from "../../generated/icons/TrendingUp";
-import { isUnsupported, requestDeployment } from "../../utils/deployedOptions";
+import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOptions";
 import { presentArticle } from "../../utils/intercom";
 import { isSendable, isStock, lifiChainsOptions, lifiTokensOptions, reachOptions } from "../../utils/lifi";
 import { marketWETH } from "../../utils/networkOptions";
@@ -43,6 +44,7 @@ import IconButton from "../shared/IconButton";
 import Input from "../shared/Input";
 import NetworkFilter, { NetworkFilterSheet } from "../shared/NetworkFilter";
 import SafeView from "../shared/SafeView";
+import SetupSheet from "../shared/SetupSheet";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
 import UnsupportedSheet from "../shared/UnsupportedSheet";
@@ -63,6 +65,7 @@ export default function AssetSelection() {
   const [unsupported, setUnsupported] = useState<null | { asset: PortfolioAsset; chainName: string }>(null);
   const [reason, setReason] = useState<"network" | "token">("network");
   const [blocked, setBlocked] = useState<null | { compatible: boolean; id: number; name: string }>(null);
+  const [setup, setSetup] = useState({ chainId: chain.id, open: false });
   const { address } = useAccount();
   const withdrawable = useWithdrawableDeposits();
   const { markets: networkMarkets } = useNetworkMarkets();
@@ -185,9 +188,11 @@ export default function AssetSelection() {
         })
         .map((item) => ({
           ...item,
-          disabled: !compatible(item.id) || (held.has(item.id) && isUnsupported(item.id, deployedChains)),
+          disabled:
+            !compatible(item.id) ||
+            (held.has(item.id) && !deployableChains.has(item.id) && isUnsupported(item.id, deployedChains)),
         })),
-    [chains, compatible, deployedChains, held, targets],
+    [chains, compatible, deployableChains, deployedChains, held, targets],
   );
 
   const chips = useMemo(
@@ -458,6 +463,7 @@ export default function AssetSelection() {
                     asset.type !== "external" ||
                     chainId !== chain.id ||
                     isSendable(allowlists[chain.id], asset.address);
+                  const deployable = deployableChains.has(chainId);
                   return (
                     <Row
                       key={`${asset.chainId}:${asset.type === "external" ? asset.address : asset.market}`}
@@ -490,11 +496,13 @@ export default function AssetSelection() {
                           ? t("{{symbol}} on {{network}}", { symbol: asset.symbol, network: chainName })
                           : t("{{symbol}}, {{balance}} available", { symbol: asset.symbol, balance })
                       }
-                      disabled={!sendable || isUnsupported(chainId, deployedChains)}
+                      disabled={!sendable || (!deployable && isUnsupported(chainId, deployedChains))}
                       pending={pendingChains.has(chainId)}
+                      setup={deployable}
                       onPress={() => {
-                        if (address && deployableChains.has(chainId)) {
-                          requestDeployment(t, address, chainId).catch(reportError);
+                        if (deployable) {
+                          revalidateUnsupported().catch(reportError);
+                          setSetup({ chainId, open: true });
                           return;
                         }
                         if (isUnsupported(chainId, deployedChains)) {
@@ -638,6 +646,14 @@ export default function AssetSelection() {
           setUnsupported(null);
         }}
       />
+      <SetupSheet
+        open={setup.open}
+        account={address}
+        chainId={setup.chainId}
+        onClose={() => {
+          setSetup({ ...setup, open: false });
+        }}
+      />
     </SafeView>
   );
 }
@@ -651,6 +667,7 @@ function Row({
   disabled,
   label,
   pending,
+  setup,
   onPress,
 }: {
   detail?: string;
@@ -659,10 +676,12 @@ function Row({
   logo: React.ReactNode;
   onPress: () => void;
   pending?: boolean;
+  setup?: boolean;
   subtitle: string;
   title: string;
   value?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <XStack
       gap="s3"
@@ -670,7 +689,13 @@ function Row({
       opacity={pending ? 0.7 : disabled ? "0.5 press:0.7" : "1 press:0.7"}
       cursor={pending ? "default" : "pointer"}
       role="button"
-      aria-label={label}
+      aria-label={
+        setup
+          ? t("{{label}}, account setup in progress", { label })
+          : disabled
+            ? t("{{label}}, not available", { label })
+            : label
+      }
       aria-busy={pending}
       onPress={pending ? undefined : onPress}
     >
@@ -693,6 +718,7 @@ function Row({
           </Text>
         </YStack>
       )}
+      {setup && <Clock size={16} color="interactiveOnBaseBrandSoft" />}
     </XStack>
   );
 }

@@ -11,7 +11,7 @@ import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import AssetRow from "./AssetRow";
 import AssetSection from "./AssetSection";
 import MarketRow from "./MarketRow";
-import { isUnsupported, requestDeployment } from "../../utils/deployedOptions";
+import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOptions";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import { lifiChainsOptions } from "../../utils/lifi";
 import reportError from "../../utils/reportError";
@@ -19,6 +19,7 @@ import useAccount from "../../utils/useAccount";
 import useDeployments from "../../utils/useDeployments";
 import exaConfig from "../../utils/wagmi/exa";
 import { Trend } from "../shared/PriceChart";
+import SetupSheet from "../shared/SetupSheet";
 import UnsupportedSheet from "../shared/UnsupportedSheet";
 
 import type { ExternalAsset, PortfolioAsset } from "../../utils/usePortfolio";
@@ -34,6 +35,7 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
   const [pendingUnsupported, setPendingUnsupported] = useState<null | { asset: ExternalAsset; chainName: string }>(
     null,
   );
+  const [setup, setSetup] = useState({ chainId: chain.id, open: false });
 
   const crossChainIds = [
     ...new Set(
@@ -70,7 +72,8 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
               </MarketRow>
             );
           }
-          const unsupported = isUnsupported(asset.chainId, deployedChains);
+          const deployable = deployableChains.has(asset.chainId);
+          const unsupported = !deployable && isUnsupported(asset.chainId, deployedChains);
           return (
             <AssetRow
               key={`${asset.chainId}:${asset.address}`}
@@ -81,11 +84,13 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
               balance={`${formatTokenAmount(asset.amount ?? 0n, asset.decimals, language)} ${asset.symbol}`}
               value={asset.usdValue}
               disabled={unsupported}
+              setup={deployable}
               pending={pendingChains.has(asset.chainId)}
               onPress={() => {
                 if (!exaAccount) return;
-                if (deployableChains.has(asset.chainId)) {
-                  requestDeployment(t, exaAccount, asset.chainId).catch(reportError);
+                if (deployable) {
+                  revalidateUnsupported().catch(reportError);
+                  setSetup({ chainId: asset.chainId, open: true });
                   return;
                 }
                 if (unsupported) {
@@ -110,6 +115,14 @@ export default function ExternalAssets({ assets }: { assets: PortfolioAsset[] })
         chainName={pendingUnsupported?.chainName}
         onClose={() => {
           setPendingUnsupported(null);
+        }}
+      />
+      <SetupSheet
+        open={setup.open}
+        account={exaAccount}
+        chainId={setup.chainId}
+        onClose={() => {
+          setSetup({ ...setup, open: false });
         }}
       />
     </>
