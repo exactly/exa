@@ -1,6 +1,7 @@
 import { captureException } from "@sentry/node";
 import anyAscii from "any-ascii";
-import { Mutex, withTimeout, type MutexInterface } from "async-mutex";
+import { randomUUID } from "node:crypto";
+import { Mutex } from "redis-semaphore";
 import {
   array,
   boolean,
@@ -60,6 +61,8 @@ import { accounts, proposalManager } from "@exactly/plugin/deploy.json";
 
 import ServiceError from "./ServiceError";
 import { cards } from "../database/schema";
+
+import type { Redis } from "ioredis";
 
 export const Tenant = picklist(cards.tenant.enumValues);
 export type Tenant = InferOutput<typeof Tenant>;
@@ -1100,108 +1103,146 @@ export class BusinessApplicationError extends Error {
   }
 }
 
-const mutexes = new Map<Address, MutexInterface>();
 const timeout = (proposalManager.delay as Record<number, number>)[chain.id] ?? proposalManager.delay.default * 1000;
-export function createMutex(address: Address) {
-  const mutex = withTimeout(new Mutex(), timeout);
-  mutexes.set(address, mutex);
-  return mutex;
-}
-export function getMutex(address: Address) {
-  return mutexes.get(address);
-}
+const retention = Math.max(timeout, proposalManager.delay.default * 1000);
 export const E_DECLINED = new Error("declined");
-const declined = new Map<string, ReturnType<typeof setTimeout>>();
-const holders = new WeakMap<
-  MutexInterface,
-  {
-    claims: number;
-    declined: boolean;
-    id: string;
-    incremental: Promise<boolean | null>;
-    lookup: () => Promise<boolean | null>;
-    retried?: Promise<boolean | null>;
-    sent: Set<string>;
-  }
->();
+const lockTimeout = 45 * 60_000;
+const keyTimeout = 2 * lockTimeout;
+const lockKey = (account: Address) => `card:{${account}}`;
+const holdKey = (account: Address, identifier: string, field: string) => `card:{${account}}:${identifier}:${field}`;
+const declinedKey = (id: string) => `card:{${id}}:declined`;
+const unclaimed = `if redis.call("get", KEYS[1]) == ARGV[1] and redis.call("scard", KEYS[2]) == 0 then
+  return redis.call("del", KEYS[1])
+end
+return 0`; // cspell:ignore scard
+function mutex(redis: Redis, account: Address, identifier: string, wait?: number) {
+  return new Mutex(redis, lockKey(account), {
+    identifier,
+    lockTimeout,
+    refreshInterval: 0,
+    ...(wait === undefined ? { acquiredExternally: true } : { acquireTimeout: wait, retryInterval: 200 }),
+  });
+}
+function owner(redis: Redis, account: Address) {
+  return redis.get(`mutex:${lockKey(account)}`);
+}
+function locked(redis: Redis, account: Address) {
+  return redis.exists(`mutex:${lockKey(account)}`).then((count) => count === 1);
+}
+async function release(redis: Redis, account: Address, identifier: string) {
+  await redis.eval(unclaimed, 2, `mutex:${lockKey(account)}`, holdKey(account, identifier, "claims"), identifier);
+  return locked(redis, account);
+}
 export async function acquireMutex(
-  mutex: MutexInterface,
+  redis: Redis,
+  account: Address,
   id: string,
   lookup: () => Promise<boolean | null> = () => Promise.resolve(false),
+  wait = timeout,
 ) {
-  if (declined.has(id)) throw E_DECLINED;
-  await mutex.acquire();
-  if (declined.has(id)) {
-    mutex.release();
+  if (await redis.exists(declinedKey(id))) throw E_DECLINED;
+  const identifier = `${id}:${randomUUID()}`;
+  try {
+    await mutex(redis, account, identifier, wait).acquire();
+  } catch (error: unknown) {
+    mutex(redis, account, identifier)
+      .release()
+      .catch((error_: unknown) => captureException(error_, { level: "error" }));
+    throw error;
+  }
+  const declined = await redis.exists(declinedKey(id)).catch(async (error: unknown) => {
+    await mutex(redis, account, identifier)
+      .release()
+      .catch((error_: unknown) => captureException(error_, { level: "error" }));
+    throw error;
+  });
+  if (declined) {
+    await mutex(redis, account, identifier).release();
     throw E_DECLINED;
   }
-  const holder = {
-    claims: 0,
-    declined: false,
-    id,
-    incremental: lookup(),
-    lookup,
-    sent: new Set<string>(),
-  };
-  holders.set(mutex, holder);
-  return () => {
-    if (holders.get(mutex) !== holder || holder.claims > 0) return;
-    holders.delete(mutex);
-    mutex.release();
-  };
+  lookup()
+    .then((incremental) => incremental !== null && classify(redis, account, identifier, incremental))
+    .catch((error: unknown) => captureException(error, { level: "error" }));
+  return () => release(redis, account, identifier);
 }
-async function classify(holder: NonNullable<ReturnType<typeof holders.get>>) {
-  const incremental =
-    (await holder.incremental) ??
-    (await (holder.retried ??= holder.lookup().then((result) => {
-      if (result === null) holder.retried = undefined;
-      return result;
-    })));
-  if (incremental === null) throw new Error("unclassified hold");
-  return incremental;
+async function classify(redis: Redis, account: Address, identifier: string, incremental: boolean) {
+  if ((await owner(redis, account)) !== identifier) return;
+  await redis.set(holdKey(account, identifier, "incremental"), incremental ? 1 : 0, "PX", keyTimeout, "NX");
+  return (await redis.get(holdKey(account, identifier, "incremental"))) === "1";
+}
+async function holder(redis: Redis, account: Address, id: string, lookup: () => Promise<boolean | null>) {
+  const identifier = await owner(redis, account);
+  if (!identifier?.startsWith(`${id}:`)) return;
+  const stored = await redis.get(holdKey(account, identifier, "incremental"));
+  if (stored !== null) return { identifier, incremental: stored === "1" };
+  const looked = await lookup();
+  if (looked === null) throw new Error("unclassified hold");
+  const incremental = await classify(redis, account, identifier, looked);
+  return incremental === undefined ? undefined : { identifier, incremental };
 }
 export async function claimMutex(
-  mutex: MutexInterface | undefined,
+  redis: Redis,
+  account: Address,
   id: string,
   event: string,
   when: (incremental: boolean) => boolean | Promise<boolean>,
+  lookup: () => Promise<boolean | null>,
 ) {
-  const holder = mutex && holders.get(mutex);
-  if (!mutex || holder?.id !== id) return;
-  const incremental = await classify(holder);
-  if (!(await when(incremental))) return;
-  holder.claims++;
+  const hold = await holder(redis, account, id, lookup);
+  if (!hold || !(await when(hold.incremental))) return;
+  const { identifier, incremental } = hold;
+  const claim = randomUUID();
+  const claims = holdKey(account, identifier, "claims");
+  const sent = holdKey(account, identifier, "sent");
+  const declined = holdKey(account, identifier, "declined");
+  const drop = async () => {
+    await redis.srem(claims, claim); // cspell:ignore srem
+    return (await redis.exists(declined)) ? release(redis, account, identifier) : locked(redis, account);
+  };
+  const refreshed = await redis
+    .multi()
+    .sadd(claims, claim)
+    .pexpire(claims, keyTimeout) // cspell:ignore pexpire
+    .pexpire(holdKey(account, identifier, "incremental"), keyTimeout)
+    .pexpire(declined, keyTimeout)
+    .pexpire(sent, keyTimeout)
+    .exec()
+    .then(() => mutex(redis, account, identifier).tryAcquire())
+    .catch(async (error: unknown) => {
+      await drop();
+      throw error;
+    });
+  if (!refreshed) {
+    await redis.srem(claims, claim);
+    return;
+  }
   return {
-    sent: () => holder.sent.add(event),
-    settle: (collected: boolean, replayed = false) => {
-      if (holders.get(mutex) !== holder) return;
-      holder.claims--;
-      const done = collected && !(replayed && incremental && !holder.sent.has(event));
-      if (!done && (!holder.declined || holder.claims > 0)) return;
-      holders.delete(mutex);
-      mutex.release();
+    sent: () => redis.multi().sadd(sent, event).pexpire(sent, keyTimeout).exec(),
+    settle: async (collected: boolean, replayed = false) => {
+      if (collected && !(replayed && incremental && (await redis.sismember(sent, event)) === 0)) {
+        await redis.srem(claims, claim);
+        await mutex(redis, account, identifier).release();
+        return locked(redis, account);
+      }
+      return drop();
     },
   };
 }
 export async function declineMutex(
-  mutex: MutexInterface | undefined,
+  redis: Redis,
+  account: Address,
   id: string,
-  when?: (incremental: boolean) => boolean,
+  incremental?: { lookup: () => Promise<boolean | null>; when: (incremental: boolean) => boolean },
 ) {
-  clearTimeout(declined.get(id));
-  declined.set(
-    id,
-    setTimeout(() => declined.delete(id), Math.max(timeout, proposalManager.delay.default * 1000)).unref(),
-  );
-  const holder = mutex && holders.get(mutex);
-  if (!mutex || holder?.id !== id) return;
-  if (when && (!when(await classify(holder)) || holders.get(mutex) !== holder)) return;
-  if (holder.claims > 0) {
-    holder.declined = true;
-    return;
-  }
-  holders.delete(mutex);
-  mutex.release();
+  await redis.set(declinedKey(id), 1, "PX", retention);
+  const identifier = incremental
+    ? await holder(redis, account, id, incremental.lookup).then((hold) =>
+        hold && incremental.when(hold.incremental) ? hold.identifier : undefined,
+      )
+    : await owner(redis, account).then((current) => (current?.startsWith(`${id}:`) ? current : undefined));
+  if (identifier === undefined) return locked(redis, account);
+  await redis.set(holdKey(account, identifier, "declined"), 1, "PX", keyTimeout);
+  return release(redis, account, identifier);
 }
 
 const AddressSchema = object({
