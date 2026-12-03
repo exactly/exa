@@ -217,10 +217,16 @@
           "env": "EAS_BUILD_RUNNER"
         },
         {
+          "env": "EXPO_PUBLIC_CI"
+        },
+        {
           "env": "EXPO_PUBLIC_ENV"
         },
         {
           "env": "EXPO_PUBLIC_INTERCOM_APP_ID"
+        },
+        {
+          "env": "EXPO_PUBLIC_SENTRY_DSN"
         },
         {
           "env": "NODE_ENV"
