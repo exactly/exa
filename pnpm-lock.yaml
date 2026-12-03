@@ -1167,6 +1167,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.0.32
         version: link:../common
+      '@exactly/infra':
+        specifier: workspace:^0.5.0
+        version: link:../infra
       '@exactly/plugin':
         specifier: workspace:^1.1.0
         version: link:../contracts
