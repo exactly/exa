@@ -29,6 +29,8 @@ import createOnesignal from "../../utils/onesignal";
 import { bullmq, close as closeRedis } from "../../utils/redis";
 import { finished, tip } from "../redis";
 
+import type * as publicClientModule from "../../utils/publicClient";
+
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
 }));
@@ -721,36 +723,33 @@ describe("worker", () => {
     if (!account) throw new Error("account missing");
     const window = "24h";
     const maturity = nextMaturity();
-    let resolveRead!: (position: Position) => void;
-    const read = new Promise<Position>((resolve) => {
-      resolveRead = resolve;
-    });
+    const publicClient = await readChain();
+    const pending = Promise.withResolvers<boolean>();
     vi.spyOn(Date, "now").mockReturnValue((maturity - 23 * 3600 - 30 * 60) * 1000);
     try {
       await insertAccounts([account]);
       await notificationQueue.pause();
-      mocks.readContract.mockReturnValue(
-        read.then((result) => [
-          {
-            success: true,
-            returnData: encodeFunctionResult({
-              abi: marketAbi,
-              functionName: "fixedBorrowPositions",
-              result,
-            }),
-          },
-        ]),
+      const reads: Address[][] = [];
+      mocks.readContract.mockImplementation(
+        (
+          parameters: Parameters<typeof publicClient.readContract>[0] & { args: readonly [readonly AggregateCall[]] },
+        ) => {
+          const accounts = parameters.args[0].map(({ callData }) =>
+            parse(Address, decodeFunctionData({ abi: marketAbi, data: callData }).args[1]),
+          );
+          reads.push(accounts);
+          return pending.promise.then(() => publicClient.readContract(parameters));
+        },
       );
-      const coordinator = await queue.add("check-debts", { window }, coordinatorOptions);
-      if (!coordinator.id) throw new Error("job id missing");
-      await waitForCompletedJob(queue, coordinator.id);
-      await vi.waitUntil(() => mocks.readContract.mock.calls.length === 1, 5000);
-      expect(mocks.readContract).toHaveBeenCalledTimes(1);
+      await coordinate("check-debts", { window });
+      await vi.waitUntil(() => reads.some((accounts) => accounts.includes(account)), 5000);
+      expect(reads.filter((accounts) => accounts.includes(account))).toHaveLength(1);
       vi.mocked(Date.now).mockRestore();
-      resolveRead([100n * USDC, 0n]);
+      pending.resolve(true);
       await waitForScanJobs(maturity, window);
+      expect(vi.mocked(captureException)).not.toHaveBeenCalled();
     } finally {
-      resolveRead([0n, 0n]);
+      pending.resolve(true);
       if (vi.isMockFunction(Date.now)) vi.mocked(Date.now).mockRestore();
     }
   });
