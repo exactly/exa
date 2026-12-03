@@ -33,7 +33,6 @@ import {
   optional,
   picklist,
   pipe,
-  record,
   safeParse,
   string,
   transform,
@@ -41,7 +40,7 @@ import {
   variant,
   type InferInput,
 } from "valibot";
-import { isHash, keccak256, toBytes } from "viem";
+import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
@@ -218,18 +217,6 @@ const Payload = variant("event", [
       status: SyntheticState,
       type: string(),
       userExternalId: fallback(nullish(string()), null),
-      stages: fallback(
-        nullish(
-          record(
-            string(),
-            object({
-              stageType: fallback(nullish(string()), null),
-              side: fallback(nullish(string()), null),
-            }),
-          ),
-        ),
-        null,
-      ),
     }),
   }),
   object({ event: literal("SYSTEM_NOTICE"), data: unknown() }),
@@ -431,7 +418,7 @@ export default function hook({
       }
 
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
-        const { stages, userExternalId, ...details } = payload.data;
+        const { userExternalId, ...details } = payload.data;
         await identify(details.externalId);
         const isOfframp = details.externalId?.startsWith(offramp);
         if (isOfframp) {
@@ -439,25 +426,65 @@ export default function hook({
           if (account.success) setUser({ id: account.output });
         }
         captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } });
-        if (isOfframp) {
-          if (!stages || Object.keys(stages).length === 0) {
-            captureEvent({
-              message: "MantecaOfframpWithoutStages",
-              level: "warning",
-              contexts: { details },
-            });
-          } else if (
-            details.status === "CANCELLED" &&
-            Object.values(stages).some(({ stageType, side }) => stageType === "ORDER" && side === "SELL") &&
-            Object.values(stages).some(({ stageType }) => stageType === "REFUND")
-          ) {
-            captureEvent({
-              message: "MantecaOfframpRefund",
-              level: "error",
-              contexts: { details },
-            });
+        if (!isOfframp || details.status !== "CANCELLED") return c.json({ code: "ok" }, 200);
+        const synthetic = await manteca.getRampSynthetic(details.id);
+        const stages = Object.values(synthetic.stages);
+        const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
+        const account = safeParse(Address, `0x${synthetic.userExternalId}`);
+        if (account.success) setUser({ id: account.output });
+        if (refunds.length === 0) {
+          if (stages.some(({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length)) {
+            captureEvent({ message: "MantecaOfframpWithoutRefund", level: "warning", contexts: { details } });
           }
+          return c.json({ code: "ok" }, 200);
         }
+        const usdc = refunds.filter(
+          ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
+        );
+        const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
+        captureEvent({ message: "MantecaOfframpRefund", level: amount > 0n ? "info" : "error", contexts: { details } });
+        if (amount <= 0n) return c.json({ code: "ok" }, 200);
+        if (
+          !account.success ||
+          !(await database.query.credentials.findFirst({
+            columns: { id: true },
+            where: eq(credentials.account, account.output),
+          }))
+        ) {
+          captureException(new Error("credential not found"), {
+            level: "error",
+            contexts: { details: { account: synthetic.userExternalId, synthetic: synthetic.id } },
+          });
+          return c.json({ code: "credential not found" }, 200);
+        }
+        const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
+        const depositId = funding?.depositIds?.[0];
+        const deposit = depositId ? await manteca.getDeposit(depositId) : undefined;
+        const network = safeParse(picklist(Network), deposit?.network);
+        if (!network.success) {
+          captureException(new Error("manteca unsupported network"), {
+            level: "error",
+            contexts: { details: { account: account.output, id: synthetic.id, network: deposit?.network } },
+          });
+          return c.json({ code: "ok" }, 200);
+        }
+        const fallbackEntity =
+          funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
+        const amounts = new Map<string | undefined, bigint>();
+        for (const { legalEntity, amountToRefund } of usdc) {
+          const entity = legalEntity ?? fallbackEntity;
+          amounts.set(entity, (amounts.get(entity) ?? 0n) + parseUnits(amountToRefund ?? "0", 18));
+        }
+        await Promise.all(
+          [...amounts].map(([legalEntity, subtotal]) =>
+            manteca.withdrawBalance(synthetic.userNumberId, "USDC", account.output, {
+              amount: formatUnits(subtotal, 18),
+              externalId: `${sweep.return}${synthetic.id}${legalEntity ? `-${legalEntity}` : ""}`,
+              legalEntity,
+              network: network.output,
+            }),
+          ),
+        );
         return c.json({ code: "ok" }, 200);
       }
 
@@ -633,7 +660,7 @@ export default function hook({
               return c.json({ code: "ok" }, 200);
             }
             const network = safeParse(nullish(picklist(Network)), payload.data.network);
-            if (!network.success) {
+            if (!network.success || (!network.output && payload.data.externalId?.startsWith(sweep.return))) {
               captureException(new Error("manteca unsupported network"), {
                 level: "error",
                 contexts: { details: { account, id: payload.data.id, network: payload.data.network } },
