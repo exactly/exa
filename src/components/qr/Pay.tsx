@@ -448,7 +448,7 @@ export default function Pay() {
   const rejection = submitted !== undefined && lockError instanceof APIError ? lockError.text : undefined;
   const invalid = rejection === "invalid amount" || rejection === "invalid order size";
   const minimum =
-    rejection === "invalid order size" && quotes?.min && price
+    lockError instanceof APIError && lockError.text === "invalid order size" && quotes?.min && price
       ? money(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100)
       : undefined;
   if (lockError && !invalid && !pending) {
@@ -459,12 +459,25 @@ export default function Pay() {
         title={t("We couldn't process this QR code")}
         description={
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
-            ? t("QR payments are available for verified accounts with an Argentine ID.")
-            : lockError instanceof APIError && lockError.text === "not supported currency"
-              ? t("Paying QR codes from this country isn't available yet.")
-              : transient
-                ? t("Try again in a moment")
-                : t("Try scanning it again. If the problem persists, contact support.")
+            ? currency === "BRL"
+              ? lockError.text === "no persona account"
+                ? t("Verify a national ID not issued in Brazil, or an Argentine passport, to pay QR codes in Brazil.")
+                : t("QR payments in Brazil aren't available for your account yet.")
+              : t("QR payments are available for verified accounts with an Argentine ID.")
+            : lockError instanceof APIError && lockError.text === "payer rejected"
+              ? t("The ID on your account can't pay this QR code.")
+              : lockError instanceof APIError &&
+                  (lockError.text === "not supported currency" || lockError.text === "not available")
+                ? t("Paying QR codes from this country isn't available yet.")
+                : lockError instanceof APIError && lockError.text === "invalid order size"
+                  ? minimum
+                    ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
+                    : t("This QR code is for less than the minimum payment.")
+                  : lockError instanceof APIError && (lockError.text === "invalid pay" || lockError.text === "bad pay")
+                    ? t("This QR code isn't supported yet. Try another one.")
+                    : transient
+                      ? t("Try again in a moment")
+                      : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
@@ -510,7 +523,7 @@ export default function Pay() {
               <ArrowRight />
             </Button.Icon>
           </Button>
-        ) : (
+        ) : lockError instanceof APIError && lockError.text === "invalid order size" ? null : (
           <Button primary width="100%" onPress={scanAgain}>
             <Button.Text>{t("Scan again")}</Button.Text>
             <Button.Icon>
