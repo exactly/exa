@@ -7,7 +7,8 @@ config:
   exa:blockMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-1-3840 }
-  exa:disabled: [bridge, chat, panda, pax]
+  exa:disabled: [bridge, chat, pax]
+  exa:pandaMinimum: 1
   exa:pandaSources: [34.29.33.187, 34.46.88.124, 34.66.230.233]
   exa:valkey: { nodeType: SHARED_CORE_NANO }
   exa:valkeyStandby: true
