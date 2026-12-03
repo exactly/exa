@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { array, is, string } from "valibot";
 
 import MAX_INSTALLMENTS from "@exactly/common/MAX_INSTALLMENTS";
+import tenants from "@exactly/common/tenants";
 
 import ListItem from "./ListItem";
 import Pagination from "./Pagination";
@@ -27,6 +28,7 @@ import { LogIn } from "../../generated/icons/LogIn";
 import { UserPlus } from "../../generated/icons/UserPlus";
 import { loginUnidentified, present } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import { origin } from "../../utils/server";
 import useAspectRatio from "../../utils/useAspectRatio";
 import useAuth from "../../utils/useAuth";
 import ConnectSheet from "../shared/ConnectSheet";
@@ -59,13 +61,18 @@ export default function Auth() {
   const aspectRatio = useAspectRatio();
   const itemWidth = Math.max(Platform.OS === "web" ? height * aspectRatio : width, 250);
 
+  const pages = useSyncExternalStore(
+    subscribe,
+    () => business ?? retail,
+    () => retail,
+  );
   const currentItem = pages[activeIndex] ?? pages[0];
-  const layout = `${width}:${fontScale}:${i18n.language}`;
+  const layout = `${width}:${fontScale}:${i18n.language}:${pages[0].title}`;
   const [title, setTitle] = useState({ heights: {} as Record<string, number>, layout, size: 30 });
   if (title.layout !== layout) setTitle({ heights: {}, layout, size: 30 });
   const [subtitles, setSubtitles] = useState<Record<string, number>>({});
   const [stage, setStage] = useState<number>();
-  const measured = Object.keys(title.heights).length === pages.length && Object.keys(subtitles).length === pages.length;
+  const measured = pages.every((page) => page.title in title.heights && page.subtitle in subtitles);
 
   const { data: isMiniApp } = useQuery({ queryKey: ["is-miniapp"] });
   const { data: isOwnerAvailable, isPending: loadingOwner } = useQuery({ queryKey: ["is-owner-available"] });
@@ -197,7 +204,7 @@ export default function Auth() {
                 centered
                 fontSize={title.size}
                 lineHeight={`${title.size * 1.3}px`}
-                height={Math.max(title.size * 2.6 * fontScale, ...Object.values(title.heights))}
+                height={Math.max(title.size * 2.6 * fontScale, ...pages.map((page) => title.heights[page.title] ?? 0))}
               >
                 {t(currentItem.title)}
               </Text>
@@ -226,7 +233,12 @@ export default function Auth() {
                   {t(page.subtitle, { max: MAX_INSTALLMENTS })}
                 </Text>
               ))}
-              <Text callout secondary centered height={Math.max(0, ...Object.values(subtitles))}>
+              <Text
+                callout
+                secondary
+                centered
+                height={Math.max(0, ...pages.map((page) => subtitles[page.subtitle] ?? 0))}
+              >
                 {t(currentItem.subtitle, { max: MAX_INSTALLMENTS })}
               </Text>
             </View>
@@ -340,7 +352,28 @@ export type Page = {
   title: string;
 };
 
-const pages: [Page, ...Page[]] = [
+const business: [Page, ...Page[]] | undefined =
+  Platform.OS === "web" && Object.hasOwn(tenants, origin)
+    ? [
+        {
+          image: require("../../assets/images/expenses.webp") as number, // eslint-disable-line unicorn/prefer-module
+          title: "One Visa card for every business expense",
+          subtitle: "Pay for ads, software, and cloud services worldwide.",
+        },
+        {
+          image: require("../../assets/images/briefcase.webp") as number, // eslint-disable-line unicorn/prefer-module
+          title: "A US bank account for your business",
+          subtitle: "Get account and routing numbers. No US company needed.",
+        },
+        {
+          image: require("../../assets/images/deposits.webp") as number, // eslint-disable-line unicorn/prefer-module
+          title: "Fund it your way",
+          subtitle: "Deposit by ACH, wire, SEPA, or USDC. Your funds stay under your control.",
+        },
+      ]
+    : undefined;
+
+const retail: [Page, ...Page[]] = [
   {
     image: creditCard,
     title: "Spend your digital assets worldwide",
@@ -357,3 +390,6 @@ const pages: [Page, ...Page[]] = [
     subtitle: "Earn yield on your digital assets and still spend against them.",
   },
 ];
+
+const subscribe = () => unsubscribe;
+const unsubscribe = () => undefined;
