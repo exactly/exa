@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
+  nullish,
   object,
   optional,
   parse,
@@ -50,7 +51,7 @@ import type createPersona from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
-export const sweep = { onramp: "onramp-", retry: "retry-" } as const;
+export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -65,11 +66,13 @@ export default function manteca(key: string, url: string) {
     convertBalanceToUsdc,
     createOrder,
     executePayment,
+    getDeposit,
     getDepositDetails,
     getLimits,
     getMinimum,
     getPaymentLock,
     getProvider,
+    getRampSynthetic,
     getRefund,
     getQuote,
     getSettlement,
@@ -209,6 +212,9 @@ export default function manteca(key: string, url: string) {
     if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
     return exchangeByCountry[result.output];
   }
+  async function getDeposit(id: string) {
+    return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
+  }
   async function getLimits(userNumberId: string) {
     return await request(LimitsResponse, `/crypto/v2/limits/${userNumberId}`, {}, undefined, "GET", 10_000);
   }
@@ -325,6 +331,9 @@ export default function manteca(key: string, url: string) {
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
+  }
+  async function getRampSynthetic(id: string) {
+    return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
   }
   async function getRefund(userOpHash: string) {
     return await getWithdraw(`refund-${userOpHash}`);
@@ -935,6 +944,25 @@ export const SyntheticResponse = object({
   status: SyntheticState,
   type: string(),
 });
+
+export const RampSyntheticResponse = object({
+  id: string(),
+  userExternalId: string(),
+  userNumberId: string(),
+  stages: record(
+    string(),
+    object({
+      stageType: string(),
+      legalEntity: nullish(string()),
+      assetToRefund: nullish(string()),
+      amountToRefund: nullish(string()),
+      internalRefund: nullish(boolean()),
+      depositIds: nullish(array(string())),
+    }),
+  ),
+});
+
+export const DepositResponse = object({ network: nullish(string()) });
 
 const CompanyResponse = object({
   banking: object({
