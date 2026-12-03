@@ -574,7 +574,7 @@ export default function hook({
           }
           if (payload.data.status === "CANCELLED") {
             captureException(new Error("order cancelled"), { level: "error", contexts: { details: { account } } });
-            await manteca.convertBalanceToUsdc(payload.data.userNumberId, payload.data.against);
+            await manteca.convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true });
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "COMPLETED") {
