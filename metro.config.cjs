@@ -46,6 +46,14 @@ module.exports = function config() {
         ) {
           return { type: "empty" };
         }
+        if (platform !== "web" && moduleName === "node:worker_threads") return { type: "empty" };
+        if (platform !== "web" && /^(?:viem|ox)\//.test(moduleName)) {
+          return context.resolveRequest(
+            { ...context, mainFields: ["react-native", "browser", "module", "main"] },
+            moduleName,
+            platform,
+          );
+        }
         try {
           return context.resolveRequest(context, moduleName, platform);
         } catch (error) {
