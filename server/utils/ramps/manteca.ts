@@ -120,10 +120,13 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(userNumberId: string, against: string) {
+  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
-    if (!assetBalance) throw new Error("asset balance not found");
+    if (!assetBalance || Number(assetBalance) <= 0) {
+      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
+      throw new Error("asset balance not found");
+    }
 
     await createOrder({
       userAnyId: userNumberId,
