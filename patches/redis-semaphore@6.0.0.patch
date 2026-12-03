@@ -1,0 +1,13 @@
+diff --git a/lib/mutex/acquire.js b/lib/mutex/acquire.js
+index 64efc2f9efeafc8126336968d83c2d87428f6499..c3503b4d2e513016c965de064721009933f86f84 100644
+--- a/lib/mutex/acquire.js
++++ b/lib/mutex/acquire.js
+@@ -5,7 +5,7 @@ export async function acquireMutex(client, key, options, abortSignal) {
+     const { identifier, lockTimeout, acquireTimeout, acquireAttemptsLimit, retryInterval } = options;
+     let attempt = 0;
+     const end = Date.now() + acquireTimeout;
+-    while (Date.now() < end && ++attempt <= acquireAttemptsLimit) {
++    while ((attempt === 0 || Date.now() < end) && ++attempt <= acquireAttemptsLimit) {
+         abortSignal?.throwIfAborted();
+         debug(key, identifier, 'attempt', attempt);
+         const result = await client.set(key, identifier, 'PX', lockTimeout, 'NX');
