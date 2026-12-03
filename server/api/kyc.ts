@@ -29,6 +29,7 @@ import {
   transform,
   trim,
   union,
+  type InferOutput,
 } from "valibot";
 import { sha256, verifyMessage } from "viem";
 import { parseSiweMessage } from "viem/siwe";
@@ -48,6 +49,7 @@ import clientIP from "../utils/clientIP";
 import decodePublicKey from "../utils/decodePublicKey";
 import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
 import {
+  BaseAccount,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
@@ -58,6 +60,7 @@ import {
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
+import { PayCurrency, payerDocuments } from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 
@@ -65,6 +68,7 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type createPanda from "../utils/panda";
 import type createPersona from "../utils/persona";
+import type { UnknownAccountOutput } from "../utils/persona";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -81,6 +85,13 @@ const KYCStatusResponse = object({
   legacy: pipe(string(), metadata({ examples: ["ok"] })),
   reason: pipe(string(), metadata({ examples: ["", "BAD_SELFIE"] })),
   status: pipe(string(), metadata({ examples: ["approved", "denied"] })),
+});
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- type-only usage
+const PayStatusResponse = object({
+  code: literal("ok"),
+  legacy: literal("ok"),
+  pay: optional(array(picklist(PayCurrency))),
 });
 
 const Language = fallback(
@@ -234,14 +245,19 @@ export default function route({
         }
 
         if (scope === "basic" && credential.pandaId) {
-          if (c.req.valid("query").countryCode) {
-            const unknownAccount = await persona.getUnknownAccount(credentialId).catch((error: unknown) => {
-              captureException(error, { level: "error", contexts: { details: { credentialId, scope } } });
-            });
-            const countryCode = unknownAccount?.data[0]?.attributes["country-code"];
-            countryCode && c.header("User-Country", countryCode);
-          }
-          return c.json({ code: "ok", legacy: "ok" }, 200);
+          const unknownAccount = c.req.valid("query").countryCode
+            ? await persona.getUnknownAccount(credentialId).catch((error: unknown): undefined => {
+                captureException(error, { level: "error", contexts: { details: { credentialId, scope } } });
+              })
+            : undefined;
+          const countryCode = unknownAccount?.data[0]?.attributes["country-code"];
+          countryCode && c.header("User-Country", countryCode);
+          return c.json(
+            { code: "ok", legacy: "ok", pay: unknownAccount && payable(unknownAccount) } satisfies InferOutput<
+              typeof PayStatusResponse
+            >,
+            200,
+          );
         }
 
         if (await isLegacy(credentialId, account, credential.factory, credential.publicKey, credential.salt, persona)) {
@@ -283,7 +299,12 @@ export default function route({
                   }))
               : unknownAccount?.data[0]?.attributes["country-code"];
           countryCode && c.header("User-Country", countryCode);
-          return c.json({ code: "ok", legacy: "ok" }, 200);
+          return c.json(
+            { code: "ok", legacy: "ok", pay: unknownAccount && payable(unknownAccount) } satisfies InferOutput<
+              typeof PayStatusResponse
+            >,
+            200,
+          );
         }
         const inquiry = await persona.getInquiry(credentialId, inquiryTemplateId);
         if (
@@ -1047,6 +1068,12 @@ async function isLegacy(
 
     return legacyKYC?.attributes.status === "approved" && !inquiry;
   });
+}
+
+function payable({ data: [account] }: UnknownAccountOutput) {
+  const result = safeParse(BaseAccount, account);
+  if (!result.success) return;
+  return PayCurrency.filter((currency) => payerDocuments(result.output.attributes.fields.documents.value, currency)[0]);
 }
 
 export async function canRetry(credentialId: string, templateId: string, persona: ReturnType<typeof createPersona>) {

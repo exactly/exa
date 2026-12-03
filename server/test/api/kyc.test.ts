@@ -103,7 +103,100 @@ describe("authenticated", () => {
 
         expect(getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(getInquiry).not.toHaveBeenCalled();
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok", pay: ["BRL"] });
+        expect(response.headers.get("User-Country")).toBe("AR");
+        expect(response.status).toBe(200);
+      });
+
+      it.each([
+        ["an argentine id", [["id", "AR"]], ["ARS", "BRL"]],
+        ["a foreign passport", [["pp", "UY"]], ["BRL"]],
+        [
+          "only brazilian documents",
+          [
+            ["id", "BR"],
+            ["pp", "BR"],
+          ],
+          [],
+        ],
+        ["no documents", [], []],
+      ])("returns the pay currencies of an account with %s", async (_, documents, pay) => {
+        await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+        const getUnknownAccount = vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({
+          data: [
+            {
+              ...basicAccount,
+              attributes: {
+                ...basicAccount.attributes,
+                fields: {
+                  ...basicAccount.attributes.fields,
+                  documents: {
+                    value: documents.map(([idClass, country]) => ({
+                      value: {
+                        id_class: { value: idClass },
+                        id_number: { value: "1" },
+                        id_issuing_country: { value: country },
+                        id_document_id: { value: "doc" },
+                      },
+                    })),
+                  },
+                },
+              },
+            },
+          ],
+        });
+        const getAccount = vi.spyOn(persona, "getAccount");
+
+        const response = await appClient.index.$get(
+          { query: { countryCode: "true", scope: "basic" } },
+          { headers: { "test-credential-id": "bob", SessionID: "fakeSession" } },
+        );
+
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok", pay });
+        expect(getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(response.status).toBe(200);
+      });
+
+      it("omits pay currencies without a country code request", async () => {
+        await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+        const getUnknownAccount = vi.spyOn(persona, "getUnknownAccount");
+
+        const response = await appClient.index.$get(
+          { query: { scope: "basic" } },
+          { headers: { "test-credential-id": "bob", SessionID: "fakeSession" } },
+        );
+
         await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        expect(getUnknownAccount).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(response.headers.get("User-Country")).toBeNull();
+        expect(response.status).toBe(200);
+      });
+
+      it("omits pay currencies when an account with documents lacks basic fields", async () => {
+        await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
+        const getUnknownAccount = vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({
+          data: [
+            {
+              ...basicAccount,
+              attributes: {
+                ...basicAccount.attributes,
+                fields: { documents: basicAccount.attributes.fields.documents },
+              },
+            },
+          ],
+        });
+
+        const response = await appClient.index.$get(
+          { query: { countryCode: "true", scope: "basic" } },
+          { headers: { "test-credential-id": "bob", SessionID: "fakeSession" } },
+        );
+
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        expect(getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
+        expect(captureException).not.toHaveBeenCalled();
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });
@@ -1223,7 +1316,7 @@ describe("authenticated", () => {
         expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(evaluateAccount).toHaveBeenCalledExactlyOnceWith(unknownAccount, "manteca");
         expect(getAccount).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok", pay: ["BRL"] });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });
@@ -1546,7 +1639,7 @@ describe("authenticated", () => {
 
         expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(getAccount).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok", pay: ["BRL"] });
         expect(response.headers.get("User-Country")).toBe("AR");
         expect(response.status).toBe(200);
       });

@@ -515,7 +515,7 @@ const BaseAccountAttributes = object({
   birthdate: string(),
 });
 
-const BaseAccount = object({
+export const BaseAccount = object({
   id: string(),
   type: literal("account"),
   attributes: BaseAccountAttributes,
