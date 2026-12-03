@@ -10,6 +10,7 @@ export default function create3Options(chainId: number) {
   return queryOptions({
     queryKey: ["create3", chainId],
     queryFn: async () => {
+      if (!exaConfig.chains.some(({ id }) => id === chainId)) return false;
       const code = await getBytecode(exaConfig, { address: factory, chainId });
       if (!code || size(code) < 2) return false;
       const end = size(code) - 2 - hexToNumber(slice(code, -2));

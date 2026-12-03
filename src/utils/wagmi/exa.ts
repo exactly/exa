@@ -10,7 +10,12 @@ import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import alchemyConnector from "../alchemyConnector";
 import publicClient from "../publicClient";
 
-const others = Object.values(chains).filter((c) => c.id !== chain.id);
+const others = Object.values(chains).filter(
+  (c) =>
+    c.id !== chain.id &&
+    (alchemyChains.has(c.id) ||
+      !c.rpcUrls.default.http.some((url) => /^https?:\/\/(?:localhost|127\.0\.0\.1)[:/]/.test(url))),
+);
 
 export default createConfig({
   chains: [chain, ...others],
