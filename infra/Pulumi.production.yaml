@@ -7,9 +7,10 @@ config:
   exa:bridgeMinimum: 1
   exa:databases:
     database: { connections: 200, tier: db-custom-2-7680 }
-  exa:disabled: [business, chat, maturity, panda, pax, pay]
+  exa:disabled: [business, chat, maturity, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
+  exa:pandaMinimum: 1
   exa:pandaSources: [34.59.253.55, 34.67.3.60, 35.202.8.202]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
