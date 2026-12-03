@@ -10,6 +10,7 @@ import { floatingDepositRates, WAD, withdrawLimit } from "@exactly/lib";
 
 import { balancesOptions } from "./lifi";
 import useAccount from "./useAccount";
+import { isCardNetwork } from "./useDeposits";
 import useMarkets from "./useMarkets";
 
 import type { Hex, Address as ViemAddress } from "@exactly/common/validation";
@@ -92,28 +93,31 @@ export default function usePortfolio(options?: {
     return floatingDepositRates(rateSnapshot, Number(timestamp)).filter(({ market }) => !reserved.has(market));
   }, [markets, rateSnapshot, timestamp]);
 
-  const collateral = useMemo(() => deposits.filter(({ nonCollateral }) => !nonCollateral), [deposits]);
-
-  const averageRate = useMemo(() => {
+  const { averageRate, collateralRate, collateralUSD } = useMemo(() => {
     const rateByMarket = new Map(rates.map(({ market, rate }) => [market, rate]));
-
-    let weightedRate = 0n;
-    let ratedUSD = 0n;
-    if (rateSnapshot) {
-      for (const { market, usdValue } of portfolio.depositMarkets) {
-        weightedRate += (rateByMarket.get(market) ?? 0n) * usdValue;
-        ratedUSD += usdValue;
-      }
+    const all = { rated: 0n, weighted: 0n };
+    const card = { rated: 0n, weighted: 0n, usd: 0n };
+    const add = (backsCard: boolean, rate: bigint | undefined, usdValue: bigint) => {
+      if (backsCard) card.usd += usdValue;
+      if (rate === undefined) return;
+      all.weighted += rate * usdValue;
+      all.rated += usdValue;
+      if (!backsCard) return;
+      card.weighted += rate * usdValue;
+      card.rated += usdValue;
+    };
+    for (const { market, usdValue } of portfolio.depositMarkets) {
+      add(isCardNetwork(network), rateSnapshot ? (rateByMarket.get(market) ?? 0n) : undefined, usdValue);
     }
-    for (const { rate, usdValue } of collateral) {
-      if (rate === undefined) continue;
-      const value = BigInt(Math.round(usdValue * 1e18));
-      weightedRate += rate * value;
-      ratedUSD += value;
+    for (const { chainId, nonCollateral, rate, usdValue } of deposits) {
+      if (!nonCollateral) add(isCardNetwork(chainId), rate, BigInt(Math.round(usdValue * 1e18)));
     }
-
-    return ratedUSD === 0n ? undefined : weightedRate / ratedUSD;
-  }, [collateral, portfolio.depositMarkets, rateSnapshot, rates]);
+    return {
+      averageRate: all.rated === 0n ? undefined : all.weighted / all.rated,
+      collateralRate: card.rated === 0n ? undefined : card.weighted / card.rated,
+      collateralUSD: card.usd,
+    };
+  }, [deposits, network, portfolio.depositMarkets, rateSnapshot, rates]);
 
   const protocolAssets = useMemo<ProtocolAsset[]>(() => {
     if (!markets) return [];
@@ -196,17 +200,13 @@ export default function usePortfolio(options?: {
   return {
     portfolio,
     averageRate,
+    collateralRate,
+    collateralUSD,
     assets,
     allAssets,
     protocolAssets,
     externalAssets,
     crossChainAssets,
-    collateralUSD: useMemo(
-      () =>
-        portfolio.collateralUSD +
-        BigInt(Math.round(collateral.reduce((sum, { usdValue }) => sum + usdValue, 0) * 1e18)),
-      [collateral, portfolio.collateralUSD],
-    ),
     isExternal,
     totalBalanceUSD,
     protocolSymbols: supportedAssets,

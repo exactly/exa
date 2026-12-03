@@ -42,7 +42,7 @@ import type { PortfolioAsset } from "../../utils/usePortfolio";
 export default function Portfolio() {
   const { address } = useAccount();
   const deposits = useDeposits();
-  const { averageRate, collateralUSD, totalBalanceUSD, allAssets, isPending } = usePortfolio({
+  const { averageRate, collateralRate, collateralUSD, totalBalanceUSD, allAssets, isPending } = usePortfolio({
     deposits: deposits.data,
   });
   const allowlists = useAllowlists();
@@ -53,6 +53,7 @@ export default function Portfolio() {
 
   const { refetch: refetchBalances, isFetching: isBalancesFetching } = useQuery(balancesOptions(address));
 
+  const rate = { all: averageRate, collateral: collateralRate, stocks: undefined }[tab];
   const stocks = allAssets.flatMap<PortfolioAsset>((asset) => {
     if (asset.type === "external") return isStock(allowlists, asset) ? [asset] : [];
     if (tab !== "stocks" || !isStock(allowlists, { address: asset.asset, chainId: asset.chainId })) return [];
@@ -123,14 +124,14 @@ export default function Portfolio() {
                   }[tab]
                 }
               />
-              {tab !== "stocks" && averageRate !== undefined ? (
+              {rate === undefined ? null : (
                 <Rate
-                  rate={averageRate}
+                  rate={rate}
                   onPress={() => {
                     presentArticle("12633694").catch(reportError);
                   }}
                 />
-              ) : null}
+              )}
             </YStack>
           )}
           <Tabs
@@ -161,7 +162,7 @@ export default function Portfolio() {
           </YStack>
         ) : (
           <>
-            {tab === "stocks" ? null : <AssetList titled={tab === "all"} />}
+            {tab === "stocks" ? null : <AssetList titled={tab === "all"} cardOnly={tab === "collateral"} />}
             {tab === "collateral" ? null : (
               <Stocks titled={tab === "all"} assets={stocks} pending={isBalancesFetching || deposits.isPending} />
             )}
