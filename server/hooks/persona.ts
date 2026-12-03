@@ -58,6 +58,7 @@ import type createPanda from "../utils/panda";
 import type createPax from "../utils/pax";
 import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
+import type createSegment from "../utils/segment";
 import type createAllow from "../workers/allow/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { InferOutput } from "valibot";
@@ -86,6 +87,7 @@ export default function hook({
   persona,
   personaWebhookSecret,
   sardine,
+  segment,
 }: {
   allow: ReturnType<typeof createAllow>;
   database: NodePgDatabase<typeof schema>;
@@ -94,6 +96,7 @@ export default function hook({
   persona: ReturnType<typeof createPersona>;
   personaWebhookSecret: string;
   sardine: ReturnType<typeof createSardine>;
+  segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
     "/",
@@ -474,6 +477,11 @@ export default function hook({
               productId: CLASSIC_PRODUCT_ID,
             },
           ]);
+          segment.track({
+            userId: account,
+            event: "CardIssued",
+            properties: { productId: CLASSIC_PRODUCT_ID, source: credential.source },
+          });
           return c.json({ code: "ok" }, 200);
         } catch (error) {
           if (

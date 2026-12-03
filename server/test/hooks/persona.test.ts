@@ -2,6 +2,7 @@ import "../mocks/panda";
 import * as pax from "../mocks/pax";
 import "../mocks/persona";
 import * as sardine from "../mocks/sardine";
+import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException, setUser } from "@sentry/node";
@@ -24,6 +25,7 @@ import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona, * as Persona from "../../utils/persona";
 import createSardine from "../../utils/sardine";
+import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 
 import type createAllow from "../../workers/allow/queue";
@@ -49,6 +51,7 @@ const personaHook = createPersonaHook({
   persona,
   personaWebhookSecret: "persona",
   sardine: createSardine(sardineConfig.key, sardineConfig.url),
+  segment: createSegment("segment"),
 });
 const app = personaHook.app;
 const appClient = testClient(app);
@@ -520,6 +523,7 @@ describe("persona hook", () => {
           persona,
           personaWebhookSecret: "persona",
           sardine: createSardine(sardineConfig.key, sardineConfig.url),
+          segment: createSegment("segment"),
         }).app,
       ),
     );
@@ -573,6 +577,7 @@ describe("persona hook", () => {
         persona,
         personaWebhookSecret: "persona",
         sardine: createSardine(sardineConfig.key, sardineConfig.url),
+        segment: createSegment("segment"),
       }).app,
     );
     await database.execute(sql`update credentials set ${sql.identifier(other)} = 'other' where id = 'persona-ref'`);
@@ -1167,6 +1172,11 @@ describe("business representative", () => {
     ).resolves.toStrictEqual([
       { id: "business-card", lastFour: "4321", productId: CLASSIC_PRODUCT_ID, status: "ACTIVE", tenant: "BASE" },
     ]);
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "CardIssued",
+      properties: { productId: CLASSIC_PRODUCT_ID, source: null },
+    });
   });
 
   it("creates the card with the default limit when the weekly card limit is null", async () => {
