@@ -287,10 +287,36 @@ describe("manteca utils", () => {
       });
     });
 
-    it("throws when asset balance not found", async () => {
+    it.each([
+      ["a missing", {}],
+      ["a zero", { ARS: "0.00" }],
+    ])("throws on %s balance", async (_, balance) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow(new Error("asset balance not found"));
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["a missing", {}],
+      ["a zero", { ARS: "0.00" }],
+    ])("skips %s balance when asked to", async (_, balance) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS", { skipEmpty: true })).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each([false, true])("throws when the asset balance can't be read, skipping empty: %s", async (skipEmpty) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }));
 
-      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("asset balance not found");
+      await expect(manteca.convertBalanceToUsdc("456", "USDT", { skipEmpty })).rejects.toThrow(
+        new Error("asset balance not found"),
+      );
     });
 
     it("throws INVALID_ORDER_SIZE on MIN_SIZE error", async () => {
