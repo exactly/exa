@@ -6,6 +6,7 @@ import { mockSwapperAbi, swapperAddress } from "@exactly/common/generated/chain"
 import anvil, { readContract, writeContract } from "../anvil";
 import { activity } from "../server";
 
+declare const asset: string | undefined;
 declare const destination: string | undefined;
 declare const network: string | undefined;
 declare const to: string | undefined;
@@ -18,7 +19,7 @@ let transfer = bridge(to);
 for (const deadline = Date.now() + 30_000; !transfer; transfer = bridge(to)) {
   if (Date.now() >= deadline) throw new Error("timeout waiting for bridge");
 }
-const { transactionId, sendingAssetId, minAmount, destinationChainId } = transfer;
+const { transactionId, sendingAssetId, minAmount, destinationChainId, referrer } = transfer;
 if (destinationChainId !== hexToBigInt(anvil("eth_chainId", [], destination))) throw new Error("bad destination");
 const { tokens } = JSON.parse(http.get("http://localhost:3000/e2e/lifi/v1/tokens").body) as {
   tokens: Record<number, { address: Address; symbol: string }[]>;
@@ -26,11 +27,12 @@ const { tokens } = JSON.parse(http.get("http://localhost:3000/e2e/lifi/v1/tokens
 const source = tokens[hexToNumber(anvil("eth_chainId", [], network))]?.find(
   ({ address }) => address === sendingAssetId,
 );
-const token = tokens[Number(destinationChainId)]?.find(
-  ({ symbol }) =>
-    (source?.symbol === "USDC.e" && symbol === "USDC") || (source?.symbol === "USDC" && symbol === "USDC.e"),
+const token = tokens[Number(destinationChainId)]?.find(({ symbol }) =>
+  asset
+    ? symbol === asset
+    : (source?.symbol === "USDC.e" && symbol === "USDC") || (source?.symbol === "USDC" && symbol === "USDC.e"),
 )?.address;
-if (!token) throw new Error("bad token");
+if (!token || !isAddressEqual(referrer, token)) throw new Error("bad token");
 const decimals = readContract({ address: token, functionName: "decimals", abi: erc20Abi }, destination);
 const balance = readContract({ address: token, functionName: "balanceOf", abi: erc20Abi, args: [to] }, destination);
 const hash = writeContract(
