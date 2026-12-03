@@ -362,6 +362,10 @@
     "network": "ALPEN_MAINNET",
     "slug": "alpen-mainnet"
   },
+  "33002": {
+    "network": "ZEROINTEROP_MAINNET",
+    "slug": "zerointerop-mainnet"
+  },
   "33111": {
     "network": "APECHAIN_CURTIS",
     "slug": "apechain-curtis",
