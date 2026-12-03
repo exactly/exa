@@ -681,26 +681,32 @@ describe("worker", () => {
     try {
       await insertAccounts([account]);
       await notificationQueue.pause();
-      mocks.readContract.mockReturnValue(
-        read.then((result) => [
-          {
+      const reads: Address[][] = [];
+      mocks.readContract.mockImplementation(({ args }: { args: readonly [readonly AggregateCall[]] }) => {
+        const accounts = args[0].map(({ callData }) =>
+          parse(Address, decodeFunctionData({ abi: marketAbi, data: callData }).args[1]),
+        );
+        reads.push(accounts);
+        return read.then((result) =>
+          accounts.map((current) => ({
             success: true,
             returnData: encodeFunctionResult({
               abi: marketAbi,
               functionName: "fixedBorrowPositions",
-              result,
+              result: current === account ? result : [0n, 0n],
             }),
-          },
-        ]),
-      );
+          })),
+        );
+      });
       const coordinator = await queue.add("check-debts", { window }, { attempts: 1 });
       if (!coordinator.id) throw new Error("job id missing");
       await waitForCompletedJob(queue, coordinator.id);
-      await vi.waitUntil(() => mocks.readContract.mock.calls.length === 1, 5000);
-      expect(mocks.readContract).toHaveBeenCalledTimes(1);
+      await vi.waitUntil(() => reads.some((accounts) => accounts.includes(account)), 5000);
+      expect(reads.filter((accounts) => accounts.includes(account))).toHaveLength(1);
       vi.mocked(Date.now).mockRestore();
       resolveRead([100n * USDC, 0n]);
       await waitForScanJobs(maturity, window);
+      expect(vi.mocked(captureException)).not.toHaveBeenCalled();
     } finally {
       resolveRead([0n, 0n]);
       if (vi.isMockFunction(Date.now)) vi.mocked(Date.now).mockRestore();
