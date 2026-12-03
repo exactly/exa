@@ -1153,14 +1153,9 @@ function widget(templateId: string) {
       html`<h1>Getting started</h1>
         <p>We need some information to start the verification process.</p>
         ${field("Company name", "business_name")}
-        <h2>Business Industry</h2>
-        ${select("Industry Category", "company_industry", [
-          ["Select an industry category...", ""],
-          ["54 - Professional, Scientific, and Technical Services", "54"],
-        ])}
-        ${select("NAICS Code", "company_industry_naics", [
-          ["Select a NAICS code...", ""],
-          ["541511 - Custom Computer Programming Services", "541511"],
+        ${select("Industry", "company_industry_naics", [
+          ["Select an industry...", ""],
+          ["Software and IT services", "541511"],
         ])}
         ${select("Country of incorporation", "company_country", country)}
         ${field("Company Registration Number", "company_registration_number")}

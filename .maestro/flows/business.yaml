@@ -6,7 +6,7 @@ env:
 - tapOn: Continue
 - tapOn: { id: Close }
 - tapOn: Company name
-- inputText: "Exa Approved\t54\t541511\tBrazil\t1\t1"
+- inputText: "Exa Approved\tSoftware\tBrazil\t1\t1"
 - pressKey: Enter
 - tapOn: .*edit address manually
 - tapOn: Street address
