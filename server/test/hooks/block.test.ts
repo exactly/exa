@@ -3282,6 +3282,56 @@ describe("pay", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["with a passport of another country", "block-pay-passport", []],
+    ["after a national id outranks the passport of the lock", "block-pay-outranked", [["id", "UY", "123456789"]]],
+  ] as const)("executes a payment outside argentina %s", async (_, id, added) => {
+    const { receipt, operation, withdraw } = await payOnchain(id, code);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: settlement });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({
+      ...lock,
+      paymentAsset: "BRL",
+      sender: { ...lock.sender, legalId: "FZ123456" },
+    });
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+      ...basicAccount,
+      attributes: {
+        ...basicAccount.attributes,
+        fields: {
+          ...basicAccount.attributes.fields,
+          documents: {
+            value: [...added, ["pp", "UY", "FZ123456"] as const].map(([idClass, country, number]) => ({
+              value: {
+                id_class: { value: idClass },
+                id_number: { value: number },
+                id_issuing_country: { value: country },
+                id_document_id: { value: `doc_${idClass}` },
+              },
+            })),
+          },
+        },
+      },
+    });
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith(id, "basic");
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("executes once when the hook redelivers the payment", async () => {
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValue(
       transactionReceipt(hash, [
@@ -3343,6 +3393,13 @@ describe("pay", () => {
       { cause: "payer", persona: "act_pay" },
     ],
     ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_pay" }],
+    [
+      "an argentine payment locked with a passport",
+      {},
+      passportAccount,
+      { ...lock, sender: { ...lock.sender, legalId: "AAA123456" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
     ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
