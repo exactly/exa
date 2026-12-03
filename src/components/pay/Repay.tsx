@@ -555,6 +555,8 @@ export default function Repay() {
     addDeniedExchange(route.tool);
   }, [addDeniedExchange, route?.tool, simulationError]);
 
+  const { preview } = proposalPreview;
+  const queued = (mode === "repay" || mode === "crossRepay") && !!preview && preview.queueNonce > preview.nonce;
   const isPending = mode === "external" ? isExternalRepaying : isRepaying;
   const isSuccess = mode === "external" ? isExternalRepaySuccess : isRepaySuccess;
   const writeError = mode === "external" ? externalRepayError : writeContractError;
@@ -566,6 +568,7 @@ export default function Repay() {
   const needsRoute = mode === "crossRepay" || mode === "external";
   const disabled =
     mode === "none" ||
+    queued ||
     repayAssets === 0n ||
     isSimulating ||
     !!simulationError ||
@@ -573,7 +576,7 @@ export default function Repay() {
     !!shortfall ||
     repayAssets > maxRepayInput;
   const loading =
-    isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
+    queued || isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
   const dueDateFormatted = useMemo(
     () =>
       maturity
@@ -588,6 +591,7 @@ export default function Repay() {
 
   const handleButtonText = () => {
     if (repayAssets === 0n) return t("Enter amount");
+    if (queued) return t("Pending request...");
     if (simulationError || shortfall || repayAssets > maxRepayInput) return t("Cannot proceed");
     if (loading) return t("Please wait...");
     return t("Confirm payment");

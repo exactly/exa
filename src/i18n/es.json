@@ -704,6 +704,7 @@
   "Payments from Pay Later purchases will appear here.": "Los pagos de tus compras con Pagar Después aparecerán aquí.",
   "Penalties {{percent}}": "Intereses {{percent}}",
   "Pending proposals": "Solicitudes pendientes",
+  "Pending request...": "Solicitud pendiente...",
   "Pending requests → {{count}}_one": "Solicitud pendiente → {{count}}",
   "Pending requests → {{count}}_other": "Solicitudes pendientes → {{count}}",
   "Pending requests": "Solicitudes pendientes",
