@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
+  is,
   nullish,
   object,
   optional,
@@ -48,6 +49,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
+import type { identificationClasses, IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -510,8 +512,22 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
-          if (error.cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          const { cause } = error;
+          if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          const rejection = cause.includes("legalId has wrong value")
+            ? "INVALID_LEGAL_ID"
+            : (["PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) =>
+                cause.includes(status),
+              );
+          if (rejection) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": rejection });
+            captureException(new Error(rejection), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", rejection],
+            });
+            throw new Error("payer rejected", { cause: error });
+          }
         }
         throw error;
       },
@@ -1015,7 +1031,7 @@ export const PaymentLockResponse = object({
   userId: string(),
   userNumberId: string(),
   userExternalId: optional(string()),
-  sender: optional(object({ legalId: string() })),
+  sender: optional(object({ legalId: string(), legalIdNationality: nullish(string()) })),
   paymentRecipientName: optional(string()),
   paymentRecipientLegalId: optional(string()),
   paymentAssetAmount: string(),
@@ -1373,10 +1389,13 @@ export async function pay(
     return { code: lock === null ? "expired lock" : "invalid payment" };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
-  const document = personaAccount?.attributes.fields.documents.value.find(
-    ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-  )?.value;
-  if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
+  const payer = lock.sender;
+  if (
+    !payer ||
+    !payerDocuments(personaAccount?.attributes.fields.documents.value ?? [], lock.paymentAsset).some((document) =>
+      isSender(document, payer),
+    )
+  ) {
     outcome("payer", code);
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
@@ -1457,6 +1476,40 @@ export function extend(body: object) {
     hashes: sql`${transactions.hashes} || ARRAY[${zeroHash}]::text[]`,
     payload: sql`jsonb_set(${transactions.payload}, '{bodies}', COALESCE(${transactions.payload}->'bodies', '[]'::jsonb) || ${JSON.stringify([{ ...body, createdAt: new Date().toISOString() }])}::jsonb)`,
   };
+}
+
+export function payerDocuments(
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  currency = "ARS",
+) {
+  if (!is(picklist(payCurrencies), currency)) return [];
+  return (
+    { ARS: ["id"], BRL: ["id", "pp"] } satisfies Record<
+      (typeof payCurrencies)[number],
+      readonly (typeof identificationClasses)[number][]
+    >
+  )[currency].flatMap((idClass) =>
+    documents
+      .toReversed()
+      .filter(
+        ({ value }) =>
+          value.id_class.value === idClass &&
+          (currency === "ARS" || idClass === "pp"
+            ? value.id_issuing_country.value === "AR"
+            : value.id_issuing_country.value !== "BR"),
+      )
+      .map(({ value }) => ({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value })),
+  );
+}
+
+export function isSender(
+  document: { legalId: string; legalIdNationality: string },
+  sender: { legalId: string; legalIdNationality?: null | string },
+) {
+  return (
+    legalId(document.legalId) === legalId(sender.legalId) &&
+    (!sender.legalIdNationality || document.legalIdNationality === sender.legalIdNationality)
+  );
 }
 
 export async function findOperation(hash: string | undefined) {

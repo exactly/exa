@@ -27,6 +27,7 @@ import {
 } from "valibot";
 import { isAddressEqual, parseUnits } from "viem";
 
+import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
@@ -59,7 +60,9 @@ import {
   decodeNonceKey,
   encodeNonceKey,
   findOperation,
+  isSender,
   payCurrencies,
+  payerDocuments,
   syntheticStatuses,
   userStatuses,
 } from "../utils/ramps/manteca";
@@ -575,7 +578,7 @@ export default function route({
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with the national id of the user as sender.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. A destination in ARS, or without a readable currency, takes an Argentine national id. A destination in BRL takes a national id of any country but Brazil, then an Argentine passport. Without such a document for the currency of the destination, it returns \`400\` with \`no document\`, and when the payer cannot pay the destination, \`400\` with \`payer rejected\`.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
 
@@ -619,6 +622,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "no document",
                       "no persona account",
                       "not supported currency",
+                      "payer rejected",
                     ]),
                   }),
                   { errorMode: "ignore" },
@@ -655,6 +659,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const currency = parsePay(payment.pay)?.currency;
+        if (currency && !is(picklist(payCurrencies), currency)) {
+          return c.json({ code: "not supported currency" }, 400);
+        }
 
         const personaAccount = await persona.getAccount(credentialId, "basic").catch((error: unknown) => {
           if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
@@ -663,9 +671,8 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           throw error;
         });
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
-        const document = personaAccount.attributes.fields.documents.value.find(
-          ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-        )?.value;
+        const { documents } = personaAccount.attributes.fields;
+        const [document] = payerDocuments(documents.value, currency);
         if (!document) return c.json({ code: "no document" }, 400);
         getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
         try {
@@ -674,8 +681,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             amount: payment.amount,
             against: "USDC",
             sender: {
-              legalIdNationality: document.id_issuing_country.value,
-              legalId: document.id_number.value,
+              ...document,
               name: personaAccount.attributes.fields.name.value.first.value,
               surname: personaAccount.attributes.fields.name.value.last.value,
             },
@@ -692,8 +698,24 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           if (!is(picklist(payCurrencies), asset)) {
             return c.json({ code: "not supported currency" }, 400);
           }
+          if (
+            !payerDocuments(documents.value, asset).some(
+              ({ legalId, legalIdNationality }) =>
+                legalId === document.legalId && legalIdNationality === document.legalIdNationality,
+            )
+          ) {
+            return c.json({ code: "no document" }, 400);
+          }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
+          if (!isSender(document, lock.sender)) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": "SENDER_MISMATCH" });
+            captureException(new Error("pay sender mismatch"), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", "SENDER_MISMATCH"],
+            });
+            return c.json({ code: "payer rejected" }, 400);
+          }
           const [payments, min, receiver] = await Promise.all([
             database
               .select({ id: transactions.id, payload: transactions.payload })
@@ -762,7 +784,12 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             200,
           );
         } catch (error) {
-          if (error instanceof Error && (error.message === "invalid amount" || error.message === "invalid pay")) {
+          if (
+            error instanceof Error &&
+            (error.message === "invalid amount" ||
+              error.message === "invalid pay" ||
+              error.message === "payer rejected")
+          ) {
             return c.json({ code: error.message }, 400);
           }
           throw error;
