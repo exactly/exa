@@ -13,7 +13,8 @@ const config = {
   dsn: env.SENTRY_DSN,
   release: require("./generated/release"),
   environment: stack,
-  tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes?.["db.system.name"] ? 0 : 1),
+  tracesSampler: ({ attributes, parentSampled }) =>
+    parentSampled ?? (!development && attributes?.["db.system.name"] ? 0 : 1),
   strictTraceContinuation: true,
   streamGenAiSpans: false,
   profilesSampleRate: 1,
