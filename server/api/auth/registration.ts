@@ -288,7 +288,6 @@ export default function route({
           clientIP({
             "client-fid": optional(pipe(string(), maxLength(36))),
             "client-platform": optional(literal("ios")),
-            origin: optional(string()),
             "x-session-id": optional(Base64URL),
           }),
         ),
@@ -447,6 +446,7 @@ export default function route({
           return c.json({ code: "ouch", legacy: "ouch" }, 500);
         }
 
+        const allowedOrigin = origin(c.req.raw);
         try {
           const { id, ...result } = await createCredential(c, attestation.id, {
             factory,
@@ -454,9 +454,7 @@ export default function route({
             source: headers?.["client-fid"],
             ip: headers?.ip,
             tags,
-            ...(business &&
-              headers?.origin &&
-              Object.hasOwn(tenants, headers.origin) && { salt: tenants[headers.origin] }),
+            ...(business && Object.hasOwn(tenants, allowedOrigin) && { salt: tenants[allowedOrigin] }),
           });
           const account = deriveAddress(result.factory, { x: result.x, y: result.y, salt: result.salt });
           const intercomToken = await intercom(account, new Date(Date.now() + AUTH_EXPIRY), result.salt);

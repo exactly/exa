@@ -63,6 +63,7 @@ describe("api", () => {
     expect(origin(new Request("http://internal/api", { headers: { origin: "https://untrusted.example" } }))).toBe(
       appOrigin,
     );
+    expect(origin(new Request("http://internal/api", { headers: { origin: "toString" } }))).toBe(appOrigin);
   });
 
   it("uses the localhost frontend authority without an origin header", async () => {

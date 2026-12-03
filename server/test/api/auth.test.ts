@@ -23,6 +23,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import deriveAddress, * as derive from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { exaAccountFactoryAddress, factories } from "@exactly/common/generated/chain";
+import tenants from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import authentication, { Authentication } from "../../api/auth/authentication";
@@ -60,8 +61,9 @@ const legacyFactory = vi.hoisted(() => "0x00000000000000000000000000000000000123
 const walletExtension = createWalletExtension(parse(pipe(string(), nonEmpty()), env.WALLET_EXTENSION_SECRET));
 const tenant = parse(Address, "0xB527Bc180aC0c64602a79e62D0403660225b8198");
 const consumer = "https://web.exactly.app";
-const business = "https://business.sandbox.exactly.app";
+const business = "https://business.localhost";
 const unregistered = "https://corporate.exactly.app";
+const foreign = "https://business.exactly.app";
 const subscribe = {
   close: vi.fn<ReturnType<typeof createSubscribe>["close"]>().mockResolvedValue(),
   ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
@@ -127,10 +129,35 @@ describe("authentication", () => {
   });
 
   it.each(origins)("accepts related-origin passkey authentication from %s", async (origin) => {
+    const salt = Object.hasOwn(tenants, origin) ? tenant : zeroAddress;
+    const id = salt === zeroAddress ? "dGVzdC1jcmVkLWlk" : own(Buffer.from(`auth:${origin}`).toString("base64url"));
+    if (salt !== zeroAddress) {
+      const factory = parse(Address, exaAccountFactoryAddress);
+      await database.insert(credentials).values({
+        id,
+        publicKey: new Uint8Array(),
+        account: deriveAddress(factory, { x: zeroHash, y: zeroHash, salt }),
+        factory,
+        salt,
+        transports: [],
+      });
+      vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({
+        verified: true,
+        authenticationInfo: {
+          credentialID: id,
+          newCounter: 0,
+          userVerified: true,
+          credentialDeviceType: "multiDevice",
+          credentialBackedUp: true,
+          origin,
+          rpID: domain,
+        },
+      });
+    }
     const json = {
       method: "webauthn" as const,
-      id: "dGVzdC1jcmVkLWlk",
-      rawId: "dGVzdC1jcmVkLWlk",
+      id,
+      rawId: id,
       response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
       clientExtensionResults: {},
       type: "public-key" as const,
@@ -138,6 +165,7 @@ describe("authentication", () => {
     const response = await appClient.index.$post({ json }, { headers: { origin, cookie: "session_id=test-session" } });
 
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ salt });
     expect(response.headers.get("set-cookie")).not.toContain("Domain=");
     expect(verifyAuthenticationResponse).toHaveBeenCalledExactlyOnceWith({
       response: json,
@@ -1182,6 +1210,52 @@ describe("authentication", () => {
     assert.ok(intercomToken);
     const { payload } = await jwtVerify(intercomToken, new TextEncoder().encode(intercomKey));
     expect(payload).not.toHaveProperty("exa_profile");
+  });
+
+  it("creates a credential with the tenant salt from the tenant host using siwe", async () => {
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-tenant-host")), 12)));
+    const app = authentication({
+      authSecret,
+      business: true,
+      createCredential,
+      database,
+      intercom,
+      redis,
+      sardine,
+      segment,
+      walletExtension,
+    });
+
+    const response = await hc<typeof app>(`http://${new URL(business).host}`, { fetch: app.request }).index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session" } },
+    );
+
+    expect(response.status).toBe(200);
+    const credential = await database.query.credentials.findFirst({
+      where: eq(credentials.id, id),
+      columns: { salt: true },
+    });
+    expect(credential?.salt).toBe(tenant);
+  });
+
+  it("creates a personal credential from a tenant origin outside the app origins using siwe", async () => {
+    expect(origins).not.toContain(foreign);
+    vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
+    const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-foreign-tenant")), 12)));
+
+    const response = await appClient.index.$post(
+      { json: { method: "siwe", id, signature: "0xdeadbeef" } },
+      { headers: { cookie: "session_id=test-session", origin: foreign } },
+    );
+
+    expect(response.status).toBe(200);
+    const credential = await database.query.credentials.findFirst({
+      where: eq(credentials.id, id),
+      columns: { salt: true },
+    });
+    expect(credential?.salt).toBe(zeroAddress);
   });
 
   it("keeps a personal and a business account for the same owner using siwe", async () => {
@@ -2359,6 +2433,25 @@ describe("registration", () => {
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
+  it("creates a credential with the tenant salt from the tenant host using webauthn", async () => {
+    const id = own("dGVuYW50LWhvc3QtcmVnaXN0cmF0aW9u"); // cspell:ignore dGVuYW50LWhvc3QtcmVnaXN0cmF0aW9u
+    await redis.set("session:test-session", "test-challenge");
+    const app = registration({ business: true, createCredential, intercom, redis, walletExtension });
+
+    const response = await hc<typeof app>(`http://${new URL(business).host}`, { fetch: app.request }).index.$post(
+      { json: registrationWebauthnAssertion({ id, rawId: id }) },
+      { headers: { cookie: "session_id=test-session" } },
+    );
+
+    expect(response.status).toBe(200);
+    const credential = await database.query.credentials.findFirst({
+      where: eq(credentials.id, id),
+      columns: { salt: true },
+    });
+    expect(credential?.salt).toBe(tenant);
+    await expect(redis.exists("session:test-session")).resolves.toBe(0);
+  });
+
   it("creates a credential with the tenant salt from the origin using webauthn", async () => {
     const id = own("YnVzaW5lc3MtcmVnaXN0cmF0aW9u"); // cspell:ignore YnVzaW5lc3MtcmVnaXN0cmF0aW9u
     await redis.set("session:test-session", "test-challenge");
@@ -2412,6 +2505,24 @@ describe("registration", () => {
     assert.ok(intercomToken);
     const { payload } = await jwtVerify(intercomToken, new TextEncoder().encode(intercomKey));
     expect(payload).not.toHaveProperty("exa_profile");
+  });
+
+  it("creates a personal credential from a tenant origin outside the app origins using webauthn", async () => {
+    expect(origins).not.toContain(foreign);
+    const id = own("Zm9yZWlnbi10ZW5hbnQtcmVnaXN0cmF0aW9u"); // cspell:ignore Zm9yZWlnbi10ZW5hbnQtcmVnaXN0cmF0aW9u
+    await redis.set("session:test-session", "test-challenge");
+    const response = await registrationAppClient.index.$post(
+      { json: registrationWebauthnAssertion({ id, rawId: id }) },
+      { headers: { cookie: "session_id=test-session", origin: foreign } },
+    );
+
+    expect(response.status).toBe(200);
+    const credential = await database.query.credentials.findFirst({
+      where: eq(credentials.id, id),
+      columns: { salt: true },
+    });
+    expect(credential?.salt).toBe(zeroAddress);
+    await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
   it("ignores the referer when creating a credential using webauthn", async () => {

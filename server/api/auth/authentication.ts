@@ -311,7 +311,6 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           clientIP({
             "client-fid": optional(pipe(string(), maxLength(36))),
             "client-platform": optional(literal("ios")),
-            origin: optional(string()),
             "x-session-id": optional(Base64URL),
           }),
         ),
@@ -398,9 +397,10 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         setContext("auth", assertion);
         const sessionId = headers?.["x-session-id"] ?? c.req.valid("cookie").session_id;
         if (!sessionId) return c.json({ code: "bad session" }, 400);
+        const allowedOrigin = origin(c.req.raw);
         const salt = parse(
           Address,
-          business && headers?.origin && Object.hasOwn(tenants, headers.origin) ? tenants[headers.origin] : zeroAddress,
+          business && Object.hasOwn(tenants, allowedOrigin) ? tenants[allowedOrigin] : zeroAddress,
         );
         const publicKey = assertion.method === "siwe" ? new Uint8Array(hexToBytes(assertion.id)) : undefined;
         const owner = publicKey && decodePublicKey(publicKey);
