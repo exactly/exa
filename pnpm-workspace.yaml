@@ -204,6 +204,7 @@ patchedDependencies:
   react-native-persona: patches/react-native-persona.patch
   react-native-quick-base64: patches/react-native-quick-base64.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
+  redis-semaphore@6.0.0: patches/redis-semaphore@6.0.0.patch
   viem@2.58.8: patches/viem@2.58.8.patch
   whatwg-fetch@3.6.20: patches/whatwg-fetch@3.6.20.patch
 peerDependencyRules:
