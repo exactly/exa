@@ -20,6 +20,7 @@ import splash from "../assets/splash.png";
 
 let pending = newer(latestContext);
 let available = pending || known(latestContext);
+let booting = latestContext.isStartupProcedureRunning;
 let started = false;
 let launching: Promise<boolean> | undefined;
 let wake: () => void = () => undefined;
@@ -34,7 +35,7 @@ let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
 
 export function check() {
-  if (__DEV__ || pending) return Promise.resolve();
+  if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
   checking ??= checkForUpdateAsync()
     .then(async ({ isAvailable, isRollBackToEmbedded }) => {
       if (!isAvailable && !isRollBackToEmbedded) return;
@@ -56,8 +57,8 @@ export function check() {
 }
 
 export function settle() {
-  if (!checking) return Promise.resolve();
-  return Promise.race([checking, new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
+  if (!checking && !latestContext.isStartupProcedureRunning) return Promise.resolve();
+  return Promise.race([checking ?? attempt, downloaded, new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
 }
 
 export function cover({ native = false } = {}) {
@@ -106,9 +107,15 @@ const downloaded = new Promise<void>((resolve) => {
   if (pending) resolve();
   addUpdatesStateChangeListener(({ context }) => {
     if (known(context)) available = true;
+    const quiet = !context.isStartupProcedureRunning && !context.isChecking && !context.isDownloading;
     if (context.downloadError && !context.isDownloading && !newer(context)) {
       available = false;
       wake();
+    }
+    if (quiet && !checking && !newer(context)) wake();
+    if (booting && !context.isStartupProcedureRunning) {
+      booting = false;
+      if (!newer(context) && (context.checkError || context.downloadError)) check().catch(reportError);
     }
     if (!newer(context)) return;
     pending = true;
@@ -116,7 +123,9 @@ const downloaded = new Promise<void>((resolve) => {
   });
 });
 
-Promise.race([check(), downloaded, new Promise((resolve) => setTimeout(resolve, 3000))])
+if (!latestContext.lastCheckForUpdateTime || latestContext.checkError || latestContext.downloadError)
+  check().catch(reportError);
+Promise.race([downloaded, new Promise((resolve) => setTimeout(resolve, 3000))])
   .then(() => (started ? false : reload(undefined, { boot: true })))
   .catch(reportError);
 
@@ -132,8 +141,8 @@ if (Platform.OS === "ios" && pending) {
 export function launch() {
   launching ??=
     pending || available
-      ? Promise.race([downloaded, attempt, new Promise((resolve) => setTimeout(resolve, 30_000))]).then(() =>
-          reload(undefined, { boot: true }),
+      ? Promise.race([downloaded, checking ?? attempt, new Promise((resolve) => setTimeout(resolve, 30_000))]).then(
+          () => reload(undefined, { boot: true }),
         )
       : Promise.resolve(false);
   started = true;
