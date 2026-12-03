@@ -93,5 +93,9 @@ export function useNetworkMarkets() {
   );
 }
 
+export function isCardNetwork(chainId: number) {
+  return chainId === chain.id;
+}
+
 const remotes = chains.has(chain.id) ? [...chains.keys()].filter((id) => id !== chain.id) : [];
 const ids = [chain.id, ...remotes];
