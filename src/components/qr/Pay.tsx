@@ -415,12 +415,18 @@ export default function Pay() {
         title={t("We couldn't process this QR code")}
         description={
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
-            ? t("QR payments are available for verified accounts with an Argentine ID.")
-            : lockError instanceof APIError && lockError.text === "not supported currency"
-              ? t("Paying QR codes from this country isn't available yet.")
-              : transient
-                ? t("Try again in a moment")
-                : t("Try scanning it again. If the problem persists, contact support.")
+            ? currency === "BRL"
+              ? lockError.text === "no persona account"
+                ? t("Verify a national ID not issued in Brazil, or an Argentine passport, to pay QR codes in Brazil.")
+                : t("Pay in Brazil isn't available for your account yet.")
+              : t("Pay is available for verified accounts with an Argentine ID.")
+            : lockError instanceof APIError && lockError.text === "payer rejected"
+              ? t("The ID on your account can't pay this QR code.")
+              : lockError instanceof APIError && lockError.text === "not supported currency"
+                ? t("Paying QR codes from this country isn't available yet.")
+                : transient
+                  ? t("Try again in a moment")
+                  : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
