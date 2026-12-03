@@ -16,14 +16,16 @@ export default function ErrorDialog({
   title,
   description,
   action,
+  secondary,
   onClose,
   onContact,
 }: {
-  action?: { icon: React.ComponentProps<typeof Button.Icon>["children"]; label: string; onPress: () => void };
+  action?: Action;
   description: string;
   onClose: () => void;
   onContact?: () => void;
   open: boolean;
+  secondary?: Action;
   title: string;
 }) {
   const { t } = useTranslation();
@@ -95,6 +97,12 @@ export default function ErrorDialog({
                     <Button.Icon>{action.icon}</Button.Icon>
                   </Button>
                 )}
+                {secondary && (
+                  <Button onPress={secondary.onPress} secondary width="100%">
+                    <Button.Text>{secondary.label}</Button.Text>
+                    <Button.Icon>{secondary.icon}</Button.Icon>
+                  </Button>
+                )}
                 {onContact && (
                   <Button onPress={onContact} secondary width="100%">
                     <Button.Text>{t("Contact support")}</Button.Text>
@@ -119,3 +127,5 @@ export default function ErrorDialog({
     </AlertDialog>
   );
 }
+
+type Action = { icon: React.ComponentProps<typeof Button.Icon>["children"]; label: string; onPress: () => void };
