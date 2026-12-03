@@ -30,12 +30,21 @@ appId: ${APP_ID ?? "app.exactly"}
       - runFlow:
           when: { true: "${maestro.platform != 'web'}" }
           commands:
+            - runFlow:
+                when: { platform: android }
+                commands:
+                  - extendedWaitUntil:
+                      visible: "(?!For ).*(${passkey}).*|Sign-in options|Selection mode.*"
+                      timeout: 17000
             - evalScript: ${output.shown = false}
             - runFlow:
                 when: { visible: "(?!For ).*(${passkey}).*" }
                 commands: [{ evalScript: "${output.shown = true}" }]
-            - runFlow: { when: { true: "${!output.shown}", platform: android }, commands: [{ tapOn: Sign-in options }] }
+            - runFlow:
+                when: { true: "${!output.shown}", platform: android, visible: Sign-in options }
+                commands: [{ tapOn: Sign-in options }]
             - scrollUntilVisible: { element: "(?!For ).*(${passkey}).*" }
+            - runFlow: { when: { true: "${!output.shown}", platform: android }, commands: [waitForAnimationToEnd] }
             - tapOn: "(?!For ).*(${passkey}).*"
             - runFlow: { when: { visible: Use Selected Passkey }, commands: [{ tapOn: Use Selected Passkey }] }
             - runFlow: { when: { visible: Continue }, commands: [{ tapOn: Continue }] }
