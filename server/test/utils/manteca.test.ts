@@ -443,7 +443,7 @@ describe("manteca utils", () => {
         mockFetchResponse({
           ...mockOnboardingUser,
           onboarding: {
-            EMAIL_VALIDATION: { required: true, status: "PENDING" },
+            TYC_ACCEPTANCE: { required: true, status: "PENDING" },
             IDENTITY_DECLARATION: { required: true, status: "COMPLETED" },
           },
         }),
@@ -475,7 +475,7 @@ describe("manteca utils", () => {
         mockFetchResponse({
           ...mockOnboardingUser,
           onboarding: {
-            EMAIL_VALIDATION: { required: true, status: "PENDING" },
+            TYC_ACCEPTANCE: { required: true, status: "PENDING" },
             IDENTITY_VALIDATION: { required: true, status: "FAILED" },
           },
         }),
@@ -523,7 +523,7 @@ describe("manteca utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchResponse({
           ...mockOnboardingUser,
-          onboarding: { EMAIL_VALIDATION: { required: true, status: "PENDING" } },
+          onboarding: { TYC_ACCEPTANCE: { required: true, status: "PENDING" } },
         }),
       );
 
@@ -538,6 +538,141 @@ describe("manteca utils", () => {
       const result = await manteca.getProvider(account, "AR");
 
       expect(result.status).toBe("ONBOARDING");
+    });
+
+    it.each([
+      ["IDENTITY_VALIDATION", "EXPIRED"],
+      ["IDENTITY_VALIDATION", "PENDING"],
+      ["TYC_ACCEPTANCE", "EXPIRED"],
+      ["TYC_ACCEPTANCE", "PENDING"],
+    ])("returns NOT_STARTED with a required %s task in %s", async (name, status) => {
+      const onboarding = { [name]: { required: true, status } };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "NOT_STARTED",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has pending tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has pending tasks"],
+        contexts: { onboarding },
+      });
+    });
+
+    it.each([
+      ["alone", { EXTERNAL_LIVENESS_VALIDATION: { required: true, status: "EXPIRED" } }],
+      [
+        "beside a pending identity validation",
+        {
+          EXTERNAL_LIVENESS_VALIDATION: { required: true, status: "EXPIRED" },
+          IDENTITY_VALIDATION: { required: true, status: "PENDING" },
+        },
+      ],
+    ])("returns CONTACT_SUPPORT with an expired task onboarding cannot redo %s", async (_, onboarding) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "CONTACT_SUPPORT",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has expired tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has expired tasks"],
+        contexts: { onboarding },
+      });
+    });
+
+    it.each([
+      [
+        "an expired task that is not required",
+        { EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "EXPIRED" } },
+      ],
+      ["an expired identity validation that is not required", { IDENTITY_VALIDATION: { status: "EXPIRED" } }],
+      ["a pending task without the required flag", { TYC_ACCEPTANCE: { status: "PENDING" } }],
+    ])("returns ONBOARDING with %s", async (_, onboarding) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "ONBOARDING",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["liveness", { EXTERNAL_LIVENESS_VALIDATION: { required: true, status: "PENDING" } }],
+      ["personal data", { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: true, status: "PENDING" } }],
+      [
+        "security",
+        {
+          IDENTITY_VALIDATION: { required: true, status: "IN_PROGRESS" },
+          POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "PENDING" },
+          SECURITY_VALIDATION: { required: true, status: "PENDING" },
+        },
+      ],
+    ])("returns ONBOARDING and warns with a pending %s task onboarding cannot redo", async (_, onboarding) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "ONBOARDING",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has waiting tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has waiting tasks"],
+        contexts: { onboarding },
+      });
+    });
+
+    it("does not warn about an unknown task status of an active user", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockActiveUser,
+            onboarding: { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: true, status: "REVIEWING" } },
+          }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse([]));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toMatchObject({ status: "ACTIVE" });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns ONBOARDING and warns on an unknown task status", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          ...mockOnboardingUser,
+          onboarding: { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: true, status: "REVIEWING" } },
+        }),
+      );
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "ONBOARDING",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "task", "REVIEWING"],
+        contexts: { manteca: { field: "task", value: "REVIEWING" } },
+      });
+    });
+
+    it("returns CONTACT_SUPPORT and warns once on an unknown user status", async () => {
+      const onboarding = { IDENTITY_VALIDATION: { required: true, status: "PENDING" } };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ ...mockOnboardingUser, status: "REVIEWING", onboarding }),
+      );
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "CONTACT_SUPPORT",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "user", "REVIEWING"],
+        contexts: { manteca: { field: "user", value: "REVIEWING" } },
+      });
     });
 
     it("returns NOT_AVAILABLE for unsupported chain id", async () => {
@@ -670,6 +805,23 @@ describe("manteca utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockInactiveUser));
 
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.MANTECA_USER_INACTIVE);
+    });
+
+    it("does not upload documents or accept terms for a user in an unknown status", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, status: "REVIEWING" }));
+      const getAccount = vi.spyOn(persona, "getAccount");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.MANTECA_USER_INACTIVE);
+
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(getAccount).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "user", "REVIEWING"],
+        contexts: { manteca: { field: "user", value: "REVIEWING" } },
+      });
     });
 
     it("throws when no persona account found", async () => {

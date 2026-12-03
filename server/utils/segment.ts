@@ -122,4 +122,4 @@ type MerchantProperties = {
 
 type SourceProperty = { source: null | string };
 
-type Id<T> = Prettify<T & { userId: Address }>;
+type Id<T> = Prettify<T & { messageId?: string; userId: Address }>;
