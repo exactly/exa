@@ -1,5 +1,11 @@
 # @exactly/server
 
+## 0.10.1
+
+### Patch Changes
+
+- [#2261](https://github.com/exactly/exa/pull/2261) [`8529b22`](https://github.com/exactly/exa/commit/8529b226452502a80ff8660e7e87af9eac75f331) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 pass sardine to hook entrypoints
+
 ## 0.10.0
 
 ### Minor Changes
