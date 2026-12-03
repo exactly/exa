@@ -8,6 +8,7 @@ import { captureException, getActiveSpan } from "@sentry/node";
 import { verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { DrizzleQueryError, eq } from "drizzle-orm";
+import { hc } from "hono/client";
 import { testClient } from "hono/testing";
 import { parseSigned } from "hono/utils/cookie";
 import { decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
@@ -1692,6 +1693,38 @@ describe("registration", () => {
     expect(await response.json()).toMatchObject({
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
     });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "business passkeys from the tenant", business: true, origin: business, prefix: "Business " },
+    { name: "business passkeys from the tenant host", business: true, host: business, prefix: "Business " },
+    { name: "personal passkeys from the tenant with business disabled", business: false, origin: business, prefix: "" },
+    { name: "personal passkeys from the app", business: true, origin: consumer, prefix: "" },
+  ])("names $name", async ({ business: enabled, origin, host, prefix }) => {
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    });
+    vi.stubEnv("APP_ORIGINS", `${business},${consumer}`);
+    vi.resetModules();
+    const { default: create } = await import("../../api/auth/registration");
+    const app = create({ business: enabled, createCredential, intercom, redis, walletExtension });
+    const before = new Date().toISOString().slice(0, 16);
+
+    const response = await (
+      host ? hc<typeof app>(`http://${new URL(host).host}`, { fetch: app.request }) : testClient(app)
+    ).index.$get({ query: {} }, origin ? { headers: { origin } } : undefined);
+    onTestFinished(async () => {
+      await redis.del(`session:${response.headers.get("X-Session-Id") ?? ""}`);
+    });
+    const after = new Date().toISOString().slice(0, 16);
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    assert.ok(body.method === "webauthn");
+    expect([`${prefix}${before}`, `${prefix}${after}`]).toContain(body.user.name);
+    expect(body.user.displayName).toBe(body.user.name);
     expect(captureException).not.toHaveBeenCalled();
   });
 
