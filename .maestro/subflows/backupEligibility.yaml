@@ -14,16 +14,21 @@ appId: com.kunzisoft.keepass.libre # cspell:ignore kunzisoft keepass
 - tapOn: Form filling
 - tapOn: Passkeys settings
 - scrollUntilVisible: { element: Backup State }
+- waitForAnimationToEnd
 - runFlow:
-    when:
-      true: "${eligible !== 'true'}"
-      visible: { text: Backup State, enabled: true }
-    commands: [{ tapOn: Backup Eligibility }]
+    when: { true: "${eligible === 'true'}" }
+    commands:
+      - runFlow:
+          when: { visible: { text: Backup State, enabled: false } }
+          commands: [{ tapOn: Backup Eligibility }]
+      - assertVisible: { text: Backup State, enabled: true }
 - runFlow:
-    when:
-      true: "${eligible === 'true'}"
-      visible: { text: Backup State, enabled: false }
-    commands: [{ tapOn: Backup Eligibility }]
+    when: { true: "${eligible !== 'true'}" }
+    commands:
+      - runFlow:
+          when: { visible: { text: Backup State, enabled: true } }
+          commands: [{ tapOn: Backup Eligibility }]
+      - assertVisible: { text: Backup State, enabled: false }
 - back
 - back
 - back
