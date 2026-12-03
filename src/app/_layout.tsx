@@ -1,4 +1,5 @@
 import "../utils/onesignal";
+import "../utils/subdivisions";
 
 import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useRef, useState } from "react";
 import { initReactI18next } from "react-i18next";

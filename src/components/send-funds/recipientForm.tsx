@@ -6,13 +6,15 @@ import { getStringAsync } from "expo-clipboard";
 
 import { XStack, YStack } from "tamagui";
 
+import { useQuery } from "@tanstack/react-query";
 import { check, length, maxLength, minLength, pipe, regex, safeParse, string } from "valibot";
 
 import { ChevronDown } from "../../generated/icons/ChevronDown";
 import { ClipboardPaste } from "../../generated/icons/ClipboardPaste";
 import { countryCodes, countryLabels } from "../../utils/countries";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import subdivisions from "../../utils/subdivisions";
+import subdivisions, { subdivisionsOptions } from "../../utils/subdivisions";
 import Input from "../shared/Input";
 import Text from "../shared/Text";
 import View from "../shared/View";
@@ -174,7 +176,8 @@ export function labelFor(field: FieldConfig, value: string): string {
 
 export function optionsFor(field: FieldConfig, country: string): { label: string; value: string }[] {
   if (field.kind === "country") return countryOptions;
-  if (field.kind === "subdivision") return subdivisions(country);
+  if (field.kind === "subdivision")
+    return subdivisions(queryClient.getQueryData(subdivisionsOptions.queryKey), country);
   return field.options ?? [];
 }
 
@@ -404,6 +407,7 @@ export function FieldInput({
   value: string;
 }) {
   const { t } = useTranslation();
+  const { data: states, isError } = useQuery(subdivisionsOptions);
   if (field.kind === "option") {
     return <OptionField label={field.label} options={field.options ?? []} value={value} onChange={onChange} />;
   }
@@ -414,7 +418,10 @@ export function FieldInput({
   }
   if (field.kind === "subdivision") {
     if (!country) return <SelectField placeholder={t("Select a country first")} value="" disabled onPress={onOpen} />;
-    const subs = subdivisions(country);
+    if (!states && !isError) {
+      return <SelectField placeholder={t("Select state")} value={value} disabled onPress={onOpen} />;
+    }
+    const subs = subdivisions(states, country);
     if (subs.length === 0) {
       return <TextField placeholder={t(field.placeholder)} value={value} onChangeText={onChange} />;
     }

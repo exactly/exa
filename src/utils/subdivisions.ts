@@ -1,15 +1,38 @@
+import { Platform } from "react-native";
+
+import { queryOptions } from "@tanstack/react-query";
 import { alpha3ToAlpha2 } from "i18n-iso-countries/index";
-import { iso31662 } from "iso-3166";
 
-const byAlpha2 = new Map<string, { label: string; value: string }[]>();
-for (const { code, name, parent } of iso31662) {
-  const list = byAlpha2.get(parent) ?? [];
-  list.push({ value: code.slice(code.indexOf("-") + 1), label: name });
-  byAlpha2.set(parent, list);
-}
-for (const list of byAlpha2.values()) list.sort((a, b) => a.label.localeCompare(b.label));
+import queryClient from "./queryClient";
+import reportError from "./reportError";
 
-export default function subdivisions(alpha3: string): { label: string; value: string }[] {
+type Subdivision = { label: string; value: string };
+
+export const subdivisionsOptions = queryOptions({
+  queryKey: ["subdivisions"],
+  queryFn: async () => {
+    const { iso31662 } = await import("iso-3166/2.js");
+    const byAlpha2: Partial<Record<string, Subdivision[]>> = {};
+    for (const { code, name, parent } of iso31662) {
+      (byAlpha2[parent] ??= []).push({ value: code.slice(code.indexOf("-") + 1), label: name });
+    }
+    for (const list of Object.values(byAlpha2)) list?.sort((a, b) => a.label.localeCompare(b.label));
+    return byAlpha2;
+  },
+  staleTime: Infinity,
+  gcTime: Infinity,
+});
+
+export default function subdivisions(byAlpha2: Partial<Record<string, Subdivision[]>> | undefined, alpha3: string) {
   const alpha2 = alpha3ToAlpha2(alpha3);
-  return alpha2 ? (byAlpha2.get(alpha2) ?? []) : [];
+  return alpha2 ? (byAlpha2?.[alpha2] ?? []) : [];
+}
+
+if (typeof window !== "undefined") {
+  new Promise<void>((resolve) => {
+    if (Platform.OS !== "web" || document.readyState === "complete") resolve();
+    else window.addEventListener("load", () => resolve(), { once: true });
+  })
+    .then(() => queryClient.prefetchQuery(subdivisionsOptions))
+    .catch(reportError);
 }
