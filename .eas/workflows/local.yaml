@@ -64,6 +64,7 @@ jobs:
     env:
       APP_DOMAIN: localhost
       CHAIN_ID: "31337"
+      EXPO_PUBLIC_CI: "true"
       EXPO_PUBLIC_ENV: e2e
       EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1"
       EXPO_UNSTABLE_TREE_SHAKING: "1"
@@ -215,6 +216,7 @@ jobs:
     env:
       APP_DOMAIN: exa.localhost
       CHAIN_ID: "31337"
+      EXPO_PUBLIC_CI: "true"
       EXPO_PUBLIC_ENV: e2e
       EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1"
       EXPO_UNSTABLE_TREE_SHAKING: "1"
