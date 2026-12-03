@@ -1,5 +1,13 @@
 # @exactly/common
 
+## 0.0.33
+
+### Patch Changes
+
+- [#2237](https://github.com/exactly/exa/pull/2237) [`2eb40d9`](https://github.com/exactly/exa/commit/2eb40d955a2c44aff43c710622e0fead744e38d3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 update alchemy networks
+
+- [#2215](https://github.com/exactly/exa/pull/2215) [`60273e7`](https://github.com/exactly/exa/commit/60273e7160f1c14f5ed17ede38347eb269ff1964) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 share main alchemy app on base
+
 ## 0.0.32
 
 ### Patch Changes

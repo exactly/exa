@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.0
+
+### Minor Changes
+
+- [#1227](https://github.com/exactly/exa/pull/1227) [`d58fcec`](https://github.com/exactly/exa/commit/d58fcec81b11f8439dfc8b24e1f2fb8db3bc4f31) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 setup services for api and hooks
+
 ## 0.5.0
 
 ### Minor Changes

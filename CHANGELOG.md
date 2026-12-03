@@ -1,5 +1,67 @@
 # @exactly/mobile
 
+## 1.2.69
+
+### Patch Changes
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`f7fac98`](https://github.com/exactly/exa/commit/f7fac98b8e648123c484bbea8cc11991a453e6e3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ tree-shake web release build
+
+- [`f6f5435`](https://github.com/exactly/exa/commit/f6f5435fd6635ed204fb2416692285180208cee1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 👽️ stop reusing bridge kyc links
+
+- [#2188](https://github.com/exactly/exa/pull/2188) [`920bd6d`](https://github.com/exactly/exa/commit/920bd6d662ecec26a348389d6a05e5e891e80872) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🌐 translate new card decline reasons
+
+- [#2159](https://github.com/exactly/exa/pull/2159) [`6a36038`](https://github.com/exactly/exa/commit/6a3603846fbc1e2d758e1ef45c2a137cc6ad6b37) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 make sign-in chain switch best-effort
+
+- [#2171](https://github.com/exactly/exa/pull/2171) [`d0f8dd8`](https://github.com/exactly/exa/commit/d0f8dd81d451266d1950b087249147189cf446e6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ minify web release build
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`9061661`](https://github.com/exactly/exa/commit/9061661cebb0c77e96a11a9ff892b5b80d724509) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ skip crypto polyfill on web
+
+- [#2177](https://github.com/exactly/exa/pull/2177) [`acfde26`](https://github.com/exactly/exa/commit/acfde2634125bd9ca2876b22b51470f963f9f821) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🩹 detect replaced transactions in skipped blocks
+
+- [#2166](https://github.com/exactly/exa/pull/2166) [`cbca081`](https://github.com/exactly/exa/commit/cbca08174e7452306c8cf524e3bb931cda8547a1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 resume ramp verification after idle
+
+- [`9d773d5`](https://github.com/exactly/exa/commit/9d773d50b90b5c6e6d4d6be7eb8fd48c5089bc7c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 embed bridge verification widget on web
+
+- [#2065](https://github.com/exactly/exa/pull/2065) [`0dea510`](https://github.com/exactly/exa/commit/0dea510e9c8c4b9a5822df3aeef9dbe3bcd727ba) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 cap card installments at market pools
+
+- [#2170](https://github.com/exactly/exa/pull/2170) [`80aaf40`](https://github.com/exactly/exa/commit/80aaf406cf0643d952f26e89718f7dd39e49c358) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 group generic errors by origin frame
+
+- [#2073](https://github.com/exactly/exa/pull/2073) [`68c397b`](https://github.com/exactly/exa/commit/68c397b95ea2cc8e2d6fc2d69cf79c69530ab798) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 skip error toasts on network failures
+
+- [#2234](https://github.com/exactly/exa/pull/2234) [`21d0873`](https://github.com/exactly/exa/commit/21d0873ac6a94e61f18e6cc6062c72ee1b817924) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 request siwe challenges on wallet chain
+
+- [#2194](https://github.com/exactly/exa/pull/2194) [`4d379cc`](https://github.com/exactly/exa/commit/4d379cc93de56b9dd1715b31ae27c01fad88b4d7) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🚸 poll pending manteca onboarding
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`3fa292e`](https://github.com/exactly/exa/commit/3fa292ed2051652ca3ab2124034c78403a51bf36) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ load segment after first paint
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`7c54c3f`](https://github.com/exactly/exa/commit/7c54c3fb5b9525f7b819e8e5af6faf57c25aec86) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ bundle query devtools only in development
+
+- [#2233](https://github.com/exactly/exa/pull/2233) [`744e42a`](https://github.com/exactly/exa/commit/744e42ad924b46d5e1e4f2f60000928a8087049e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ resolve viem from its esm build on native
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`def87d1`](https://github.com/exactly/exa/commit/def87d146742daf9eb1aa7666351739564385d9a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ drop css parser from themed artwork
+
+- [#2065](https://github.com/exactly/exa/pull/2065) [`ae5d312`](https://github.com/exactly/exa/commit/ae5d31209a358581c9452d1306eeba3aae892317) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 fail loan on missing installment amount
+
+- [#2078](https://github.com/exactly/exa/pull/2078) [`fc92f43`](https://github.com/exactly/exa/commit/fc92f43bf17438bbc22c4492171302f84f8db34f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 fall back on unsupported chain
+
+- [`57266ed`](https://github.com/exactly/exa/commit/57266ed5a2fda94fa6d97d03ebc558359ca13c29) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report ramp webview errors
+
+- [#2159](https://github.com/exactly/exa/pull/2159) [`f67719e`](https://github.com/exactly/exa/commit/f67719e8151a7ccdba15d5d216362c4233b36b83) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 wait wallet reconnection on sign-in
+
+- [#2233](https://github.com/exactly/exa/pull/2233) [`a6f51ee`](https://github.com/exactly/exa/commit/a6f51ee88726ef166e40169bfba6d5c899988a26) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ load subdivisions on demand
+
+- [#2043](https://github.com/exactly/exa/pull/2043) [`6b6e145`](https://github.com/exactly/exa/commit/6b6e1459e197a8946f5ae0528d91d9a0cb06a35e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 retry ios passkey registration once
+
+- [#2073](https://github.com/exactly/exa/pull/2073) [`c95656c`](https://github.com/exactly/exa/commit/c95656cfa18669107a3a39d94df6e385f4f1215d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✈️ show offline banner
+
+- [#2065](https://github.com/exactly/exa/pull/2065) [`f12701d`](https://github.com/exactly/exa/commit/f12701dd754232daf4a68b0b5939ae686cb17b38) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 cap loan installments at market pools
+
+- [#2174](https://github.com/exactly/exa/pull/2174) [`1d0e363`](https://github.com/exactly/exa/commit/1d0e363f60db6a7e2e25f66ebc7bd282b88aa6e1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🍱 compress currency flag artwork
+
+- Updated dependencies [[`2eb40d9`](https://github.com/exactly/exa/commit/2eb40d955a2c44aff43c710622e0fead744e38d3), [`30c3ff8`](https://github.com/exactly/exa/commit/30c3ff83f7d75fb8aa2b63c2f1687cf6047f67fe), [`59352d0`](https://github.com/exactly/exa/commit/59352d01983feb4b717b7ca0a52af9c0ad7ed236), [`60273e7`](https://github.com/exactly/exa/commit/60273e7160f1c14f5ed17ede38347eb269ff1964), [`8d23ae1`](https://github.com/exactly/exa/commit/8d23ae132a3132548e1d2cb002b75b3165bf2621), [`fda763e`](https://github.com/exactly/exa/commit/fda763e0791caacd7ab91a6a2805d8d27d58d80f), [`cbba13b`](https://github.com/exactly/exa/commit/cbba13bbf91443dfa2b63ca91cc00851ec2f0c92), [`acfde26`](https://github.com/exactly/exa/commit/acfde2634125bd9ca2876b22b51470f963f9f821), [`1c56061`](https://github.com/exactly/exa/commit/1c5606142adbc10f1d9dfc86c9f9c17b8cfb6333), [`95082cc`](https://github.com/exactly/exa/commit/95082cc489943e2775e47851e2942a1b7d0eb71e), [`93704ed`](https://github.com/exactly/exa/commit/93704ede267d540408b2dd02336d17f55201ce9c), [`7ccafb1`](https://github.com/exactly/exa/commit/7ccafb1610ccd81730f037b33663d895915c6781), [`921d88e`](https://github.com/exactly/exa/commit/921d88e0437a3a66f53c91bc478e56b5c203d680), [`9d762bf`](https://github.com/exactly/exa/commit/9d762bf5c2c83b354597dd4922c2923b4d4f2645), [`4ec68d6`](https://github.com/exactly/exa/commit/4ec68d6dc76e40320c13917ab5f6e1b42b3c8f74), [`90c04b4`](https://github.com/exactly/exa/commit/90c04b4724c9c6a5ea215b6c674f609f6adc69c8), [`b682ed0`](https://github.com/exactly/exa/commit/b682ed073061bc18e48028c181501637fad8d9a0), [`ec0b7ef`](https://github.com/exactly/exa/commit/ec0b7efcf79353cec96b938ed9dbb856b0f0070c), [`dc1c9d6`](https://github.com/exactly/exa/commit/dc1c9d61cadc58ad2001d50486e231031cc2a9f6), [`4c787eb`](https://github.com/exactly/exa/commit/4c787ebb19b4bd3ed467b7a2ccad28032f5890ae), [`a954321`](https://github.com/exactly/exa/commit/a954321f453a9b774b7591b5349abe8bcc403e64), [`3d1ccc8`](https://github.com/exactly/exa/commit/3d1ccc8ab391028a33250fe1bae37585e399a6cd), [`d58fcec`](https://github.com/exactly/exa/commit/d58fcec81b11f8439dfc8b24e1f2fb8db3bc4f31)]:
+  - @exactly/common@0.0.33
+  - @exactly/server@0.10.0
+
 ## 1.2.68
 
 ### Patch Changes

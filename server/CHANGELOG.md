@@ -1,5 +1,53 @@
 # @exactly/server
 
+## 0.10.0
+
+### Minor Changes
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`30c3ff8`](https://github.com/exactly/exa/commit/30c3ff83f7d75fb8aa2b63c2f1687cf6047f67fe) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ send passkey signals to sardine
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`1c56061`](https://github.com/exactly/exa/commit/1c5606142adbc10f1d9dfc86c9f9c17b8cfb6333) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ monitor deposits on sardine
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`95082cc`](https://github.com/exactly/exa/commit/95082cc489943e2775e47851e2942a1b7d0eb71e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ link card risk to login session on sardine
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`921d88e`](https://github.com/exactly/exa/commit/921d88e0437a3a66f53c91bc478e56b5c203d680) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ send card events to sardine
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`ec0b7ef`](https://github.com/exactly/exa/commit/ec0b7efcf79353cec96b938ed9dbb856b0f0070c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ send sardine login events
+
+- [#2011](https://github.com/exactly/exa/pull/2011) [`4c787eb`](https://github.com/exactly/exa/commit/4c787ebb19b4bd3ed467b7a2ccad28032f5890ae) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ monitor ramps on sardine
+
+- [#2234](https://github.com/exactly/exa/pull/2234) [`3d1ccc8`](https://github.com/exactly/exa/commit/3d1ccc8ab391028a33250fe1bae37585e399a6cd) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ issue siwe challenges on wallet chain
+
+### Patch Changes
+
+- [#2170](https://github.com/exactly/exa/pull/2170) [`59352d0`](https://github.com/exactly/exa/commit/59352d01983feb4b717b7ca0a52af9c0ad7ed236) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 group errors by origin frame and outages by service
+
+- [#2203](https://github.com/exactly/exa/pull/2203) [`8d23ae1`](https://github.com/exactly/exa/commit/8d23ae132a3132548e1d2cb002b75b3165bf2621) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦖 accept kyc signatures from every network
+
+- [#2092](https://github.com/exactly/exa/pull/2092) [`fda763e`](https://github.com/exactly/exa/commit/fda763e0791caacd7ab91a6a2805d8d27d58d80f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 add headroom to estimated keeper gas
+
+- [#2162](https://github.com/exactly/exa/pull/2162) [`cbba13b`](https://github.com/exactly/exa/commit/cbba13bbf91443dfa2b63ca91cc00851ec2f0c92) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 send kyc session ips to sardine
+
+- [#2177](https://github.com/exactly/exa/pull/2177) [`acfde26`](https://github.com/exactly/exa/commit/acfde2634125bd9ca2876b22b51470f963f9f821) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🩹 detect replaced transactions in skipped blocks
+
+- [#2221](https://github.com/exactly/exa/pull/2221) [`93704ed`](https://github.com/exactly/exa/commit/93704ede267d540408b2dd02336d17f55201ce9c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔥 remove deployless firewall check fallback
+
+- [#2065](https://github.com/exactly/exa/pull/2065) [`7ccafb1`](https://github.com/exactly/exa/commit/7ccafb1610ccd81730f037b33663d895915c6781) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 validate card mode against market pools
+
+- [#2188](https://github.com/exactly/exa/pull/2188) [`9d762bf`](https://github.com/exactly/exa/commit/9d762bf5c2c83b354597dd4922c2923b4d4f2645) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 💬 map remaining card decline reasons
+
+- [#2227](https://github.com/exactly/exa/pull/2227) [`4ec68d6`](https://github.com/exactly/exa/commit/4ec68d6dc76e40320c13917ab5f6e1b42b3c8f74) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade bullmq and ioredis
+
+- [#2194](https://github.com/exactly/exa/pull/2194) [`90c04b4`](https://github.com/exactly/exa/commit/90c04b4724c9c6a5ea215b6c674f609f6adc69c8) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧵 return pending while manteca document syncs
+
+- [#2241](https://github.com/exactly/exa/pull/2241) [`b682ed0`](https://github.com/exactly/exa/commit/b682ed073061bc18e48028c181501637fad8d9a0) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 drop root database transactions
+
+- [#2214](https://github.com/exactly/exa/pull/2214) [`dc1c9d6`](https://github.com/exactly/exa/commit/dc1c9d61cadc58ad2001d50486e231031cc2a9f6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ mask values manteca echoes in errors
+
+- [#2162](https://github.com/exactly/exa/pull/2162) [`a954321`](https://github.com/exactly/exa/commit/a954321f453a9b774b7591b5349abe8bcc403e64) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 read client ip from cloud run
+
+- [#1227](https://github.com/exactly/exa/pull/1227) [`d58fcec`](https://github.com/exactly/exa/commit/d58fcec81b11f8439dfc8b24e1f2fb8db3bc4f31) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ add runtime entrypoints for api and hooks
+
 ## 0.9.0
 
 ### Minor Changes
