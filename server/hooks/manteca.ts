@@ -31,7 +31,7 @@ import {
   ErrorCodes,
   findOperation,
   OrderStatus,
-  SyntheticStatus,
+  SyntheticState,
   UserOnboardingTasks,
   UserStatus,
   WithdrawStatus,
@@ -170,7 +170,7 @@ const Payload = variant("event", [
     data: object({
       id: string(),
       externalId: optional(string()),
-      status: picklist(SyntheticStatus),
+      status: SyntheticState,
       type: string(),
     }),
   }),

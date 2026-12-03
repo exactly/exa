@@ -11,6 +11,9 @@ import {
   record,
   safeParse,
   string,
+  transform,
+  union,
+  unknown,
   uuid,
   type BaseIssue,
   type BaseSchema,
@@ -813,12 +816,26 @@ export const PaymentLockResponse = object({
   creationTime: string(),
 });
 
-export const SyntheticStatus = ["STARTING", "ACTIVE", "WAITING", "COMPLETED", "CANCELLED"] as const;
+export const SyntheticStatus = ["STARTING", "ACTIVE", "PAUSED", "WAITING", "COMPLETED", "CANCELLED"] as const;
+export const SyntheticState = union([
+  picklist(SyntheticStatus),
+  pipe(
+    unknown(),
+    transform((status) => {
+      captureException(new Error("unknown synthetic status"), {
+        level: "error",
+        fingerprint: ["manteca-unknown-synthetic-status", typeof status === "string" ? status : typeof status],
+        contexts: { synthetic: { status } },
+      });
+      return "WAITING" as const;
+    }),
+  ),
+]);
 export const SyntheticResponse = object({
   id: string(),
   numberId: string(),
   externalId: optional(string()),
-  status: picklist(SyntheticStatus),
+  status: SyntheticState,
   type: string(),
 });
 

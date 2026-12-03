@@ -567,6 +567,40 @@ describe("manteca hook", () => {
     });
   });
 
+  describe("when an offramp synthetic is updated", () => {
+    it.each([
+      ["PAUSED", "PAUSED", []],
+      ["REVIEWING", "WAITING", [unknownStatus("REVIEWING", "REVIEWING")]],
+      [7, "WAITING", [unknownStatus(7, "number")]],
+      [{ toString: 1 }, "WAITING", [unknownStatus({ toString: 1 }, "object")]],
+    ])("reads a %s synthetic as %s", async (status, read, reports) => {
+      const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...offrampSynthetic, status } };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            details: {
+              id: "synthetic123",
+              externalId: "offramp-123",
+              status: read,
+              type: "RAMP_OPERATION",
+            },
+          }),
+        }),
+      );
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
+    });
+  });
+
   describe("when a deposit is detected", () => {
     it("converts to USDC", async () => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
@@ -1287,6 +1321,21 @@ describe("manteca hook", () => {
 
 vi.mock("@sentry/core", { spy: true });
 
+const offrampSynthetic = {
+  id: "synthetic123",
+  externalId: "offramp-123",
+  status: "CANCELLED",
+  type: "RAMP_OPERATION",
+  currentStage: 5,
+  stages: {
+    "1": { stageType: "DEPOSIT", asset: "USDC", thresholdAmount: "1.00000000" },
+    "2": { stageType: "ORDER", side: "SELL", asset: "USDC", against: "ARS", assetAmount: "1.00000000" },
+    "3": { stageType: "WITHDRAW", destination: { address: "1111111111111111111111", network: "BANK_TRANSFER" } },
+    "4": { stageType: "REFUND", assetToRefund: "USDC", amountToRefund: "1.00000000" },
+    "5": { stageType: "ORDER_REVERSAL" },
+  },
+};
+
 const userOpHash = padHex("0x4337", { size: 32 });
 
 const receiptQuery = { method: "eth_getUserOperationReceipt", params: [userOpHash] };
@@ -1381,3 +1430,14 @@ const refundedSynthetic = {
   userId: "6adff39f0ee31861fc20cdaf",
   userNumberId: "100114168",
 };
+
+function unknownStatus(status: unknown, fingerprint: string) {
+  return [
+    new Error("unknown synthetic status"),
+    {
+      level: "error",
+      fingerprint: ["manteca-unknown-synthetic-status", fingerprint],
+      contexts: { synthetic: { status } },
+    },
+  ];
+}

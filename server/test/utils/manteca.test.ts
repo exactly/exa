@@ -1132,6 +1132,19 @@ describe("manteca utils", () => {
       expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/synthetics/${synthetic.externalId}`);
     });
 
+    it.each([
+      ["PAUSED", "PAUSED", []],
+      ["REVIEWING", "WAITING", [unknownStatus("REVIEWING", "REVIEWING")]],
+      [7, "WAITING", [unknownStatus(7, "number")]],
+      [{ toString: 1 }, "WAITING", [unknownStatus({ toString: 1 }, "object")]],
+    ])("reads a %s synthetic as %s", async (status, read, reports) => {
+      const synthetic = { id: "6af4be64204ef0670ed08a32", numberId: "70528", status, type: "RAMP_OPERATION" };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getSynthetic("0xabc")).resolves.toStrictEqual({ ...synthetic, status: read });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
+    });
+
     it("returns null when the synthetic is not found", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchError(404, JSON.stringify({ internalStatus: "SYNTHETIC_NF", message: "Synthetic not found" })),
@@ -1990,4 +2003,15 @@ function company(address: string) {
       addresses: [{ acceptedNetworks: ["OPTIMISM"], legalEntity: "WALLET_ARG", address, type: "SETTLEMENT" }],
     },
   });
+}
+
+function unknownStatus(status: unknown, fingerprint: string) {
+  return [
+    new Error("unknown synthetic status"),
+    {
+      level: "error",
+      fingerprint: ["manteca-unknown-synthetic-status", fingerprint],
+      contexts: { synthetic: { status } },
+    },
+  ];
 }
