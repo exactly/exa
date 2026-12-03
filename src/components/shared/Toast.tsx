@@ -37,6 +37,7 @@ export default function NotificationToast() {
                   alignItems="center"
                   backgroundColor="transparent"
                   alignSelf="center"
+                  maxWidth="100%"
                 >
                   <View
                     padding="s4"
@@ -59,7 +60,7 @@ export default function NotificationToast() {
                       }
                     />
                   </View>
-                  <View padding="s4">
+                  <View padding="s4" flexShrink={1}>
                     <Toast.Title>
                       <Text
                         footnote
