@@ -3231,6 +3231,61 @@ describe("ramp api", () => {
         expect(vi.mocked(captureException).mock.calls[0]?.[0]).not.toHaveProperty("cause");
       });
 
+      it("returns 400 when manteca rejects the payer", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockRejectedValueOnce(new Error("payer rejected", { cause: new Error("synthetic provider error") }));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected" });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["another number", { legalId: "99999999", legalIdNationality: "AR" }],
+        ["another country", { legalId: "30123456", legalIdNationality: "BR" }],
+      ])("returns 400 when the lock has a sender with %s", async (_, sender) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        for (let call = 0; call < 3; call++) {
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        }
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, sender });
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected" });
+        expect(setAttributes).toHaveBeenCalledWith({ "pay.rejection": "SENDER_MISMATCH" });
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay sender mismatch"), {
+          level: "warning",
+          fingerprint: ["pay-payer-rejected", "SENDER_MISMATCH"],
+        });
+      });
+
+      it.each([
+        ["a null", null],
+        ["an empty", ""],
+      ])("returns 200 when the lock echoes the sender with %s issuing country", async (_, legalIdNationality) => {
+        const response = await post({ ...lock, sender: { ...lock.sender, legalIdNationality } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ code, recipient: "Ricardo Fort" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("keeps the first lock when its document fits the country of the destination too", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
           ...basicAccount,
@@ -3368,7 +3423,11 @@ describe("ramp api", () => {
             paymentAgainstAmount: "9",
             paymentAsset: "BRL",
           })
-          .mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" });
+          .mockResolvedValueOnce({
+            ...lock,
+            paymentAsset: "BRL",
+            sender: { legalId: number, legalIdNationality: "PT" },
+          });
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
