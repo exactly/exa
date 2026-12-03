@@ -68,7 +68,7 @@ describe("createCredential", () => {
     });
     if (!row) throw new Error("missing credential");
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(row.account);
-    expect(segment.identify).toHaveBeenCalledExactlyOnceWith({ userId: row.account });
+    expect(segment.identify).toHaveBeenCalledExactlyOnceWith({ userId: row.account, traits: { business: false } });
     expect(vi.mocked(captureException)).not.toHaveBeenCalled();
   });
 });

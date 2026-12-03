@@ -940,6 +940,7 @@ describe("authentication", () => {
     expect(credential.account).toBe(
       deriveAddress(exaAccountFactoryAddress, { x: padHex(id, { size: 32 }), y: zeroHash, salt: credential.salt }),
     );
+    expect(identify).toHaveBeenCalledExactlyOnceWith({ userId: credential.account, traits: { business: true } });
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 

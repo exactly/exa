@@ -8,6 +8,7 @@ import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { exaAccountFactoryAddress, factories } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import decodePublicKey from "./decodePublicKey";
@@ -111,7 +112,7 @@ export default function createCredential({
 
     await subscribe.enqueue(account).catch(() => undefined);
 
-    segment.identify({ userId: account });
+    segment.identify({ userId: account, traits: { business: salt === business } });
     return { id, credentialId, factory: parse(Address, factory), x, y, salt, auth: expires.getTime() };
   };
 }
