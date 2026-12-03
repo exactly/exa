@@ -141,6 +141,12 @@ describe("api", () => {
       accepted: ["web.exactly.app"],
       related: ["https://base.exactly.app", "https://business.exactly.app"],
     },
+    {
+      domain: "exa.localhost",
+      id: "exa.localhost",
+      accepted: ["exa.localhost"],
+      related: ["https://business.localhost"],
+    },
   ])("binds passkeys on $domain to $id", async ({ domain, id, accepted, related }) => {
     vi.stubEnv("APP_ORIGINS", "");
     vi.doMock("@exactly/common/domain", () => ({ default: domain }));
