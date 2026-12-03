@@ -41,7 +41,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - tapOn: Pay with
       - runFlow: { file: tapAria.yaml, env: { aria: "^${market ?? external}, [\\s\\d,.\\xa0]+ available$" } }
 - waitForAnimationToEnd
-- tapOn: Confirm payment
+- tapOn: { text: Confirm payment, enabled: true }
 - runFlow: sign.yaml
 - assertVisible: Transaction details
 - runFlow:

@@ -20,7 +20,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - inputText: ${receiver}
       - hideKeyboard
 - tapOn: Review loan terms
-- tapOn: "Confirm and ${receiver ? 'borrow' : 'receive'} USDC"
+- tapOn: { text: "Confirm and ${receiver ? 'borrow' : 'receive'} USDC", enabled: true }
 - runFlow: sign.yaml
 - extendedWaitUntil: { visible: Funding request sent, timeout: 180000 }
 - runFlow: getAccount.yaml
