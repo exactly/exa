@@ -121,6 +121,10 @@ export default function HomeActions() {
         ))}
       {actions.map(({ key, title, Icon }) => {
         const disabled = key !== "deposit" && !bytecode;
+        const loading =
+          key === "send" &&
+          !!bytecode &&
+          (proposalManager === undefined ? !managerFailed || retrying : proposalManager === null && isPending);
         const handlePress = disabled
           ? undefined
           : () => {
@@ -145,16 +149,12 @@ export default function HomeActions() {
             primary={key === "deposit"}
             secondary={key !== "deposit"}
             disabled={disabled}
-            loading={
-              key === "send" &&
-              !!bytecode &&
-              (proposalManager === undefined ? !managerFailed || retrying : proposalManager === null && isPending)
-            }
+            loading={loading}
             flex={1}
             flexBasis={0}
             aria-label={title}
             role="button"
-            aria-disabled={disabled}
+            aria-disabled={disabled || loading}
             onPress={handlePress}
             onLayout={({ nativeEvent }) => {
               setColumn(nativeEvent.layout.width);
