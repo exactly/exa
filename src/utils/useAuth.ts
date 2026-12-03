@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState, Linking, Platform } from "react-native";
 
+import { applicationId } from "expo-application";
+import { ActivityAction, startActivityAsync } from "expo-intent-launcher";
 import { getEnrolledLevelAsync, SecurityLevel } from "expo-local-authentication";
 
 import { toast } from "@tamagui/toast";
@@ -127,7 +129,11 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
         retry();
       },
       onProviders: () => {
-        openSettings(() => Linking.sendIntent("android.settings.SYNC_SETTINGS"));
+        openSettings(async () => {
+          await startActivityAsync(ActivityAction.CREDENTIAL_PROVIDER, { data: `package:${applicationId}` }).catch(() =>
+            Linking.sendIntent("android.settings.SYNC_SETTINGS"),
+          );
+        });
       },
       onLock: () => {
         openSettings(() =>
