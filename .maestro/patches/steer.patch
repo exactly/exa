@@ -1,0 +1,307 @@
+From 325a863ddcc41abcd3b7e25b734aecc13e534216 Mon Sep 17 00:00:00 2001
+From: danilo neves cruz <cruzdanilo@gmail.com>
+Date: Thu, 3 Dec 2026 21:51:24 +0000
+Subject: [PATCH] fix: center elements from either side in scrollUntilVisible
+
+With centerElement, scrollUntilVisible accepts an element once its center is on the side of the screen the scroll moves it toward, plus a fifth of the screen. Scrolling down, that is anywhere in the upper 70% of the screen, the status bar included: a swipe and its fling can carry an element from below the fold to under the status bar, the command passes, and the next tap lands on the status bar instead of the element. Retries also swipe the same way again, so an element past the center only moves further away.
+
+Accept only an element whose center is within a fifth of the screen of the center on the scroll axis. When the element is visible but outside that band, scroll the content around the center point until the element sits halfway between the edge of the band and the center. An element past the center goes back only after the command has scrolled, so the content has room to move back and a list at its start is not pulled down into a refresh; before any scroll it passes as it did, with a warning that it is not centered. Drivers scroll by a swipe that defaults to the point-to-point swipe, lasting 2 s per screen or the command's own duration if longer, so it does not fling the element past, and web pages scroll by a mouse wheel of the same distance, as scrollUntilVisible already does there. When a scroll leaves the element where it was, at the end of the content or on a screen that does not scroll, the element is checked for visibility right away instead of scrolled again, with a warning that it is not centered.
+---
+ .../src/main/java/maestro/Driver.kt           |  2 +
+ .../src/main/java/maestro/Maestro.kt          |  7 ++
+ .../src/main/java/maestro/UiElement.kt        | 32 +++++--
+ .../main/java/maestro/drivers/CdpWebDriver.kt | 13 +++
+ .../main/java/maestro/orchestra/Orchestra.kt  | 29 ++++++-
+ .../kotlin/maestro/test/IntegrationTest.kt    | 84 +++++++++++++++++++
+ ...161_scroll_until_visible_center_above.yaml |  9 ++
+ 7 files changed, 170 insertions(+), 6 deletions(-)
+ create mode 100644 maestro-test/src/test/resources/161_scroll_until_visible_center_above.yaml
+
+diff --git a/maestro-client/src/main/java/maestro/Driver.kt b/maestro-client/src/main/java/maestro/Driver.kt
+index 4bdc743..c40478d 100644
+--- a/maestro-client/src/main/java/maestro/Driver.kt
++++ b/maestro-client/src/main/java/maestro/Driver.kt
+@@ -68,6 +68,8 @@ interface Driver {
+ 
+     fun scroll(from: Point, direction: SwipeDirection, durationMs: Long) = swipe(from, direction, durationMs)
+ 
++    fun scroll(start: Point, end: Point, durationMs: Long) = swipe(start, end, durationMs)
++
+     fun backPress()
+ 
+     fun inputText(text: String)
+diff --git a/maestro-client/src/main/java/maestro/Maestro.kt b/maestro-client/src/main/java/maestro/Maestro.kt
+index 18958ed..398ffd1 100644
+--- a/maestro-client/src/main/java/maestro/Maestro.kt
++++ b/maestro-client/src/main/java/maestro/Maestro.kt
+@@ -214,6 +214,13 @@ class Maestro(
+         waitForAppToSettle(waitToSettleTimeoutMs = waitToSettleTimeoutMs)
+     }
+ 
++    suspend fun scroll(start: Point, end: Point, durationMs: Long, waitToSettleTimeoutMs: Int?) {
++        LOGGER.info("Scrolling from $start to $end")
++        runInterruptible(Dispatchers.IO) { driver.scroll(start, end, durationMs) }
++        recentScroll = true
++        waitForAppToSettle(waitToSettleTimeoutMs = waitToSettleTimeoutMs)
++    }
++
+     suspend fun scrollVertical() {
+         LOGGER.info("Scrolling vertically")
+ 
+diff --git a/maestro-client/src/main/java/maestro/UiElement.kt b/maestro-client/src/main/java/maestro/UiElement.kt
+index 36b148d..26a4800 100644
+--- a/maestro-client/src/main/java/maestro/UiElement.kt
++++ b/maestro-client/src/main/java/maestro/UiElement.kt
+@@ -19,6 +19,9 @@
+ 
+ package maestro
+ 
++import kotlin.math.abs
++import kotlin.math.sign
++
+ data class UiElement(
+     val treeNode: TreeNode,
+     val bounds: Bounds,
+@@ -58,15 +61,34 @@ data class UiElement(
+             SwipeDirection.LEFT, SwipeDirection.RIGHT -> screenWidth / 5
+         }
+ 
+-        // return true when the element center is within the <direction> half of the screen bounds plus margin
+         return when(direction) {
+-            SwipeDirection.RIGHT -> elementCenterX > centerX - margin
+-            SwipeDirection.LEFT -> elementCenterX < centerX + margin
+-            SwipeDirection.UP -> elementCenterY < centerY + margin
+-            SwipeDirection.DOWN -> elementCenterY > centerY - margin
++            SwipeDirection.LEFT, SwipeDirection.RIGHT -> abs(elementCenterX - centerX) <= margin
++            SwipeDirection.UP, SwipeDirection.DOWN -> abs(elementCenterY - centerY) <= margin
+         }
+     }
+ 
++    fun isElementPastScreenCenter(direction: SwipeDirection, screenWidth: Int, screenHeight: Int): Boolean {
++        val center = bounds.center()
++        return when (direction) {
++            SwipeDirection.UP -> center.y < screenHeight / 2
++            SwipeDirection.DOWN -> center.y > screenHeight / 2
++            SwipeDirection.LEFT -> center.x < screenWidth / 2
++            SwipeDirection.RIGHT -> center.x > screenWidth / 2
++        }
++    }
++
++    fun offsetIntoScreenCenter(direction: SwipeDirection, screenWidth: Int, screenHeight: Int): Point {
++        val center = bounds.center()
++        return when (direction) {
++            SwipeDirection.LEFT, SwipeDirection.RIGHT -> Point(offsetIntoCenter(screenWidth / 2 - center.x, screenWidth), 0)
++            SwipeDirection.UP, SwipeDirection.DOWN -> Point(0, offsetIntoCenter(screenHeight / 2 - center.y, screenHeight))
++        }
++    }
++
++    private fun offsetIntoCenter(offset: Int, screen: Int): Int {
++        return (offset - offset.sign * screen / 10).coerceIn(-screen / 2, screen / 2)
++    }
++
+     fun isWithinViewPortBounds(info: DeviceInfo, paddingHorizontal: Float = 0f, paddingVertical: Float = 0f): Boolean {
+         val paddingX = (info.widthGrid * paddingHorizontal).toInt()
+         val paddingY = (info.heightGrid * paddingVertical).toInt()
+diff --git a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
+index a662f90..922455d 100644
+--- a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
++++ b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
+@@ -714,6 +714,19 @@ class CdpWebDriver(
+         )
+     }
+ 
++    override fun scroll(start: Point, end: Point, durationMs: Long) {
++        (ensureOpen() as ChromeDriver).executeCdpCommand(
++            "Input.dispatchMouseEvent",
++            mapOf(
++                "type" to "mouseWheel",
++                "x" to start.x,
++                "y" to start.y,
++                "deltaX" to start.x - end.x,
++                "deltaY" to start.y - end.y,
++            )
++        )
++    }
++
+     override fun isKeyboardVisible(): Boolean {
+         return false
+     }
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
+index 4778069..8829139 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
+@@ -875,6 +875,8 @@ class Orchestra(
+ 
+         var retryCenterCount = 0
+         val maxRetryCenterCount = 4 // for when the list is no longer scrollable (last element) but the element is visible
++        var draggedFrom: Bounds? = null
++        var scrolled = false
+ 
+         var lookupTimeoutMs = 500L
+         do {
+@@ -890,12 +892,35 @@ class Orchestra(
+                 logger.info("Command centerElement: $command.centerElement")
+                 logger.info("visibilityPercentageNormalized: ${command.visibilityPercentageNormalized}")
+ 
+-                if (command.centerElement && visibility > 0.1 && retryCenterCount <= maxRetryCenterCount) {
++                if (command.centerElement && visibility > 0.1 && retryCenterCount <= maxRetryCenterCount && element.bounds != draggedFrom) {
+                     if (element.isElementNearScreenCenter(direction, deviceInfo.widthGrid, deviceInfo.heightGrid)) {
+                         return true
+                     }
++                    if (!scrolled && element.isElementPastScreenCenter(direction, deviceInfo.widthGrid, deviceInfo.heightGrid)) {
++                        logger.warn("Element is visible but not centered: ${element.bounds}")
++                        return true
++                    }
+                     retryCenterCount++
++                    draggedFrom = element.bounds
++                    scrolled = true
++                    val offset = element.offsetIntoScreenCenter(direction, deviceInfo.widthGrid, deviceInfo.heightGrid)
++                    val centerX = deviceInfo.widthGrid / 2
++                    val centerY = deviceInfo.heightGrid / 2
++                    maestro.scroll(
++                        start = Point(centerX - offset.x / 2, centerY - offset.y / 2),
++                        end = Point(centerX + offset.x / 2, centerY + offset.y / 2),
++                        durationMs = maxOf(
++                            command.scrollDuration.toLong(),
++                            Math.abs(offset.x) * CENTER_DRAG_MS_PER_SCREEN / deviceInfo.widthGrid +
++                                Math.abs(offset.y) * CENTER_DRAG_MS_PER_SCREEN / deviceInfo.heightGrid,
++                        ),
++                        waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
++                    )
++                    continue
+                 } else if (visibility >= command.visibilityPercentageNormalized) {
++                    if (command.centerElement) {
++                        logger.warn("Element is visible but not centered: ${element.bounds}")
++                    }
+                     return true
+                 }
+             } else {
+@@ -906,6 +931,7 @@ class Orchestra(
+                 durationMs = command.scrollDuration.toLong(),
+                 waitToSettleTimeoutMs = command.waitToSettleTimeoutMs
+             )
++            scrolled = true
+         } while (System.currentTimeMillis() < endTime)
+ 
+         val debugMessage = buildString {
+@@ -1932,6 +1958,7 @@ class Orchestra(
+     companion object {
+ 
+         val REGEX_OPTIONS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE)
++        private const val CENTER_DRAG_MS_PER_SCREEN = 2000L
+ 
+         private const val MAX_ERASE_CHARACTERS = 50
+         private const val MAX_RETRIES_ALLOWED = 3
+diff --git a/maestro-test/src/test/kotlin/maestro/test/IntegrationTest.kt b/maestro-test/src/test/kotlin/maestro/test/IntegrationTest.kt
+index 3302367..6c053ba 100644
+--- a/maestro-test/src/test/kotlin/maestro/test/IntegrationTest.kt
++++ b/maestro-test/src/test/kotlin/maestro/test/IntegrationTest.kt
+@@ -3541,6 +3541,90 @@ class IntegrationTest {
+         )
+     }
+ 
++    @Test
++    fun `Case 161 - Scroll until view is visible - accepts an element inside the center band`() {
++        val commands = readCommands("161_scroll_until_visible_center_above")
++        val driver = driver {
++            element {
++                text = "Test"
++                bounds = Bounds(0, 640, 100, 660)
++            }
++        }
++
++        Maestro(driver).use {
++            runBlocking {
++                assertThat(orchestra(it).runFlow(commands).success).isTrue()
++            }
++        }
++
++        driver.assertNoInteraction()
++    }
++
++    @Test
++    fun `Case 161 - Scroll until view is visible - accepts an element past the center before scrolling`() {
++        val commands = readCommands("161_scroll_until_visible_center_above")
++        val driver = driver {
++            element {
++                text = "Test"
++                bounds = Bounds(0, 3, 100, 18)
++            }
++        }
++
++        Maestro(driver).use {
++            runBlocking {
++                assertThat(orchestra(it).runFlow(commands).success).isTrue()
++            }
++        }
++
++        driver.assertNoInteraction()
++    }
++
++    @Test
++    fun `Case 161 - Scroll until view is visible - drags an element below the center into the band once when it does not move`() {
++        val commands = readCommands("161_scroll_until_visible_center_above")
++        val driver = driver {
++            element {
++                text = "Test"
++                bounds = Bounds(0, 850, 100, 870)
++            }
++        }
++
++        Maestro(driver).use {
++            runBlocking {
++                assertThat(orchestra(it).runFlow(commands).success).isTrue()
++            }
++        }
++
++        driver.assertEventCount(Event.Swipe(Point(270, 622), Point(270, 338), 591), 1)
++        driver.assertAllEvent { it == Event.Swipe(Point(270, 622), Point(270, 338), 591) }
++    }
++
++    @Test
++    fun `Case 161 - Scroll until view is visible - drags an element scrolled past the center back into the band once when it does not move`() {
++        val commands = readCommands("161_scroll_until_visible_center_above")
++        val driver = driver {
++            element {
++                mutatingText = { if (bounds!!.top < 100) "Test" else "Other" }
++                bounds = Bounds(0, 303, 100, 318)
++            }
++        }
++
++        Maestro(driver).use {
++            runBlocking {
++                assertThat(orchestra(it).runFlow(commands).success).isTrue()
++            }
++        }
++
++        driver.assertEvents(
++            listOf(
++                Event.SwipeElementWithDirection(Point(270, 480), SwipeDirection.UP, 1),
++                Event.Swipe(Point(270, 293), Point(270, 667), 779),
++            )
++        )
++        driver.assertEventCount(Event.Swipe(Point(270, 293), Point(270, 667), 779), 1)
++        driver.assertEventCount(Event.SwipeElementWithDirection(Point(270, 480), SwipeDirection.UP, 1), 1)
++    }
++
+     @Test
+     fun `Case 113 - Tap on element - with app settle timeout`() {
+         // Given
+diff --git a/maestro-test/src/test/resources/161_scroll_until_visible_center_above.yaml b/maestro-test/src/test/resources/161_scroll_until_visible_center_above.yaml
+new file mode 100644
+index 0000000..96c33a0
+--- /dev/null
++++ b/maestro-test/src/test/resources/161_scroll_until_visible_center_above.yaml
+@@ -0,0 +1,9 @@
++appId: com.example.app
++---
++- scrollUntilVisible:
++    centerElement: true
++    element:
++      text: "Test"
++    speed: 100
++    visibilityPercentage: 100
++    direction: DOWN
+-- 
+2.43.0
+
