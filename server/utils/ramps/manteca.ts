@@ -549,9 +549,21 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
-          if (error.cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
-          if (error.cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
+          const { cause } = error;
+          if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          if (cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
+          const rejection = cause.includes("legalId has wrong value")
+            ? "INVALID_LEGAL_ID"
+            : (["PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) => cause.includes(status));
+          if (rejection) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": rejection });
+            captureException(new Error(rejection), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", rejection],
+            });
+            throw new Error("payer rejected", { cause: error });
+          }
         }
         throw error;
       },
@@ -1055,7 +1067,7 @@ export const PaymentLockResponse = object({
   userId: string(),
   userNumberId: string(),
   userExternalId: optional(string()),
-  sender: optional(object({ legalId: string() })),
+  sender: optional(object({ legalId: string(), legalIdNationality: nullish(string()) })),
   paymentRecipientName: optional(string()),
   paymentRecipientLegalId: optional(string()),
   paymentAssetAmount: string(),
@@ -1463,7 +1475,7 @@ export async function pay(
     !personaAccount?.attributes.fields.documents.value.some(
       ({ value }) =>
         (value.id_class.value === "id" || value.id_class.value === "pp") &&
-        legalId(value.id_number.value) === legalId(payer.legalId),
+        isSender({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value }, payer),
     )
   ) {
     outcome("payer", code);
@@ -1581,6 +1593,16 @@ export function decodeNonceKey(nonce: bigint) {
   if (!key.startsWith(nonceKeyPrefix)) return;
   const id = key.slice(nonceKeyPrefix.length);
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+}
+
+export function isSender(
+  document: { legalId: string; legalIdNationality: string },
+  sender: { legalId: string; legalIdNationality?: null | string },
+) {
+  return (
+    legalId(document.legalId) === legalId(sender.legalId) &&
+    (!sender.legalIdNationality || document.legalIdNationality === sender.legalIdNationality)
+  );
 }
 
 function legalId(value: string) {

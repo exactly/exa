@@ -4171,6 +4171,13 @@ describe("pay", () => {
       { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
       { cause: "payer", persona: "act_pay" },
     ],
+    [
+      "a payer with the same number from another country",
+      {},
+      basicAccount,
+      { ...lock, sender: { ...lock.sender, legalIdNationality: "BR" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_pay" }],
     [
       "a payer whose matching document is a driver license",
