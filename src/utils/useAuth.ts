@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AppState, Linking, Platform } from "react-native";
+import { Platform } from "react-native";
+
+import { applicationId } from "expo-application";
+import { ActivityAction, startActivityAsync } from "expo-intent-launcher";
 
 import { toast } from "@tamagui/toast";
 
@@ -94,23 +97,23 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       onProviders: () => {
         cancelProvidersRef.current?.();
         const uncover = cover({ native: true });
-        let left = false;
-        const subscription = AppState.addEventListener("change", (state) => {
-          if (state === "background") left = true;
-          else if (state === "active" && left) retry(true);
-        });
         function cancel() {
-          subscription.remove();
           uncover();
           if (cancelProvidersRef.current !== cancel) return;
           cancelProvidersRef.current = undefined;
         }
         cancelProvidersRef.current = cancel;
-        Linking.sendIntent("android.settings.SYNC_SETTINGS").catch((error: unknown) => {
-          if (cancelProvidersRef.current !== cancel) return;
-          reportError(error);
-          retry();
-        });
+        startActivityAsync(ActivityAction.CREDENTIAL_PROVIDER, { data: `package:${applicationId}` }).then(
+          () => {
+            if (cancelProvidersRef.current !== cancel) return;
+            retry(true);
+          },
+          (error: unknown) => {
+            if (cancelProvidersRef.current !== cancel) return;
+            reportError(error);
+            retry();
+          },
+        );
       },
     },
     ...mutation,
