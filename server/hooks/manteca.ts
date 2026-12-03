@@ -48,8 +48,11 @@ import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
+  classify,
   CompanyUser,
+  CurrenciesByExchange,
   ErrorCodes,
+  Exchange,
   findOperation,
   Network,
   offramp,
@@ -100,11 +103,24 @@ const Payload = variant("event", [
           numberId: string(),
           externalId: string(),
           exchange: string(),
-          status: picklist(UserStatus),
+          status: string(),
           onboarding: UserOnboardingTasks,
         }),
       }),
       transform((data) => ({ ...data, userExternalId: data.user.externalId })),
+    ),
+  }),
+  object({
+    event: literal("USER_CRIPTO_STATUS_UPDATE"), // cspell:ignore CRIPTO
+    data: pipe(
+      object({
+        id: string(),
+        externalId: optional(string()),
+        exchange: string(),
+        status: string(),
+        platformStatus: optional(object({ CRIPTO: optional(string()) })), // cspell:ignore CRIPTO
+      }),
+      transform((user) => ({ ...user, userExternalId: user.externalId })),
     ),
   }),
   object({ event: literal("USER_STATUS_UPDATE"), data: unknown() }),
@@ -190,6 +206,13 @@ const Payload = variant("event", [
           updateReason: string(),
         }),
       }),
+      object({
+        type: literal("USER_BLOCKED"),
+        exchange: nullish(string()),
+        payload: object({ platform: string(), expirationDate: nullish(string()) }),
+      }),
+      object({ type: literal("USER_UNBLOCKED"), exchange: nullish(string()), payload: object({ platform: string() }) }),
+      object({ type: string(), exchange: nullish(string()) }),
     ]),
   }),
   object({
@@ -219,7 +242,20 @@ const Payload = variant("event", [
       userExternalId: fallback(nullish(string()), null),
     }),
   }),
-  object({ event: literal("SYSTEM_NOTICE"), data: unknown() }),
+  object({
+    event: literal("SYSTEM_NOTICE"),
+    data: fallback(
+      object({
+        type: fallback(nullish(string()), null),
+        entityType: fallback(nullish(string()), null),
+        entity: fallback(
+          nullish(object({ id: nullish(string()), externalId: nullish(string()), userExternalId: nullish(string()) })),
+          null,
+        ),
+      }),
+      { type: null, entityType: null, entity: null },
+    ),
+  }),
 ]);
 
 export default function hook({
@@ -347,13 +383,29 @@ export default function hook({
       }
 
       if (payload.event === "SYSTEM_NOTICE") {
-        captureEvent({ message: "MantecaSystemNotice", level: "info" });
+        captureEvent({
+          message: "MantecaSystemNotice",
+          level: "info",
+          fingerprint: ["{{ default }}", String(payload.data.type)],
+          contexts: { details: payload.data },
+        });
         return c.json({ code: "ok" }, 200);
       }
 
       if (payload.event === "COMPLIANCE_NOTICE") {
         // TODO evaluate send a push notification
-        captureEvent({ message: "MantecaComplianceNotice", level: "info" });
+        captureEvent({
+          message: "MantecaComplianceNotice",
+          level: "info",
+          fingerprint: ["{{ default }}", payload.data.type],
+          contexts: {
+            details: {
+              type: payload.data.type,
+              ...("exchange" in payload.data && payload.data.exchange && { exchange: payload.data.exchange }),
+              ...("payload" in payload.data && payload.data.payload),
+            },
+          },
+        });
         return c.json({ code: "ok" }, 200);
       }
 
@@ -522,6 +574,14 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
+      if (payload.event === "USER_CRIPTO_STATUS_UPDATE" && payload.data.userExternalId === undefined) {
+        captureException(new Error("invalid account address"), {
+          level: "error",
+          contexts: { details: { event: payload.event, ...payload.data } },
+        });
+        return c.json({ code: "invalid account address" }, 200);
+      }
+
       if (payload.data.userExternalId === undefined || is(CompanyUser, payload.data.userExternalId)) {
         if (
           (payload.event === "WITHDRAW_STATUS_UPDATE" || payload.event === "ORDER_STATUS_UPDATE") &&
@@ -676,26 +736,43 @@ export default function hook({
           }
           return c.json({ code: "ok" }, 200);
         case "USER_ONBOARDING_UPDATE":
-          if (
-            payload.data.user.status === "ACTIVE" &&
-            payload.data.updatedTasks.includes("IDENTITY_VALIDATION") &&
-            payload.data.user.onboarding.IDENTITY_VALIDATION?.status === "COMPLETED"
+        case "USER_CRIPTO_STATUS_UPDATE": {
+          // cspell:ignore CRIPTO
+          if (payload.event === "USER_ONBOARDING_UPDATE") {
+            if (
+              classify("user", UserStatus, payload.data.user.status, "UNKNOWN") !== "ACTIVE" ||
+              !payload.data.updatedTasks.includes("IDENTITY_VALIDATION") ||
+              payload.data.user.onboarding.IDENTITY_VALIDATION?.status !== "COMPLETED"
+            ) {
+              return c.json({ code: "ok" }, 200);
+            }
+          } else if (
+            classify("user", UserStatus, payload.data.status, "UNKNOWN") !== "ACTIVE" ||
+            classify("crypto platform", UserStatus, payload.data.platformStatus?.CRIPTO ?? "", "UNKNOWN") !== "ACTIVE" // cspell:ignore CRIPTO
           ) {
-            segment.track({
-              userId: account,
-              event: "RampAccount",
-              properties: { provider: "manteca", source: credential.source },
-            });
+            return c.json({ code: "ok" }, 200);
+          }
+          const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
+          const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);
+          segment.track({
+            messageId: id,
+            userId: account,
+            event: "RampAccount",
+            properties: { provider: "manteca", source: credential.source },
+          });
+          const exchange = classify("exchange", Exchange, user.exchange, "UNKNOWN");
+          if (exchange !== "UNKNOWN" && CurrenciesByExchange[exchange].length > 0) {
             onesignal
               .sendPushNotification({
                 userId: credential.account,
                 headings: t("Fiat onramp activated"),
                 contents: t("Your fiat onramp account has been activated"),
-                idempotencyKey: v5(`https://exact.ly/manteca-user/${payload.data.user.id}/active`, v5.URL),
+                idempotencyKey: id,
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
           }
           return c.json({ code: "ok" }, 200);
+        }
       }
     },
   );
