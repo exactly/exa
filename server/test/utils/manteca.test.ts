@@ -420,6 +420,7 @@ describe("manteca utils", () => {
 
   describe("withdrawBalance", () => {
     const address: Address = parse(Address, padHex("0x1", { size: 20 }));
+    const sweep = { amount: "100.00", externalId: "onramp-order123" };
 
     it("withdraws balance", async () => {
       const fetchSpy = vi
@@ -427,22 +428,243 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
 
       const withdrawCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(withdrawCall?.[1]?.body as string) as Record<string, unknown>;
-      expect(body).toMatchObject({
+      expect(body).toStrictEqual({
+        externalId: "onramp-order123",
         userAnyId: "456",
         asset: "USDC",
         amount: "100.00",
         destination: { address, network: "OPTIMISM" },
       });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws when asset balance not found", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }));
+    it("withdraws only the amount of the operation", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "250.12345678" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow("asset balance not found");
+      await expect(
+        manteca.withdrawBalance("456", "USDC", address, { amount: "1.52167628", externalId: "onramp-order123" }),
+      ).resolves.toBeUndefined();
+
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        externalId: "onramp-order123",
+        userAnyId: "456",
+        asset: "USDC",
+        amount: "1.52167628",
+        destination: { address, network: "OPTIMISM" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws without withdrawing a short balance and sends the whole amount on redelivery", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "99.99999999" } }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(
+        new Error("asset balance not found"),
+      );
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "99.99999999" } },
+      });
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+
+      expect(JSON.parse(fetchSpy.mock.calls[3]?.[1]?.body as string)).toStrictEqual({
+        externalId: "onramp-order123",
+        userAnyId: "456",
+        asset: "USDC",
+        amount: "100.00",
+        destination: { address, network: "OPTIMISM" },
+      });
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    it("throws for an offramp refund that is not in the balance yet", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "0.25" } }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
+
+      await expect(
+        manteca.withdrawBalance("456", "USDC", address, {
+          amount: "1",
+          externalId: "return-synthetic123",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+        }),
+      ).rejects.toThrow(new Error("asset balance not found"));
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "return-synthetic123", amount: "1", balance: "0.25" } },
+      });
+    });
+
+    it("withdraws a balance one percent short of a capped sweep under its own external id", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "99.00" } }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBeUndefined();
+
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+        externalId: "onramp-order123",
+        userAnyId: "456",
+        asset: "USDC",
+        amount: "99.00",
+        destination: { address, network: "OPTIMISM" },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "99.00" } },
+      });
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBeUndefined();
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET", "POST", "GET", "GET"]);
+      expect(captureException).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["a missing", {}, "0"],
+      ["a zero", { USDC: "0.00" }, "0.00"],
+      ["an unrelated", { USDC: "5.00" }, "5.00"],
+      ["a more than one percent short", { USDC: "98.99999999" }, "98.99999999"],
+    ])("throws on %s balance of a capped sweep", async (_, balance, reported) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).rejects.toThrow(
+        new Error("asset balance not found"),
+      );
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: reported } },
+      });
+    });
+
+    it("sends the network and legal entity it is given on any chain", async () => {
+      chainMock.id = base.id;
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
+
+      await manteca.withdrawBalance("456", "USDC", address, { ...sweep, legalEntity: "CRYPTO_ARG", network: "BASE" });
+
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        externalId: "onramp-order123",
+        userAnyId: "456",
+        legalEntity: "CRYPTO_ARG",
+        asset: "USDC",
+        amount: "100.00",
+        destination: { address, network: "BASE" },
+      });
+    });
+
+    it.each(["0", "0.00000000"])("ignores an amount of %s", async (amount) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, amount })).resolves.toBeUndefined();
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a missing", {}],
+      ["a zero", { USDC: "0.0" }],
+      ["a short", { USDC: "1.00" }],
+    ])("accepts %s balance when the withdrawal exists", async (_, balance) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/withdraws/onramp-order123");
+      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("GET");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws on an empty balance without a withdrawal", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(
+        new Error("asset balance not found"),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "0" } },
+      });
+    });
+
+    it("throws when the withdrawal lookup fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(ServiceError);
+    });
+
+    it("accepts a repeated withdrawal without warning", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(mockFetchError(409, '{"internalStatus":"WITHDRAW_EXISTS"}'));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(["DUPLICATE_REQUEST", "NO_FUNDS"])("throws on %s", async (status) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(mockFetchError(400, `{"internalStatus":"${status}"}`));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(ServiceError);
+    });
+
+    it("propagates a withdrawal transport error", async () => {
+      const failure = new TypeError("fetch failed");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockRejectedValueOnce(failure);
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toBe(failure);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/withdraws");
+      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("POST");
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws for unsupported chain id", async () => {
@@ -451,7 +673,7 @@ describe("manteca utils", () => {
         mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }),
       );
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow("not supported chain id");
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow("not supported chain id");
     });
 
     it("withdraws with OPTIMISM network on development chain", async () => {
@@ -461,7 +683,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
 
       const withdrawCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(withdrawCall?.[1]?.body as string) as Record<string, unknown>;
@@ -476,7 +698,7 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow("not supported chain id");
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow("not supported chain id");
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca not supported chain id"), {
         level: "error",
