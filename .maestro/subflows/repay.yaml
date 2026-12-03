@@ -64,7 +64,10 @@ appId: ${APP_ID ?? "app.exactly"}
           file: ../dist/hookActivity.js
           env: { account: "${output.account}", repay: "${external}" }
 - runFlow:
-    when: { true: "${!external}" }
+    when: { true: "${queued}" }
+    file: repayQueued.yaml
+- runFlow:
+    when: { true: "${!external && !queued}" }
     commands:
       - runScript:
           file: ../dist/hookProposals.js
