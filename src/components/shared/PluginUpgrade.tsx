@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { toast } from "@tamagui/toast";
 
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import {
   decodeErrorResult,
@@ -42,7 +43,20 @@ export default function PluginUpgrade() {
   const { plugin, refetch: refetchPlugin } = useExaPlugin(chain.id);
   const { data: pluginManifest } = useReadExaPluginPluginManifest({ address: exaPluginAddress, chainId: chain.id });
   const isReady = !!bytecode && !!plugin && !!pluginManifest && plugin !== exaPluginAddress;
-  const { mutate: updatePlugin, isPending: isUpdating } = useSingleMutation({
+  const upgrading = useIsMutating({ mutationKey: ["plugin", "upgrade"] }) > 0;
+  const sent = useIsMutating({ mutationKey: ["plugin", "upgrade", "sent"] }) > 0;
+  const { mutateAsync: confirmUpgrade } = useMutation({
+    mutationKey: ["plugin", "upgrade", "sent"],
+    mutationFn: async (id: string) => {
+      const { status } = await waitForCalls(exa, id);
+      if (status === "failure") throw new Error("failed to upgrade plugin");
+      for (let attempt = 1; (await refetchPlugin()) !== exaPluginAddress && attempt < 5; ++attempt) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+      }
+    },
+  });
+  const { mutate: updatePlugin } = useSingleMutation({
+    mutationKey: ["plugin", "upgrade"],
     mutationFn: async () => {
       if (!address) throw new Error("no account address");
       if (!plugin) throw new Error("no installed plugin");
@@ -143,15 +157,13 @@ export default function PluginUpgrade() {
         chainId: chain.id,
         calls: calls.map(({ target, data }) => ({ to: target, data })),
       });
-      const { status } = await waitForCalls(exa, id);
-      if (status === "failure") throw new Error("failed to upgrade plugin");
+      await confirmUpgrade(id);
       if (skipped.length > 0) {
         reportError(new Error("upgrade skipped executable proposal"), {
           level: "warning",
           contexts: Object.fromEntries(skipped.map((proposal) => [`proposal ${proposal.nonce}`, proposal])),
         });
       }
-      await refetchPlugin();
     },
     onSuccess(result) {
       if (result === "pending") {
@@ -169,13 +181,13 @@ export default function PluginUpgrade() {
     },
   });
 
-  if (!isReady) return null;
+  if (!isReady || sent) return null;
 
   return (
     <InfoAlert
       title={t("An account upgrade is required to access the latest features.")}
       actionText={t("Upgrade account now")}
-      loading={isUpdating}
+      loading={upgrading}
       onPress={() => {
         updatePlugin();
       }}
