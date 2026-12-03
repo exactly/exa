@@ -1,7 +1,8 @@
-import { captureException } from "@sentry/core";
+import { captureException, getActiveSpan } from "@sentry/core";
 import {
   array,
   boolean,
+  is,
   object,
   optional,
   parse,
@@ -44,6 +45,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
+import type { IdentificationClasses, IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -433,10 +435,22 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT))
+          const { cause } = error;
+          if (cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT))
             throw new Error(ErrorCodes.INVALID_AMOUNT, { cause: error });
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR))
+          if (cause.includes(MantecaApiErrorCodes.INVALID_QR))
             throw new Error(ErrorCodes.INVALID_PAY, { cause: error });
+          const rejection = (
+            ["INVALID_LEGAL_ID", "PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const
+          ).find((status) => cause.includes(MantecaApiErrorCodes[status]));
+          if (rejection) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": rejection });
+            captureException(new Error(rejection), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", rejection],
+            });
+            throw new Error(ErrorCodes.PAYER_REJECTED, { cause: error });
+          }
         }
         throw error;
       },
@@ -1171,10 +1185,12 @@ export async function pay(
     return { code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
-  const document = personaAccount?.attributes.fields.documents.value.find(
-    ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-  )?.value;
-  if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
+  const payer = lock.sender && legalId(lock.sender.legalId);
+  if (
+    !payerDocuments(personaAccount?.attributes.fields.documents.value ?? [], lock.paymentAsset).some(
+      (document) => legalId(document.legalId) === payer,
+    )
+  ) {
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
         level: refund ? "info" : "error",
@@ -1242,6 +1258,30 @@ export async function pay(
   });
 }
 
+export function payerDocuments(
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  currency = "ARS",
+) {
+  if (!is(picklist(PayCurrency), currency)) return [];
+  return (
+    { ARS: ["id"], BRL: ["id", "pp"] } satisfies Record<
+      (typeof PayCurrency)[number],
+      readonly (typeof IdentificationClasses)[number][]
+    >
+  )[currency].flatMap((idClass) =>
+    documents
+      .toReversed()
+      .filter(
+        ({ value }) =>
+          value.id_class.value === idClass &&
+          (currency === "ARS" || idClass === "pp"
+            ? value.id_issuing_country.value === "AR"
+            : value.id_issuing_country.value !== "BR"),
+      )
+      .map(({ value }) => ({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value })),
+  );
+}
+
 export async function findOperation(hash: string | undefined) {
   if (!hash || !isHash(hash)) return;
   return await getUserOperationReceipt(publicClient, { hash }).catch((error: unknown) => {
@@ -1261,7 +1301,7 @@ export function decodeNonceKey(nonce: bigint) {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
-function legalId(value: string) {
+export function legalId(value: string) {
   return value.toLowerCase().replaceAll(/[.-]/g, "");
 }
 
@@ -1271,6 +1311,7 @@ const nonceKeyPrefix = stringToHex("exa", { size: 8 });
 export const ErrorCodes = {
   NOT_SUPPORTED_CHAIN_ID: "not supported chain id",
   NOT_SUPPORTED_CURRENCY: "not supported currency",
+  PAYER_REJECTED: "payer rejected",
   MANTECA_USER_INACTIVE: "manteca user inactive",
   DUPLICATE_REQUEST: "duplicate request",
   EXPIRED_LOCK: "expired lock",
@@ -1292,6 +1333,9 @@ const MantecaApiErrorCodes = {
   INVALID_ORDER_SIZE: "MIN_SIZE",
   INVALID_QR: "PAYMENT_DESTINATION",
   NO_FUNDS: "NO_FUNDS",
+  PAYER_BLOCKED: "PAYER_BLOCKED",
+  PAYER_NAME_MISMATCH: "PAYER_NAME_MISMATCH",
+  RESTRICTED_NATIONALITY: "RESTRICTED_NATIONALITY",
   SYNTHETIC_EXISTS: "SYNTHETIC_EXISTS",
   SYNTHETIC_NOT_FOUND: "SYNTHETIC_NF",
   USER_NOT_FOUND: "USER_NF",
