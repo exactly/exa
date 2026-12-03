@@ -8,12 +8,15 @@ import { v5 } from "uuid";
 import {
   array,
   boolean,
+  fallback,
   literal,
+  nullish,
   number,
   object,
   optional,
   picklist,
   pipe,
+  record,
   safeParse,
   startsWith,
   string,
@@ -30,6 +33,7 @@ import t, { f } from "../i18n";
 import {
   ErrorCodes,
   findOperation,
+  offramp,
   OrderStatus,
   SyntheticState,
   UserOnboardingTasks,
@@ -111,6 +115,19 @@ const Payload = variant("event", [
     }),
   }),
   object({
+    event: literal("WITHDRAW_STATUS_UPDATE"),
+    data: object({
+      id: string(),
+      externalId: optional(string()),
+      asset: string(),
+      amount: string(),
+      userExternalId: string(),
+      status: picklist(WithdrawStatus),
+      userNumberId: string(),
+      network: literal("BANK_TRANSFER"),
+    }),
+  }),
+  object({
     event: literal("ORDER_STATUS_UPDATE"),
     data: object({
       id: string(),
@@ -119,6 +136,8 @@ const Payload = variant("event", [
       assetAmount: string(),
       effectivePrice: string(),
       exchange: string(),
+      externalId: fallback(nullish(string()), null),
+      side: fallback(nullish(string()), null),
       status: picklist(OrderStatus),
       updatedAt: optional(unknown()),
       userExternalId: string(),
@@ -172,6 +191,19 @@ const Payload = variant("event", [
       externalId: optional(string()),
       status: SyntheticState,
       type: string(),
+      userExternalId: fallback(nullish(string()), null),
+      stages: fallback(
+        nullish(
+          record(
+            string(),
+            object({
+              stageType: fallback(nullish(string()), null),
+              side: fallback(nullish(string()), null),
+            }),
+          ),
+        ),
+        null,
+      ),
     }),
   }),
   object({ event: literal("SYSTEM_NOTICE"), data: unknown() }),
@@ -224,11 +256,36 @@ export default function hook({
       }
 
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
-        const operation = await findOperation(payload.data.externalId).catch((error: unknown) => {
+        const { stages, userExternalId, ...details } = payload.data;
+        const operation = await findOperation(details.externalId).catch((error: unknown) => {
           captureException(error, { level: "warning" });
         });
         if (operation) setUser({ id: operation.sender });
-        captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: payload.data } });
+        const isOfframp = details.externalId?.startsWith(offramp);
+        if (isOfframp) {
+          const account = safeParse(Address, `0x${userExternalId}`);
+          if (account.success) setUser({ id: account.output });
+        }
+        captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } });
+        if (isOfframp) {
+          if (!stages || Object.keys(stages).length === 0) {
+            captureEvent({
+              message: "MantecaOfframpWithoutStages",
+              level: "warning",
+              contexts: { details },
+            });
+          } else if (
+            details.status === "CANCELLED" &&
+            Object.values(stages).some(({ stageType, side }) => stageType === "ORDER" && side === "SELL") &&
+            Object.values(stages).some(({ stageType }) => stageType === "REFUND")
+          ) {
+            captureEvent({
+              message: "MantecaOfframpRefund",
+              level: "error",
+              contexts: { details },
+            });
+          }
+        }
         return c.json({ code: "ok" }, 200);
       }
 
@@ -289,6 +346,9 @@ export default function hook({
           await handleDepositDetected(payload.data, account, manteca, onesignal);
           return c.json({ code: "ok" }, 200);
         case "ORDER_STATUS_UPDATE":
+          if (payload.data.side === "SELL" || payload.data.externalId?.startsWith(offramp)) {
+            return c.json({ code: "ok" }, 200);
+          }
           if (payload.data.status === "CANCELLED") {
             captureException(new Error("order cancelled"), { level: "error", contexts: { details: { account } } });
             await manteca.convertBalanceToUsdc(payload.data.userNumberId, payload.data.against);
@@ -327,8 +387,25 @@ export default function hook({
           return c.json({ code: "ok" }, 200);
         case "WITHDRAW_STATUS_UPDATE":
           if (payload.data.status === "CANCELLED") {
-            await manteca.withdrawBalance(payload.data.userNumberId, payload.data.asset, account);
-            return c.json({ code: "ok" }, 200);
+            if ("destination" in payload.data && !payload.data.externalId?.startsWith(offramp)) {
+              await manteca.withdrawBalance(payload.data.userNumberId, payload.data.asset, account);
+            } else {
+              captureEvent({
+                message: "MantecaOfframpWithdrawCancelled",
+                level: "error",
+                contexts: {
+                  details: {
+                    id: payload.data.id,
+                    externalId: payload.data.externalId,
+                    asset: payload.data.asset,
+                    amount: payload.data.amount,
+                    ...("destination" in payload.data
+                      ? { destination: payload.data.destination }
+                      : { network: payload.data.network }),
+                  },
+                },
+              });
+            }
           }
           return c.json({ code: "ok" }, 200);
         case "USER_ONBOARDING_UPDATE":
@@ -351,8 +428,6 @@ export default function hook({
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
           }
-          return c.json({ code: "ok" }, 200);
-        default:
           return c.json({ code: "ok" }, 200);
       }
     },

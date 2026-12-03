@@ -46,6 +46,7 @@ import ServiceError from "../ServiceError";
 import type createPersona from "../persona";
 
 export const name = "manteca" as const;
+export const offramp = "offramp-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
