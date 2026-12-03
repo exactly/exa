@@ -27,12 +27,12 @@ import {
   startNewTrace,
 } from "@sentry/node";
 import { serialize } from "@wagmi/core";
-import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
 import { Queue, type Job } from "bullmq";
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { once } from "node:events";
+import { Mutex, TimeoutError } from "redis-semaphore";
 import { v5 } from "uuid";
 import { array, literal, looseObject, number, object, optional, parse, safeParse, string, union } from "valibot";
 import {
@@ -67,7 +67,7 @@ import {
   type WalletClient,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil, moonbeamDev } from "viem/chains";
+import { moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -100,7 +100,6 @@ import ProposalType from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
 import { Address, type Hash } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
-import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import database, { cards, credentials, transactions } from "../../database";
 import createPandaHook from "../../hooks/panda";
@@ -227,7 +226,7 @@ describe("card operations", () => {
         );
       });
 
-      afterEach(() => Panda.getMutex(account)?.release());
+      afterEach(() => redis.del(`mutex:card:{${account}}`));
 
       it("fails with InsufficientAccountLiquidity", async () => {
         const currentFunds = await publicClient.readContract({
@@ -1226,8 +1225,7 @@ describe("card operations", () => {
       it("fails with mutex timeout", async () => {
         const cardId = "rc-mutex";
         await database.insert(cards).values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "0003" }]);
-        const mutex = Panda.createMutex(account);
-        await mutex.acquire();
+        const release = await Panda.acquireMutex(redis, account, `${cardId}-held`);
         try {
           const response = await appClient.index.$post({
             ...authorization,
@@ -1243,7 +1241,7 @@ describe("card operations", () => {
             rejectionCode: "UNKNOWN",
           });
         } finally {
-          mutex.release();
+          await release();
         }
       });
 
@@ -1825,8 +1823,6 @@ describe("card operations", () => {
         );
       });
 
-      afterEach(() => Panda.getMutex(outsider)?.release());
-
       it("declines debit above deposit with insufficient funds", async () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
@@ -2149,8 +2145,6 @@ describe("card operations", () => {
         );
       });
 
-      afterEach(() => Panda.getMutex(covered)?.release());
-
       it("declines debit above deposit with insufficient funds", async () => {
         const response = await appClient.index.$post({
           ...authorization,
@@ -2237,8 +2231,6 @@ describe("card operations", () => {
           }),
         });
       });
-
-      afterEach(() => Panda.getMutex(mixed)?.release());
 
       it("reports debit within collateral as reverted", async () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
@@ -2351,8 +2343,6 @@ describe("card operations", () => {
           }),
         });
       });
-
-      afterEach(() => Panda.getMutex(borrower)?.release());
 
       it("declines debit with insufficient funds", async () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
@@ -2479,7 +2469,7 @@ describe("card operations", () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
         onTestFinished(() => off?.());
-        onTestFinished(() => Panda.getMutex(account)?.release());
+        onTestFinished(() => redis.del(`mutex:card:{${account}}`).then(() => undefined));
         const spend = {
           ...authorization.json.body.spend,
           cardId,
@@ -2556,7 +2546,7 @@ describe("card operations", () => {
         const spans: ReturnType<typeof spanToJSON>[] = [];
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
         onTestFinished(() => off?.());
-        onTestFinished(() => Panda.getMutex(account)?.release());
+        onTestFinished(() => redis.del(`mutex:card:{${account}}`).then(() => undefined));
         vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
 
         const response = await appClient.index.$post({
@@ -5155,7 +5145,7 @@ describe("plugin 1.0.0", () => {
       .then(([plugin]) => parse(Address, plugin));
   });
 
-  afterEach(() => Panda.getMutex(account100)?.release());
+  afterEach(() => redis.del(`mutex:card:{${account100}}`));
 
   it("collects debit", async () => {
     const traceCall = vi.spyOn(traceClient, "traceCall");
@@ -6795,7 +6785,7 @@ describe("multi-chain", () => {
     );
   });
 
-  afterEach(() => Panda.getMutex(accountMulti)?.release());
+  afterEach(() => redis.del(`mutex:card:{${accountMulti}}`));
 
   it("collects debit from the network that covers it", async () => {
     const cardId = `${accountMulti}-debit`;
@@ -7166,7 +7156,7 @@ describe("multi-chain", () => {
 
     expect(response.status).toBe(569);
     await expect(response.text()).resolves.toBe("bad collection");
-    Panda.getMutex(empty)?.release();
+    await redis.del(`mutex:card:{${empty}}`);
     await expect(
       database.query.transactions
         .findFirst({ where: eq(transactions.id, cardId) })
@@ -10739,7 +10729,7 @@ describe("partial", () => {
     await database
       .insert(cards)
       .values([{ id: user.cardId, credentialId: address, tenant: "OP", lastFour: "3000", mode }]);
-    onTestFinished(() => Panda.getMutex(address)?.release());
+    onTestFinished(() => redis.del(`mutex:card:{${address}}`).then(() => undefined));
     return user;
   }
 
@@ -12605,7 +12595,6 @@ describe("concurrency", () => {
 
     it("releases mutex when authorization is declined", async () => {
       const events = await listen(account2);
-      const getMutex = vi.spyOn(Panda, "getMutex");
       const cardId = `${account2}-card`;
       const spendAuthorization = await appClient.index.$post({
         ...authorization,
@@ -12631,11 +12620,7 @@ describe("concurrency", () => {
           },
         },
       });
-      const lastCall = getMutex.mock.results.at(-1);
-      const mutex = lastCall?.type === "return" ? lastCall.value : undefined;
-
-      expect(mutex).toBeDefined();
-      expect(mutex?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
       expect(spendAuthorization.status).toBe(200);
       expect(collectSpendAuthorization.status).toBe(200);
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
@@ -12661,7 +12646,7 @@ describe("concurrency", () => {
 
       expect(requested.status).toBe(200);
       expect(declined.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when another transaction is declined", async () => {
@@ -12689,7 +12674,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(declined.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({
         ...authorization,
@@ -12701,7 +12686,7 @@ describe("concurrency", () => {
       });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex after a zero amount authorization", async () => {
@@ -12719,7 +12704,7 @@ describe("concurrency", () => {
       });
 
       expect(response.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when another transaction is collected", async () => {
@@ -12752,7 +12737,7 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(other.status).toBe(200);
       expect(transaction?.hashes).toHaveLength(1);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({
         ...authorization,
@@ -12764,7 +12749,7 @@ describe("concurrency", () => {
       });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex after an authorization without transaction id", async () => {
@@ -12776,7 +12761,7 @@ describe("concurrency", () => {
       });
 
       expect(response.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex after a forced capture", async () => {
@@ -12790,7 +12775,7 @@ describe("concurrency", () => {
       });
 
       expect(spend.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const { authorizedAmount, ...completed } = authorization.json.body.spend;
       const capture = await appClient.index.$post({
@@ -12813,7 +12798,7 @@ describe("concurrency", () => {
       });
 
       expect(capture.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its collection fails", async () => {
@@ -12838,12 +12823,361 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
+    });
+
+    it("collects a hold taken by another process", async () => {
+      const cardId = `${account2}-card`;
+      const peer = redis.duplicate();
+      onTestFinished(() => peer.disconnect());
+      await Panda.acquireMutex(peer, account2, cardId);
+      const collect = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
+        },
+      });
+
+      expect(collect.status).toBe(200);
+      await expect(collect.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(
+        database.query.transactions.findFirst({ columns: { hashes: true }, where: eq(transactions.id, cardId) }),
+      ).resolves.toStrictEqual({ hashes: [expect.stringMatching(/^0x[\da-f]{64}$/)] });
+      await expect(held(account2)).resolves.toBe(false);
+
+      const next = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          id: `${cardId}-next-requested`,
+          body: {
+            ...authorization.json.body,
+            id: `${cardId}-next`,
+            spend: { ...authorization.json.body.spend, amount: 800, cardId },
+          },
+        },
+      });
+
+      expect(next.status).toBe(200);
+      await expect(next.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(held(account2)).resolves.toBe(true);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("authorizes after another process settles the hold", async () => {
+      const cardId = `${account2}-card`;
+      const spend = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
+        },
+      });
+      const peer = redis.duplicate();
+      onTestFinished(() => peer.disconnect());
+      const claim = await Panda.claimMutex(
+        peer,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+
+      expect(spend.status).toBe(200);
+      await expect(spend.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(claim?.settle(true)).resolves.toBe(false);
+
+      const next = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          id: `${cardId}-next-requested`,
+          body: {
+            ...authorization.json.body,
+            id: `${cardId}-next`,
+            spend: { ...authorization.json.body.spend, cardId },
+          },
+        },
+      });
+
+      expect(next.status).toBe(200);
+      await expect(next.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(held(account2)).resolves.toBe(true);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("expires a hold that is never settled", async () => {
+      const cardId = `${account2}-card`;
+      const spend = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
+        },
+      });
+
+      expect(spend.status).toBe(200);
+      await expect(redis.pttl(`mutex:card:{${account2}}`)).resolves.toBeGreaterThan(0); // cspell:ignore pttl
+    });
+
+    it("renews the hold expiry when it is claimed", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const sent = `card:{${account2}}:${await redis.get(`mutex:card:{${account2}}`)}:sent`;
+      await redis.multi().sadd(sent, `${cardId}-updated`).pexpire(sent, 1000).exec();
+      await redis.pexpire(`mutex:card:{${account2}}`, 1000); // cspell:ignore pexpire
+      const claim = await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+
+      expect(claim).toBeDefined();
+      await expect(redis.pttl(`mutex:card:{${account2}}`)).resolves.toBeGreaterThan(1000);
+      await expect(redis.pttl(sent)).resolves.toBeGreaterThan(1000);
+    });
+
+    it("releases its hold when redis answers the acquire late", async () => {
+      const cardId = `${account2}-card`;
+      const set = redis.set.bind(redis);
+      vi.spyOn(redis, "set").mockImplementationOnce(async (...args: Parameters<typeof set>) => {
+        await set(...args);
+        throw new Error("Command timed out");
+      });
+
+      await expect(Panda.acquireMutex(redis, account2, cardId)).rejects.toThrow("Command timed out");
+      await vi.waitUntil(async () => !(await held(account2)));
+    });
+
+    it("releases its hold when the decline check fails after the acquire", async () => {
+      const cardId = `${account2}-card`;
+      const exists = redis.exists.bind(redis);
+      vi.spyOn(redis, "exists")
+        .mockImplementationOnce((...args: Parameters<typeof exists>) => exists(...args))
+        .mockRejectedValueOnce(new Error("Command timed out"));
+
+      await expect(Panda.acquireMutex(redis, account2, cardId)).rejects.toThrow("Command timed out");
+      await expect(held(account2)).resolves.toBe(false);
+    });
+
+    it("releases its own hold when the acquire times out behind it", async () => {
+      const cardId = `${account2}-card`;
+      const set = redis.set.bind(redis);
+      vi.spyOn(redis, "set").mockImplementationOnce(async (...args: Parameters<typeof set>) => {
+        await set(...args);
+        return null;
+      });
+
+      await expect(Panda.acquireMutex(redis, account2, cardId, undefined, 300)).rejects.toThrow(TimeoutError);
+      await vi.waitUntil(async () => !(await held(account2)));
+    });
+
+    it("drops its claim when the hold refresh fails", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      vi.spyOn(Mutex.prototype, "tryAcquire").mockRejectedValueOnce(new Error("Command timed out"));
+
+      await expect(
+        Panda.claimMutex(
+          redis,
+          account2,
+          cardId,
+          `${cardId}-created`,
+          () => true,
+          () => Promise.resolve(false),
+        ),
+      ).rejects.toThrow("Command timed out");
+      await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(false);
+    });
+
+    it("drops its claim when the claim registration fails", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const multi = redis.multi.bind(redis);
+      vi.spyOn(redis, "multi").mockImplementationOnce(() => {
+        const transaction = multi();
+        const exec = transaction.exec.bind(transaction);
+        vi.spyOn(transaction, "exec").mockImplementationOnce(async () => {
+          await exec();
+          throw new Error("Command timed out");
+        });
+        return transaction;
+      });
+
+      await expect(
+        Panda.claimMutex(
+          redis,
+          account2,
+          cardId,
+          `${cardId}-created`,
+          () => true,
+          () => Promise.resolve(false),
+        ),
+      ).rejects.toThrow("Command timed out");
+      await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(false);
+    });
+
+    it("releases a declined hold when its claim refresh fails", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      vi.spyOn(Mutex.prototype, "tryAcquire").mockImplementationOnce(async () => {
+        await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(true);
+        throw new Error("Command timed out");
+      });
+
+      await expect(
+        Panda.claimMutex(
+          redis,
+          account2,
+          cardId,
+          `${cardId}-created`,
+          () => true,
+          () => Promise.resolve(false),
+        ),
+      ).rejects.toThrow("Command timed out");
+      await expect(held(account2)).resolves.toBe(false);
+    });
+
+    it("keeps the classification past the hold its claim renews", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+      const identifier = await redis.get(`mutex:card:{${account2}}`);
+
+      const [hold, classification] = await Promise.all([
+        redis.pttl(`mutex:card:{${account2}}`),
+        redis.pttl(`card:{${account2}}:${identifier}:incremental`),
+      ]);
+      expect(classification).toBeGreaterThan(hold);
+    });
+
+    it("releases a declined hold when its claim was sent twice", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const claim = await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+      const claims = `card:{${account2}}:${await redis.get(`mutex:card:{${account2}}`)}:claims`;
+      await redis.sadd(claims, ...(await redis.smembers(claims))); // cspell:ignore smembers
+
+      await expect(claim?.settle(false)).resolves.toBe(true);
+      await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(false);
+    });
+
+    it("keeps a declined hold when a claim lands while a failed collection settles", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const claim = await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+      await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(true);
+      const claims = `card:{${account2}}:${await redis.get(`mutex:card:{${account2}}`)}:claims`;
+      const exists = redis.exists.bind(redis);
+      vi.spyOn(redis, "exists").mockImplementationOnce(async (keys) => {
+        await redis.sadd(claims, "retry");
+        return exists(keys);
+      });
+
+      await expect(claim?.settle(false)).resolves.toBe(true);
+    });
+
+    it("keeps its claimed hold when an incremental decline skips it", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const claim = await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+
+      await expect(
+        Panda.declineMutex(redis, account2, cardId, {
+          lookup: () => Promise.resolve(false),
+          when: (incremental) => incremental,
+        }),
+      ).resolves.toBe(true);
+      await expect(claim?.settle(false)).resolves.toBe(true);
+    });
+
+    it("keeps its claimed hold until a decline settles it", async () => {
+      const cardId = `${account2}-card`;
+      await Panda.acquireMutex(redis, account2, cardId);
+      const claim = await Panda.claimMutex(
+        redis,
+        account2,
+        cardId,
+        `${cardId}-created`,
+        () => true,
+        () => Promise.resolve(false),
+      );
+
+      await expect(Panda.declineMutex(redis, account2, cardId)).resolves.toBe(true);
+      await expect(claim?.settle(false)).resolves.toBe(false);
+    });
+
+    it("records the collection when its sent mark stalls", async () => {
+      const cardId = `${account2}-card`;
+      const claimMutex = Panda.claimMutex;
+      vi.spyOn(Panda, "claimMutex").mockImplementationOnce(async (...args) => {
+        const claim = await claimMutex(...args);
+        return claim && { ...claim, sent: () => new Promise<never>(() => undefined) };
+      });
+      const spend = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
+        },
+      });
+      const collect = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
+        },
+      });
+
+      expect(spend.status).toBe(200);
+      await expect(spend.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(collect.status).toBe(200);
+      await expect(collect.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(
+        database.query.transactions.findFirst({ columns: { hashes: true }, where: eq(transactions.id, cardId) }),
+      ).resolves.toStrictEqual({ hashes: [expect.stringMatching(/^0x[\da-f]{64}$/)] });
+      await expect(held(account2)).resolves.toBe(false);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("releases mutex when its transaction is delivered again and keeps the next hold", async () => {
@@ -12887,7 +13221,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
 
       const next = await appClient.index.$post({
         ...authorization,
@@ -12903,7 +13237,7 @@ describe("concurrency", () => {
       });
 
       expect(next.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       sign(true);
 
@@ -12911,14 +13245,16 @@ describe("concurrency", () => {
       await expect(
         database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
       ).resolves.toHaveProperty("hashes", [expect.any(String)]);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("drops a queued authorization declined while waiting", async () => {
       const cardId = `${account2}-card`;
       const track = vi.spyOn(segment, "track");
-      const mutex = withTimeout(new Mutex(), 26_666);
-      const getMutex = vi.spyOn(Panda, "getMutex").mockReturnValue(mutex);
+      const acquireMutex = Panda.acquireMutex;
+      const acquire = vi
+        .spyOn(Panda, "acquireMutex")
+        .mockImplementation((client, address, id, lookup) => acquireMutex(client, address, id, lookup, 26_666));
       const spend = await appClient.index.$post({
         ...authorization,
         json: {
@@ -12926,7 +13262,7 @@ describe("concurrency", () => {
           body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
         },
       });
-      const calls = getMutex.mock.calls.length;
+      const calls = acquire.mock.calls.length;
       const queued = appClient.index.$post({
         ...authorization,
         json: {
@@ -12939,7 +13275,7 @@ describe("concurrency", () => {
           },
         },
       });
-      await vi.waitUntil(() => getMutex.mock.calls.length > calls, 26_666);
+      await vi.waitUntil(() => acquire.mock.calls.length > calls, 26_666);
       const declined = await appClient.index.$post({
         ...authorization,
         json: {
@@ -12969,20 +13305,22 @@ describe("concurrency", () => {
 
       expect(dropped.status).toBe(554);
       await expect(dropped.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(captureException).not.toHaveBeenCalledWith(E_TIMEOUT, expect.anything());
+      expect(captureException).not.toHaveBeenCalledWith(expect.any(TimeoutError), expect.anything());
       expect(track).toHaveBeenCalledWith({
         userId: account2,
         event: "AuthorizationRejected",
         properties: expect.objectContaining({ declinedReason: "declined" }) as unknown,
       });
-      expect(mutex.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("drops a queued authorization of its own declined transaction", async () => {
       const cardId = `${account2}-card`;
       const track = vi.spyOn(segment, "track");
-      const mutex = withTimeout(new Mutex(), 26_666);
-      const getMutex = vi.spyOn(Panda, "getMutex").mockReturnValue(mutex);
+      const acquireMutex = Panda.acquireMutex;
+      const acquire = vi
+        .spyOn(Panda, "acquireMutex")
+        .mockImplementation((client, address, id, lookup) => acquireMutex(client, address, id, lookup, 26_666));
       const spend = await appClient.index.$post({
         ...authorization,
         json: {
@@ -12990,7 +13328,7 @@ describe("concurrency", () => {
           body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
         },
       });
-      const calls = getMutex.mock.calls.length;
+      const calls = acquire.mock.calls.length;
       const queued = appClient.index.$post({
         ...authorization,
         json: {
@@ -12999,7 +13337,7 @@ describe("concurrency", () => {
           body: { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } },
         },
       });
-      await vi.waitUntil(() => getMutex.mock.calls.length > calls, 26_666);
+      await vi.waitUntil(() => acquire.mock.calls.length > calls, 26_666);
       const declined = await appClient.index.$post({
         ...authorization,
         json: {
@@ -13019,13 +13357,13 @@ describe("concurrency", () => {
       expect(declined.status).toBe(200);
       expect(dropped.status).toBe(554);
       await expect(dropped.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(captureException).not.toHaveBeenCalledWith(E_TIMEOUT, expect.anything());
+      expect(captureException).not.toHaveBeenCalledWith(expect.any(TimeoutError), expect.anything());
       expect(track).toHaveBeenCalledWith({
         userId: account2,
         event: "AuthorizationRejected",
         properties: expect.objectContaining({ declinedReason: "declined" }) as unknown,
       });
-      expect(mutex.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("drops an authorization that arrives after its decline", async () => {
@@ -13055,13 +13393,13 @@ describe("concurrency", () => {
       expect(declined.status).toBe(200);
       expect(spend.status).toBe(554);
       await expect(spend.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(captureException).not.toHaveBeenCalledWith(E_TIMEOUT, expect.anything());
+      expect(captureException).not.toHaveBeenCalledWith(expect.any(TimeoutError), expect.anything());
       expect(track).toHaveBeenCalledWith({
         userId: account2,
         event: "AuthorizationRejected",
         properties: expect.objectContaining({ declinedReason: "declined" }) as unknown,
       });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("drops an authorization declined before it reaches the lock", async () => {
@@ -13099,13 +13437,13 @@ describe("concurrency", () => {
       expect(declined.status).toBe(200);
       expect(dropped.status).toBe(554);
       await expect(dropped.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(captureException).not.toHaveBeenCalledWith(E_TIMEOUT, expect.anything());
+      expect(captureException).not.toHaveBeenCalledWith(expect.any(TimeoutError), expect.anything());
       expect(track).toHaveBeenCalledWith({
         userId: account2,
         event: "AuthorizationRejected",
         properties: expect.objectContaining({ declinedReason: "declined" }) as unknown,
       });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its failed collection was declined", async () => {
@@ -13147,13 +13485,13 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(declined.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       sign(true);
       const failed = await collect;
 
       expect(failed.status).not.toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its authorization is reversed", async () => {
@@ -13188,7 +13526,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(reversed.status).toBe(553);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its failed collection is partially reversed", async () => {
@@ -13234,12 +13572,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
       expect(reversed.status).toBe(553);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when an update of its authorization is declined", async () => {
@@ -13273,7 +13611,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(declined.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({
         ...authorization,
@@ -13285,7 +13623,7 @@ describe("concurrency", () => {
       });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its authorization is partially captured", async () => {
@@ -13321,7 +13659,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(captured.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("keeps mutex when an update of its failed collection is collected", async () => {
@@ -13367,12 +13705,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its incremental authorization is collected", async () => {
@@ -13417,7 +13755,7 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const updated = await appClient.index.$post({
         ...authorization,
@@ -13441,7 +13779,7 @@ describe("concurrency", () => {
       });
 
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its incremental authorization is declined", async () => {
@@ -13486,7 +13824,7 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const updated = await appClient.index.$post({
         ...authorization,
@@ -13510,7 +13848,7 @@ describe("concurrency", () => {
       });
 
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when an update lands after its collection reverts", async () => {
@@ -13568,12 +13906,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(reverted.status).not.toBe(200);
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when an update lands after its collection reverts and its first lookup failed", async () => {
@@ -13634,12 +13972,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(reverted.status).not.toBe(200);
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its settlement lands after its collection reverts", async () => {
@@ -13696,12 +14034,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(reverted.status).not.toBe(200);
       expect(settled.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const collect = await appClient.index.$post({ ...created, json: { ...created.json, id: `${cardId}-retried` } });
 
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("skips its claim when its hold ends during the capture lookup", async () => {
@@ -13762,12 +14100,12 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(reversed.status).toBe(553);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
 
       look(true);
       await capture;
 
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("skips its claim when its hold is replaced during the capture lookup", async () => {
@@ -13837,12 +14175,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       look(true);
       await capture;
 
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("skips its decline when its hold ends during the increment lookup", async () => {
@@ -13934,7 +14272,7 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
       expect(reversed.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
 
       const next = await appClient.index.$post({
         ...authorization,
@@ -13950,12 +14288,12 @@ describe("concurrency", () => {
       });
 
       expect(next.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       look(true);
 
       await expect(declined).resolves.toHaveProperty("status", 200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("releases mutex when its authorization is delivered again after its lookups fail", async () => {
@@ -13994,7 +14332,7 @@ describe("concurrency", () => {
 
       expect(created.status).toBe(500);
       expect(captureException).toHaveBeenCalledWith(retry, { level: "error" });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const redelivered = await appClient.index.$post({
         ...authorization,
@@ -14010,7 +14348,7 @@ describe("concurrency", () => {
       });
 
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its increment is delivered again after its lookups fail", async () => {
@@ -14085,12 +14423,12 @@ describe("concurrency", () => {
 
       expect(updated.status).toBe(500);
       expect(captureException).toHaveBeenCalledWith(retry, { level: "error" });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const redelivered = await send();
 
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its increment decline is delivered again after its lookups fail", async () => {
@@ -14165,12 +14503,12 @@ describe("concurrency", () => {
 
       expect(updated.status).toBe(500);
       expect(captureException).toHaveBeenCalledWith(retry, { level: "error" });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const redelivered = await send();
 
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its increment lookup fails once", async () => {
@@ -14218,7 +14556,7 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
       await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([reason]) => reason === error), 26_666);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const updated = await appClient.index.$post({
         ...authorization,
@@ -14242,7 +14580,7 @@ describe("concurrency", () => {
       });
 
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when an earlier update replays after its own update was sent", async () => {
@@ -14349,7 +14687,7 @@ describe("concurrency", () => {
       expect(second.status).toBe(200);
       expect(failed.status).not.toBe(200);
       expect(replayed.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("releases mutex when a redelivery of its landed collection replays", async () => {
@@ -14387,7 +14725,7 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const redelivered = await appClient.index.$post({
         ...created,
@@ -14395,7 +14733,7 @@ describe("concurrency", () => {
       });
 
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("drops an authorization that arrives after its update is declined", async () => {
@@ -14432,7 +14770,7 @@ describe("concurrency", () => {
       expect(declined.status).toBe(200);
       expect(spend.status).toBe(554);
       await expect(spend.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its incremental authorization is settled before its update", async () => {
@@ -14499,7 +14837,7 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
       expect(settled.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const updated = await appClient.index.$post({
         ...authorization,
@@ -14523,7 +14861,7 @@ describe("concurrency", () => {
       });
 
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when an earlier update of its transaction is delivered again", async () => {
@@ -14590,7 +14928,7 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(first.status).toBe(200);
       expect(collect.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
 
       const second = await appClient.index.$post({
         ...authorization,
@@ -14608,7 +14946,7 @@ describe("concurrency", () => {
 
       expect(second.status).toBe(200);
       expect(replayed.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const updated = await appClient.index.$post({
         ...authorization,
@@ -14632,7 +14970,7 @@ describe("concurrency", () => {
       });
 
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when a retry of its sent increment replays", async () => {
@@ -14704,12 +15042,12 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
       expect(failed.status).not.toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       const retried = await appClient.index.$post(update);
 
       expect(retried.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex when its incremental authorization is updated by zero", async () => {
@@ -14775,7 +15113,7 @@ describe("concurrency", () => {
       expect(created.status).toBe(200);
       expect(increment.status).toBe(200);
       expect(updated.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("drops a queued incremental authorization declined while waiting", async () => {
@@ -14804,8 +15142,10 @@ describe("concurrency", () => {
           },
         },
       });
-      const mutex = withTimeout(new Mutex(), 26_666);
-      const getMutex = vi.spyOn(Panda, "getMutex").mockReturnValue(mutex);
+      const acquireMutex = Panda.acquireMutex;
+      const acquire = vi
+        .spyOn(Panda, "acquireMutex")
+        .mockImplementation((client, address, id, lookup) => acquireMutex(client, address, id, lookup, 26_666));
       const other = await appClient.index.$post({
         ...authorization,
         json: {
@@ -14818,7 +15158,7 @@ describe("concurrency", () => {
           },
         },
       });
-      const calls = getMutex.mock.calls.length;
+      const calls = acquire.mock.calls.length;
       const queued = appClient.index.$post({
         ...authorization,
         json: {
@@ -14831,7 +15171,7 @@ describe("concurrency", () => {
           },
         },
       });
-      await vi.waitUntil(() => getMutex.mock.calls.length > calls, 26_666);
+      await vi.waitUntil(() => acquire.mock.calls.length > calls, 26_666);
       const declined = await appClient.index.$post({
         ...authorization,
         json: {
@@ -14875,7 +15215,7 @@ describe("concurrency", () => {
 
       expect(dropped.status).toBe(554);
       await expect(dropped.json()).resolves.toStrictEqual({ code: "declined", rejectionCode: "UNKNOWN" });
-      expect(mutex.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("releases mutex when its redelivery collects and the first delivery fails", async () => {
@@ -14918,13 +15258,13 @@ describe("concurrency", () => {
 
       expect(spend.status).toBe(200);
       expect(redelivered.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
 
       sign(true);
       const failed = await first;
 
       expect(failed.status).not.toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex while its first delivery collects after a reversal and a failed redelivery", async () => {
@@ -14998,12 +15338,12 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(redelivered.status).not.toBe(200);
       expect(reversed.status).toBe(553);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       sign(true);
 
       await expect(first).resolves.toHaveProperty("status", 200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("keeps mutex while its redelivery collects after its first delivery fails", async () => {
@@ -15084,19 +15424,15 @@ describe("concurrency", () => {
       expect(spend.status).toBe(200);
       expect(failed.status).not.toBe(200);
       expect(reversed.status).toBe(553);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
 
       sign(true);
 
       await expect(redelivered).resolves.toHaveProperty("status", 200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
 
     it("evaluates an authorization once its decline is forgotten", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
       const cardId = `${account2}-card`;
       const declined = await appClient.index.$post({
         ...authorization,
@@ -15111,7 +15447,8 @@ describe("concurrency", () => {
           },
         },
       });
-      vi.advanceTimersByTime(60_000);
+      await expect(redis.pttl(`card:{${cardId}}:declined`)).resolves.toBeGreaterThan(0);
+      await redis.del(`card:{${cardId}}:declined`);
       const spend = await appClient.index.$post({
         ...authorization,
         json: {
@@ -15122,7 +15459,7 @@ describe("concurrency", () => {
 
       expect(declined.status).toBe(200);
       expect(spend.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(true);
+      await expect(held(account2)).resolves.toBe(true);
     });
 
     it("releases mutex after a zero amount authorization without transaction id", async () => {
@@ -15135,7 +15472,7 @@ describe("concurrency", () => {
 
       expect(id).toBeDefined();
       expect(response.status).toBe(200);
-      expect(Panda.getMutex(account2)?.isLocked()).toBe(false);
+      await expect(held(account2)).resolves.toBe(false);
     });
   });
 
@@ -15433,61 +15770,60 @@ describe("concurrency", () => {
       });
     });
 
-    describe("with fake timers", () => {
-      beforeEach(() => vi.useFakeTimers());
-
-      afterEach(() => vi.useRealTimers());
-
-      it("times out when mutex is locked", async () => {
-        const getMutex = vi.spyOn(Panda, "getMutex");
-        const cardId = `${account2}-card`;
-        const promises = Promise.all([
-          appClient.index.$post({
-            ...authorization,
-            json: {
-              ...authorization.json,
-              body: {
-                ...authorization.json.body,
-                id: cardId,
-                spend: { ...authorization.json.body.spend, amount: 1000, cardId },
-              },
+    it("times out when mutex is locked", async () => {
+      const cardId = `${account2}-card`;
+      const promises = Promise.all([
+        appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, amount: 1000, cardId },
             },
-          }),
-          appClient.index.$post({
-            ...authorization,
-            json: {
-              ...authorization.json,
-              body: {
-                ...authorization.json.body,
-                id: `${cardId}-2`,
-                spend: { ...authorization.json.body.spend, amount: 1200, cardId },
-              },
+          },
+        }),
+        appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              id: `${cardId}-2`,
+              spend: { ...authorization.json.body.spend, amount: 1200, cardId },
             },
-          }),
-          appClient.index.$post({
-            ...authorization,
-            json: {
-              ...authorization.json,
-              body: {
-                ...authorization.json.body,
-                id: `${cardId}-3`,
-                spend: { ...authorization.json.body.spend, amount: 1300, cardId },
-              },
+          },
+        }),
+        appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              id: `${cardId}-3`,
+              spend: { ...authorization.json.body.spend, amount: 1300, cardId },
             },
-          }),
-        ]);
+          },
+        }),
+      ]);
 
-        await vi.waitUntil(() => getMutex.mock.calls.length > 2, 26_666);
-        vi.advanceTimersByTime(proposalManager.delay[anvil.id] * 1000);
+      const responses = await promises;
+      const statuses = responses.map(({ status }) => status as number);
 
-        const lastCall = getMutex.mock.results.at(-1);
-        const mutex = lastCall?.type === "return" ? lastCall.value : undefined;
-        const statuses = await promises.then((responses) => responses.map(({ status }) => status as number));
-
-        expect(statuses.filter((status) => status === 200)).toHaveLength(1);
-        expect(statuses.filter((status) => status === 554)).toHaveLength(2);
-        expect(mutex?.isLocked()).toBe(true);
-      });
+      expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+      expect(statuses.filter((status) => status === 554)).toHaveLength(2);
+      await expect(
+        Promise.all(responses.filter(({ status }) => (status as number) === 554).map((response) => response.json())),
+      ).resolves.toStrictEqual([
+        { code: "mutex timeout", rejectionCode: "UNKNOWN" },
+        { code: "mutex timeout", rejectionCode: "UNKNOWN" },
+      ]);
+      expect(vi.mocked(captureException).mock.calls.filter(([error]) => error instanceof TimeoutError)).toStrictEqual([
+        [expect.any(TimeoutError), { level: "fatal", tags: { unhandled: true } }],
+        [expect.any(TimeoutError), { level: "fatal", tags: { unhandled: true } }],
+      ]);
+      await expect(held(account2)).resolves.toBe(true);
     });
   });
 
@@ -17229,4 +17565,8 @@ function activeRoute(id: string, paymentAccountId: string) {
     destination: { currency: "usd", rail: "ach", address: { type: "paymentAccount" as const, id: paymentAccountId } },
     depositAddresses: [{ type: "onchain" as const, rail: "optimism", address: padHex("0x1", { size: 20 }) }],
   };
+}
+
+function held(address: Address) {
+  return redis.exists(`mutex:card:{${address}}`).then(Boolean);
 }
