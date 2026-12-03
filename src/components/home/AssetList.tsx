@@ -1,14 +1,16 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
+import { chains } from "@exactly/common/generated/chain";
 import { WAD } from "@exactly/lib";
 
 import AssetSection from "./AssetSection";
 import MarketRow from "./MarketRow";
 import { useNetworkMarkets } from "../../utils/useDeposits";
+import { cardNetworks } from "../../utils/useReceiveNetworks";
 import Rate from "../shared/Rate";
 
-export default function AssetList({ titled = false }: { titled?: boolean }) {
+export default function AssetList({ cardOnly = false, titled = false }: { cardOnly?: boolean; titled?: boolean }) {
   const { t } = useTranslation();
   const { markets, rates } = useNetworkMarkets();
   const rows = [...markets]
@@ -28,33 +30,48 @@ export default function AssetList({ titled = false }: { titled?: boolean }) {
       (market) =>
         !market.nonCollateral &&
         (market.floatingDepositAssets > 0n || (!market.isFrozen && market.reserveFactor < WAD)),
-    );
+    )
+    .sort((a, b) => b.usdValue - a.usdValue);
 
-  if (rows.length === 0) return null;
+  const renderRow = (market: (typeof rows)[number]) => (
+    <MarketRow
+      key={`${market.chainId}:${market.market}`}
+      asset={market.asset}
+      chainId={market.chainId}
+      decimals={market.decimals}
+      floatingDepositAssets={market.floatingDepositAssets}
+      market={market.market}
+      symbol={market.symbol}
+      value={market.usdValue}
+    >
+      {market.rate === undefined ? null : <Rate compact rate={market.rate} />}
+    </MarketRow>
+  );
+  const card = rows.filter(({ chainId }) => cardNetworks.has(chainId));
+  const earning = cardOnly ? [] : rows.filter(({ chainId }) => !cardNetworks.has(chainId));
 
   return (
-    <AssetSection
-      title={titled ? t("Collateral assets") : undefined}
-      description={t(
-        "Used for payments with your Exa Card. They serve as collateral, earn yield and increase your credit limit.",
+    <>
+      {card.length > 0 && (
+        <AssetSection
+          title={titled ? t("Collateral assets") : undefined}
+          description={t(
+            "Used for payments with your Exa Card. They serve as collateral, earn yield and increase your credit limit.",
+          )}
+        >
+          {card.map((market) => renderRow(market))}
+        </AssetSection>
       )}
-    >
-      {rows
-        .sort((a, b) => b.usdValue - a.usdValue)
-        .map((market) => (
-          <MarketRow
-            key={`${market.chainId}:${market.market}`}
-            asset={market.asset}
-            chainId={market.chainId}
-            decimals={market.decimals}
-            floatingDepositAssets={market.floatingDepositAssets}
-            market={market.market}
-            symbol={market.symbol}
-            value={market.usdValue}
-          >
-            {market.rate === undefined ? null : <Rate compact rate={market.rate} />}
-          </MarketRow>
-        ))}
-    </AssetSection>
+      {earning.length > 0 && (
+        <AssetSection
+          title={t("Earning yield")}
+          description={t("Deposits on {{network}} earn yield. They are not used for your Exa Card.", {
+            network: [...new Set(earning.map(({ chainId }) => chains.get(chainId)?.name))].join(", "),
+          })}
+        >
+          {earning.map((market) => renderRow(market))}
+        </AssetSection>
+      )}
+    </>
   );
 }
