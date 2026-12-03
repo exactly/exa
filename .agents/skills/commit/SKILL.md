@@ -105,7 +105,6 @@ never commit a message that keeps the `# Conflicts:` list or other comment lines
 # observability
 🥅 app: group unexpected errors by endpoint
 📈 app: add wallet context to sentry
-📈 server: skip sentry tracing for static assets
 🔊 server: log authorization rejections
 
 # tests
