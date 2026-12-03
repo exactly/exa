@@ -57,6 +57,7 @@ import {
   UpdateExternalAccountInput,
 } from "../utils/ramps/bridge";
 import {
+  classify,
   currencies,
   decodeNonceKey,
   encodeNonceKey,
@@ -65,6 +66,7 @@ import {
   payCurrencies,
   payDocument,
   syntheticStatuses,
+  userStatuses,
 } from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -255,7 +257,9 @@ export default function route({
             }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: "not started" }, 400);
-            if (mantecaUser.status !== "ACTIVE") return c.json({ code: "not approved" }, 400);
+            if (classify("user", userStatuses, mantecaUser.status, "UNKNOWN") !== "ACTIVE") {
+              return c.json({ code: "not approved" }, 400);
+            }
             try {
               const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = manteca.getDepositDetails(
                 query.currency,
@@ -403,6 +407,9 @@ export default function route({
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
+              if (error instanceof Error && error.message === "manteca user inactive") {
+                return c.json({ code: "not approved" }, 400);
+              }
               if (!(error instanceof Error && error.message === "no document")) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
