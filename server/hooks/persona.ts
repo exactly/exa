@@ -37,6 +37,7 @@ import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
 import { cardName } from "../utils/identity";
+import issueCard from "../utils/issueCard";
 import {
   ADDRESS_TEMPLATE,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -443,48 +444,41 @@ export default function hook({
         );
         const { value: mail } = payload.data.attributes.fields.authUserEmail;
         try {
-          const card = await panda
-            .getCompanyUsers(application.id, { email: mail })
-            .then(
-              async (users) =>
-                users.find((user) => user.email?.toLowerCase() === mail.toLowerCase()) ??
-                (await panda.createCompanyUser(
-                  application.id,
-                  {
-                    email: mail,
-                    firstName: payload.data.attributes.fields.authUserName.value,
-                    lastName: payload.data.attributes.fields.authUserLastName.value,
-                  },
-                  c.req.valid("json").data.id,
-                )),
-            )
-            .then(({ id, address }) =>
-              panda.createCard(
-                id,
-                CLASSIC_PRODUCT_ID,
+          const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(
+            async (users) =>
+              users.find((user) => user.email?.toLowerCase() === mail.toLowerCase()) ??
+              (await panda.createCompanyUser(
+                application.id,
+                {
+                  email: mail,
+                  firstName: payload.data.attributes.fields.authUserName.value,
+                  lastName: payload.data.attributes.fields.authUserLastName.value,
+                },
+                c.req.valid("json").data.id,
+              )),
+          );
+          await issueCard({
+            credentialId: referenceId,
+            database,
+            holder: holder.id,
+            idempotencyKey: c.req.valid("json").data.id,
+            panda,
+            productId: CLASSIC_PRODUCT_ID,
+            details: () => ({
+              limit:
                 payload.data.attributes.fields.weeklyCardLimit?.value == null
                   ? undefined
                   : Math.round(payload.data.attributes.fields.weeklyCardLimit.value * 100),
-                c.req.valid("json").data.id,
-                undefined,
+              name: () =>
                 cardName(
                   {
                     first: payload.data.attributes.fields.authUserName.value,
                     last: payload.data.attributes.fields.authUserLastName.value,
                   },
-                  address?.countryCode ?? application.address?.countryCode ?? "",
+                  holder.address?.countryCode ?? application.address?.countryCode ?? "",
                 ),
-              ),
-            );
-          await database.insert(cards).values([
-            {
-              id: card.id,
-              credentialId: referenceId,
-              tenant: "BASE",
-              lastFour: card.last4,
-              productId: CLASSIC_PRODUCT_ID,
-            },
-          ]);
+            }),
+          });
           return c.json({ code: "ok" }, 200);
         } catch (error) {
           if (

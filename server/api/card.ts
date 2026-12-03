@@ -47,6 +47,7 @@ import { origin } from "../utils/appOrigin";
 import clientIP from "../utils/clientIP";
 import exceptionType from "../utils/exceptionType";
 import { cardName, lossless } from "../utils/identity";
+import issueCard from "../utils/issueCard";
 import { partner } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import { session, signals } from "../utils/sardine";
@@ -674,73 +675,60 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
               }
               const productId =
                 chain.id === base.id && credential.source !== partner ? BASE_PRODUCT_ID : SIGNATURE_PRODUCT_ID;
-              const card = await panda
-                .getCards(pandaId)
-                .then((pandaCards) => pandaCards.find(({ status }) => status === "active"))
-                .then(async (orphan) => {
-                  if (orphan) {
-                    captureException(new Error("orphan card adopted"), {
-                      level: "warning",
-                      fingerprint: ["orphan-card-adopted"],
-                      extra: {
-                        credentialId,
-                        pandaId,
-                        cardId: orphan.id,
-                      },
-                    });
-                    return orphan;
-                  } else {
-                    const profile = await persona
-                      .getAccount(credentialId, "cardLimit")
-                      .catch((error: unknown): undefined => {
-                        captureException(error, {
-                          level: "error",
-                          contexts: { details: { credentialId, scope: "cardLimit" } },
-                        });
+              const card = await issueCard({
+                credentialId,
+                database,
+                holder: pandaId,
+                panda,
+                productId,
+                source: credential.source,
+                details: async () => {
+                  const profile = await persona
+                    .getAccount(credentialId, "cardLimit")
+                    .catch((error: unknown): undefined => {
+                      captureException(error, {
+                        level: "error",
+                        contexts: { details: { credentialId, scope: "cardLimit" } },
                       });
-                    const name =
-                      profile?.attributes["name-first"] && profile.attributes["name-last"]
-                        ? { first: profile.attributes["name-first"], last: profile.attributes["name-last"] }
-                        : undefined;
-                    const identity =
-                      name && !(lossless(name.first) && lossless(name.last))
-                        ? persona.getDocumentForBridge(profile?.attributes.fields.documents?.value ?? [])
-                        : undefined;
-                    const document =
-                      identity === undefined
-                        ? undefined
-                        : await persona
-                            .getDocument(identity.id_document_id.value)
-                            .then(({ attributes }) => ({
-                              first: attributes["name-first"],
-                              last: attributes["name-last"],
-                            }))
-                            .catch((error: unknown): undefined => {
-                              captureException(error, { level: "warning", contexts: { details: { credentialId } } });
-                            });
-                    return panda.createCard(
-                      pandaId,
-                      productId,
+                    });
+                  const name =
+                    profile?.attributes["name-first"] && profile.attributes["name-last"]
+                      ? { first: profile.attributes["name-first"], last: profile.attributes["name-last"] }
+                      : undefined;
+                  return {
+                    limit:
                       profile?.attributes.fields.card_limit_usd?.value == null
                         ? undefined
                         : profile.attributes.fields.card_limit_usd.value * 100,
-                      undefined,
-                      credential.source,
-                      name &&
+                    name: async () => {
+                      const identity =
+                        name && !(lossless(name.first) && lossless(name.last))
+                          ? persona.getDocumentForBridge(profile?.attributes.fields.documents?.value ?? [])
+                          : undefined;
+                      const document =
+                        identity === undefined
+                          ? undefined
+                          : await persona
+                              .getDocument(identity.id_document_id.value)
+                              .then(({ attributes }) => ({
+                                first: attributes["name-first"],
+                                last: attributes["name-last"],
+                              }))
+                              .catch((error: unknown): undefined => {
+                                captureException(error, { level: "warning", contexts: { details: { credentialId } } });
+                              });
+                      return (
+                        name &&
                         cardName(
                           name,
                           identity?.id_issuing_country.value ?? profile?.attributes["country-code"] ?? "",
                           document,
-                        ),
-                    );
-                  }
-                });
-
-              await database
-                .insert(cards)
-                .values([
-                  { id: card.id, credentialId, tenant: isBase ? "BASE" : "OP", lastFour: card.last4, productId },
-                ]);
+                        )
+                      );
+                    },
+                  };
+                },
+              });
               await credit.enqueue(account).catch((error: unknown) =>
                 captureException(error, {
                   level: "error",

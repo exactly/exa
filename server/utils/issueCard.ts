@@ -1,0 +1,55 @@
+import { captureException } from "@sentry/node";
+
+import { isBase } from "@exactly/common/generated/chain";
+
+import { cards } from "../database/schema";
+
+import type createPanda from "./panda";
+import type * as schema from "../database/schema";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+
+export default async function issueCard({
+  credentialId,
+  database,
+  details,
+  holder,
+  idempotencyKey,
+  panda,
+  productId,
+  source,
+}: {
+  credentialId: string;
+  database: NodePgDatabase<typeof schema>;
+  details: () => Details | Promise<Details>;
+  holder: string;
+  idempotencyKey?: string;
+  panda: ReturnType<typeof createPanda>;
+  productId: Parameters<ReturnType<typeof createPanda>["createCard"]>[1];
+  source?: null | string;
+}) {
+  const card = await panda
+    .getCards(holder)
+    .then((pandaCards) => pandaCards.find(({ status }) => status === "active"))
+    .then(async (orphan) => {
+      if (orphan) {
+        captureException(new Error("orphan card adopted"), {
+          level: "warning",
+          fingerprint: ["orphan-card-adopted"],
+          extra: { credentialId, pandaId: holder, cardId: orphan.id },
+        });
+        const { limit } = await details();
+        if (limit !== undefined) {
+          await panda.updateCard({ id: orphan.id, limit: { amount: limit, frequency: "per7DayPeriod" } });
+        }
+        return orphan;
+      }
+      const { limit, name } = await details();
+      return panda.createCard(holder, productId, limit, idempotencyKey, source, await name());
+    });
+  await database
+    .insert(cards)
+    .values([{ id: card.id, credentialId, tenant: isBase ? "BASE" : "OP", lastFour: card.last4, productId }]);
+  return card;
+}
+
+type Details = { limit?: number; name: () => Promise<string | undefined> | string | undefined };

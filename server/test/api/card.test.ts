@@ -1059,7 +1059,31 @@ describe("authenticated", () => {
       { id: orphanId, status: "active", last4: "4242", expirationMonth: "9", expirationYear: "2029" },
     ]);
     const createCard = vi.spyOn(panda, "createCard");
-    const getAccount = vi.spyOn(persona, "getAccount");
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+      id: "acc_orphan",
+      type: "account",
+      attributes: {
+        "country-code": "SA",
+        "name-first": "محمد",
+        "name-last": "المصري",
+        fields: {
+          card_limit_usd: { value: 20_000 },
+          documents: {
+            value: [
+              {
+                value: {
+                  id_class: { value: "pp" },
+                  id_document_id: { value: "doc_orphan" },
+                  id_issuing_country: { value: "EG" },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const getDocument = vi.spyOn(persona, "getDocument");
+    const updateCard = vi.spyOn(panda, "updateCard").mockResolvedValueOnce({ ...cardTemplate, id: orphanId });
 
     const response = await appClient.index.$post({ header: { "test-credential-id": credentialId } });
 
@@ -1071,7 +1095,11 @@ describe("authenticated", () => {
       productId: SIGNATURE_PRODUCT_ID,
     });
     expect(createCard).not.toHaveBeenCalled();
-    expect(getAccount).not.toHaveBeenCalled();
+    expect(updateCard).toHaveBeenCalledExactlyOnceWith({
+      id: orphanId,
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(getDocument).not.toHaveBeenCalled();
     const adopted = await database.query.cards.findFirst({
       columns: { id: true, status: true, lastFour: true, productId: true },
       where: eq(cards.credentialId, credentialId),
@@ -1127,6 +1155,7 @@ describe("authenticated", () => {
       },
     ]);
     const createCard = vi.spyOn(panda, "createCard");
+    const updateCard = vi.spyOn(panda, "updateCard");
 
     const response = await appClient.index.$post({ header: { "test-credential-id": credentialId } });
 
@@ -1138,6 +1167,7 @@ describe("authenticated", () => {
       productId: SIGNATURE_PRODUCT_ID,
     });
     expect(createCard).not.toHaveBeenCalled();
+    expect(updateCard).not.toHaveBeenCalled();
     const persisted = await database.query.cards.findMany({
       columns: { id: true },
       where: eq(cards.credentialId, credentialId),
