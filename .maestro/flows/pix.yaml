@@ -43,11 +43,11 @@ env:
 - hideKeyboard
 - tapOn: Continue
 - assertVisible: "270.00"
-- tapOn: Continue
+- tapOn: { text: Continue, enabled: true }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: More info } }
 - assertVisible: The reference is saved with this contact\. .+
 - tapOn: { point: "50%,40%" }
-- tapOn: Confirm and send
+- tapOn: { text: Confirm and send, enabled: true }
 - assertVisible: Sent to .*
 - assertVisible: .*Test <&> Co
 - runFlow: ../subflows/getAccount.yaml
@@ -68,8 +68,8 @@ env:
 - tapOn: Test <&> Co
 - tapOn: "0.00"
 - inputText: "108"
-- tapOn: Continue
-- tapOn: Confirm and send
+- tapOn: { text: Continue, enabled: true }
+- tapOn: { text: Confirm and send, enabled: true }
 - assertVisible: Sent to .*
 - runScript:
     file: ../dist/hookProposals.js

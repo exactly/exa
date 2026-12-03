@@ -9,7 +9,7 @@ appId: ${APP_ID ?? "app.exactly"}
     commands:
       - assertVisible: Send USD using your USDC
       - tapOn: Continue
-      - tapOn: Accept and continue
+      - tapOn: { text: Accept and continue, enabled: true }
       - tapOn: Continue
       - tapOn: Submit
 - tapOn: Transfer to a new beneficiary
@@ -54,9 +54,9 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: "0.00"
 - inputText: "69"
 - pressKey: enter
-- tapOn: Continue
+- tapOn: { text: Continue, enabled: true }
 - assertVisible: Review and confirm
-- tapOn: Confirm and send
+- tapOn: { text: Confirm and send, enabled: true }
 - runFlow: sign.yaml
 - assertVisible: Sent to .*
 - runFlow: getAccount.yaml
