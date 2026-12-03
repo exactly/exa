@@ -312,6 +312,23 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
+      if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("topup-")) {
+        if (payload.data.status === "CANCELLED") {
+          const userOpHash = payload.data.externalId.slice("topup-".length);
+          const operation = await findOperation(userOpHash).catch((error: unknown) => {
+            captureException(error, { level: "warning" });
+          });
+          if (operation) setUser({ id: operation.sender });
+          captureEvent({
+            message: "pay top up cancelled",
+            level: "error",
+            tags: { userOpHash },
+            contexts: { refund: { userOpHash, withdraw: payload.data.id, amount: payload.data.amount } },
+          });
+        }
+        return c.json({ code: "ok" }, 200);
+      }
+
       if (payload.data.userExternalId === undefined) {
         captureException(new Error("invalid account address"), {
           level: "error",

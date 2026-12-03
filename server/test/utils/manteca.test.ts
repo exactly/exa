@@ -1502,6 +1502,236 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("topUp", () => {
+    const userOpHash = padHex("0x4337", { size: 32 });
+    const collect = parse(Address, padHex("0xc0", { size: 20 }));
+
+    it.each([
+      [optimism.id, "OPTIMISM"],
+      [optimismSepolia.id, "OPTIMISM"],
+      [base.id, "BASE"],
+      [baseSepolia.id, "BASE"],
+    ])("moves the amount from the company credit to the principal account on chain %i", async (id, network) => {
+      chainMock.id = id;
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/accounting/withdraws");
+      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("POST");
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        externalId: `topup-${userOpHash}`,
+        group: "WALLET_ARG",
+        asset: "USDC",
+        amount: "2.449218",
+        network,
+        source: "CREDIT",
+        address: collect,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("accepts a top-up that already exists", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockResolvedValueOnce(
+          mockFetchError(409, '{"internalStatus":"WITHDRAW_EXISTS","message":"Withdraw already exists."}'),
+        );
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).resolves.toBeUndefined();
+      expectWithdraw(fetchSpy);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws a throttled top-up apart from the other errors", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockResolvedValueOnce(
+          mockFetchError(
+            400,
+            '{"internalStatus":"DUPLICATE_REQUEST","message":"Same request executed too many times."}',
+          ),
+        );
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toThrow(
+        new Error(ErrorCodes.DUPLICATE_REQUEST),
+      );
+      expectWithdraw(fetchSpy);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws a conflict that is not an existing top-up", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockResolvedValueOnce(
+          mockFetchError(409, '{"internalStatus":"OPERATION_BLOCKED","message":"Withdraw blocked by compliance."}'),
+        );
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).rejects.toMatchObject({
+        name: "MantecaOperationBlocked",
+        message: "Withdraw blocked by compliance.",
+        status: 409,
+      });
+      expectWithdraw(fetchSpy);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws a rejected top-up", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockResolvedValueOnce(mockFetchError(403, '{"internalStatus":"FORBIDDEN"}'));
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).rejects.toMatchObject({
+        name: "MantecaForbidden",
+        message: "403",
+        service: "Manteca",
+        status: 403,
+        cause: '{"internalStatus":"FORBIDDEN"}',
+      });
+      expectWithdraw(fetchSpy);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws a network failure", async () => {
+      const failure = new Error("network down");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect)))
+        .mockRejectedValueOnce(failure);
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toBe(
+        failure,
+      );
+      expectWithdraw(fetchSpy);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("never withdraws without the collect address of the entity", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(banking()));
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toThrow(
+        "missing collect address",
+      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("withdraws to a collect address the entity lists twice", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect, collect.toLowerCase())))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/accounting/withdraws");
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        externalId: `topup-${userOpHash}`,
+        group: "WALLET_ARG",
+        asset: "USDC",
+        amount: "2.449218",
+        network: "OPTIMISM",
+        source: "CREDIT",
+        address: collect,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("ignores a collect address that is not valid", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking("0x1234", collect)))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+      await expect(
+        createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toHaveProperty("address", collect);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("never withdraws when the only collect address is not valid", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(banking("0x1234")));
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toThrow(
+        "missing collect address",
+      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("never withdraws when the entity lists more than one collect address", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(banking(collect, padHex("0xc1", { size: 20 }))));
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toThrow(
+        "ambiguous collect address",
+      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws on an unsupported chain", async () => {
+      chainMock.id = 1;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n)).rejects.toThrow(
+        ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    function banking(...collects: string[]) {
+      const acceptedNetworks = ["OPTIMISM", "BASE"];
+      return {
+        banking: {
+          addresses: [
+            { acceptedNetworks, legalEntity: "WALLET_ARG", address: padHex("0xa5", { size: 20 }), type: "SETTLEMENT" },
+            { acceptedNetworks, legalEntity: "CRYPTO_GLOBAL", address: padHex("0xb1", { size: 20 }), type: "COLLECT" },
+            ...collects.map((address) => ({ acceptedNetworks, legalEntity: "WALLET_ARG", address, type: "COLLECT" })),
+          ],
+        },
+      };
+    }
+
+    function expectWithdraw(fetchSpy: { mock: { calls: unknown[][] } }) {
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/accounting/withdraws");
+      expect((fetchSpy.mock.calls[1]?.[1] as RequestInit).method).toBe("POST");
+      expect(JSON.parse((fetchSpy.mock.calls[1]?.[1] as RequestInit).body as string)).toStrictEqual({
+        externalId: `topup-${userOpHash}`,
+        group: "WALLET_ARG",
+        asset: "USDC",
+        amount: "2.449218",
+        network: "OPTIMISM",
+        source: "CREDIT",
+        address: collect,
+      });
+    }
+  });
+
   describe("getRefund", () => {
     const userOpHash = padHex("0x4337", { size: 32 });
 
@@ -1533,6 +1763,56 @@ describe("manteca utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
 
       await expect(manteca.getRefund(userOpHash)).rejects.toThrow(ServiceError);
+    });
+  });
+
+  describe("getTopUp", () => {
+    const userOpHash = padHex("0x4337", { size: 32 });
+
+    it("returns the top-up of the user operation", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          id: "6b11ac455a21fdb97b156746",
+          numberId: "100073431",
+          network: "BASE",
+          networkId: "100029562",
+          userId: "",
+          legalEntity: "WALLET_ARG",
+          status: "CANCELLED",
+          asset: "USDC",
+          amount: "2.449218",
+          filledAmount: "2.449218",
+          destination: padHex("0xc0", { size: 20 }),
+          externalId: `topup-${userOpHash}`,
+        }),
+      );
+
+      await expect(manteca.getTopUp(userOpHash)).resolves.toStrictEqual({
+        id: "6b11ac455a21fdb97b156746",
+        numberId: "100073431",
+        amount: "2.449218",
+        status: "CANCELLED",
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/withdraws/topup-${userOpHash}`);
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns null when there is no top-up", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(404, '{"internalStatus":"WITHDRAW_NF","message":"Withdraw not found"}'),
+      );
+
+      await expect(manteca.getTopUp(userOpHash)).resolves.toBeNull();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws on other errors", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.getTopUp(userOpHash)).rejects.toThrow(ServiceError);
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
@@ -1647,6 +1927,27 @@ describe("manteca utils", () => {
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
         ARS: parse(Address, padHex("0xa5", { size: 20 })),
       });
+    });
+
+    it("picks the first of two settlements of the entity", async () => {
+      const settlements = createManteca("manteca", "https://manteca.test");
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          banking: {
+            addresses: (["0xa5", "0xa6"] as const).map((address) => ({
+              acceptedNetworks: ["OPTIMISM"],
+              legalEntity: "WALLET_ARG",
+              address: padHex(address, { size: 20 }),
+              type: "SETTLEMENT",
+            })),
+          },
+        }),
+      );
+
+      await expect(settlements.getSettlements()).resolves.toStrictEqual({
+        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([base.id, baseSepolia.id])("picks the settlements that list BASE on chain %i", async (id) => {

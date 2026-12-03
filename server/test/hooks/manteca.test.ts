@@ -1532,6 +1532,88 @@ describe("manteca hook", () => {
       );
     });
 
+    it.each([
+      ["with the account of its operation", operation(account), { id: account }],
+      ["without an operation", null, undefined],
+      ["when the operation lookup fails", new Error("bundler down"), undefined],
+    ] as const)("reports a cancelled pay top-up of the company once %s", async (_, result, user) => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      const request = vi.spyOn(publicClient, "request");
+      if (result instanceof Error) request.mockRejectedValueOnce(result);
+      else request.mockResolvedValueOnce(result);
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          amount: "2.449218",
+          asset: "USDC",
+          destination: account,
+          externalId: `topup-${userOpHash}`,
+          id: "6b11a6125a21fdb97b1555e3",
+          legalEntity: "WALLET_ARG",
+          network: "BASE",
+          numberId: "100073427",
+          status: "CANCELLED",
+          userId: "68a6270d62a6d9f582f40c00",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "pay top up cancelled",
+          level: "error",
+          tags: { userOpHash },
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            refund: { userOpHash, withdraw: "6b11a6125a21fdb97b1555e3", amount: "2.449218" },
+          }),
+        }),
+      );
+      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual(user ? [[user]] : []);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        result instanceof Error ? [[result, { level: "warning" }]] : [],
+      );
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+    });
+
+    it.each(["PENDING", "EXECUTED"] as const)("doesn't report a %s pay top-up of the company", async (status) => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      const request = vi.spyOn(publicClient, "request");
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          amount: "2.449218",
+          asset: "USDC",
+          destination: account,
+          externalId: `topup-${userOpHash}`,
+          id: "6b11a6125a21fdb97b1555e3",
+          legalEntity: "WALLET_ARG",
+          network: "BASE",
+          numberId: "100073427",
+          status,
+          userId: "68a6270d62a6d9f582f40c00",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(request).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+    });
+
     it.each(["PENDING", "EXECUTED"] as const)("doesn't report a %s pay refund", async (status) => {
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",

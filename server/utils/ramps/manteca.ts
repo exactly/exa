@@ -69,11 +69,13 @@ export default function manteca(key: string, url: string) {
     getSettlement,
     getSettlements,
     getSynthetic,
+    getTopUp,
     getUser,
     initiateOnboarding,
     lockPayment,
     onboarding,
     refundPayment,
+    topUp,
     uploadIdentityFile,
     withdrawBalance,
     withdrawOrder,
@@ -297,23 +299,24 @@ export default function manteca(key: string, url: string) {
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
   async function getRefund(userOpHash: string) {
-    return await request(
-      WithdrawResponse,
-      `/crypto/v2/withdraws/refund-${userOpHash}`,
-      {},
-      undefined,
-      "GET",
-      10_000,
-    ).catch((error: unknown) => {
-      if (
-        error instanceof ServiceError &&
-        typeof error.cause === "string" &&
-        error.cause.includes(MantecaApiErrorCodes.WITHDRAW_NOT_FOUND)
-      ) {
-        return null;
-      }
-      throw error;
-    });
+    return await getWithdraw(`refund-${userOpHash}`);
+  }
+  async function getTopUp(userOpHash: string) {
+    return await getWithdraw(`topup-${userOpHash}`);
+  }
+  async function getWithdraw(externalId: string) {
+    return await request(WithdrawResponse, `/crypto/v2/withdraws/${externalId}`, {}, undefined, "GET", 10_000).catch(
+      (error: unknown) => {
+        if (
+          error instanceof ServiceError &&
+          typeof error.cause === "string" &&
+          error.cause.includes(MantecaApiErrorCodes.WITHDRAW_NOT_FOUND)
+        ) {
+          return null;
+        }
+        throw error;
+      },
+    );
   }
   async function getQuote(coinPair: string) {
     const quote = await request(
@@ -335,6 +338,15 @@ export default function manteca(key: string, url: string) {
     return settlement;
   }
   async function getSettlements() {
+    const find = await getAddresses();
+    return Object.fromEntries(
+      Object.entries(SettlementEntity).flatMap(([asset, entity]) => {
+        const [settlement] = find("SETTLEMENT", entity);
+        return settlement ? [[asset, settlement] as const] : [];
+      }),
+    );
+  }
+  async function getAddresses() {
     if (!company || Date.now() >= company.expiry) {
       const previous = company?.response;
       company = {
@@ -358,19 +370,17 @@ export default function manteca(key: string, url: string) {
       value: { banking },
     } = await company.response;
     const network = Supported[chain.id];
-    return Object.fromEntries(
-      Object.entries(SettlementEntity).flatMap(([asset, entity]) => {
-        const settlement = banking.addresses.find(
+    return (kind: "COLLECT" | "SETTLEMENT", entity: string) =>
+      banking.addresses
+        .filter(
           ({ acceptedNetworks, address, legalEntity, type }) =>
-            type === "SETTLEMENT" &&
+            type === kind &&
             legalEntity === entity &&
             network !== undefined &&
             acceptedNetworks.includes(network) &&
             safeParse(Address, address).success,
-        );
-        return settlement ? [[asset, parse(Address, settlement.address)] as const] : [];
-      }),
-    );
+        )
+        .map(({ address }) => parse(Address, address));
   }
   async function getSynthetic(externalId: string) {
     return await request(SyntheticResponse, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
@@ -580,6 +590,37 @@ export default function manteca(key: string, url: string) {
         captureException(error, { level: "error", contexts: { refund: { userOpHash, withdraw: withdraw.id } } });
       });
     return { created: true, ...withdraw };
+  }
+  async function topUp(userOpHash: string, amount: bigint) {
+    const network = Supported[chain.id];
+    if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+    const [address, ...others] = new Set((await getAddresses())("COLLECT", SettlementEntity.ARS));
+    if (!address) throw new Error("missing collect address");
+    if (others.length > 0) throw new Error("ambiguous collect address");
+    await request(
+      object({}),
+      "/crypto/v2/accounting/withdraws",
+      {},
+      {
+        externalId: `topup-${userOpHash}`,
+        group: SettlementEntity.ARS,
+        asset: "USDC",
+        amount: formatUnits(amount, 6),
+        network,
+        source: "CREDIT",
+        address,
+      },
+      "POST",
+      10_000,
+    ).catch((error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string") {
+        if (error.cause.includes(MantecaApiErrorCodes.WITHDRAW_EXISTS)) return;
+        if (error.cause.includes(MantecaApiErrorCodes.DUPLICATE_REQUEST)) {
+          throw new Error(ErrorCodes.DUPLICATE_REQUEST, { cause: error });
+        }
+      }
+      throw error;
+    });
   }
   async function request<TInput, TOutput, TIssue extends BaseIssue<unknown>>(
     schema: BaseSchema<TInput, TOutput, TIssue>,
@@ -1211,6 +1252,7 @@ export const ErrorCodes = {
   NOT_SUPPORTED_CHAIN_ID: "not supported chain id",
   NOT_SUPPORTED_CURRENCY: "not supported currency",
   MANTECA_USER_INACTIVE: "manteca user inactive",
+  DUPLICATE_REQUEST: "duplicate request",
   EXPIRED_LOCK: "expired lock",
   INVALID_AMOUNT: "invalid amount",
   INVALID_LEGAL_ID: "invalid legal id",

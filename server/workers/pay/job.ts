@@ -9,11 +9,13 @@ export type Job = {
   code: string;
   expireAt?: null | string;
   missing?: boolean;
+  refunded?: boolean;
   reported?: string[];
   sentryBaggage?: string;
   sentryTrace?: string;
   synthetic?: string;
   timestamp: number;
+  toppedUp?: boolean;
   withdraws?: { assets: string; receiver: Address }[];
 };
 

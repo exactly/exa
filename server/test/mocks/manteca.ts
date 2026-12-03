@@ -33,12 +33,14 @@ const mock = vi.hoisted(() => {
       getSettlement: (...parameters: Parameters<Manteca["getSettlement"]>) => current().getSettlement(...parameters),
       getSettlements: (...parameters: Parameters<Manteca["getSettlements"]>) => current().getSettlements(...parameters),
       getSynthetic: (...parameters: Parameters<Manteca["getSynthetic"]>) => current().getSynthetic(...parameters),
+      getTopUp: (...parameters: Parameters<Manteca["getTopUp"]>) => current().getTopUp(...parameters),
       getUser: (...parameters: Parameters<Manteca["getUser"]>) => current().getUser(...parameters),
       initiateOnboarding: (...parameters: Parameters<Manteca["initiateOnboarding"]>) =>
         current().initiateOnboarding(...parameters),
       lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
       onboarding: (...parameters: Parameters<Manteca["onboarding"]>) => current().onboarding(...parameters),
       refundPayment: (...parameters: Parameters<Manteca["refundPayment"]>) => current().refundPayment(...parameters),
+      topUp: (...parameters: Parameters<Manteca["topUp"]>) => current().topUp(...parameters),
       uploadIdentityFile: (...parameters: Parameters<Manteca["uploadIdentityFile"]>) =>
         current().uploadIdentityFile(...parameters),
       withdrawBalance: (...parameters: Parameters<Manteca["withdrawBalance"]>) =>
