@@ -191,6 +191,7 @@ patchedDependencies:
   ponder@0.18.9: patches/ponder@0.18.9.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
+  redis-semaphore@6.0.0: patches/redis-semaphore@6.0.0.patch
   viem@2.58.8: patches/viem@2.58.8.patch
 peerDependencyRules:
   allowedVersions:
