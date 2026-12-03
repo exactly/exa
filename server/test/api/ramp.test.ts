@@ -294,6 +294,25 @@ describe("ramp api", () => {
         expect(depositSpy).not.toHaveBeenCalled();
       });
 
+      it("returns 400 and warns on an unknown manteca user status", async () => {
+        vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, status: "REVIEWING" });
+        const depositSpy = vi.spyOn(manteca, "getDepositDetails");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "ARS" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(depositSpy).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+          level: "warning",
+          fingerprint: ["{{ default }}", "user", "REVIEWING"],
+          contexts: { manteca: { field: "user", value: "REVIEWING" } },
+        });
+      });
+
       it("returns quote and deposit info for manteca ARS", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1000", sellRate: "1010" });
@@ -1212,6 +1231,34 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(manteca.onboarding).toHaveBeenCalledWith(account, "ramp-test", persona);
+      });
+
+      it("returns 400 when manteca refuses onboarding for an inactive user", async () => {
+        const onboarding = vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(new Error("manteca user inactive"));
+        const inquiry = vi.spyOn(persona, "getLatestInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(onboarding).toHaveBeenCalledExactlyOnceWith(account, "ramp-test", persona);
+        expect(inquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("does not treat a non-error onboarding rejection as an expected refusal", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValueOnce("manteca user inactive");
+
+        await expect(
+          appClient.index.$post({ json: { provider: "manteca" } }, { headers: { "test-credential-id": "ramp-test" } }),
+        ).rejects.toBe("manteca user inactive");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith("manteca user inactive", {
+          level: "error",
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+        });
       });
 
       it("returns 400 with new inquiry for invalid legal id when no existing inquiry", async () => {
