@@ -189,7 +189,7 @@ export default function hook({
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
-  sardine?: ReturnType<typeof createSardine>;
+  sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
@@ -296,7 +296,7 @@ export default function hook({
           }
           if (payload.data.status === "COMPLETED") {
             sardine
-              ?.customer(
+              .customer(
                 ramp("manteca", "onramp", {
                   account,
                   credentialId: credential.id,

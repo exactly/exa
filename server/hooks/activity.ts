@@ -62,7 +62,7 @@ export default function hook({
   onesignal: ReturnType<typeof createOnesignal>;
   poke: ReturnType<typeof createPoke>;
   redis: Redis;
-  sardine?: ReturnType<typeof createSardine>;
+  sardine: ReturnType<typeof createSardine>;
 }) {
   let entries = new Map<string, { network: string; signingKey: string }>();
   let refreshed = 0;
@@ -244,7 +244,7 @@ export default function hook({
         known
           .then((isKnown) => {
             if (!isKnown) return;
-            if (sardine && !markets.has(fromAddress)) {
+            if (!markets.has(fromAddress)) {
               (isMarket
                 ? Promise.resolve(marketPrices.get(underlying))
                 : (token ?? lifiToken(chain.id, NATIVE, redis)).then(({ usdPrice }) => usdPrice)

@@ -42,7 +42,7 @@ export default function hook({
   database: NodePgDatabase<typeof schema>;
   onesignal: ReturnType<typeof createOnesignal>;
   persona: ReturnType<typeof createPersona>;
-  sardine?: ReturnType<typeof createSardine>;
+  sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
@@ -309,7 +309,7 @@ export default function hook({
           }
           if (payload.event_object.type === "payment_processed") {
             sardine
-              ?.customer(
+              .customer(
                 ramp("bridge", "onramp", {
                   account,
                   credentialId: credential.id,
@@ -338,7 +338,7 @@ export default function hook({
         case "liquidation_address.drain.updated.status_transitioned":
           if (payload.event_object.state === "payment_processed") {
             sardine
-              ?.customer(
+              .customer(
                 ramp("bridge", "onramp", {
                   account,
                   credentialId: credential.id,
@@ -412,7 +412,7 @@ export default function hook({
                 })
                 .catch((error: unknown) => captureException(error, { level: "error" }));
               sardine
-                ?.customer(
+                .customer(
                   ramp("bridge", "offramp", {
                     account,
                     credentialId: credential.id,

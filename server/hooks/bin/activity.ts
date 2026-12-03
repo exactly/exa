@@ -6,6 +6,7 @@ import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
+import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createPoke from "../../workers/poke/queue";
 import activity from "../activity";
@@ -21,8 +22,11 @@ supervise(
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
       .then((redis) => [redis, createPoke(redis)] as const),
-  ]).then(([alchemy, database, onesignal, [redis, poke]]) => {
-    const hook = activity({ alchemy, database, onesignal, poke, redis });
+    Promise.all([secret("activity-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
+      createSardine(key, url),
+    ),
+  ]).then(([alchemy, database, onesignal, [redis, poke], sardine]) => {
+    const hook = activity({ alchemy, database, onesignal, poke, redis, sardine });
     return own(
       { ...hook, ready: Promise.all([hook.ready, poke.ready()]) },
       () => database.$client.end(),

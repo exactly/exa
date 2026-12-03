@@ -19,7 +19,7 @@ const onesignal = {};
 const panda = {};
 const pax = {};
 const persona = {};
-const sardine = {};
+const sardine = { sardine: true };
 const segment = { close: vi.fn<() => Promise<void>>() };
 if (!env.REDIS_URL) throw new Error("missing redis url");
 const redisUrl = env.REDIS_URL;
@@ -113,10 +113,18 @@ describe("hook bin", () => {
         onesignal,
         poke: queue,
         redis: expect.any(Redis) as Redis,
+        sardine,
       },
       load: () => import("../../hooks/bin/activity"),
       name: "activity",
-      secrets: ["activity-alchemy-webhooks-key", "activity-postgres-url", "activity-onesignal-api-key", "redis-url"],
+      secrets: [
+        "activity-alchemy-webhooks-key",
+        "activity-postgres-url",
+        "activity-onesignal-api-key",
+        "redis-url",
+        "activity-sardine-api-key",
+        "sardine-api-url",
+      ],
     },
     {
       accounts: ["executor"],
@@ -147,7 +155,7 @@ describe("hook bin", () => {
     },
     {
       accounts: [],
-      config: { bridge, bridgeWebhookKey: "bridge-webhook-public-key", database, onesignal, persona, segment },
+      config: { bridge, bridgeWebhookKey: "bridge-webhook-public-key", database, onesignal, persona, sardine, segment },
       load: () => import("../../hooks/bin/bridge"),
       name: "bridge",
       secrets: [
@@ -157,13 +165,15 @@ describe("hook bin", () => {
         "bridge-onesignal-api-key",
         "bridge-persona-api-key",
         "persona-api-url",
+        "bridge-sardine-api-key",
+        "sardine-api-url",
         "bridge-segment-write-key",
         "bridge-webhook-public-key",
       ],
     },
     {
       accounts: [],
-      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, segment },
+      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, sardine, segment },
       load: () => import("../../hooks/bin/manteca"),
       name: "manteca",
       secrets: [
@@ -172,6 +182,8 @@ describe("hook bin", () => {
         "manteca-api-url",
         "manteca-webhooks-key",
         "manteca-onesignal-api-key",
+        "manteca-sardine-api-key",
+        "sardine-api-url",
         "manteca-segment-write-key",
       ],
     },
@@ -262,6 +274,9 @@ describe("hook bin", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ status: "ok" });
       expect(mocks.hook).toHaveBeenCalledExactlyOnceWith(config);
+      expect(mocks.sardine.mock.calls).toStrictEqual(
+        "sardine" in config ? [[`${name}-sardine-api-key`, "sardine-api-url"]] : [],
+      );
       expect(mocks.supervise).toHaveBeenCalledExactlyOnceWith(name, created);
 
       await handle.ready;

@@ -887,33 +887,6 @@ describe("bridge hook", () => {
     ["virtual account", paymentProcessed],
     ["drain", { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } }],
     ["transfer", transferProcessed],
-  ])("skips sardine without a client on %s ramps", async (_, payload) => {
-    vi.spyOn(segment, "track").mockReturnValue();
-    const unmonitored = testClient(
-      createBridgeHook({
-        bridge,
-        bridgeWebhookKey: parse(pipe(string(), nonEmpty()), env.BRIDGE_WEBHOOK_PUBLIC_KEY),
-        database,
-        onesignal: createOnesignal("onesignal"),
-        persona,
-        segment: createSegment("segment"),
-      }).app,
-    );
-    const response = await unmonitored.index.$post({
-      header: { "x-webhook-signature": createSignature(payload) },
-      json: payload as never,
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(sardineCustomer).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["virtual account", paymentProcessed],
-    ["drain", { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } }],
-    ["transfer", transferProcessed],
   ])("captures sardine errors on %s ramps", async (_, payload) => {
     vi.spyOn(segment, "track").mockReturnValue();
     const error = new Error("sardine failed");

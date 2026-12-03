@@ -6,6 +6,7 @@ import supervise, { own } from "../../supervise";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import createBridge from "../../utils/ramps/bridge";
+import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
 import bridge from "../bridge";
@@ -23,11 +24,14 @@ supervise(
     Promise.all([secret("bridge-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
       createPersona(key, url),
     ),
+    Promise.all([secret("bridge-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
+      createSardine(key, url),
+    ),
     secret("bridge-segment-write-key", secrets).then((key) => createSegment(key)),
     secret("bridge-webhook-public-key", secrets),
-  ]).then(([provider, database, onesignal, persona, segment, bridgeWebhookKey]) =>
+  ]).then(([provider, database, onesignal, persona, sardine, segment, bridgeWebhookKey]) =>
     own(
-      bridge({ bridge: provider, bridgeWebhookKey, database, onesignal, persona, segment }),
+      bridge({ bridge: provider, bridgeWebhookKey, database, onesignal, persona, sardine, segment }),
       () => database.$client.end(),
       () => secrets.close(),
       () => segment.close(),

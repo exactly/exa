@@ -555,27 +555,6 @@ describe("address activity", () => {
     expect(sardineCustomer).not.toHaveBeenCalled();
   });
 
-  it("skips sardine without a client", async () => {
-    const hook = createHook(alchemy, false);
-    await hook.ready;
-    const response = await deliver(
-      hook.app,
-      JSON.stringify({
-        ...activityPayload.json,
-        event: {
-          ...activityPayload.json.event,
-          activity: [{ ...activityPayload.json.event.activity[2], toAddress: account }],
-        },
-      }),
-      "activity",
-    );
-
-    expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
-    expect(sardineCustomer).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
-  });
-
   it("captures sardine deposit errors", async () => {
     sardineCustomer.mockRejectedValueOnce(new Error("sardine down"));
     const response = await appClient.index.$post({
@@ -1351,14 +1330,14 @@ function key(toAddress: Address) {
   return v5(`https://exact.ly/activity/10/${activityPayload.json.event.activity[2].hash}/0x3/${toAddress}`, v5.URL);
 }
 
-function createHook(current = alchemy, monitored = true) {
+function createHook(current = alchemy) {
   return activity({
     alchemy: current,
     database,
     onesignal,
     poke,
     redis,
-    ...(monitored && { sardine: createSardine("sardine", "https://sardine.test") }),
+    sardine: createSardine("sardine", "https://sardine.test"),
   });
 }
 

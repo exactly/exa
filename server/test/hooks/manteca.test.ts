@@ -836,44 +836,6 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("skips sardine without a client on completed orders", async () => {
-      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      vi.spyOn(segment, "track").mockReturnValue();
-      const unmonitored = testClient(
-        createMantecaHook({
-          database,
-          manteca,
-          mantecaWebhookKey: "manteca",
-          onesignal: createOnesignal("onesignal"),
-          segment: createSegment("segment"),
-        }).app,
-      );
-      const payload = {
-        event: "ORDER_STATUS_UPDATE",
-        data: {
-          id: "order123",
-          against: "ARS",
-          asset: "USDC",
-          assetAmount: "100",
-          effectivePrice: "1000",
-          exchange: "ARGENTINA",
-          status: "COMPLETED",
-          userExternalId,
-          userNumberId: "456",
-        },
-      };
-      const response = await unmonitored.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
-      });
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account);
-      expect(sardineCustomer).not.toHaveBeenCalled();
-      expect(captureException).not.toHaveBeenCalled();
-    });
-
     it("captures sardine errors on completed orders", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();

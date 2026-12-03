@@ -29,8 +29,8 @@ export default define({
       ],
     },
     activity: {
-      secrets: ["alchemy-webhooks-key", "onesignal-api-key", "postgres-url"],
-      shared: ["redis-url"],
+      secrets: ["alchemy-webhooks-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
+      shared: ["redis-url", "sardine-api-url"],
     },
     block: {
       secrets: [
@@ -50,10 +50,11 @@ export default define({
         "onesignal-api-key",
         "persona-api-key",
         "postgres-url",
+        "sardine-api-key",
         "segment-write-key",
         "webhook-public-key",
       ],
-      shared: ["bridge-api-url", "persona-api-url"],
+      shared: ["bridge-api-url", "persona-api-url", "sardine-api-url"],
     },
     chat: {
       env: { WHATSAPP_PHONE_NUMBER_ID: "whatsappPhoneNumberId" },
@@ -61,8 +62,15 @@ export default define({
       shared: ["redis-url"],
     },
     manteca: {
-      secrets: ["manteca-api-key", "onesignal-api-key", "postgres-url", "segment-write-key", "webhooks-key"],
-      shared: ["manteca-api-url"],
+      secrets: [
+        "manteca-api-key",
+        "onesignal-api-key",
+        "postgres-url",
+        "sardine-api-key",
+        "segment-write-key",
+        "webhooks-key",
+      ],
+      shared: ["manteca-api-url", "sardine-api-url"],
     },
     panda: {
       secrets: [
