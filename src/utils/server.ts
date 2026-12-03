@@ -7,7 +7,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { getConnection, signMessage } from "@wagmi/core";
 import { hc, parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import i18n from "i18next";
-import { check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
+import { array, check, number, object, parse, picklist, pipe, safeParse, string, ValiError } from "valibot";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress from "@exactly/common/deriveAddress";
@@ -317,11 +317,14 @@ export async function getKYCStatus(
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
+  const status = await response.json();
   if (includeCountryCode) {
     const country = response.headers.get("User-Country");
     if (country) queryClient.setQueryData(["user", "country"], country);
+    const eligibility = safeParse(object({ pay: array(string()) }), status);
+    if (eligibility.success) queryClient.setQueryData(["user", "pay"], eligibility.output.pay);
   }
-  return response.json();
+  return status;
 }
 
 queryClient.setQueryDefaults(["kyc", "status"], {

@@ -17,10 +17,11 @@ import Text from "../shared/Text";
 export default function RateSheet({ onClose, open }: { onClose: () => void; open: boolean }) {
   const { t } = useTranslation();
   const { data: quotes, isPending, isError, isFetching, refetch } = useQuery(quotesOptions);
+  const { data: pay } = useQuery<null | string[]>({ queryKey: ["user", "pay"] });
   const countries = [
-    { currency: "ARS", name: t("Argentina") },
-    { currency: "BRL", name: t("Brazil") },
-  ] as const;
+    { currency: "ARS" as const, name: t("Argentina") },
+    { currency: "BRL" as const, name: t("Brazil") },
+  ].filter(({ currency }) => !pay || pay.includes(currency));
   const unavailable = isError || (!isPending && countries.some(({ currency }) => !(Number(quotes[currency]) > 0)));
   return (
     <ModalSheet open={open} onClose={onClose} disableDrag>

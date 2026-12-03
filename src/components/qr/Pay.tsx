@@ -84,6 +84,8 @@ export default function Pay() {
   const { available, markets, queryKey: marketsQueryKey } = useAsset(marketUSDCAddress);
   const { data: quotes } = useQuery(quotesOptions);
   const beginKYC = useBeginKYC();
+  const { data: payable } = useQuery<null | string[]>({ queryKey: ["user", "pay"] });
+  const unsupported = !!scanned?.currency && !!payable && !payable.includes(scanned.currency);
   const [focused, setFocused] = useState(false);
   const focusedRef = useRef(false);
   const depositingRef = useRef(false);
@@ -200,7 +202,7 @@ export default function Pay() {
   } = useQuery({
     queryKey: ["ramp", "pay", "lock", code, submitted],
     queryFn: () => lockPayment(code, submitted),
-    enabled: !!scanned?.currency && !live && !resumed,
+    enabled: !!scanned?.currency && !unsupported && !live && !resumed,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -402,12 +404,13 @@ export default function Pay() {
     rejection === "invalid order size" && quotes?.min && price
       ? `${symbol}${(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
       : undefined;
-  if (lockError && !invalid) {
-    const unverified =
-      lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document");
-    const verifiable = lockError instanceof APIError && lockError.text === "no persona account";
-    const transient = !(lockError instanceof APIError) || lockError.code >= 500;
-    const refused = lockError instanceof APIError && lockError.text === "payer rejected";
+  const blocked = unsupported && payment.isIdle && !live && !resumed;
+  if (blocked || (lockError && !invalid)) {
+    const failure = blocked ? "no document" : lockError instanceof APIError ? lockError.text : undefined;
+    const unverified = failure === "no persona account" || failure === "no document";
+    const verifiable = failure === "no persona account";
+    const transient = !blocked && (!(lockError instanceof APIError) || lockError.code >= 500);
+    const refused = failure === "payer rejected";
     const ineligible = refused || (unverified && !verifiable);
     return (
       <Status

@@ -322,6 +322,13 @@ queryClient.setQueryDefaults(["card-details-open"], {
   gcTime: Infinity,
   queryFn: () => queryClient.getQueryData(["card-details-open"]),
 });
+queryClient.setQueryDefaults(["user", "pay"], {
+  initialData: null,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: () => queryClient.getQueryData(["user", "pay"]),
+});
 queryClient.setQueryDefaults(["user", "country"], {
   initialData: null,
   retry: false,

@@ -665,6 +665,7 @@
   "We couldn't confirm the payment": "No pudimos confirmar el pago",
   "Price valid for {{time}}": "Precio válido por {{time}}",
   "QR payments in Brazil aren't available for your account yet.": "Los pagos con QR en Brasil todavía no están disponibles para tu cuenta.",
+  "Your ID can't pay QR codes yet.": "Tu documento aún no puede pagar con QR.",
   "QR payments are available for verified accounts with an Argentine ID.": "Los pagos con QR están disponibles para cuentas verificadas con DNI argentino.",
   "QR payments exchange rate": "Tipo de cambio de pagos con QR",
   "Rates are an estimate. You'll see the current rate before you confirm the payment.": "Es una estimación. El tipo de cambio actual se mostrará antes de confirmar el pago.",

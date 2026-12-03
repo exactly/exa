@@ -7,6 +7,7 @@ import { useNavigation, useRouter } from "expo-router";
 import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui";
 import Head from "expo-router/head";
 
+import { toast } from "@tamagui/toast";
 import { getTokens, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
@@ -73,6 +74,7 @@ export default function HomeLayout() {
   const router = useRouter();
   const business = useIsBusiness();
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
+  const { data: pay } = useQuery<null | string[]>({ queryKey: ["user", "pay"] });
   const { count } = usePendingOperations();
   const { NavigationContent, state } = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
@@ -176,7 +178,7 @@ export default function HomeLayout() {
                   ))}
                 </XStack>
               </XStack>
-              {!business && country === "AR" && (
+              {!business && (pay ?? country === "AR") && (
                 <YStack
                   role="button"
                   tabIndex={0}
@@ -186,18 +188,23 @@ export default function HomeLayout() {
                   justifyContent="center"
                   borderRadius="r_0"
                   borderWidth={2}
-                  borderColor="borderBrandSoft"
-                  backgroundColor="interactiveBaseBrandDefault hover:interactiveBaseBrandHover press:interactiveBaseBrandPressed"
+                  borderColor={pay?.length === 0 ? "borderNeutralDisabled" : "borderBrandSoft"}
+                  backgroundColor={
+                    pay?.length === 0
+                      ? "interactiveDisabled"
+                      : "interactiveBaseBrandDefault hover:interactiveBaseBrandHover press:interactiveBaseBrandPressed"
+                  }
                   cursor="pointer"
                   onPress={() => {
                     selectionAsync().catch(reportError);
-                    router.push("/qr");
+                    if (pay?.length === 0) toast(t("Your ID can't pay QR codes yet."));
+                    else router.push("/qr");
                   }}
                 >
                   <QrCode
                     size={getTokens().iconSize.xl.val}
                     strokeWidth={getTokens().iconStroke.xl.val}
-                    color="interactiveOnBaseBrandDefault"
+                    color={pay?.length === 0 ? "interactiveOnDisabled" : "interactiveOnBaseBrandDefault"}
                   />
                 </YStack>
               )}
