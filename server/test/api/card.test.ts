@@ -34,7 +34,7 @@ import chain, {
   marketWETHAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
-import { BASE_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
+import { BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
@@ -2103,6 +2103,68 @@ describe("authenticated", () => {
         where: eq(cards.credentialId, "optimism-credential"),
       });
       expect(created?.productId).toBe(SIGNATURE_PRODUCT_ID);
+    });
+
+    it("keeps the classic card when issuing a signature product card on optimism", async () => {
+      chain.id = optimism.id;
+      const credentialId = crypto.randomUUID();
+      const account = privateKeyToAddress(generatePrivateKey());
+      const classicId = crypto.randomUUID();
+      const signatureId = crypto.randomUUID();
+      await database.insert(credentials).values({
+        id: credentialId,
+        publicKey: new Uint8Array(),
+        account,
+        factory: exaAccountFactoryAddress,
+        pandaId: credentialId,
+      });
+      await database
+        .insert(cards)
+        .values({ id: classicId, credentialId, tenant: "OP", lastFour: "4040", productId: CLASSIC_PRODUCT_ID });
+      vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardTemplate, id: classicId });
+      vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({
+        id: credentialId,
+        applicationStatus: "approved",
+      });
+      const updateCard = vi.spyOn(panda, "updateCard");
+      const createCard = vi
+        .spyOn(panda, "createCard")
+        .mockResolvedValueOnce({ ...cardTemplate, id: signatureId, last4: "2424" });
+
+      const response = await appClient.index.$post({ header: { "test-credential-id": credentialId } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        status: "ACTIVE",
+        lastFour: "2424",
+        cardId: signatureId,
+        productId: SIGNATURE_PRODUCT_ID,
+      });
+      expect(createCard).toHaveBeenCalledWith(
+        credentialId,
+        SIGNATURE_PRODUCT_ID,
+        undefined,
+        undefined,
+        null,
+        undefined,
+      );
+      expect(updateCard).not.toHaveBeenCalled();
+      await expect(
+        database.query.cards.findFirst({ columns: { status: true, productId: true }, where: eq(cards.id, classicId) }),
+      ).resolves.toStrictEqual({ status: "ACTIVE", productId: CLASSIC_PRODUCT_ID });
+      await expect(
+        database.query.cards.findFirst({
+          columns: { status: true, productId: true },
+          where: eq(cards.id, signatureId),
+        }),
+      ).resolves.toStrictEqual({ status: "ACTIVE", productId: SIGNATURE_PRODUCT_ID });
+      expect(credit.enqueue).toHaveBeenCalledExactlyOnceWith(account);
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+        event: "CardIssued",
+        userId: account,
+        properties: { cardId: signatureId, productId: SIGNATURE_PRODUCT_ID, source: null },
+      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([
