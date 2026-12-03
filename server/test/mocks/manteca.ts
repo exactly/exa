@@ -23,6 +23,7 @@ const mock = vi.hoisted(() => {
         current().convertBalanceToUsdc(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
+      getDeposit: (...parameters: Parameters<Manteca["getDeposit"]>) => current().getDeposit(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
         current().getDepositDetails(...parameters),
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
@@ -31,6 +32,8 @@ const mock = vi.hoisted(() => {
         current().getPayCountries(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
       getProvider: (...parameters: Parameters<Manteca["getProvider"]>) => current().getProvider(...parameters),
+      getRampSynthetic: (...parameters: Parameters<Manteca["getRampSynthetic"]>) =>
+        current().getRampSynthetic(...parameters),
       getRefund: (...parameters: Parameters<Manteca["getRefund"]>) => current().getRefund(...parameters),
       getQuote: (...parameters: Parameters<Manteca["getQuote"]>) => current().getQuote(...parameters),
       getSettlement: (...parameters: Parameters<Manteca["getSettlement"]>) => current().getSettlement(...parameters),
