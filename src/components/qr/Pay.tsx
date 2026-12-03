@@ -407,16 +407,23 @@ export default function Pay() {
       lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document");
     const verifiable = lockError instanceof APIError && lockError.text === "no persona account";
     const transient = !(lockError instanceof APIError) || lockError.code >= 500;
+    const refused = lockError instanceof APIError && lockError.text === "payer rejected";
     return (
       <Status
         variant="error"
         title={t("We couldn't process this QR code")}
         description={
           unverified
-            ? t("QR payments are available for verified accounts with an Argentine ID.")
-            : transient
-              ? t("Try again in a moment")
-              : t("Try scanning it again. If the problem persists, contact support.")
+            ? scanned.currency === "BRL"
+              ? verifiable
+                ? t("Verify a national ID not issued in Brazil, or an Argentine passport, to pay QR codes in Brazil.")
+                : t("QR payments in Brazil aren't available for your account yet.")
+              : t("QR payments are available for verified accounts with an Argentine ID.")
+            : refused
+              ? t("The ID on your account can't pay this QR code.")
+              : transient
+                ? t("Try again in a moment")
+                : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
