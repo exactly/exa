@@ -13,17 +13,37 @@ env:
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Dollars via ACH or WIRE
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Edit contact } }
-- tapOn: Edit contact
-- tapOn: Select
-- tapOn: Checking
-- tapOn: Save changes
-- assertVisible: Contact updated
-- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Edit contact } }
 - tapOn: Delete contact
 - assertVisible: You don't have any contacts yet.
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- tapOn: Euros via SEPA
+- assertVisible: Send EUR using your USDC
+- tapOn: Continue
+- tapOn: Accept and continue
+- tapOn: Continue
+- tapOn: Submit
+- assertVisible: Transfer to a new beneficiary
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- tapOn: Home
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: View accounts, center: true } }
+- tapOn: View accounts
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: From any bank account, offset: 1 } }
+- tapOn: { text: Dollars via ACH or WIRE, below: From any bank account }
+- assertVisible: USD Account details
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "usd").depositAddresses[0].accountNumber}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: From any bank account, offset: 2 } }
+- tapOn: { text: Pesos via SPEI, below: From any bank account }
+- assertVisible: MXN Account details
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "mxn").depositAddresses[0].clabeNumber}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- scrollUntilVisible: { element: { id: Settings }, direction: UP }
 - evalScript: ${output.deadline = Date.now() + 60000}
 - runScript: { file: ../dist/deposited.js, env: { account: "${output.account}", network: Anvil2 } }
 - repeat:

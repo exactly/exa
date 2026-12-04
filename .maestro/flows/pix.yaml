@@ -16,13 +16,16 @@ env:
 - tapOn: Pounds via Faster Payments
 - assertVisible: "040004"
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Pesos via SPEI } }
 - tapOn: Pesos via SPEI
-- assertVisible: "032180000118359719"
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "mxn").depositAddresses[0].clabeNumber}
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Reals via PIX } }
 - tapOn: Reals via PIX
-- tapOn: Show QR Code
-- assertVisible: Deposit with PIX
-- tapOn: Close
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "brl").depositAddresses[0].pixKey}
+- assertNotVisible: Show QR Code
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - tapOn: { text: Send, enabled: true }
