@@ -71,9 +71,23 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - tapOn: Deposit
 - tapOn: Bank transfers
-- tapOn: Euros via SEPA
+- tapOn: { text: Euros via SEPA, enabled: true }
 - assertVisible: DE89370400440532013000
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: ../subflows/getAccount.yaml
+- runFlow:
+    file: ../subflows/mint.yaml
+    env: { asset: USDC, to: "${output.account}", amount: "420" }
+- tapOn: Deposit
+- tapOn: Bank transfers
+- tapOn: { text: Dollars via ACH or WIRE, below: From any bank account }
+- assertVisible: "USD via .*"
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "usd").depositAddresses[0].accountNumber}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/ach.yaml, env: { business: true } }
 - runFlow: ../subflows/storeCoverage.yaml
