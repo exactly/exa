@@ -1143,6 +1143,12 @@ const ProviderInfo = variant("provider", [
     status: ProviderStatus,
     tosLink: optional(string()),
     kycLink: optional(string()),
+    kycCurrencies: optional(
+      object({ onramp: array(picklist(Bridge.FiatCurrency)), offramp: array(picklist(Bridge.FiatCurrency)) }),
+    ),
+    reviewCurrencies: optional(
+      object({ onramp: array(picklist(Bridge.FiatCurrency)), offramp: array(picklist(Bridge.FiatCurrency)) }),
+    ),
     futureRequirement: optional(object({ url: string(), date: string() })),
   }),
 ]);

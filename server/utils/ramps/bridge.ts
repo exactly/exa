@@ -789,9 +789,15 @@ export default function bridge(key: string, url: string) {
       throw error;
     });
   }
-  async function getKYCLink(customerId: string, redirectUri?: string, endorsement?: (typeof Endorsements)[number]) {
+  async function getKYCLink(
+    customerId: string,
+    redirectUri?: string,
+    endorsement?: (typeof Endorsements)[number],
+    dedicated?: boolean,
+  ) {
     const query = new URLSearchParams();
     if (endorsement) query.set("endorsement", endorsement);
+    if (dedicated) query.set("dedicated", "true");
     if (redirectUri) query.set("redirect_uri", redirectUri);
     const result = await request(
       object({ url: pipe(string(), urlValidator()) }),
@@ -1004,30 +1010,73 @@ export default function bridge(key: string, url: string) {
 
         return [endorsement.name];
       });
+      const redirectURL = (() => {
+        if (!params.redirectURL) return;
+        const redirect = new URL(params.redirectURL);
+        redirect.searchParams.set("provider", "bridge");
+        return String(redirect);
+      })();
+      const onramp = [...new Set(approved.flatMap((endorsement) => fiat(endorsement, "onramp")))];
+      const offramp = [...new Set(approved.flatMap((endorsement) => fiat(endorsement, "offramp")))];
+      const fixable =
+        params.accountType === "business"
+          ? []
+          : bridgeUser.endorsements.filter(
+              ({ status, requirements }) =>
+                status === "incomplete" &&
+                !unfixable(bridgeUser) &&
+                !requirements.issues.includes("endorsement_not_available_in_customers_region") &&
+                requirements.issues.some((issue) => hasIssue(issue)),
+            );
+      const reviewing =
+        params.accountType === "business" || unfixable(bridgeUser)
+          ? []
+          : bridgeUser.endorsements.filter(
+              ({ status, requirements, additional_requirements }) =>
+                status === "incomplete" &&
+                !additional_requirements?.length &&
+                !requirements.missing &&
+                requirements.issues.length === 0 &&
+                requirements.pending.length > 0,
+            );
+      const kycCurrencies = {
+        onramp: [...new Set(fixable.flatMap((endorsement) => fiat(endorsement.name, "onramp")))].filter(
+          (currency) => !onramp.includes(currency),
+        ),
+        offramp: [...new Set(fixable.flatMap((endorsement) => fiat(endorsement.name, "offramp")))].filter(
+          (currency) => !offramp.includes(currency),
+        ),
+      };
+      const [requirement, fix] = await Promise.all([
+        futureRequirement(bridgeUser, redirectURL),
+        kycCurrencies.onramp.length > 0 || kycCurrencies.offramp.length > 0
+          ? getKYCLink(bridgeUser.id, redirectURL, undefined, true)
+              .then((kycLink) => ({ kycLink, kycCurrencies }))
+              .catch((error: unknown): undefined => {
+                captureException(error, { level: "error" });
+              })
+          : undefined,
+      ]);
+      const reviewCurrencies = {
+        onramp: [
+          ...new Set(
+            [...reviewing, ...(fix ? [] : fixable)].flatMap((endorsement) => fiat(endorsement.name, "onramp")),
+          ),
+        ].filter((currency) => !onramp.includes(currency) && !fix?.kycCurrencies.onramp.includes(currency)),
+        offramp: [
+          ...new Set(
+            [...reviewing, ...(fix ? [] : fixable)].flatMap((endorsement) => fiat(endorsement.name, "offramp")),
+          ),
+        ].filter((currency) => !offramp.includes(currency) && !fix?.kycCurrencies.offramp.includes(currency)),
+      };
 
       return {
         status: "ACTIVE" as const,
-        onramp: {
-          currencies: [
-            ...currencies.onramp,
-            ...new Set(approved.flatMap((endorsement) => fiat(endorsement, "onramp"))),
-          ],
-        },
-        offramp: {
-          currencies: [
-            ...currencies.offramp,
-            ...new Set(approved.flatMap((endorsement) => fiat(endorsement, "offramp"))),
-          ],
-        },
-        futureRequirement: await futureRequirement(
-          bridgeUser,
-          (() => {
-            if (!params.redirectURL) return;
-            const redirect = new URL(params.redirectURL);
-            redirect.searchParams.set("provider", "bridge");
-            return String(redirect);
-          })(),
-        ),
+        onramp: { currencies: [...currencies.onramp, ...onramp] },
+        offramp: { currencies: [...currencies.offramp, ...offramp] },
+        futureRequirement: requirement,
+        ...fix,
+        ...((reviewCurrencies.onramp.length > 0 || reviewCurrencies.offramp.length > 0) && { reviewCurrencies }),
       };
     }
 
@@ -1190,6 +1239,19 @@ export default function bridge(key: string, url: string) {
     return all;
   }
   // eslint-disable-next-line unicorn/consistent-function-scoping
+  function unfixable(bridgeUser: InferOutput<typeof CustomerResponse>) {
+    return (
+      bridgeUser.status === "offboarded" ||
+      bridgeUser.endorsements.some((endorsement) =>
+        endorsement.requirements.issues.includes("blocklist_check_failed"),
+      ) ||
+      (bridgeUser.endorsements.length > 0 &&
+        bridgeUser.endorsements.every((endorsement) =>
+          endorsement.requirements.issues.includes("endorsement_not_available_in_customers_region"),
+        ))
+    );
+  }
+  // eslint-disable-next-line unicorn/consistent-function-scoping
   function hasIssue(node: unknown): boolean {
     if (typeof node === "string") return issues.has(node);
     const list = safeParse(array(unknown()), node);
@@ -1261,18 +1323,7 @@ export default function bridge(key: string, url: string) {
     redirectUri: string | undefined,
     accountType: "business" | "consumer",
   ) {
-    if (bridgeUser.status === "offboarded") return;
-    if (
-      bridgeUser.endorsements.some((endorsement) =>
-        endorsement.requirements.issues.includes("blocklist_check_failed"),
-      ) ||
-      (bridgeUser.endorsements.length > 0 &&
-        bridgeUser.endorsements.every((endorsement) =>
-          endorsement.requirements.issues.includes("endorsement_not_available_in_customers_region"),
-        ))
-    ) {
-      return;
-    }
+    if (unfixable(bridgeUser)) return;
 
     if (
       bridgeUser.endorsements.some(
@@ -1651,6 +1702,7 @@ const issues = new Set([
   "database_check_failed_on_address",
   "database_check_failed_on_birth_date",
   "government_id_verification_failed",
+  "invalid_brazilian_tax_id",
   "place_of_birth_missing",
 ]);
 
