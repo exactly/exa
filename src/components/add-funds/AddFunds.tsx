@@ -77,7 +77,13 @@ export default function AddFunds() {
   });
 
   const hasFiat =
-    providers && Object.values(providers).some((p) => p.onramp.currencies.some((item) => typeof item === "string"));
+    providers &&
+    Object.values(providers).some(
+      (p) =>
+        p.onramp.currencies.some((item) => typeof item === "string") ||
+        ("kycCurrencies" in p && !!p.kycCurrencies?.onramp.length) ||
+        ("reviewCurrencies" in p && !!p.reviewCurrencies?.onramp.length),
+    );
   if (type === "crypto") return <Redirect href="/add-funds/assets" />;
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
@@ -171,7 +177,12 @@ export default function AddFunds() {
                   const provider = providers[key];
                   if (provider.status === "NOT_AVAILABLE") return null;
                   const fiatCurrencies = provider.onramp.currencies.filter((item) => typeof item === "string");
-                  if (fiatCurrencies.length === 0) return null;
+                  const kycCurrencies = "kycCurrencies" in provider ? (provider.kycCurrencies?.onramp ?? []) : [];
+                  const reviewCurrencies =
+                    "reviewCurrencies" in provider ? (provider.reviewCurrencies?.onramp ?? []) : [];
+                  if (fiatCurrencies.length === 0 && kycCurrencies.length === 0 && reviewCurrencies.length === 0) {
+                    return null;
+                  }
                   return (
                     <YStack key={key} gap="s3_5">
                       <Text footnote color="uiNeutralSecondary">
@@ -194,6 +205,26 @@ export default function AddFunds() {
                             />
                           );
                         })}
+                        {kycCurrencies.map((item) => (
+                          <RampButton
+                            key={item}
+                            currency={item}
+                            direction="onramp"
+                            provider={key}
+                            status="ONBOARDING"
+                            verification="needed"
+                          />
+                        ))}
+                        {reviewCurrencies.map((item) => (
+                          <RampButton
+                            key={item}
+                            currency={item}
+                            direction="onramp"
+                            provider={key}
+                            status="ONBOARDING"
+                            verification="review"
+                          />
+                        ))}
                       </YStack>
                     </YStack>
                   );

@@ -64,7 +64,11 @@ export default function SendFunds() {
   const hasFiat =
     providers &&
     Object.values(providers).some(
-      (provider) => "offramp" in provider && provider.offramp.currencies.some((item) => typeof item === "string"),
+      (provider) =>
+        "offramp" in provider &&
+        (provider.offramp.currencies.some((item) => typeof item === "string") ||
+          ("kycCurrencies" in provider && !!provider.kycCurrencies?.offramp.length) ||
+          ("reviewCurrencies" in provider && !!provider.reviewCurrencies?.offramp.length)),
     );
 
   function renderProviders(filter: "crypto" | "fiat") {
@@ -80,23 +84,50 @@ export default function SendFunds() {
       <YStack gap="s3_5">
         {Object.entries(providers).flatMap(([providerKey, provider]) => {
           if (!("offramp" in provider)) return [];
-          return provider.offramp.currencies
-            .filter((item) => (filter === "crypto") === (typeof item === "object"))
-            .map((item) => {
-              const isCrypto = typeof item === "object";
-              const currency = isCrypto ? item.currency : item;
-              const network = isCrypto ? item.network : undefined;
-              return (
+          return [
+            ...provider.offramp.currencies
+              .filter((item) => (filter === "crypto") === (typeof item === "object"))
+              .map((item) => {
+                const isCrypto = typeof item === "object";
+                const currency = isCrypto ? item.currency : item;
+                const network = isCrypto ? item.network : undefined;
+                return (
+                  <RampButton
+                    key={`${providerKey}-${currency}-${network ?? "fiat"}`}
+                    currency={currency}
+                    direction="offramp"
+                    network={network}
+                    provider={providerKey as "bridge" | "manteca"}
+                    status={provider.status}
+                  />
+                );
+              }),
+            ...(filter === "fiat" && "kycCurrencies" in provider ? (provider.kycCurrencies?.offramp ?? []) : []).map(
+              (currency) => (
                 <RampButton
-                  key={`${providerKey}-${currency}-${network ?? "fiat"}`}
+                  key={`${providerKey}-${currency}-kyc`}
                   currency={currency}
                   direction="offramp"
-                  network={network}
                   provider={providerKey as "bridge" | "manteca"}
-                  status={provider.status}
+                  status="ONBOARDING"
+                  verification="needed"
                 />
-              );
-            });
+              ),
+            ),
+            ...(filter === "fiat" && "reviewCurrencies" in provider
+              ? (provider.reviewCurrencies?.offramp ?? [])
+              : []
+            ).map((currency) => (
+              <RampButton
+                key={`${providerKey}-${currency}-review`}
+                currency={currency}
+                direction="offramp"
+                provider={providerKey as "bridge" | "manteca"}
+                status="ONBOARDING"
+                verification="review"
+              />
+            )),
+          ];
         })}
       </YStack>
     );
