@@ -29,7 +29,7 @@ import { isValidCurrency, fees as rampFees } from "../../utils/currencies";
 import openShare from "../../utils/openShare";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
+import { APIError, getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AnimatedView from "../shared/AnimatedView";
 import IconButton from "../shared/IconButton";
@@ -63,22 +63,28 @@ export default function Ramp() {
   const { currency, provider } = useLocalSearchParams();
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
-  const typedProvider = provider === "bridge" || provider === "manteca" ? provider : undefined;
+  const typedProvider = provider === "bridge" || provider === "manteca" || provider === "panda" ? provider : undefined;
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
 
-  const { data, isPending, isError } = useQuery({
+  const {
+    data,
+    isPending,
+    isError,
+    error: quoteError,
+  } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
-    queryFn: () =>
-      getRampQuote(
-        typedProvider === "bridge"
-          ? ({ provider: "bridge", currency: typedCurrency, direction: "onramp" } as Parameters<typeof getRampQuote>[0])
-          : ({ provider: "manteca", currency: typedCurrency, direction: "onramp" } as Parameters<
-              typeof getRampQuote
-            >[0]),
-      ),
+    queryFn: ({ client, queryKey }) =>
+      getRampQuote({ provider: typedProvider, currency: typedCurrency, direction: "onramp" } as Parameters<
+        typeof getRampQuote
+      >[0]).catch((error: unknown) => {
+        if (refused(error)) client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined });
+        throw error;
+      }),
     enabled: !!typedCurrency && !!typedProvider,
-    refetchInterval: 30_000,
+    retry: (failureCount, error) => !refused(error) && failureCount < 3,
+    refetchInterval: ({ state }) =>
+      state.error instanceof APIError && state.error.text === "route on hold" ? false : 30_000,
     staleTime: 10_000,
   });
 
@@ -102,6 +108,10 @@ export default function Ramp() {
   const deposits = data?.depositInfo ?? [];
   const quote = data?.quote;
   const deposit = deposits.at(0);
+  const cards = deposits.filter(
+    (card, index) =>
+      deposits.findIndex((other) => JSON.stringify(depositRows(other)) === JSON.stringify(depositRows(card))) === index,
+  );
   const bridgeFees =
     typedProvider === "bridge"
       ? deposits
@@ -113,6 +123,7 @@ export default function Ramp() {
   const qrCode = useMemo(() => {
     if (!pixDeposit) return;
     if (pixDeposit.network === "PIX-BR") return pixDeposit.brCode;
+    if (!("merchantCity" in pixDeposit) || !pixDeposit.merchantCity || !pixDeposit.postalCode) return;
     try {
       getPixKeyType(pixDeposit.pixKey);
       return toStaticPix(
@@ -200,9 +211,14 @@ export default function Ramp() {
         ? []
         : [t("Here are my {{currency}} account details 👇", { currency: typedCurrency }), ""]),
       methods,
-      depositRows(deposit)
-        .map(({ label, value }) => `${t(label)}: ${value}`)
-        .join("\n"),
+      cards
+        .map((card) =>
+          [
+            ...(cards.length > 1 ? [card.displayName] : []),
+            ...depositRows(card).map(({ label, value }) => `${t(label)}: ${value}`),
+          ].join("\n"),
+        )
+        .join("\n\n"),
       "",
       t("Powered by Exa (https://www.exactly.app)"),
     ].join("\n");
@@ -254,6 +270,19 @@ export default function Ramp() {
                   }}
                 />
               )}
+              {typedProvider === "bridge" &&
+                bridge &&
+                "replacedCurrencies" in bridge &&
+                (bridge.replacedCurrencies?.onramp as readonly string[] | undefined)?.includes(typedCurrency) && (
+                  <InfoAlert
+                    title={t(
+                      "These bank details are being replaced. Use the new {{currency}} details for future deposits.",
+                      {
+                        currency: typedCurrency,
+                      },
+                    )}
+                  />
+                )}
               <AnimatedView layout={LinearTransition} gap="s5">
                 <YStack gap="s4" alignSelf="center">
                   <Text emphasized title3>
@@ -266,13 +295,20 @@ export default function Ramp() {
                       })}
                     </Text>
                   )}
-                  {typedProvider === "bridge" && (
+                  {typedProvider !== "manteca" && (
                     <Text color="uiNeutralPlaceholder" subHeadline>
                       {t("Copy and share your account details to receive transfers into your Exa account in USDC.")}
                     </Text>
                   )}
                 </YStack>
-                {deposit && <DepositCard copyToClipboard={copyToClipboard} deposit={deposit} isLoading={isPending} />}
+                {cards.map((card) => (
+                  <DepositCard
+                    key={card.displayName}
+                    copyToClipboard={copyToClipboard}
+                    deposit={card}
+                    isLoading={isPending}
+                  />
+                ))}
                 {feeWarning && (
                   <XStack
                     gap="s4"
@@ -295,7 +331,16 @@ export default function Ramp() {
                   </YStack>
                 )}
                 {isError && !data && (
-                  <InfoAlert exiting={null} title={t("Error loading account details. Please try again later.")} />
+                  <InfoAlert
+                    exiting={null}
+                    title={
+                      quoteError instanceof APIError && quoteError.text === "route on hold"
+                        ? t("Bank deposits are unavailable for your account. Contact support.")
+                        : quoteError instanceof APIError && quoteError.text === "route in review"
+                          ? t("Your deposit details are under review. Try again later.")
+                          : t("Error loading account details. Please try again later.")
+                    }
+                  />
                 )}
                 {qrCode && (
                   <Button primary width="100%" onPress={() => setQRSheetOpen(true)}>
@@ -472,7 +517,8 @@ export default function Ramp() {
                     </Text>
                   </XStack>
                 )}
-                {typedProvider === "bridge" ? <BridgeDisclaimer primary /> : <MantecaDisclaimer primary />}
+                {typedProvider === "bridge" && <BridgeDisclaimer primary />}
+                {typedProvider === "manteca" && <MantecaDisclaimer primary />}
               </YStack>
               <Pressable role="button" onPress={() => setDetailsOpen(false)}>
                 <Text emphasized footnote color="uiBrandSecondary" textAlign="center">
@@ -556,7 +602,7 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
         { label: "PIX Key", value: deposit.pixKey },
-      ];
+      ].filter(({ value }) => value);
     case "PIX-BR":
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
@@ -571,7 +617,7 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
         { label: "Routing number", value: deposit.routingNumber },
         { label: "Bank name", value: deposit.bankName },
         { label: "Bank address", value: deposit.bankAddress },
-      ];
+      ].filter(({ value }) => value);
     case "SEPA": // cspell:ignore sepa
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
@@ -581,7 +627,7 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
         { label: "CLABE", value: deposit.clabe },
-      ];
+      ].filter(({ value }) => value);
     case "FASTER_PAYMENTS":
       return [
         { label: "Account holder", value: deposit.accountHolderName },
@@ -593,4 +639,8 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
     default:
       return [];
   }
+}
+
+function refused(error: unknown) {
+  return error instanceof APIError && (error.text === "route on hold" || error.text === "route in review");
 }

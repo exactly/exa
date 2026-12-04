@@ -731,7 +731,7 @@ export { APIError, type ErrorCode } from "./queryClient";
 
 export async function getRampProviders(countryCode?: string, redirectURL?: string) {
   await auth();
-  const query = { countryCode, redirectURL };
+  const query = { countryCode, redirectURL, panda: "true" as const };
   const response = await api.ramp.$get({ query });
   if (!response.ok) {
     const { code } = await response.json();
@@ -882,9 +882,9 @@ export async function startRampOnboarding(onboarding: InferRequestType<typeof ap
   return response.json();
 }
 
-export async function listExternalAccounts() {
+export async function listExternalAccounts(provider?: "panda") {
   await auth();
-  const response = await api.ramp["external-account"].$get();
+  const response = await api.ramp["external-account"].$get({ query: { provider } });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
@@ -917,9 +917,9 @@ export async function updateExternalAccount(
   return response.json();
 }
 
-export async function deleteExternalAccount(id: string) {
+export async function deleteExternalAccount(id: string, provider?: "panda") {
   await auth();
-  const response = await api.ramp["external-account"][":id"].$delete({ param: { id } });
+  const response = await api.ramp["external-account"][":id"].$delete({ param: { id }, query: { provider } });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("DELETE", response, code);
