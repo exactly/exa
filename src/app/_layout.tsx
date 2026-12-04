@@ -202,21 +202,6 @@ init({
       const exception = event.exception?.values?.[0];
       if (exception) exception.type = reason ?? "unknown";
     }
-    const urls =
-      hint.originalException instanceof globalThis.Error
-        ? (hint.originalException.stack
-            ?.replace(String(hint.originalException), "")
-            .match(/[a-z][\w+.-]*:\/\/[^\s)]+/gi) ?? [])
-        : [];
-    if (
-      Platform.OS === "web" &&
-      event.exception?.values?.some(({ mechanism }) => mechanism?.handled === false) &&
-      urls.length > 0 &&
-      urls.every((url) => /^(?:[a-z]+-)+extension:|^webkit-masked-url:/.test(url))
-    ) {
-      event.level = "info";
-      event.tags = { ...event.tags, source: "extension" };
-    }
     return event;
   },
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
