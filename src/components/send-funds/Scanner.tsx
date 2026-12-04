@@ -155,6 +155,7 @@ export default function Scanner({ onClose, onScan }: { onClose: () => void; onSc
         bottom={bottom}
         right="s4"
         hitSlop={15}
+        aria-label={t("Switch camera")}
         onPress={() => {
           setCameraFacing(cameraFacing === "back" ? "front" : "back");
         }}

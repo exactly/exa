@@ -273,9 +273,7 @@ export default function Asset() {
                     disabled={disabled}
                     flex={1}
                     opacity={supported ? 1 : 0.5}
-                    role="button"
                     aria-label={title}
-                    aria-disabled={disabled}
                     onPress={
                       disabled
                         ? undefined
@@ -286,7 +284,7 @@ export default function Asset() {
                           }
                     }
                   >
-                    <Button width="100%" padding="s3_5" justifyContent="center" minHeight="auto">
+                    <Button width="100%" padding="s3_5" justifyContent="center" minHeight="auto" aria-hidden>
                       <Button.Icon>
                         <Icon />
                       </Button.Icon>

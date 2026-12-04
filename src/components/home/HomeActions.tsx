@@ -149,14 +149,13 @@ export default function HomeActions({ deployed, funded }: { deployed: boolean; f
             flex={1}
             flexBasis={0}
             aria-label={title}
-            role="button"
             aria-disabled={disabled || loading}
             onPress={handlePress}
             onLayout={({ nativeEvent }) => {
               setColumn(nativeEvent.layout.width);
             }}
           >
-            <Button width="100%" padding="s3_5" justifyContent="center" minHeight="auto">
+            <Button width="100%" padding="s3_5" justifyContent="center" minHeight="auto" aria-hidden>
               <Button.Icon>
                 <Icon />
               </Button.Icon>

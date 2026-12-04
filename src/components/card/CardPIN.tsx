@@ -114,6 +114,7 @@ function Countdown({ pin, error, onRetry }: { error: unknown; onRetry: () => voi
     }
   }
 
+  const label = error ? t("Retry") : pin && displayPIN ? t("Hide PIN") : t("Show PIN");
   return (
     <YStack gap="s4">
       {!error && pin ? (
@@ -133,6 +134,7 @@ function Countdown({ pin, error, onRetry }: { error: unknown; onRetry: () => voi
       <Button
         primary
         disabled={!error && !pin}
+        aria-label={label}
         onPress={() => {
           if (error) {
             onRetry();
@@ -141,7 +143,7 @@ function Countdown({ pin, error, onRetry }: { error: unknown; onRetry: () => voi
           handleToggle();
         }}
       >
-        <Button.Text>{error ? t("Retry") : pin && displayPIN ? t("Hide PIN") : t("Show PIN")}</Button.Text>
+        <Button.Text>{label}</Button.Text>
         {!error && !!pin && displayPIN && countdown > 0 && <Button.Text flex={0}>{countdown}</Button.Text>}
       </Button>
     </YStack>

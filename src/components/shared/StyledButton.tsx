@@ -193,7 +193,7 @@ function ButtonColumn({
   const context = { primary, secondary, danger, dangerSecondary, outlined, transparent, loading, disabled };
   return (
     <ButtonContext.context value={context}>
-      <ButtonColumnFrame {...context} {...properties} />
+      <ButtonColumnFrame {...context} accessible role="button" aria-disabled={disabled === true} {...properties} />
     </ButtonContext.context>
   );
 }
@@ -211,7 +211,19 @@ function ButtonLabel(properties: ComponentPropsWithoutRef<typeof Text>) {
   );
 }
 
-export default withStaticProperties(ButtonFrame, {
+function Button({ disabled, ...properties }: ComponentPropsWithoutRef<typeof ButtonFrame>) {
+  return (
+    <ButtonFrame
+      accessible={!properties["aria-hidden"]}
+      role="button"
+      disabled={disabled}
+      aria-disabled={disabled === true}
+      {...properties}
+    />
+  );
+}
+
+export default withStaticProperties(Button, {
   Props: ButtonContext.Provider,
   Text: ButtonText,
   Icon: ButtonIcon,
