@@ -84,6 +84,7 @@ import {
   home,
   other,
   Payload,
+  PaymentRoute,
   programChain,
   signIssuerOp,
   TransactionPayload,
@@ -91,8 +92,9 @@ import {
   type Transaction,
 } from "../utils/panda";
 import publicClient from "../utils/publicClient";
+import { deferred, ended, finishEdit, getCustomer, payouts, replaced, ttl } from "../utils/ramps/panda";
 import revertFingerprint from "../utils/revertFingerprint";
-import { session } from "../utils/sardine";
+import { ramp, session } from "../utils/sardine";
 import traceClient, { tracer, type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -149,6 +151,12 @@ export default function hook({
   webhookKey: string;
 }) {
   const keys = v.parse(v.array(v.pipe(v.string(), v.trim(), v.nonEmpty("panda webhooks"))), webhookKey.split(","));
+  async function owner({ userId, companyId }: { companyId?: null | string; userId?: null | string }) {
+    if (userId) return eq(credentials.pandaId, userId);
+    if (!companyId) return;
+    const { externalId } = await panda.program("BASE").getCompany(companyId);
+    return externalId ? eq(credentials.id, externalId) : undefined;
+  }
   const wallet = createWallet(settler);
   const indexer = indexed(database);
   const networks = Promise.all(
@@ -220,8 +228,9 @@ export default function hook({
     (c, next) => {
       const payload = c.req.valid("json");
       const client = getClient();
-      if (payload.resource !== "transaction" || !client) return next();
-      const hash = keccak256(toBytes(payload.body.id ?? payload.id));
+      if ((payload.resource !== "transaction" && payload.resource !== "transactionTransfer") || !client) return next();
+      const transfer = payload.resource === "transactionTransfer";
+      const hash = keccak256(toBytes(transfer ? payload.body.id : (payload.body.id ?? payload.id)));
       const traceId = hash.slice(2, 34);
       return continueTrace(
         {
@@ -232,10 +241,19 @@ export default function hook({
           }),
         },
         () =>
-          startSpan({ name: `panda.tx.${payload.action}`, op: `panda.tx.${payload.action}` }, async (span) => {
-            await next();
-            span.setStatus(getSpanStatusFromHttpCode(c.res.status));
-          }),
+          startSpan(
+            transfer
+              ? {
+                  name: `panda.transfer.${payload.body.transfer.status}`,
+                  op: `panda.transfer.${payload.body.transfer.status}`,
+                  attributes: { "ramp.id": payload.body.id },
+                }
+              : { name: `panda.tx.${payload.action}`, op: `panda.tx.${payload.action}` },
+            async (span) => {
+              await next();
+              span.setStatus(getSpanStatusFromHttpCode(c.res.status));
+            },
+          ),
       );
     },
     async (c) => {
@@ -251,11 +269,156 @@ export default function hook({
       setTag("panda.resource", payload.resource);
       setTag("panda.action", payload.action);
       const jsonBody = await c.req.json(); // eslint-disable-line @typescript-eslint/no-unsafe-assignment
-      setContext("panda", jsonBody); // eslint-disable-line @typescript-eslint/no-unsafe-argument
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
+      setContext(
+        "panda",
+        payload.resource === "transactionTransfer" ||
+          payload.resource === "paymentRoute" ||
+          payload.resource === "microDeposit"
+          ? {
+              id: payload.id,
+              resource: payload.resource,
+              action: payload.action,
+              body: {
+                id: payload.body.id,
+                status: payload.resource === "transactionTransfer" ? payload.body.transfer.status : payload.body.status,
+              },
+            }
+          : (jsonBody as Record<string, unknown>),
+      );
+      if (payload.resource !== "transactionTransfer") {
+        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
+      }
 
+      function push(userId: Address, headings: ReturnType<typeof t>, contents: ReturnType<typeof t>) {
+        const topic = `panda-transfer/${payload.body.id}`;
+        onesignal
+          .sendPushNotification({
+            userId,
+            headings,
+            contents,
+            idempotencyKey: v5(`https://exact.ly/${topic}/${payload.action}`, v5.URL),
+            topic,
+          })
+          .catch((error: unknown) => captureException(error, { level: "error" }));
+      }
+
+      if (payload.resource === "transactionTransfer") {
+        const { id, transfer } = payload.body;
+        const paymentAccountId =
+          transfer.destination.address?.type === "paymentAccount" ? transfer.destination.address.id : undefined;
+        const terminal = payload.action === "completed" || ended.has(transfer.status);
+        if (paymentAccountId) {
+          const hash = payouts(paymentAccountId);
+          await (terminal
+            ? redis.multi().hset(hash, id, "completed").expire(hash, ttl).exec()
+            : redis.multi().hsetnx(hash, id, "pending").expire(hash, ttl).exec()); // cspell:ignore hset hsetnx
+        }
+        const where = await owner(transfer);
+        if (!where) return c.json({ code: "ok" });
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true, id: true, pandaId: true, salt: true, source: true },
+          where,
+        });
+        if (!credential) return c.json({ code: "user not found" }, 404);
+        const account = v.parse(Address, credential.account);
+        setUser({ id: account });
+        const onramp = transfer.destination.currency === "usdc";
+        if (payload.action === "created") {
+          if (onramp) {
+            push(
+              account,
+              t("Funds received"),
+              t("We received your {{amount}} {{asset}} transfer.", {
+                amount: f(transfer.source.amount),
+                asset: transfer.source.currency.toUpperCase(),
+              }),
+            );
+          } else {
+            push(account, t("Withdrawal in progress"), t("Your funds are on the way to your bank"));
+          }
+        }
+        const received = transfer.destination.amount;
+        if (payload.action === "completed" && transfer.status === "settled" && received) {
+          const fiat = onramp
+            ? { amount: transfer.source.amount, currency: transfer.source.currency }
+            : { amount: received, currency: transfer.destination.currency };
+          const usdc = onramp ? received : transfer.source.amount;
+          push(
+            account,
+            t(onramp ? "Deposited funds" : "Withdraw completed"),
+            t(onramp ? "{{amount}} {{asset}} deposited" : "{{amount}} {{asset}} withdrawn", {
+              amount: f(onramp ? usdc : fiat.amount),
+              asset: onramp ? "USDC" : fiat.currency.toUpperCase(),
+            }),
+          );
+          sardine
+            .customer(
+              ramp("panda", onramp ? "onramp" : "offramp", {
+                account,
+                credentialId: credential.id,
+                id,
+                usdc: Number(usdc),
+                fiat: { amount: Number(fiat.amount), currency: fiat.currency },
+              }),
+            )
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+          segment.track({
+            userId: account,
+            messageId: id,
+            event: onramp ? "Onramp" : "Offramp",
+            properties: {
+              currency: fiat.currency,
+              amount: Number(fiat.amount),
+              provider: "panda",
+              source: credential.source,
+              usdcAmount: Number(usdc),
+            },
+          });
+        }
+        const replacement = terminal && paymentAccountId ? await redis.get(replaced(paymentAccountId)) : null;
+        if (replacement) {
+          try {
+            const found = await getCustomer(panda, credential);
+            if (found) await finishEdit(found, redis, account, replacement);
+          } catch (error) {
+            captureException(error, { level: "error" });
+            await redis.del(deferred(replacement));
+          }
+          emit(account, "ramp");
+        }
+        return c.json({ code: "ok" });
+      }
+      if (payload.resource === "paymentRoute") {
+        const where = await owner(payload.body);
+        const credential =
+          where &&
+          (await database.query.credentials.findFirst({
+            columns: { account: true, id: true, pandaId: true, salt: true },
+            where,
+          }));
+        if (!credential) return c.json({ code: "ok" });
+        const account = v.parse(Address, credential.account);
+        const { status, destination } = payload.body;
+        if (status === "active" && destination?.address.type === "paymentAccount" && destination.address.id) {
+          const found = await getCustomer(panda, credential);
+          const activated = v.safeParse(PaymentRoute, payload.body);
+          if (found) {
+            await finishEdit(
+              found,
+              redis,
+              account,
+              destination.address.id,
+              activated.success ? activated.output : undefined,
+            );
+          }
+        }
+        emit(account, "ramp");
+        return c.json({ code: "ok" });
+      }
       if (payload.resource !== "transaction") {
-        if (payload.resource === "dispute" || payload.resource === "company") return c.json({ code: "ok" });
+        if (payload.resource === "dispute" || payload.resource === "company" || payload.resource === "microDeposit") {
+          return c.json({ code: "ok" });
+        }
         const pandaId =
           payload.resource === "card"
             ? payload.action === "updated"

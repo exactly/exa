@@ -119,7 +119,11 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
     createCard,
     createCompanyApplication,
     createCompanyUser,
+    createPaymentAccount,
+    createPaymentRoute,
     createUser,
+    deletePaymentAccount,
+    deletePaymentRoute,
     getApplicationStatus,
     getCompany,
     getCompanyApplication,
@@ -127,10 +131,14 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
     getCard,
     getCards,
     getContracts,
+    getExchangeRate,
     getNonce,
+    getPaymentAccounts,
+    getPaymentRoutes,
     getPIN,
     getProcessorDetails,
     getSecrets,
+    getTransfers,
     getUser,
     getWebhook,
     getWithdrawal,
@@ -204,6 +212,22 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       "POST",
       10_000,
     );
+  }
+  function createPaymentAccount(customer: Customer, account: InferInput<typeof FiatAccount>, nickname: string) {
+    return request(
+      PaymentAccount,
+      "/payment-accounts",
+      {},
+      {
+        ...customer,
+        type: "externalFiatAccount",
+        nickname,
+        externalFiatAccount: parse(FiatAccount, account),
+      },
+    );
+  }
+  function createPaymentRoute(customer: Customer, route: InferInput<typeof CreatePaymentRoute>) {
+    return request(PaymentRoute, "/payment-routes", {}, { ...customer, ...parse(CreatePaymentRoute, route) });
   }
   async function createUser(
     user: {
@@ -297,6 +321,12 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       `/issuing/users?${String(new URLSearchParams({ companyId, ...filter }))}`,
     );
   }
+  function deletePaymentAccount(id: string) {
+    return request(object({}), `/payment-accounts/${id}`, {}, undefined, "DELETE");
+  }
+  function deletePaymentRoute(id: string) {
+    return request(object({}), `/payment-routes/${id}`, {}, undefined, "DELETE");
+  }
   async function getApplicationStatus(applicationId: string) {
     return request(
       ApplicationStatusResponse,
@@ -320,6 +350,14 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       ),
       "/issuing/tenants/contracts",
     );
+  }
+  function getExchangeRate(query: {
+    destinationCurrency: string;
+    destinationRail: string;
+    sourceCurrency: string;
+    sourceRail: string;
+  }) {
+    return request(ExchangeRate, `/exchange-rates?${String(new URLSearchParams(query))}`);
   }
   function getNonce(userId: string) {
     return request(
@@ -347,6 +385,39 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       }
       throw error;
     }
+  }
+  async function getPaymentAccounts(
+    customer: Customer,
+    cursor?: string,
+  ): Promise<InferOutput<typeof PaymentAccount>[]> {
+    const page = await request(array(PaymentAccount), `/payment-accounts?${list(customer, cursor)}`);
+    const last = page.length === 100 ? page.at(-1) : undefined;
+    if (!last || last.id === cursor) return page;
+    const ids = new Set(page.map(({ id }) => id));
+    const rest = await getPaymentAccounts(customer, last.id);
+    return [...page, ...rest.filter(({ id }) => !ids.has(id))];
+  }
+  async function getPaymentRoutes(customer: Customer, cursor?: string): Promise<InferOutput<typeof PaymentRoute>[]> {
+    const { paymentRoutes } = await request(
+      object({ paymentRoutes: array(PaymentRoute) }),
+      `/payment-routes?${list(customer, cursor)}`,
+    );
+    const last = paymentRoutes.length === 100 ? paymentRoutes.at(-1) : undefined;
+    if (!last || last.id === cursor) return paymentRoutes;
+    const ids = new Set(paymentRoutes.map(({ id }) => id));
+    const rest = await getPaymentRoutes(customer, last.id);
+    return [...paymentRoutes, ...rest.filter(({ id }) => !ids.has(id))];
+  }
+  async function getTransfers(customer: Customer, cursor?: string): Promise<InferOutput<typeof TransferTransaction>[]> {
+    const page = await request(
+      array(TransferTransaction),
+      `/issuing/transactions?${list(customer, cursor)}&type=transfer`,
+    );
+    const last = page.length === 100 ? page.at(-1) : undefined;
+    if (!last || last.id === cursor) return page;
+    const ids = new Set(page.map(({ id }) => id));
+    const rest = await getTransfers(customer, last.id);
+    return [...page, ...rest.filter(({ id }) => !ids.has(id))];
   }
   function getProcessorDetails(cardId: string) {
     return request(
@@ -393,7 +464,7 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
     path: `/${string}`,
     headers = {},
     body?: unknown,
-    method: "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
+    method: "DELETE" | "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
     timeout = 10_000,
   ) {
     const signal = AbortSignal.timeout(timeout);
@@ -441,7 +512,10 @@ function connect({ key, url }: { key: string; url: string }, network = () => cha
       {
         signal,
         shouldRetry: ({ error }) => {
-          const retryable = method === "GET" && error instanceof ServiceError && error.status >= 500;
+          const retryable =
+            error instanceof ServiceError &&
+            ((method === "GET" && error.status >= 500) ||
+              (method === "DELETE" && (error.status >= 500 || error.status === 429)));
           if (retryable) captureException(error, { level: "warning", fingerprint: ["{{ default }}", "panda.retry"] });
           return retryable;
         },
@@ -731,6 +805,38 @@ const Card = variant("action", [
 export const Payload = variant("resource", [
   Transaction,
   Card,
+  object({
+    resource: literal("transactionTransfer"),
+    action: picklist(["created", "updated", "completed"]),
+    body: object({
+      id: string(),
+      transfer: object({
+        userId: nullish(string()),
+        companyId: nullish(string()),
+        source: object({ amount: string(), currency: string() }),
+        destination: object({
+          amount: nullish(string()),
+          currency: string(),
+          address: optional(looseObject({ type: string(), id: optional(string()) })),
+        }),
+        status: string(),
+      }),
+    }),
+    id: string(),
+  }),
+  object({
+    resource: literal("paymentRoute"),
+    action: string(),
+    body: looseObject({
+      id: string(),
+      userId: nullish(string()),
+      companyId: nullish(string()),
+      status: optional(string()),
+      destination: optional(looseObject({ address: looseObject({ type: string(), id: optional(string()) }) })),
+    }),
+    id: string(),
+  }),
+  object({ resource: literal("microDeposit"), action: string(), body: looseObject({ id: string() }), id: string() }),
   object({
     resource: literal("dispute"),
     action: string(),
@@ -1108,6 +1214,151 @@ const AddressSchema = object({
   countryCode: pipe(string(), length(2), regex(/^[A-Z]{2}$/i)),
 });
 
+const OnchainRail = picklist(["arbitrum", "avalanche", "base", "celo", "ethereum", "optimism", "polygon", "solana"]);
+
+const PaymentAddress = object({
+  addressLine1: pipe(string(), minLength(1), maxLength(100)),
+  addressLine2: optional(pipe(string(), minLength(1), maxLength(100))),
+  city: pipe(string(), minLength(1), maxLength(50)),
+  region: optional(pipe(string(), minLength(1), maxLength(50))),
+  postalCode: optional(pipe(string(), minLength(1), maxLength(15))),
+  countryCode: pipe(string(), length(2), regex(/^[A-Z]{2}$/)),
+});
+
+const Individual = {
+  beneficiaryType: literal("individual"),
+  beneficiaryFirstName: pipe(string(), minLength(1), maxLength(255)),
+  beneficiaryLastName: pipe(string(), minLength(1), maxLength(255)),
+};
+
+const Business = {
+  beneficiaryType: literal("business"),
+  beneficiaryBusinessName: pipe(string(), minLength(1), maxLength(255)),
+};
+
+const UsdBank = {
+  currency: literal("usd"),
+  rail: picklist(["ach", "wire"]),
+  thirdParty: boolean(),
+  beneficiaryAddress: PaymentAddress,
+  bankName: optional(pipe(string(), minLength(1), maxLength(255))),
+  accountNumber: pipe(string(), regex(/^\d{4,17}$/)),
+  routingNumber: pipe(string(), regex(/^\d{9}$/)),
+  bankAccountType: picklist(["checking", "savings"]),
+};
+
+const MxnBank = {
+  currency: literal("mxn"),
+  rail: literal("mx_spei"),
+  thirdParty: boolean(),
+  clabeNumber: pipe(string(), regex(/^\d{18}$/)), // cspell:ignore clabe
+};
+
+export const FiatAccount = union([
+  object({ ...Individual, ...UsdBank }),
+  object({ ...Business, ...UsdBank }),
+  object({ ...Individual, ...MxnBank }),
+  object({ ...Business, ...MxnBank }),
+]);
+
+const PaymentAccount = object({
+  id: string(),
+  nickname: string(),
+  externalFiatAccount: looseObject({
+    accountNumber: optional(string()),
+    bankAccountType: optional(picklist(["checking", "savings"])),
+    bankName: optional(string()),
+    beneficiaryBusinessName: optional(string()),
+    beneficiaryFirstName: optional(string()),
+    beneficiaryLastName: optional(string()),
+    beneficiaryType: optional(picklist(["individual", "business"])),
+    clabeNumber: optional(string()),
+    currency: string(),
+    rail: string(),
+    routingNumber: optional(string()),
+    thirdParty: optional(boolean()),
+  }),
+});
+
+const FiatSource = union([
+  object({ currency: literal("usd"), rail: picklist(["ach", "wire"]) }),
+  object({ currency: literal("mxn"), rail: literal("mx_spei") }),
+  object({ currency: literal("brl"), rail: literal("br_pix") }),
+]);
+
+const PaymentAccountAddress = object({ type: literal("paymentAccount"), id: string() });
+
+const CreatePaymentRoute = union([
+  object({
+    source: FiatSource,
+    destination: object({
+      currency: literal("usdc"),
+      rail: OnchainRail,
+      address: object({ type: literal("onchain"), address: Address }),
+    }),
+  }),
+  object({
+    source: object({ currency: literal("usdc"), rail: OnchainRail }),
+    destination: union([
+      object({ currency: literal("usd"), rail: picklist(["ach", "wire"]), address: PaymentAccountAddress }),
+      object({ currency: literal("mxn"), rail: literal("mx_spei"), address: PaymentAccountAddress }),
+    ]),
+    refundAddress: Address,
+  }),
+]);
+
+export const PaymentRoute = object({
+  id: string(),
+  status: picklist(["active", "deactivated", "deleted", "frozen", "pending"]),
+  source: object({ currency: string(), rail: string() }),
+  destination: object({
+    currency: string(),
+    rail: string(),
+    address: variant("type", [
+      object({ type: literal("onchain"), address: string() }),
+      object({ type: literal("paymentAccount"), id: string() }),
+    ]),
+  }),
+  depositAddresses: optional(
+    array(
+      variant("type", [
+        object({
+          type: literal("fiat"),
+          rail: string(),
+          accountNumber: optional(string()),
+          beneficiaryAddress: optional(string()),
+          beneficiaryBankAddress: optional(string()),
+          beneficiaryBankName: optional(string()),
+          beneficiaryName: optional(string()),
+          clabeNumber: optional(string()),
+          pixKey: optional(string()),
+          routingNumber: optional(string()),
+        }),
+        object({ type: literal("onchain"), rail: string(), address: string() }),
+      ]),
+    ),
+  ),
+  refundAddress: optional(string()),
+  transferMessage: optional(string()),
+  createdAt: optional(string()),
+});
+
+const TransferTransaction = object({
+  id: string(),
+  transfer: object({
+    destination: object({ address: optional(looseObject({ type: string(), id: optional(string()) })) }),
+    status: string(),
+  }),
+});
+
+const ExchangeRate = object({
+  exchangeRate: pipe(
+    string(),
+    regex(/^[\d.]+$/, "positive decimal"),
+    check((rate) => Number.isFinite(Number(rate)) && Number.isFinite(1 / Number(rate)), "positive decimal"),
+  ),
+});
+
 const BirthDate = pipe(
   string(),
   regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD format"),
@@ -1200,6 +1451,8 @@ const CompanyResponse = object({
     country: fallback(AddressSchema.entries.country, undefined), // eslint-disable-line unicorn/no-useless-undefined
     line2: fallback(AddressSchema.entries.line2, undefined), // eslint-disable-line unicorn/no-useless-undefined
   }),
+  externalId: optional(nullable(string())),
+  name: string(),
 });
 
 const CompanyApplicationResponse = object({
@@ -1329,3 +1582,9 @@ const ApplicationStatusResponse = object({
   applicationStatus: picklist(kycStatus),
   applicationReason: optional(string()),
 });
+
+export type Customer = { companyId: string } | { userId: string };
+
+function list(customer: Customer, cursor?: string) {
+  return String(new URLSearchParams({ ...customer, limit: "100", ...(cursor && { cursor }) }));
+}
