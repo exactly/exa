@@ -4,24 +4,14 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: { text: Send, enabled: true }
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Dollars via ACH or WIRE
-- runFlow:
-    when: { true: "${!output.bridge}" }
-    commands:
-      - assertVisible: Send USD using your USDC
-      - tapOn: Continue
-      - tapOn: Accept and continue
-      - tapOn: Continue
-      - tapOn: Submit
 - tapOn: Transfer to a new beneficiary
 - runFlow: { file: tapAria.yaml, env: { aria: More info } }
 - assertVisible: How your money is sent\. .+
 - tapOn: Got it!
 - tapOn: ACH
 - tapOn: Continue
-- tapOn: Enter beneficiary's full name
-- inputText: Ann
 - tapOn: Enter address
-- inputText: 1 Elm
+- inputText: 2 Oak
 - pressKey: enter
 - tapOn: Enter city
 - inputText: Rye
@@ -41,18 +31,24 @@ appId: ${APP_ID ?? "app.exactly"}
 - inputText: "10580"
 - pressKey: enter
 - tapOn: Continue
+- tapOn: Enter beneficiary's last name
+- inputText: Lee
 - tapOn: Enter beneficiary's account number
-- inputText: "1234"
+- inputText: "123456789"
 - tapOn: Enter beneficiary's routing number
 - inputText: "021000021"
 - pressKey: enter
-- tapOn: Enter bank name
-- inputText: Bank
-- pressKey: enter
+- tapOn: Select
+- tapOn: Checking
+- runFlow: { when: { true: "${business !== 'true'}" }, commands: [{ tapOn: This bank account is under my name }] }
+- swipe: { from: Account number, direction: DOWN }
+- tapOn: Enter beneficiary's first name
+- inputText: Ann
+- hideKeyboard
 - tapOn: Continue
 - assertVisible: How much do you want to send?
 - tapOn: "0.00"
-- inputText: "69"
+- inputText: "42"
 - pressKey: enter
 - tapOn: Continue
 - assertVisible: Review and confirm
@@ -60,13 +56,11 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: sign.yaml
 - assertVisible: Sent to .*
 - runFlow: getAccount.yaml
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
 - runScript:
     file: ../dist/hookProposals.js
     env:
       account: "${output.account}"
-      amount: "69"
-      beneficiary: >-
-        { "currency": "USD", "accountOwnerName": "Ann", "accountNumber": "1234", "routingNumber": "021000021",
-        "bankName": "Bank", "address": { "streetLine1": "1 Elm", "city": "Rye", "state": "NY",
-        "postalCode": "10580", "country": "USA" }, "rail": "ach" }
+      amount: "42"
+      receiver: "${output.panda.find((route) => route.source.currency == 'usdc').depositAddresses[0].address}"
 - tapOn: Close
