@@ -517,6 +517,7 @@ export const bridgePolicyTokens: Partial<Record<number, readonly string[]>> = {
 export const bridgeSlippage = 0.02;
 export const gasReserveBuffer = 300n;
 export const nativeFeeRoute = "native fee route";
+export class RouteMismatchError extends Error {}
 export const quoteValidity = 30_000;
 
 export async function getRouteFrom({
@@ -603,8 +604,20 @@ export async function getRouteFrom({
   }
   const { estimate, transactionRequest, tool } = quote;
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest });
+  const mismatch = (reason: string, expected: bigint | string, actual: bigint | string) => {
+    const error = new RouteMismatchError(reason);
+    reportError(error, {
+      fingerprint: [reason],
+      extra: { chainId: request.fromChain, tool, expected: String(expected), actual: String(actual) },
+    });
+    return error;
+  };
+  if (getAddress(estimate.approvalAddress) !== transaction.to) {
+    throw mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
+  }
   return {
-    ...parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest }),
+    ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
     tool,
     exchange: quote.includedSteps.find(({ type }) => type === "swap")?.tool,

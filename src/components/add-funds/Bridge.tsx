@@ -61,6 +61,7 @@ import {
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
+  RouteMismatchError,
   tokenAmountsToBalances,
   tokenCorrelation,
   type RouteFrom,
@@ -568,7 +569,7 @@ export default function Bridge() {
     },
     enabled: bridgeQuoteEnabled,
     refetchInterval: 15_000,
-    meta: { warnError: () => true },
+    meta: { dropError: (error) => error instanceof RouteMismatchError, warnError: () => true },
   });
 
   const quote = bridgeQuote && !bridgeQuoteError ? bridgeQuote : undefined;

@@ -65,6 +65,7 @@ import {
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
+  RouteMismatchError,
   statsOptions,
   statusOptions,
   trackable,
@@ -323,10 +324,12 @@ export default function Confirm() {
           destinationChain === payChain ? Object.fromEntries(denied.map((tool) => [tool, true])) : undefined,
         nativeless: !!market, // cspell:ignore nativeless
       }).catch((error: unknown) => {
-        reportError(error, {
-          level: "warning",
-          extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
-        });
+        if (!(error instanceof RouteMismatchError)) {
+          reportError(error, {
+            level: "warning",
+            extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
+          });
+        }
         throw error;
       });
     },

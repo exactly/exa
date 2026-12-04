@@ -28,7 +28,7 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { estimateCalls } from "../../utils/accountClient";
-import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
+import { balancesOptions, getRoute, getRouteFrom, quoteValidity, RouteMismatchError } from "../../utils/lifi";
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
 import { format } from "../../utils/precision";
@@ -231,6 +231,7 @@ export default function Repay() {
       (mode === "crossRepay" || mode === "external"),
     refetchInterval: 20_000,
     placeholderData: keepPreviousData,
+    meta: { dropError: (error) => error instanceof RouteMismatchError },
   });
 
   const availableForRepayment = useMemo(() => ((routeFrom?.toAmount ?? 0n) * 97n) / 100n, [routeFrom?.toAmount]);
