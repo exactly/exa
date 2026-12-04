@@ -1276,6 +1276,7 @@ export default function Swaps() {
                         fromToken={fromToken.token}
                         toToken={toToken.token}
                         networkFeeUSD={networkFeeUSD}
+                        ownerPays={estimate?.owner}
                         duration={
                           crossChain || !fromToken.external
                             ? (duration ?? (isInsufficientBalance ? undefined : null))

@@ -573,6 +573,28 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             };
             const targetChainId = chainId ? hexToNumber(chainId) : chain.id;
             const targetChain = targetChainId === chain.id ? chain : smartAccountChain(targetChainId);
+            if (await ownerPays(targetChain)) {
+              const value = sum([0n, ...calls.map((call) => BigInt(call.value ?? 0))]);
+              const principal = capabilities?.spend?.token === zeroAddress ? capabilities.spend.amount : 0n;
+              const [nativeBalance, chains] =
+                value > principal
+                  ? await Promise.all([
+                      getCrossChainAccount(targetChain).then(({ rpc }) => getBalance(rpc, { address: accountAddress })),
+                      queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined),
+                    ])
+                  : [];
+              const nativeToken = chains?.find(({ id }) => id === targetChainId)?.nativeToken;
+              return {
+                chainId: numberToHex(targetChainId),
+                cost: 0n,
+                owner: true,
+                shortfall:
+                  nativeBalance !== undefined && value > nativeBalance && nativeToken
+                    ? { amount: value - principal, native: true, token: nativeToken }
+                    : undefined,
+                type: "user-operation-v060",
+              };
+            }
             const { cost, shortfall } = await prepare(targetChain, calls, capabilities?.spend);
             return { chainId: numberToHex(targetChainId), cost, shortfall, type: "user-operation-v060" };
           }
@@ -742,7 +764,7 @@ function webauthn({
 export async function estimateCalls(config: Config, chainId: number, calls: readonly Call[], spend?: Spend) {
   const client = await getConnectorClient(config);
   return client.request<{
-    ReturnType: { cost: bigint; shortfall?: { amount: bigint; native: boolean; token: Token } };
+    ReturnType: { cost: bigint; owner?: boolean; shortfall?: { amount: bigint; native: boolean; token: Token } };
   }>({
     method: "wallet_prepareCalls",
     params: [

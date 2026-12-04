@@ -531,6 +531,7 @@ export default function Confirm() {
       ? Number(formatUnits(networkCost, nativeToken.decimals)) * Number(nativeToken.priceUSD)
       : undefined;
   const deficit = isTransferEstimateStale ? undefined : transferEstimate?.shortfall;
+  const ownerPays = !isTransferEstimateStale && !!transferEstimate?.owner;
   const reducible =
     balance !== undefined &&
     !!deficit &&
@@ -1034,7 +1035,11 @@ export default function Confirm() {
                       </XStack>
                     </XStack>
                     <Detail label={t("Network fees")}>
-                      {sponsored ? (
+                      {ownerPays ? (
+                        <Text subHeadline primary>
+                          {t("Paid by your wallet")}
+                        </Text>
+                      ) : sponsored ? (
                         <Text subHeadline color="uiSuccessSecondary">
                           {t("Free")}
                         </Text>
@@ -1468,7 +1473,7 @@ export default function Confirm() {
             hash={execution?.hash ?? hash}
             chainId={payChain}
             fee={
-              sponsored
+              sponsored || ownerPays
                 ? undefined
                 : networkFeeUSD === undefined
                   ? "—"

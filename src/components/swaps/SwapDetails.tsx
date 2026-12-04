@@ -17,6 +17,7 @@ export default function SwapDetails({
   fromToken,
   toToken,
   networkFeeUSD,
+  ownerPays,
   duration,
 }: {
   duration?: null | number;
@@ -25,6 +26,7 @@ export default function SwapDetails({
   fee?: number;
   fromToken: Token;
   networkFeeUSD?: number;
+  ownerPays?: boolean;
   slippage: bigint;
   toToken: Token;
 }) {
@@ -48,7 +50,11 @@ export default function SwapDetails({
           <Text caption color="uiNeutralSecondary">
             {t("Network fee")}
           </Text>
-          {networkFeeUSD === undefined ? (
+          {ownerPays ? (
+            <Text caption color="uiNeutralPrimary">
+              {t("Paid by your wallet")}
+            </Text>
+          ) : networkFeeUSD === undefined ? (
             <Skeleton width={60} height={17} />
           ) : networkFeeUSD ? (
             <Text caption color="uiNeutralPrimary">
