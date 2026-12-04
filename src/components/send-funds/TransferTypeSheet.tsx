@@ -10,7 +10,15 @@ import ModalSheet from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 
-export default function TransferTypeSheet({ onClose, open }: { onClose: () => void; open: boolean }) {
+export default function TransferTypeSheet({
+  free,
+  onClose,
+  open,
+}: {
+  free?: boolean;
+  onClose: () => void;
+  open: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <ModalSheet open={open} onClose={onClose} disableDrag>
@@ -20,7 +28,9 @@ export default function TransferTypeSheet({ onClose, open }: { onClose: () => vo
             {t("Transfer type")}
           </Text>
           <Text subHeadline color="uiNeutralSecondary">
-            {t("How your money is sent. ACH costs less, wire arrives sooner.")}
+            {free
+              ? t("How your money is sent. Wire arrives sooner.")
+              : t("How your money is sent. ACH costs less, wire arrives sooner.")}
           </Text>
           <Text subHeadline color="uiNeutralSecondary">
             {t(

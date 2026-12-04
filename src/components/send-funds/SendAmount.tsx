@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
@@ -23,14 +23,17 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { Percent } from "../../generated/icons/Percent";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
+import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import routeErrors from "../../utils/routeErrors";
 import { APIError, getRampQuote } from "../../utils/server";
 import useAsset from "../../utils/useAsset";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
+import Chip from "../shared/Chip";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -60,12 +63,30 @@ export default function SendAmount() {
 
   const { available } = useAsset(marketUSDCAddress);
 
-  const { data: quote, error: quoteError } = useQuery({
-    queryKey: ["ramp", "quote", "offramp", { currency: fiatCurrency, externalAccountId: contactString }],
+  const {
+    data: quote,
+    error: quoteError,
+    refetch: refetchQuote,
+  } = useQuery({
+    queryKey: [
+      "ramp",
+      "quote",
+      "offramp",
+      { currency: fiatCurrency, externalAccountId: contactString, provider: providerString },
+    ],
     queryFn: () => {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
+      if (providerString !== "panda") {
+        return getRampQuote({
+          provider: "bridge",
+          direction: "offramp",
+          currency: fiatCurrency,
+          externalAccountId: contactString,
+        });
+      }
+      if (fiatCurrency !== "USD" && fiatCurrency !== "MXN") throw new Error("invalid params");
       return getRampQuote({
-        provider: "bridge",
+        provider: "panda",
         direction: "offramp",
         currency: fiatCurrency,
         externalAccountId: contactString,
@@ -75,6 +96,22 @@ export default function SendAmount() {
   });
 
   const missingTransfer = quoteError instanceof APIError && quoteError.text === "transfer not found";
+  const replacedContact =
+    providerString === "panda" && quoteError instanceof APIError && quoteError.text === "external account not found";
+  useFocusEffect(
+    useCallback(() => {
+      if (!replacedContact) return;
+      queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
+      router.dismissTo({
+        pathname: "/send-funds/recipients",
+        params: { currency: currencyString, provider: providerString },
+      });
+    }, [currencyString, providerString, replacedContact, router]),
+  );
+  const routeError =
+    quoteError instanceof APIError && Object.hasOwn(routeErrors, quoteError.text)
+      ? routeErrors[quoteError.text]
+      : undefined;
   const depositInfo = quote?.depositInfo[0];
   const rail = depositInfo && "rail" in depositInfo ? depositInfo.rail : undefined;
   const buyRate = quote?.quote?.buyRate;
@@ -99,9 +136,11 @@ export default function SendAmount() {
   const insufficient = usdcRequired > available;
   const belowMinimum = usdcRequired > 0n && usdcRequired < parseAmount(String(MINIMUM_USDC), 6);
   const hasError = insufficient || belowMinimum;
-  const canContinue = !!rate && amountInTargetCurrency > 0n && !hasError && !missingTransfer;
+  const canContinue = !!rate && amountInTargetCurrency > 0n && !hasError && !quoteError;
 
-  if (!fiatCurrency || !contactString || providerString !== "bridge") return <Redirect href="/send-funds" />;
+  if (!fiatCurrency || !contactString || (providerString !== "bridge" && providerString !== "panda")) {
+    return <Redirect href="/send-funds" />;
+  }
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
@@ -216,12 +255,20 @@ export default function SendAmount() {
               </XStack>
             </YStack>
 
-            {quoteError && !missingTransfer ? (
+            {quoteError && !missingTransfer && !replacedContact ? (
               <XStack gap="s3" alignItems="center">
                 <TriangleAlert size={16} color="uiErrorSecondary" />
                 <Text secondary caption flex={1}>
-                  {t("Couldn't load the exchange rate. Please try again.")}
+                  {routeError ? t(routeError) : t("Couldn't load the exchange rate. Please try again.")}
                 </Text>
+                <Chip
+                  icon={null}
+                  label={t("Retry")}
+                  selected={false}
+                  onPress={() => {
+                    refetchQuote().catch(reportError);
+                  }}
+                />
               </XStack>
             ) : hasError ? (
               <XStack gap="s3" alignItems="center">
@@ -245,7 +292,13 @@ export default function SendAmount() {
           <SummaryRow
             icon={<Calendar size={16} color="uiNeutralPlaceholder" />}
             label={t("Delivery time")}
-            value={t(rail ? bridgeRails[rail].time : currencyString === "BRL" ? "Instant" : DELIVERY_TIME)}
+            value={t(
+              rail
+                ? (providerString === "panda" ? pandaRails : bridgeRails)[rail].time
+                : currencyString === "BRL"
+                  ? "Instant"
+                  : DELIVERY_TIME,
+            )}
           />
           <SummaryRow
             icon={<ArrowLeftRight size={16} color="uiNeutralPlaceholder" />}
@@ -254,12 +307,16 @@ export default function SendAmount() {
           />
           <SummaryRow
             icon={<Percent size={16} color="uiNeutralPlaceholder" />}
-            label={t("Bridge transfer fee")}
+            label={t(providerString === "panda" ? "Transfer fee" : "Bridge transfer fee")}
             value={
               <>
-                <Text emphasized strikeThrough color="uiNeutralSecondary">
-                  {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
-                </Text>{" "}
+                {providerString !== "panda" && (
+                  <>
+                    <Text emphasized strikeThrough color="uiNeutralSecondary">
+                      {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
+                    </Text>{" "}
+                  </>
+                )}
                 <Text emphasized color="uiSuccessSecondary">
                   {t("Free")}
                 </Text>
