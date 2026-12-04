@@ -1149,6 +1149,27 @@ describe("bridge utils", () => {
         });
       });
 
+      it("returns ONBOARDING with kycLink when issues contain invalid_brazilian_tax_id", async () => {
+        vi.mocked(captureException).mockClear();
+        const customer = { ...activeCustomer, status: "incomplete", endorsements: [invalidTaxId("pix_onramp")] };
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(fetchResponse(customer))
+          .mockResolvedValueOnce(fetchResponse({ url: "https://kyc.bridge.xyz/link" }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ONBOARDING",
+          onramp: { currencies: onboardingCurrencies },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          kycLink: "https://kyc.bridge.xyz/link",
+        });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge user onboarding"), {
+          contexts: { bridgeUser: customer },
+          level: "warning",
+        });
+      });
+
       it("returns ONBOARDING with kycLink when issues contain place_of_birth_missing nested in an object", async () => {
         vi.spyOn(globalThis, "fetch")
           .mockResolvedValueOnce(
@@ -2293,6 +2314,459 @@ describe("bridge utils", () => {
           futureRequirement: undefined,
         });
         expect(captureException).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({ level: "error" }));
+      });
+
+      it("returns ACTIVE with kycLink when a brazilian tax id is invalid", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), invalidTaxId("pix_offramp"), invalidTaxId("pix_onramp")];
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements,
+            }),
+          )
+          .mockResolvedValueOnce(fetchResponse({ url: "https://kyc.bridge.xyz/link" }));
+
+        await expect(
+          bridge.getProvider({
+            accountType: "consumer",
+            credentialId: "cred-1",
+            customerId: "cust-1",
+            redirectURL: "https://app.test/add-funds",
+          }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          kycLink: "https://kyc.bridge.xyz/link",
+          kycCurrencies: { onramp: ["BRL"], offramp: ["BRL"] },
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy.mock.calls[1]?.[0]).toBe(
+          "https://bridge.test/customers/cust-123/kyc_link?dedicated=true&redirect_uri=https%3A%2F%2Fapp.test%2Fadd-funds%3Fprovider%3Dbridge",
+        );
+        expectNotApproved(endorsements);
+      });
+
+      it("returns kycCurrencies only for the ramp the fixable endorsement serves", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), invalidTaxId("pix_offramp")];
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements,
+            }),
+          )
+          .mockResolvedValueOnce(fetchResponse({ url: "https://kyc.bridge.xyz/link" }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          kycLink: "https://kyc.bridge.xyz/link",
+          kycCurrencies: { onramp: [], offramp: ["BRL"] },
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it("skips the kyc link when an approved endorsement already serves the fixable currencies", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [
+          endorsement("base", "approved"),
+          endorsement("pix", "approved"),
+          invalidTaxId("pix_onramp"),
+        ];
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD", "BRL"] },
+          offramp: { currencies: [...baseCurrencies, "USD", "BRL"] },
+          futureRequirement: undefined,
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expectNotApproved(endorsements);
+      });
+
+      it("returns ACTIVE without kycLink when a non-approved endorsement has no fixable issue", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [
+          endorsement("base", "approved"),
+          {
+            ...endorsement("pix_onramp", "incomplete"),
+            requirements: {
+              complete: [],
+              pending: [],
+              missing: null,
+              issues: ["endorsement_not_available_in_customers_region"],
+            },
+          },
+        ];
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expectNotApproved(endorsements);
+      });
+
+      it("returns ACTIVE with reviewCurrencies while bridge reviews a fixed tax id", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), reviewing("pix_offramp"), reviewing("pix_onramp")];
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          reviewCurrencies: { onramp: ["BRL"], offramp: ["BRL"] },
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expectNotApproved(endorsements);
+      });
+
+      it.each([
+        { case: "still missing requirements", changes: { missing: { all_of: ["account_processing"] } } },
+        { case: "not pending review", changes: { pending: [] } },
+        { case: "carrying another issue", changes: { issues: ["sanctions_check_failed"] } },
+      ])("returns ACTIVE without reviewCurrencies when the endorsement is $case", async ({ changes }) => {
+        vi.mocked(captureException).mockClear();
+        const pending = reviewing("pix_onramp");
+        const endorsements = [
+          endorsement("base", "approved"),
+          { ...pending, requirements: { ...pending.requirements, ...changes } },
+        ];
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it.each([
+        {
+          case: "owes additional requirements",
+          endorsements: [
+            endorsement("base", "approved"),
+            { ...reviewing("pix_onramp"), additional_requirements: ["tos_v2_acceptance"] },
+          ],
+        },
+        {
+          case: "is revoked",
+          endorsements: [endorsement("base", "approved"), { ...reviewing("pix_onramp"), status: "revoked" }],
+        },
+        {
+          case: "belongs to a customer failing the blocklist check",
+          endorsements: [
+            endorsement("base", "approved"),
+            {
+              ...endorsement("sepa", "incomplete"),
+              requirements: { complete: [], pending: [], missing: null, issues: ["blocklist_check_failed"] },
+            },
+            reviewing("pix_onramp"),
+          ],
+        },
+      ])("returns ACTIVE without reviewCurrencies when the endorsement $case", async ({ endorsements }) => {
+        vi.mocked(captureException).mockClear();
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, endorsements }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it("keeps currencies an approved endorsement serves out of reviewCurrencies", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), endorsement("pix_onramp", "approved"), reviewing("pix")];
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD", "BRL"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          reviewCurrencies: { onramp: [], offramp: ["BRL"] },
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it("returns kycCurrencies over reviewCurrencies for the same currency and ramp", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), reviewing("pix"), invalidTaxId("pix_onramp")];
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements,
+            }),
+          )
+          .mockResolvedValueOnce(fetchResponse({ url: "https://kyc.bridge.xyz/link" }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          kycLink: "https://kyc.bridge.xyz/link",
+          kycCurrencies: { onramp: ["BRL"], offramp: [] },
+          reviewCurrencies: { onramp: [], offramp: ["BRL"] },
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it("returns reviewCurrencies for a currency whose kyc link fails", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), reviewing("pix"), invalidTaxId("pix_onramp")];
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements,
+            }),
+          )
+          .mockResolvedValueOnce(fetchResponse({ url: "" }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          reviewCurrencies: { onramp: ["BRL"], offramp: ["BRL"] },
+        });
+        expect(captureException).toHaveBeenCalledTimes(3);
+        expect(captureException).toHaveBeenNthCalledWith(1, new Error("endorsement not approved"), {
+          contexts: { bridge: { bridgeId: "cust-1", endorsement: endorsements[1] } },
+          level: "warning",
+        });
+        expect(captureException).toHaveBeenNthCalledWith(2, new Error("endorsement not approved"), {
+          contexts: { bridge: { bridgeId: "cust-1", endorsement: endorsements[2] } },
+          level: "warning",
+        });
+        expect(captureException).toHaveBeenNthCalledWith(3, expect.any(ValiError), { level: "error" });
+      });
+
+      it("captures exception and reports fixable currency in review when bridge returns an empty link", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [endorsement("base", "approved"), invalidTaxId("pix_onramp")];
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements,
+            }),
+          )
+          .mockResolvedValueOnce(fetchResponse({ url: "" }));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          reviewCurrencies: { onramp: ["BRL"], offramp: [] },
+        });
+        expect(captureException).toHaveBeenCalledTimes(2);
+        expect(captureException).toHaveBeenNthCalledWith(1, new Error("endorsement not approved"), {
+          contexts: { bridge: { bridgeId: "cust-1", endorsement: invalidTaxId("pix_onramp") } },
+          level: "warning",
+        });
+        expect(captureException).toHaveBeenNthCalledWith(2, expect.any(ValiError), { level: "error" });
+      });
+
+      it.each([
+        {
+          case: "failing the blocklist check",
+          issues: ["blocklist_check_failed", "invalid_brazilian_tax_id"],
+          status: "incomplete",
+        },
+        {
+          case: "unavailable in region",
+          issues: ["endorsement_not_available_in_customers_region", "invalid_brazilian_tax_id"],
+          status: "incomplete",
+        },
+        { case: "revoked", issues: ["invalid_brazilian_tax_id"], status: "revoked" },
+      ] as const)("returns ACTIVE without kycLink when the endorsement is $case", async ({ issues, status }) => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [
+          endorsement("base", "approved"),
+          {
+            ...endorsement("pix_onramp", status),
+            requirements: { complete: [], pending: [], missing: null, issues },
+          },
+        ];
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expectNotApproved(endorsements);
+      });
+
+      it("returns ACTIVE without reviewCurrencies for business customers", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [
+          endorsement("base", "approved"),
+          {
+            ...endorsement("sepa", "incomplete"),
+            requirements: { complete: [], pending: ["sanctions_screen"], missing: null, issues: [] },
+          },
+        ];
+        chainMock.id = base.id;
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "business", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...businessCurrencies, "USD"] },
+          offramp: { currencies: [...businessCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expectNotApproved(endorsements);
+      });
+
+      it("returns ACTIVE without kycLink for business customers with a fixable issue", async () => {
+        vi.mocked(captureException).mockClear();
+        const endorsements = [
+          endorsement("base", "approved"),
+          {
+            ...endorsement("sepa", "incomplete"),
+            requirements: {
+              complete: [],
+              pending: [],
+              missing: null,
+              issues: ["government_id_verification_failed"],
+            },
+          },
+        ];
+        chainMock.id = base.id;
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements,
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "business", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...businessCurrencies, "USD"] },
+          offramp: { currencies: [...businessCurrencies, "USD"] },
+          futureRequirement: undefined,
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expectNotApproved(endorsements);
+      });
+
+      it("captures exception and reports fixable currency in review when the link fetch fails", async () => {
+        vi.mocked(captureException).mockClear();
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            fetchResponse({
+              ...activeCustomer,
+              endorsements: [endorsement("base", "approved"), invalidTaxId("pix_onramp")],
+            }),
+          )
+          .mockResolvedValueOnce(fetchError(500, "boom"));
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1" }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: undefined,
+          reviewCurrencies: { onramp: ["BRL"], offramp: [] },
+        });
+        expect(captureException).toHaveBeenCalledTimes(2);
+        expect(captureException).toHaveBeenNthCalledWith(1, new Error("endorsement not approved"), {
+          contexts: { bridge: { bridgeId: "cust-1", endorsement: invalidTaxId("pix_onramp") } },
+          level: "warning",
+        });
+        expect(captureException).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({ name: "Bridge500", message: "boom", status: 500 }),
+          { level: "error" },
+        );
       });
     });
 
@@ -6723,6 +7197,31 @@ function endorsement(
   status: "approved" | "incomplete" | "revoked",
 ) {
   return { name, status, requirements: { complete: [], pending: [], missing: null, issues: [] } };
+}
+
+function expectNotApproved(endorsements: readonly { status: string }[]) {
+  const pending = endorsements.filter(({ status }) => status !== "approved");
+  expect(captureException).toHaveBeenCalledTimes(pending.length);
+  for (const [index, item] of pending.entries()) {
+    expect(captureException).toHaveBeenNthCalledWith(index + 1, new Error("endorsement not approved"), {
+      contexts: { bridge: { bridgeId: "cust-1", endorsement: item } },
+      level: "warning",
+    });
+  }
+}
+
+function reviewing(name: "pix" | "pix_offramp" | "pix_onramp") {
+  return {
+    ...endorsement(name, "incomplete"),
+    requirements: { complete: [], pending: ["has_valid_cpf_cnpj"], missing: null, issues: [] },
+  };
+}
+
+function invalidTaxId(name: "pix_offramp" | "pix_onramp") {
+  return {
+    ...endorsement(name, "incomplete"),
+    requirements: { complete: [], pending: [], missing: null, issues: ["invalid_brazilian_tax_id"] },
+  };
 }
 
 const baseCurrencies = [
