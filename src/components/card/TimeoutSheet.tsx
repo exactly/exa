@@ -6,7 +6,7 @@ import { YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import OnHidden from "./OnHidden";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import ModalSheet from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -58,7 +58,7 @@ export default function TimeoutSheet({
             <Button.Text>{contacted ? t("Keep waiting") : t("Contact support")}</Button.Text>
             {!contacted && (
               <Button.Icon>
-                <Headphones />
+                <Headset />
               </Button.Icon>
             )}
           </Button>

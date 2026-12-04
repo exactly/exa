@@ -8,7 +8,7 @@ import { formatUnits } from "viem";
 import ModalSheet from "./ModalSheet";
 import Button from "./StyledButton";
 import Text from "./Text";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import { newMessage, present } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 
@@ -93,7 +93,7 @@ export default function UnsupportedSheet({
           >
             <Button.Text>{t("Contact support")}</Button.Text>
             <Button.Icon>
-              <Headphones />
+              <Headset />
             </Button.Icon>
           </Button>
         </YStack>

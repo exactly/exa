@@ -23,7 +23,7 @@ import SignInDialog from "./SignInDialog";
 import calendar from "../../assets/images/calendar.webp";
 import creditCard from "../../assets/images/credit-card.webp";
 import earnArrow from "../../assets/images/earn-arrow.webp";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import { LogIn } from "../../generated/icons/LogIn";
 import { UserPlus } from "../../generated/icons/UserPlus";
 import { loginUnidentified, present } from "../../utils/intercom";
@@ -132,7 +132,7 @@ export default function Auth() {
       {!loadingContext && !embeddingContext && (
         <View padded paddingBottom="s0" flexDirection="row" justifyContent="flex-end" alignSelf="stretch" zIndex={1}>
           <IconButton
-            icon={Headphones}
+            icon={Headset}
             color="uiNeutralSecondary"
             aria-label={t("Contact support")}
             onPress={() => {

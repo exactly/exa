@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { YStack } from "tamagui";
 
 import OnHidden from "./OnHidden";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import ModalSheet from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -42,7 +42,7 @@ export default function Unavailable({
           >
             <Button.Text>{t("Contact support")}</Button.Text>
             <Button.Icon>
-              <Headphones />
+              <Headset />
             </Button.Icon>
           </Button>
         </YStack>

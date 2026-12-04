@@ -9,7 +9,7 @@ import { ScrollView, Separator, XStack } from "tamagui";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { Check } from "../../generated/icons/Check";
-import { HelpCircle } from "../../generated/icons/HelpCircle";
+import { Headset } from "../../generated/icons/Headset";
 import { LogOut } from "../../generated/icons/LogOut";
 import { SendHorizontal } from "../../generated/icons/SendHorizontal";
 import release from "../../generated/release";
@@ -60,7 +60,7 @@ export default function Settings() {
               >
                 <XStack justifyContent="space-between" alignItems="center" padding="s4">
                   <XStack gap="s3" justifyContent="flex-start" alignItems="center">
-                    <HelpCircle color="backgroundBrand" />
+                    <Headset color="backgroundBrand" />
                     <Text subHeadline color="uiNeutralPrimary">
                       {t("Support")}
                     </Text>

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, YStack } from "tamagui";
 
 import verifyIdentity from "../../assets/images/verify-identity.webp";
-import { ArrowRight } from "../../generated/icons/ArrowRight";
+import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
 import { newMessage } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
@@ -52,7 +52,7 @@ export default function VerificationFailure({ open, onClose }: { onClose: () => 
                 >
                   <Button.Text>{t("Contact support")}</Button.Text>
                   <Button.Icon>
-                    <ArrowRight />
+                    <Headset />
                   </Button.Icon>
                 </Button>
               </YStack>

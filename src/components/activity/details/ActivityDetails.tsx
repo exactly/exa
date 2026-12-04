@@ -13,7 +13,7 @@ import ReceivedActivity from "./ReceivedActivity";
 import RepayActivity from "./RepayActivity";
 import SentActivity from "./SentActivity";
 import { ArrowLeft } from "../../../generated/icons/ArrowLeft";
-import { Headphones } from "../../../generated/icons/Headphones";
+import { Headset } from "../../../generated/icons/Headset";
 import { present } from "../../../utils/intercom";
 import queryClient from "../../../utils/queryClient";
 import reportError from "../../../utils/reportError";
@@ -94,7 +94,7 @@ export default function ActivityDetails() {
       >
         <Button.Text>{t("Contact support")}</Button.Text>
         <Button.Icon>
-          <Headphones />
+          <Headset />
         </Button.Icon>
       </Button>
     </GradientScrollView>

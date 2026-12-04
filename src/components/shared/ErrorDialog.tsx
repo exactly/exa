@@ -6,7 +6,7 @@ import { AlertDialog, ScrollView, XStack, YStack } from "tamagui";
 
 import Button from "./StyledButton";
 import Text from "./Text";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
 import useAspectRatio from "../../utils/useAspectRatio";
 import useInsets from "../../utils/useInsets";
@@ -107,7 +107,7 @@ export default function ErrorDialog({
                   <Button onPress={onContact} secondary width="100%">
                     <Button.Text>{t("Contact support")}</Button.Text>
                     <Button.Icon>
-                      <Headphones />
+                      <Headset />
                     </Button.Icon>
                   </Button>
                 )}

@@ -44,12 +44,11 @@ import SwapDetails from "./SwapDetails";
 import TokenInput from "./TokenInput";
 import { ArrowDownUp } from "../../generated/icons/ArrowDownUp";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
-import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { ChartNoAxesCombined } from "../../generated/icons/ChartNoAxesCombined";
 import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Coins } from "../../generated/icons/Coins";
-import { Headphones } from "../../generated/icons/Headphones";
+import { Headset } from "../../generated/icons/Headset";
 import { IdCard } from "../../generated/icons/IdCard";
 import { Info } from "../../generated/icons/Info";
 import { OctagonX } from "../../generated/icons/OctagonX";
@@ -1021,7 +1020,7 @@ export default function Swaps() {
             >
               <Button.Text>{t("Contact support")}</Button.Text>
               <Button.Icon>
-                <ArrowRight />
+                <Headset />
               </Button.Icon>
             </Button>
           </YStack>
@@ -1409,7 +1408,7 @@ export default function Swaps() {
               >
                 <Button.Text>{buttonLabel}</Button.Text>
                 <Button.Icon>
-                  {failure === "account" ? <Headphones /> : danger ? <TriangleAlert /> : <Repeat />}
+                  {failure === "account" ? <Headset /> : danger ? <TriangleAlert /> : <Repeat />}
                 </Button.Icon>
               </Button>
             </YStack>
