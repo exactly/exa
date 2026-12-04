@@ -138,7 +138,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
       const switched =
         current !== undefined &&
         !!code &&
-        !code.startsWith("0xef0100") &&
+        !code.startsWith(DELEGATION_PREFIX) &&
         (await switchChain(ownerConfig, { chainId, connector }).then(
           () => true,
           (error: unknown) => {
@@ -200,7 +200,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     if (targetChain.id === chain.id || !isSiwe()) return false;
     try {
       const home = await ownerCode(chain.id, 60_000);
-      if (!home || home.startsWith("0xef0100") || (await ownerCode(targetChain.id))) return false;
+      if (!home || home.startsWith(DELEGATION_PREFIX) || (await ownerCode(targetChain.id))) return false;
       const { account: remote } = await getCrossChainAccount(targetChain);
       return await remote.isAccountDeployed();
     } catch {
@@ -720,6 +720,7 @@ function isSiwe() {
   return queryClient.getQueryData<AuthMethod>(["method"]) === "siwe";
 }
 
+const DELEGATION_PREFIX = "0xef0100";
 const P256_N = 0xff_ff_ff_ff_00_00_00_00_ff_ff_ff_ff_ff_ff_ff_ff_bc_e6_fa_ad_a7_17_9e_84_f3_b9_ca_c2_fc_63_25_51n;
 const DUMMY_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
 const SPONSOR_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "https://exactly.app", false);
