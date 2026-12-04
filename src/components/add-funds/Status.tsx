@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
@@ -24,7 +24,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { newMessage } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { getBridgeLink, getRampProviders, origin } from "../../utils/server";
+import { getBridgeLink, getRampProviders, origin, type RampProviders } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -52,6 +52,7 @@ export default function Status() {
   const isOnboarding = status === "ONBOARDING";
   const isPending = pending === "true";
   const offramp = direction === "offramp";
+  const ramp = offramp ? "offramp" : "onramp";
   const typedProvider = offramp || provider === "bridge" ? "bridge" : "manteca";
 
   const [timedOut, setTimedOut] = useState(!isPending);
@@ -95,25 +96,61 @@ export default function Status() {
     queryKey: ["ramp", "providers", countryCode, redirectURL],
     queryFn: () => getRampProviders(countryCode, redirectURL),
   };
+  const reviewStartRef = useRef<number>(undefined);
+  const repairKey = ["ramp", "repair", typedProvider, ramp, currency];
+  const { data: repair } = useQuery<"done" | "review" | null>({
+    queryKey: repairKey,
+    queryFn: () => null,
+    initialData: null,
+    staleTime: Infinity,
+  });
+  function blocked(data?: RampProviders) {
+    if (!currency || !isOnboarding || typedProvider !== "bridge" || data?.bridge.status !== "ACTIVE") return;
+    return {
+      review:
+        "reviewCurrencies" in data.bridge &&
+        !!(data.bridge.reviewCurrencies?.[ramp] as readonly string[] | undefined)?.includes(currency),
+      kyc:
+        "kycCurrencies" in data.bridge &&
+        !!(data.bridge.kycCurrencies?.[ramp] as readonly string[] | undefined)?.includes(currency),
+    };
+  }
   const { data: providers, isFetching } = useQuery({
     ...providersOptions,
     enabled: (isPending ? timedOut : isOnboarding && typedProvider === "bridge") && !!countryCode,
+    refetchInterval: ({ state }) => {
+      const blocking = blocked(state.data);
+      if (!blocking?.review && !(repair && blocking?.kyc)) {
+        reviewStartRef.current = undefined;
+        return false;
+      }
+      reviewStartRef.current ??= Date.now();
+      return Math.min(Math.max(5000, Date.now() - reviewStartRef.current), 60_000);
+    },
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
-  const needsMoreInfo = isOnboarding && typedProvider === "bridge" && kycLink !== undefined;
   const providerStatus = providers?.[typedProvider].status;
+  const blocking = blocked(providers);
+  const inReview = !!blocking && (blocking.review || (repair === "review" && blocking.kyc));
+  const needsMoreInfo =
+    isOnboarding &&
+    typedProvider === "bridge" &&
+    kycLink !== undefined &&
+    !inReview &&
+    (providerStatus !== "ACTIVE" || !!blocking?.kyc);
   const needsSupport = status === "CONTACT_SUPPORT" || providerStatus === "CONTACT_SUPPORT";
-  const offrampAvailable =
+  const bridgeAvailable =
     !!currency &&
     !!bridge &&
-    "offramp" in bridge &&
-    bridge.offramp.currencies.some((item) => (typeof item === "string" ? item : item.currency) === currency);
+    bridge[offramp ? "offramp" : "onramp"].currencies.some(
+      (item) => (typeof item === "string" ? item : item.currency) === currency,
+    );
 
   useEffect(() => {
     if ((isOnboarding || isPending) && providerStatus === "ACTIVE" && currency) {
       if (offramp) {
-        if (!offrampAvailable) return;
+        if (!bridgeAvailable) return;
         router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
       } else if (isCrypto) {
         router.replace({
@@ -121,6 +158,7 @@ export default function Status() {
           params: { provider: typedProvider, currency, network },
         });
       } else {
+        if (typedProvider === "bridge" && !bridgeAvailable) return;
         router.replace({ pathname: "/add-funds/ramp", params: { currency, provider: typedProvider } });
       }
     }
@@ -133,7 +171,7 @@ export default function Status() {
     router,
     typedProvider,
     offramp,
-    offrampAvailable,
+    bridgeAvailable,
     providerStatus,
   ]);
 
@@ -162,7 +200,12 @@ export default function Status() {
         <RampWebView
           uri={verificationURI}
           redirectURL={redirectURL}
-          onRedirect={() => setVerificationURI(undefined)}
+          onRedirect={(_, completed) => {
+            setVerificationURI(undefined);
+            if (!completed || providerStatus !== "ACTIVE") return;
+            queryClient.setQueryData(repairKey, "review");
+            setTimeout(() => queryClient.setQueryData(repairKey, "done"), 60_000);
+          }}
           onError={() => {
             setVerificationURI(undefined);
             toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
@@ -204,11 +247,13 @@ export default function Status() {
                   <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
                     {needsMoreInfo
                       ? t("Bridge needs more information")
-                      : needsSupport
-                        ? t("We couldn’t complete your verification")
-                        : isOnboarding
-                          ? t("Almost there!")
-                          : t("Verification failed")}
+                      : inReview
+                        ? t("Verification in review")
+                        : needsSupport
+                          ? t("We couldn’t complete your verification")
+                          : isOnboarding
+                            ? t("Almost there!")
+                            : t("Verification failed")}
                   </Text>
                   <Text
                     color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
@@ -216,12 +261,16 @@ export default function Status() {
                     textAlign="center"
                   >
                     {needsMoreInfo
-                      ? t("Bridge needs a few more details before creating your account.")
-                      : needsSupport
-                        ? t("Reach out to our support team and we’ll get you back on track.")
-                        : isOnboarding
-                          ? t("We’re verifying your information. You’ll be able to add funds soon.")
-                          : t("There was an error verifying your information.")}
+                      ? providerStatus === "ACTIVE" && currency
+                        ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
+                        : t("Bridge needs a few more details before creating your account.")
+                      : inReview
+                        ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
+                        : needsSupport
+                          ? t("Reach out to our support team and we’ll get you back on track.")
+                          : isOnboarding
+                            ? t("We’re verifying your information. You’ll be able to add funds soon.")
+                            : t("There was an error verifying your information.")}
                   </Text>
                 </YStack>
               </YStack>

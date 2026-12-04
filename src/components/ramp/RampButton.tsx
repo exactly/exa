@@ -20,12 +20,14 @@ export default function RampButton({
   network,
   provider,
   status,
+  verification,
 }: {
   currency: string;
   direction: "offramp" | "onramp";
   network?: string;
   provider: "bridge" | "manteca";
   status: "ACTIVE" | "CONTACT_SUPPORT" | "NOT_AVAILABLE" | "NOT_STARTED" | "ONBOARDING";
+  verification?: "needed" | "review";
 }) {
   const business = useIsBusiness();
   const { t } = useTranslation();
@@ -114,7 +116,15 @@ export default function RampButton({
     <AddFundsOption
       icon={<Text>{emoji}</Text>}
       title={title}
-      subtitle={offramp ? t("Send USDC") : t("Receive USDC")}
+      subtitle={
+        verification === "needed"
+          ? t("Verification needed")
+          : verification === "review"
+            ? t("Verification in review")
+            : offramp
+              ? t("Send USDC")
+              : t("Receive USDC")
+      }
       onPress={handlePress}
     />
   );
