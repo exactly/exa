@@ -4,6 +4,6 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - tapOn: Deposit
 - tapOn: Bank transfers
-- assertVisible: Bank deposits aren’t available for your account\.
+- assertVisible: From any bank account
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
