@@ -10,7 +10,7 @@ import { digits, object, optional, parse, pipe, string, unknown } from "valibot"
 import chain from "@exactly/common/generated/chain";
 
 import { base } from "./connectivity";
-import queryClient, { isServer } from "./queryClient";
+import queryClient, { APIError, isServer } from "./queryClient";
 import reportError from "./reportError";
 import exa from "./wagmi/exa";
 
@@ -92,7 +92,15 @@ export default function useEvents() {
         onComment: () => {
           queryClient
             .refetchQueries({
-              predicate: ({ meta, state }) => state.status === "error" && !!meta?.events,
+              predicate: ({ meta, state }) =>
+                state.status === "error" &&
+                !!meta?.events &&
+                !(
+                  state.error instanceof APIError &&
+                  state.error.code < 500 &&
+                  state.error.code !== 408 &&
+                  state.error.code !== 429
+                ),
               type: "active",
             })
             .catch(reportError);
