@@ -70,7 +70,7 @@ import {
 } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import revertFingerprint from "../utils/revertFingerprint";
-import { session } from "../utils/sardine";
+import { ramp, session } from "../utils/sardine";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -145,8 +145,89 @@ export default function hook({
       setContext("panda", jsonBody); // eslint-disable-line @typescript-eslint/no-unsafe-argument
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
 
+      if (payload.resource === "transactionTransfer") {
+        const { id, transfer } = payload.body;
+        if (!transfer.userId) return c.json({ code: "ok" });
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true, id: true, source: true },
+          where: eq(credentials.pandaId, transfer.userId),
+        });
+        if (!credential) return c.json({ code: "user not found" }, 404);
+        const account = v.parse(Address, credential.account);
+        setUser({ id: account });
+        const onramp = transfer.destination.currency === "usdc";
+        const topic = `panda-transfer/${id}`;
+        const push = (headings: ReturnType<typeof t>, contents: ReturnType<typeof t>) => {
+          onesignal
+            .sendPushNotification({
+              userId: account,
+              headings,
+              contents,
+              idempotencyKey: v5(`https://exact.ly/${topic}/${payload.action}`, v5.URL),
+              topic,
+            })
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+        };
+        if (payload.action === "created") {
+          if (onramp) {
+            push(
+              t("Funds received"),
+              t("We received your {{amount}} {{asset}} transfer.", {
+                amount: f(transfer.source.amount),
+                asset: transfer.source.currency.toUpperCase(),
+              }),
+            );
+          } else {
+            push(t("Withdrawal in progress"), t("Your funds are on the way to your bank"));
+          }
+        }
+        const received = transfer.destination.amount;
+        if (payload.action === "completed" && transfer.status === "settled" && received) {
+          const fiat = onramp
+            ? { amount: transfer.source.amount, currency: transfer.source.currency }
+            : { amount: received, currency: transfer.destination.currency };
+          const usdc = onramp ? received : transfer.source.amount;
+          push(
+            t(onramp ? "Deposited funds" : "Withdraw completed"),
+            t(onramp ? "{{amount}} {{asset}} deposited" : "{{amount}} {{asset}} withdrawn", {
+              amount: f(onramp ? usdc : fiat.amount),
+              asset: onramp ? "USDC" : fiat.currency.toUpperCase(),
+            }),
+          );
+          sardine
+            .customer(
+              ramp("panda", onramp ? "onramp" : "offramp", {
+                account,
+                credentialId: credential.id,
+                id,
+                usdc: Number(usdc),
+                fiat: { amount: Number(fiat.amount), currency: fiat.currency },
+              }),
+            )
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+          segment.track({
+            userId: account,
+            event: onramp ? "Onramp" : "Offramp",
+            properties: {
+              currency: fiat.currency,
+              amount: Number(fiat.amount),
+              provider: "panda",
+              source: credential.source,
+              usdcAmount: Number(usdc),
+            },
+          });
+        }
+        return c.json({ code: "ok" });
+      }
       if (payload.resource !== "transaction") {
-        if (payload.resource === "dispute" || payload.resource === "company") return c.json({ code: "ok" });
+        if (
+          payload.resource === "dispute" ||
+          payload.resource === "company" ||
+          payload.resource === "paymentRoute" ||
+          payload.resource === "microDeposit"
+        ) {
+          return c.json({ code: "ok" });
+        }
         const pandaId =
           payload.resource === "card"
             ? payload.action === "updated"

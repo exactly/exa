@@ -56,14 +56,21 @@ export default function panda({ key, url }: { key: string; url: string }) {
     createCard,
     createCompanyApplication,
     createCompanyUser,
+    createPaymentAccount,
+    createPaymentRoute,
     createUser,
+    deletePaymentAccount,
+    deletePaymentRoute,
     getApplicationStatus,
     getCompanyApplication,
     getCompanyUsers,
     getCard,
     getCards,
     getContracts,
+    getExchangeRate,
     getNonce,
+    getPaymentAccounts,
+    getPaymentRoutes,
     getPIN,
     getProcessorDetails,
     getSecrets,
@@ -118,6 +125,22 @@ export default function panda({ key, url }: { key: string; url: string }) {
       "POST",
       10_000,
     );
+  }
+  function createPaymentAccount(userId: string, account: InferInput<typeof FiatAccount>, nickname: string) {
+    return request(
+      PaymentAccount,
+      "/payment-accounts",
+      {},
+      {
+        userId,
+        type: "externalFiatAccount",
+        nickname,
+        externalFiatAccount: parse(FiatAccount, account),
+      },
+    );
+  }
+  function createPaymentRoute(route: InferInput<typeof CreatePaymentRoute>) {
+    return request(PaymentRoute, "/payment-routes", {}, parse(CreatePaymentRoute, route));
   }
   async function createUser(
     user: {
@@ -208,6 +231,12 @@ export default function panda({ key, url }: { key: string; url: string }) {
       `/issuing/users?${String(new URLSearchParams({ companyId, ...filter }))}`,
     );
   }
+  function deletePaymentAccount(id: string) {
+    return request(object({}), `/payment-accounts/${id}`, {}, undefined, "DELETE");
+  }
+  function deletePaymentRoute(id: string) {
+    return request(object({}), `/payment-routes/${id}`, {}, undefined, "DELETE");
+  }
   async function getApplicationStatus(applicationId: string) {
     return request(
       ApplicationStatusResponse,
@@ -231,6 +260,14 @@ export default function panda({ key, url }: { key: string; url: string }) {
       ),
       "/issuing/tenants/contracts",
     );
+  }
+  function getExchangeRate(query: {
+    destinationCurrency: string;
+    destinationRail: string;
+    sourceCurrency: string;
+    sourceRail: string;
+  }) {
+    return request(ExchangeRate, `/exchange-rates?${String(new URLSearchParams(query))}`);
   }
   function getNonce(userId: string) {
     return request(
@@ -258,6 +295,16 @@ export default function panda({ key, url }: { key: string; url: string }) {
       }
       throw error;
     }
+  }
+  function getPaymentAccounts(userId: string) {
+    return request(array(PaymentAccount), `/payment-accounts?${String(new URLSearchParams({ userId, limit: "100" }))}`);
+  }
+  async function getPaymentRoutes(userId: string) {
+    const { paymentRoutes } = await request(
+      object({ paymentRoutes: array(PaymentRoute) }),
+      `/payment-routes?${String(new URLSearchParams({ userId, limit: "100" }))}`,
+    );
+    return paymentRoutes;
   }
   function getProcessorDetails(cardId: string) {
     return request(
@@ -304,7 +351,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     path: `/${string}`,
     headers = {},
     body?: unknown,
-    method: "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
+    method: "DELETE" | "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
     timeout = 10_000,
   ) {
     const signal = AbortSignal.timeout(timeout);
@@ -632,6 +679,22 @@ const Card = variant("action", [
 export const Payload = variant("resource", [
   Transaction,
   Card,
+  object({
+    resource: literal("transactionTransfer"),
+    action: picklist(["created", "updated", "completed"]),
+    body: object({
+      id: string(),
+      transfer: object({
+        userId: optional(string()),
+        source: object({ amount: string(), currency: string() }),
+        destination: object({ amount: optional(string()), currency: string() }),
+        status: string(),
+      }),
+    }),
+    id: string(),
+  }),
+  object({ resource: literal("paymentRoute"), action: string(), body: looseObject({ id: string() }), id: string() }),
+  object({ resource: literal("microDeposit"), action: string(), body: looseObject({ id: string() }), id: string() }),
   object({
     resource: literal("dispute"),
     action: string(),
@@ -972,6 +1035,134 @@ const AddressSchema = object({
   postalCode: pipe(string(), minLength(1), maxLength(15), regex(/^[a-z0-9 -]{1,15}$/i)),
   countryCode: pipe(string(), length(2), regex(/^[A-Z]{2}$/i)),
 });
+
+const OnchainRail = picklist(["arbitrum", "avalanche", "base", "celo", "ethereum", "optimism", "polygon", "solana"]);
+
+const PaymentAddress = object({
+  addressLine1: pipe(string(), minLength(1), maxLength(100)),
+  addressLine2: optional(pipe(string(), minLength(1), maxLength(100))),
+  city: pipe(string(), minLength(1), maxLength(50)),
+  region: optional(pipe(string(), minLength(1), maxLength(50))),
+  postalCode: optional(pipe(string(), minLength(1), maxLength(15))),
+  countryCode: pipe(string(), length(2), regex(/^[A-Z]{2}$/)),
+});
+
+const Individual = {
+  beneficiaryType: literal("individual"),
+  beneficiaryFirstName: pipe(string(), minLength(1), maxLength(255)),
+  beneficiaryLastName: pipe(string(), minLength(1), maxLength(255)),
+};
+
+const Business = {
+  beneficiaryType: literal("business"),
+  beneficiaryBusinessName: pipe(string(), minLength(1), maxLength(255)),
+};
+
+const UsdBank = {
+  currency: literal("usd"),
+  rail: picklist(["ach", "wire"]),
+  thirdParty: boolean(),
+  beneficiaryAddress: PaymentAddress,
+  bankName: optional(pipe(string(), minLength(1), maxLength(255))),
+  accountNumber: pipe(string(), regex(/^\d{4,17}$/)),
+  routingNumber: pipe(string(), regex(/^\d{9}$/)),
+  bankAccountType: picklist(["checking", "savings"]),
+};
+
+const MxnBank = {
+  currency: literal("mxn"),
+  rail: literal("mx_spei"),
+  thirdParty: boolean(),
+  clabeNumber: pipe(string(), regex(/^\d{18}$/)), // cspell:ignore clabe
+};
+
+const FiatAccount = union([
+  object({ ...Individual, ...UsdBank }),
+  object({ ...Business, ...UsdBank }),
+  object({ ...Individual, ...MxnBank }),
+  object({ ...Business, ...MxnBank }),
+]);
+
+const PaymentAccount = object({
+  id: string(),
+  nickname: string(),
+  externalFiatAccount: looseObject({
+    accountNumber: optional(string()),
+    bankName: optional(string()),
+    beneficiaryBusinessName: optional(string()),
+    beneficiaryFirstName: optional(string()),
+    beneficiaryLastName: optional(string()),
+    clabeNumber: optional(string()),
+    currency: string(),
+    rail: string(),
+  }),
+});
+
+const FiatSource = union([
+  object({ currency: literal("usd"), rail: picklist(["ach", "wire"]) }),
+  object({ currency: literal("mxn"), rail: literal("mx_spei") }),
+  object({ currency: literal("brl"), rail: literal("br_pix") }),
+]);
+
+const PaymentAccountAddress = object({ type: literal("paymentAccount"), id: string() });
+
+const CreatePaymentRoute = union([
+  object({
+    userId: string(),
+    source: FiatSource,
+    destination: object({
+      currency: literal("usdc"),
+      rail: OnchainRail,
+      address: object({ type: literal("onchain"), address: Address }),
+    }),
+  }),
+  object({
+    userId: string(),
+    source: object({ currency: literal("usdc"), rail: OnchainRail }),
+    destination: union([
+      object({ currency: literal("usd"), rail: picklist(["ach", "wire"]), address: PaymentAccountAddress }),
+      object({ currency: literal("mxn"), rail: literal("mx_spei"), address: PaymentAccountAddress }),
+    ]),
+    refundAddress: Address,
+  }),
+]);
+
+const PaymentRoute = object({
+  id: string(),
+  status: picklist(["active", "deactivated", "deleted", "frozen", "pending"]),
+  source: object({ currency: string(), rail: string() }),
+  destination: object({
+    currency: string(),
+    rail: string(),
+    address: variant("type", [
+      object({ type: literal("onchain"), address: string() }),
+      object({ type: literal("paymentAccount"), id: string() }),
+    ]),
+  }),
+  depositAddresses: optional(
+    array(
+      variant("type", [
+        object({
+          type: literal("fiat"),
+          rail: string(),
+          accountNumber: optional(string()),
+          beneficiaryAddress: optional(string()),
+          beneficiaryBankAddress: optional(string()),
+          beneficiaryBankName: optional(string()),
+          beneficiaryName: optional(string()),
+          clabeNumber: optional(string()),
+          pixKey: optional(string()),
+          routingNumber: optional(string()),
+        }),
+        object({ type: literal("onchain"), rail: string(), address: string() }),
+      ]),
+    ),
+  ),
+  refundAddress: optional(string()),
+  transferMessage: optional(string()),
+});
+
+const ExchangeRate = object({ exchangeRate: string() });
 
 const BirthDate = pipe(
   string(),

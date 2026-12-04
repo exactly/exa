@@ -48,12 +48,14 @@ import publicClient from "../utils/publicClient";
 import * as Bridge from "../utils/ramps/bridge";
 import { decodeNonceKey, encodeNonceKey, findOperation } from "../utils/ramps/manteca";
 import * as Manteca from "../utils/ramps/manteca";
+import * as Panda from "../utils/ramps/panda";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import { inWindow } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
+import type createPanda from "../utils/panda";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
@@ -66,7 +68,9 @@ const ErrorCodes = {
   EXTERNAL_ACCOUNT_NOT_FOUND: "external account not found",
   EXTERNAL_ACCOUNT_NOT_SUPPORTED: "external account not supported",
   INVALID_BANK_NAME: "invalid bank name",
+  INVALID_COUNTRY: "invalid country",
   INVALID_DEPOSIT_ADDRESS: "invalid deposit address",
+  INVALID_ROUTING_NUMBER: "invalid routing number",
   NO_CREDENTIAL: "no credential",
   NO_QUOTE: "no quote",
   NOT_APPROVED: "not approved",
@@ -84,6 +88,7 @@ export default function route({
   bridge,
   database,
   manteca,
+  panda,
   persona,
   pay,
 }: {
@@ -91,6 +96,7 @@ export default function route({
   bridge: ReturnType<typeof createBridge>;
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
+  panda: ReturnType<typeof createPanda>;
   pay: ReturnType<typeof createPay>;
   persona: ReturnType<typeof createPersona>;
 }) {
@@ -109,7 +115,7 @@ export default function route({
         const countryCode = c.req.valid("query").countryCode;
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, bridgeId: true, salt: true },
+          columns: { account: true, bridgeId: true, pandaId: true, salt: true },
         });
         if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
         const account = parse(Address, credential.account);
@@ -117,7 +123,7 @@ export default function route({
 
         const redirectURL = c.req.valid("query").redirectURL;
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
-        const [mantecaProvider, bridgeProvider] = await Promise.all([
+        const [mantecaProvider, bridgeProvider, pandaProvider] = await Promise.all([
           accountType === "business"
             ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca.getProvider(account, countryCode).catch((error: unknown) => {
@@ -143,12 +149,34 @@ export default function route({
                 status: "NOT_AVAILABLE" as const,
               };
             }),
+          Panda.getProvider(panda, accountType === "business" ? null : credential.pandaId).catch((error: unknown) => {
+            captureException(error, { level: "error", contexts: { credential } });
+            return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+          }),
         ]);
 
+        const replaced = {
+          onramp: new Set<string>(pandaProvider.onramp.currencies),
+          offramp: new Set<string>(pandaProvider.offramp.currencies),
+        };
         return c.json(
           {
             manteca: { provider: "manteca" as const, ...mantecaProvider } satisfies InferInput<typeof ProviderInfo>,
-            bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
+            bridge: {
+              provider: "bridge" as const,
+              ...bridgeProvider,
+              onramp: {
+                currencies: bridgeProvider.onramp.currencies.filter(
+                  (item) => typeof item !== "string" || !replaced.onramp.has(item),
+                ),
+              },
+              offramp: {
+                currencies: bridgeProvider.offramp.currencies.filter(
+                  (item) => typeof item !== "string" || !replaced.offramp.has(item),
+                ),
+              },
+            } satisfies InferInput<typeof ProviderInfo>,
+            panda: { provider: "panda" as const, ...pandaProvider } satisfies InferInput<typeof ProviderInfo>,
           },
           200,
         );
@@ -218,6 +246,17 @@ export default function route({
             network: picklist([...Bridge.EVMNetwork, "SOLANA", "STELLAR"]),
             provider: literal("bridge"),
           }),
+          object({
+            currency: picklist(Panda.Currency),
+            direction: optional(literal("onramp")),
+            provider: literal("panda"),
+          }),
+          object({
+            currency: picklist(Panda.OfframpCurrency),
+            direction: literal("offramp"),
+            externalAccountId: Bridge.ExternalAccountId,
+            provider: literal("panda"),
+          }),
         ]),
         validatorHook(),
       ),
@@ -226,7 +265,7 @@ export default function route({
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, bridgeId: true },
+          columns: { account: true, bridgeId: true, pandaId: true },
         });
         if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
         const account = parse(Address, credential.account);
@@ -364,6 +403,37 @@ export default function route({
               } satisfies InferOutput<typeof RampResponse>,
               200,
             );
+          }
+          case "panda": {
+            if (!credential.pandaId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+            const pandaUser = await panda.getUser(credential.pandaId);
+            if (pandaUser.applicationStatus !== "approved") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            try {
+              const [quote, depositInfo] = await Promise.all([
+                Panda.getQuote(panda, query.direction ?? "onramp", query.currency),
+                query.direction === "offramp"
+                  ? Panda.getOfframpDepositDetails(
+                      panda,
+                      credential.pandaId,
+                      account,
+                      query.externalAccountId,
+                      query.currency,
+                    )
+                  : Panda.getDepositDetails(panda, credential.pandaId, account, query.currency),
+              ]);
+              return c.json({ quote, depositInfo } satisfies InferOutput<typeof RampResponse>, 200);
+            } catch (error) {
+              if (error instanceof Error && error.message === Panda.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND) {
+                return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND }, 400);
+              }
+              if (error instanceof Error && error.message === Panda.ErrorCodes.CURRENCY_MISMATCH) {
+                return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH }, 400);
+              }
+              if (error instanceof Error && error.message === Panda.ErrorCodes.NOT_ACTIVE_ROUTE) {
+                return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+              }
+              throw error;
+            }
           }
         }
       },
@@ -817,57 +887,84 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         return c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404);
       },
     )
-    .post("/external-account", auth, vValidator("json", Bridge.ExternalAccountInput, validatorHook()), async (c) => {
+    .post(
+      "/external-account",
+      auth,
+      vValidator("json", union([Panda.ExternalAccountInput, Bridge.ExternalAccountInput]), validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, bridgeId: true, pandaId: true },
+        });
+        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+
+        const payload = c.req.valid("json");
+        if ("provider" in payload) {
+          if (!credential.pandaId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+          const pandaUser = await panda.getUser(credential.pandaId);
+          if (pandaUser.applicationStatus !== "approved") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+          try {
+            return c.json(await Panda.createExternalAccount(panda, credential.pandaId, account, payload), 200);
+          } catch (error) {
+            if (error instanceof Error && error.message === Panda.ErrorCodes.INVALID_COUNTRY) {
+              return c.json({ code: ErrorCodes.INVALID_COUNTRY }, 400);
+            }
+            if (error instanceof Error && error.message === Panda.ErrorCodes.INVALID_ROUTING_NUMBER) {
+              return c.json({ code: ErrorCodes.INVALID_ROUTING_NUMBER }, 400);
+            }
+            throw error;
+          }
+        }
+        if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+
+        const bridgeUser = await bridge.getCustomer(credential.bridgeId);
+        if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+        if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+
+        try {
+          const externalAccount = await bridge.createExternalAccount(bridgeUser, payload);
+          await bridge.createOfframpTransfer(
+            bridgeUser.id,
+            credential.account,
+            externalAccount.id,
+            externalAccount.currency,
+            payload.currency === "USD" ? payload.rail : undefined,
+            payload.reference,
+          );
+          return c.json(externalAccount, 200);
+        } catch (error) {
+          if (error instanceof Error && error.message === Bridge.ErrorCodes.NO_ENDORSEMENT) {
+            return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+          }
+          if (error instanceof Error && error.message === Bridge.ErrorCodes.INVALID_BANK_NAME) {
+            return c.json({ code: ErrorCodes.INVALID_BANK_NAME }, 400);
+          }
+          if (error instanceof Error && error.message === Bridge.ErrorCodes.POSTAL_CODE_REQUIRED) {
+            return c.json({ code: ErrorCodes.POSTAL_CODE_REQUIRED }, 400);
+          }
+          if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS) {
+            return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS }, 400);
+          }
+          throw error;
+        }
+      },
+    )
+    .get("/external-account", auth, vValidator("query", External, validatorHook()), async (c) => {
       const { credentialId } = c.req.valid("cookie");
       const credential = await database.query.credentials.findFirst({
         where: eq(credentials.id, credentialId),
-        columns: { account: true, bridgeId: true },
+        columns: { account: true, bridgeId: true, pandaId: true },
       });
       if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-      if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
       setUser({ id: parse(Address, credential.account) });
-
-      const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-      if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-      if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
-
-      const payload = c.req.valid("json");
-      try {
-        const externalAccount = await bridge.createExternalAccount(bridgeUser, payload);
-        await bridge.createOfframpTransfer(
-          bridgeUser.id,
-          credential.account,
-          externalAccount.id,
-          externalAccount.currency,
-          payload.currency === "USD" ? payload.rail : undefined,
-          payload.reference,
-        );
-        return c.json(externalAccount, 200);
-      } catch (error) {
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.NO_ENDORSEMENT) {
-          return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.INVALID_BANK_NAME) {
-          return c.json({ code: ErrorCodes.INVALID_BANK_NAME }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.POSTAL_CODE_REQUIRED) {
-          return c.json({ code: ErrorCodes.POSTAL_CODE_REQUIRED }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS) {
-          return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS }, 400);
-        }
-        throw error;
+      if (c.req.valid("query").provider === "panda") {
+        if (!credential.pandaId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+        return c.json(await Panda.listExternalAccounts(panda, credential.pandaId), 200);
       }
-    })
-    .get("/external-account", auth, async (c) => {
-      const { credentialId } = c.req.valid("cookie");
-      const credential = await database.query.credentials.findFirst({
-        where: eq(credentials.id, credentialId),
-        columns: { account: true, bridgeId: true },
-      });
-      if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
       if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-      setUser({ id: parse(Address, credential.account) });
 
       const bridgeUser = await bridge.getCustomer(credential.bridgeId);
       if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
@@ -910,15 +1007,28 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
       "/external-account/:id",
       auth,
       vValidator("param", object({ id: Bridge.ExternalAccountId }), validatorHook()),
+      vValidator("query", External, validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, bridgeId: true },
+          columns: { account: true, bridgeId: true, pandaId: true },
         });
         if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-        if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
         setUser({ id: parse(Address, credential.account) });
+        if (c.req.valid("query").provider === "panda") {
+          if (!credential.pandaId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+          try {
+            await Panda.removeExternalAccount(panda, credential.pandaId, c.req.valid("param").id);
+          } catch (error) {
+            if (error instanceof Error && error.message === Panda.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND) {
+              return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND }, 400);
+            }
+            throw error;
+          }
+          return c.json({ code: "ok" }, 200);
+        }
+        if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
 
         const bridgeUser = await bridge.getCustomer(credential.bridgeId);
         if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
@@ -995,8 +1105,8 @@ const RampResponse = object({
         pixKey: string(),
         displayName: literal("PIX KEY"),
         beneficiaryName: string(),
-        postalCode: string(),
-        merchantCity: string(),
+        postalCode: optional(string()),
+        merchantCity: optional(string()),
         fee: string(),
         estimatedProcessingTime: string(),
       }),
@@ -1104,6 +1214,8 @@ const RampResponse = object({
   min: optional(string()),
 });
 
+const External = object({ provider: optional(picklist(["bridge", "panda"])) });
+
 const ProviderStatus = picklist(["ACTIVE", "CONTACT_SUPPORT", "NOT_AVAILABLE", "NOT_STARTED", "ONBOARDING"]);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1149,5 +1261,11 @@ const ProviderInfo = variant("provider", [
     tosLink: optional(string()),
     kycLink: optional(string()),
     futureRequirement: optional(object({ url: string(), date: string() })),
+  }),
+  object({
+    provider: literal("panda"),
+    onramp: object({ currencies: array(picklist(Panda.Currency)) }),
+    offramp: object({ currencies: array(picklist(Panda.OfframpCurrency)) }),
+    status: ProviderStatus,
   }),
 ]);

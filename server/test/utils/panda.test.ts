@@ -12,17 +12,21 @@ import { Address } from "@exactly/common/validation";
 
 import createPanda from "../../utils/panda";
 import * as Panda from "../../utils/panda";
+import * as PandaRamp from "../../utils/ramps/panda";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
 
-const chainMock = vi.hoisted(() => ({ id: 0, testnet: true as boolean | undefined }));
+const chainMock = vi.hoisted(() => ({ id: 0, isBase: false, testnet: true as boolean | undefined }));
 
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => ({
   ...(await importOriginal()),
   default: Object.assign(chainMock, baseSepolia, {
     rpcUrls: { ...baseSepolia.rpcUrls, alchemy: baseSepolia.rpcUrls.default },
   }),
+  get isBase() {
+    return chainMock.isBase;
+  },
 }));
 
 vi.mock("viem", async (importOriginal) => {
@@ -37,6 +41,27 @@ vi.mock("viem", async (importOriginal) => {
 });
 
 const panda = { ...Panda, ...createPanda({ key: "panda", url: "https://panda.test" }) };
+
+describe("ramps", () => {
+  afterEach(() => {
+    chainMock.isBase = false;
+  });
+
+  it("quotes on the base rail on base stacks", async () => {
+    chainMock.isBase = true;
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ exchangeRate: "0.999" }));
+
+    await expect(PandaRamp.getQuote(panda, "offramp", "USD")).resolves.toStrictEqual({
+      buyRate: "0.999",
+      sellRate: "0.999",
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://panda.test/exchange-rates?sourceCurrency=usdc&sourceRail=base&destinationCurrency=usd&destinationRail=ach",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
 
 describe("decline reasons", () => {
   it.each([

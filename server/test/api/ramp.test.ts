@@ -25,7 +25,7 @@ import { Address } from "@exactly/common/validation";
 import route from "../../api/ramp";
 import database, { credentials } from "../../database";
 import authenticate from "../../middleware/auth";
-import { BusinessApplicationError } from "../../utils/panda";
+import createPanda, { BusinessApplicationError } from "../../utils/panda";
 import createPersona, * as Persona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge, * as Bridge from "../../utils/ramps/bridge";
@@ -59,12 +59,17 @@ const persona = Object.assign(
   Persona,
 );
 
+const panda = createPanda({
+  key: parse(pipe(string(), nonEmpty()), env.PANDA_API_KEY),
+  url: parse(pipe(string(), nonEmpty()), env.PANDA_API_URL),
+});
 const pay = createPay(redis);
 const app = route({
   auth: authenticate(""),
   bridge,
   database,
   manteca,
+  panda,
   persona,
   pay,
 });
@@ -113,6 +118,7 @@ describe("ramp api", () => {
         offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
+      const getUser = vi.spyOn(panda, "getUser").mockResolvedValue(pandaUser);
 
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
@@ -130,6 +136,74 @@ describe("ramp api", () => {
           offramp: { currencies: [] },
           status: "NOT_AVAILABLE",
         },
+        panda: {
+          provider: "panda",
+          onramp: { currencies: ["USD", "MXN", "BRL"] },
+          offramp: { currencies: ["USD", "MXN"] },
+          status: "ACTIVE",
+        },
+      });
+      expect(getUser).toHaveBeenCalledExactlyOnceWith("rampPandaId");
+    });
+
+    it("replaces bridge currencies that panda covers", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({ onramp: { currencies: [] }, status: "NOT_AVAILABLE" });
+      const usdc = { currency: "USDC", network: "SOLANA" } as const;
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [usdc, "USD", "EUR", "MXN", "BRL"] },
+        offramp: { currencies: [usdc, "USD", "EUR", "MXN", "BRL"] },
+        status: "ACTIVE",
+        futureRequirement: undefined,
+      });
+      vi.spyOn(panda, "getUser").mockResolvedValue(pandaUser);
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        bridge: { onramp: { currencies: [usdc, "EUR"] }, offramp: { currencies: [usdc, "EUR", "BRL"] } },
+        panda: { onramp: { currencies: ["USD", "MXN", "BRL"] }, offramp: { currencies: ["USD", "MXN"] } },
+      });
+    });
+
+    it("keeps bridge currencies when panda is not available", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({ onramp: { currencies: [] }, status: "NOT_AVAILABLE" });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["USD", "EUR"] },
+        offramp: { currencies: ["USD", "EUR"] },
+        status: "ACTIVE",
+        futureRequirement: undefined,
+      });
+      vi.spyOn(panda, "getUser").mockResolvedValue({ ...pandaUser, applicationStatus: "pending" });
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        bridge: { onramp: { currencies: ["USD", "EUR"] }, offramp: { currencies: ["USD", "EUR"] } },
+        panda: { status: "NOT_AVAILABLE" },
+      });
+    });
+
+    it("returns NOT_AVAILABLE when panda provider fails", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({ onramp: { currencies: [] }, status: "NOT_AVAILABLE" });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      const error = new Error("panda error");
+      vi.spyOn(panda, "getUser").mockRejectedValue(error);
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        panda: { provider: "panda", onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+      });
+      expect(captureException).toHaveBeenCalledWith(error, {
+        level: "error",
+        contexts: { credential: { account, bridgeId: null, pandaId: "rampPandaId", salt: zeroAddress } },
       });
     });
 
@@ -141,6 +215,8 @@ describe("ramp api", () => {
         status: "NOT_AVAILABLE",
       });
 
+      vi.spyOn(panda, "getUser").mockResolvedValue({ ...pandaUser, applicationStatus: "pending" });
+
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
@@ -149,6 +225,12 @@ describe("ramp api", () => {
         manteca: { provider: "manteca", onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
         bridge: {
           provider: "bridge",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
+        panda: {
+          provider: "panda",
           onramp: { currencies: [] },
           offramp: { currencies: [] },
           status: "NOT_AVAILABLE",
@@ -163,6 +245,8 @@ describe("ramp api", () => {
       });
       vi.spyOn(bridge, "getProvider").mockRejectedValue(new Error("bridge error"));
 
+      vi.spyOn(panda, "getUser").mockResolvedValue({ ...pandaUser, applicationStatus: "pending" });
+
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
@@ -175,12 +259,19 @@ describe("ramp api", () => {
           offramp: { currencies: [] },
           status: "NOT_AVAILABLE",
         },
+        panda: {
+          provider: "panda",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
       });
     });
 
     it("passes the business account type without a bridge customer", async () => {
       await setBridgeCredential({ bridgeId: null, salt: business });
       const mantecaSpy = vi.spyOn(manteca, "getProvider");
+      const getUser = vi.spyOn(panda, "getUser");
       const bridgeSpy = vi.spyOn(bridge, "getProvider").mockResolvedValue({
         onramp: { currencies: [] },
         offramp: { currencies: [] },
@@ -192,6 +283,7 @@ describe("ramp api", () => {
 
       expect(response.status).toBe(200);
       expect(mantecaSpy).not.toHaveBeenCalled();
+      expect(getUser).not.toHaveBeenCalled();
       expect(bridgeSpy).toHaveBeenCalledWith(
         expect.objectContaining({ accountType: "business", customerId: null }),
         persona,
@@ -199,6 +291,7 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toMatchObject({
         manteca: { onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
         bridge: { tosLink: "https://bridge.test/agreement?session=one" },
+        panda: { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" },
       });
     });
 
@@ -3552,7 +3645,7 @@ describe("ramp api", () => {
   describe("list external accounts", () => {
     it("returns 400 for no credential", async () => {
       const response = await appClient["external-account"].$get(
-        {},
+        { query: {} },
         { headers: { "test-credential-id": "non-existent" } },
       );
 
@@ -3561,7 +3654,10 @@ describe("ramp api", () => {
     });
 
     it("returns 400 when bridgeId is missing", async () => {
-      const response = await appClient["external-account"].$get({}, { headers: { "test-credential-id": "ramp-test" } });
+      const response = await appClient["external-account"].$get(
+        { query: {} },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
 
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
@@ -3572,7 +3668,7 @@ describe("ramp api", () => {
       const listSpy = vi.spyOn(bridge, "listExternalAccounts");
 
       const response = await appClient["external-account"].$get(
-        {},
+        { query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3586,7 +3682,7 @@ describe("ramp api", () => {
       const listSpy = vi.spyOn(bridge, "listExternalAccounts");
 
       const response = await appClient["external-account"].$get(
-        {},
+        { query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3600,7 +3696,7 @@ describe("ramp api", () => {
       const listSpy = vi.spyOn(bridge, "listExternalAccounts").mockResolvedValue([externalAccount]);
 
       const response = await appClient["external-account"].$get(
-        {},
+        { query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3769,7 +3865,7 @@ describe("ramp api", () => {
   describe("delete external account", () => {
     it("returns 400 for no credential", async () => {
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "non-existent" } },
       );
 
@@ -3779,7 +3875,7 @@ describe("ramp api", () => {
 
     it("returns 400 when bridgeId is missing", async () => {
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-test" } },
       );
 
@@ -3792,7 +3888,7 @@ describe("ramp api", () => {
       const removeSpy = vi.spyOn(bridge, "removeExternalAccount");
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3806,7 +3902,7 @@ describe("ramp api", () => {
       const removeSpy = vi.spyOn(bridge, "removeExternalAccount");
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3819,7 +3915,7 @@ describe("ramp api", () => {
       const getCustomerSpy = vi.spyOn(bridge, "getCustomer");
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: encodeURIComponent(id) } },
+        { param: { id: encodeURIComponent(id) }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3839,7 +3935,7 @@ describe("ramp api", () => {
       );
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-missing" } },
+        { param: { id: "ext-acc-missing" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3852,7 +3948,7 @@ describe("ramp api", () => {
       vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(new Error(bridge.ErrorCodes.TRANSFER_IN_USE));
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3865,7 +3961,7 @@ describe("ramp api", () => {
       vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(new Error("unexpected"));
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3877,7 +3973,7 @@ describe("ramp api", () => {
       const removeSpy = vi.spyOn(bridge, "removeExternalAccount").mockResolvedValue();
 
       const response = await appClient["external-account"][":id"].$delete(
-        { param: { id: "ext-acc-1" } },
+        { param: { id: "ext-acc-1" }, query: {} },
         { headers: { "test-credential-id": "ramp-bridge" } },
       );
 
@@ -3886,7 +3982,902 @@ describe("ramp api", () => {
       expect(removeSpy).toHaveBeenCalledWith(bridgeCustomer, "ext-acc-1");
     });
   });
+
+  describe("panda", () => {
+    const onramp = {
+      id: "route-on",
+      status: "active",
+      source: { currency: "usd", rail: "ach" },
+      destination: { currency: "usdc", rail: "optimism", address: { type: "onchain", address: account } },
+      depositAddresses: [
+        {
+          type: "fiat",
+          rail: "ach",
+          accountNumber: "900000001",
+          routingNumber: "101019644",
+          beneficiaryName: "Test Beneficiary",
+          beneficiaryAddress: "1 Main St",
+          beneficiaryBankName: "Test Bank",
+          beneficiaryBankAddress: "2 Bank St",
+        },
+        { type: "fiat", rail: "wire", accountNumber: "900000002", routingNumber: "101019645" },
+        { type: "fiat", rail: "rtp", accountNumber: "900000003", routingNumber: "101019646" },
+        { type: "fiat", rail: "ach", routingNumber: "101019647" },
+        { type: "fiat", rail: "ach", accountNumber: "900000004" },
+        { type: "onchain", rail: "optimism", address: deposit },
+      ],
+    } as const;
+    const offramp = {
+      id: "route-off",
+      status: "active",
+      source: { currency: "usdc", rail: "optimism" },
+      destination: { currency: "usd", rail: "ach", address: { type: "paymentAccount", id: "pa-1" } },
+      depositAddresses: [{ type: "onchain", rail: "optimism", address: deposit }],
+      refundAddress: account,
+      transferMessage: "EXA 123",
+    } as const;
+    const paymentAccount = {
+      id: "pa-1",
+      nickname: "John Doe",
+      externalFiatAccount: {
+        beneficiaryType: "individual",
+        beneficiaryFirstName: "John",
+        beneficiaryLastName: "Doe",
+        bankName: "Test Bank",
+        currency: "usd",
+        rail: "ach",
+      },
+    } as const;
+    const input = {
+      provider: "panda" as const,
+      currency: "USD" as const,
+      firstName: "John",
+      lastName: "Doe",
+      accountNumber: "1210002481111",
+      routingNumber: "121000248",
+      checkingOrSavings: "checking" as const,
+      bankName: "Test Bank",
+      address: { streetLine1: "123 Main St", city: "Anytown", state: "CA", postalCode: "94105", country: "USA" },
+    };
+
+    describe("quote", () => {
+      it("returns 400 when panda user not started", async () => {
+        await setBridgeCredential({ pandaId: null });
+        const fetch = api({});
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 when panda user is not approved", async () => {
+        const fetch = api({ "GET /issuing/users/rampPandaId": { ...pandaUser, applicationStatus: "pending" } });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(calls(fetch)).toStrictEqual([["GET /issuing/users/rampPandaId", undefined]]);
+      });
+
+      it("returns quote and ach and wire details of the onramp route", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "0.8" },
+          "GET /payment-routes": {
+            paymentRoutes: [
+              { ...onramp, id: "deleted", status: "deleted" },
+              { ...onramp, id: "eur", source: { currency: "eur", rail: "sepa" } },
+              { ...onramp, id: "usdt", destination: { ...onramp.destination, currency: "usdt" } },
+              { ...onramp, id: "base", destination: { ...onramp.destination, rail: "base" } },
+              { ...onramp, id: "account", destination: { ...offramp.destination, currency: "usdc", rail: "optimism" } },
+              {
+                ...onramp,
+                id: "other",
+                destination: { ...onramp.destination, address: { type: "onchain", address: deposit } },
+              },
+              onramp,
+            ],
+          },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "1.25", sellRate: "1.25" },
+          depositInfo: [
+            {
+              network: "ACH",
+              displayName: "ACH",
+              beneficiaryName: "Test Beneficiary",
+              routingNumber: "101019644",
+              accountNumber: "900000001",
+              bankName: "Test Bank",
+              bankAddress: "2 Bank St",
+              beneficiaryAddress: "1 Main St",
+              fee: "0.0",
+              estimatedProcessingTime: "1-3 business days",
+            },
+            {
+              network: "WIRE",
+              displayName: "WIRE",
+              beneficiaryName: "",
+              routingNumber: "101019645",
+              accountNumber: "900000002",
+              bankName: "",
+              bankAddress: "",
+              beneficiaryAddress: "",
+              fee: "0.0",
+              estimatedProcessingTime: "Same or next business day (US banking days)",
+            },
+          ],
+        });
+        expect(calls(fetch)).toStrictEqual([
+          ["GET /issuing/users/rampPandaId", undefined],
+          [
+            "GET /exchange-rates?sourceCurrency=usd&sourceRail=ach&destinationCurrency=usdc&destinationRail=optimism",
+            undefined,
+          ],
+          ["GET /payment-routes?userId=rampPandaId&limit=100", undefined],
+        ]);
+      });
+
+      it("creates the onramp route when missing", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "1" },
+          "GET /payment-routes": { paymentRoutes: [] },
+          "POST /payment-routes": { ...onramp, depositAddresses: undefined },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD", direction: "onramp" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "1", sellRate: "1" },
+          depositInfo: [],
+        });
+        expect(calls(fetch).at(-1)).toStrictEqual([
+          "POST /payment-routes",
+          {
+            userId: "rampPandaId",
+            source: { currency: "usd", rail: "ach" },
+            destination: { currency: "usdc", rail: "optimism", address: { type: "onchain", address: account } },
+          },
+        ]);
+      });
+
+      it.each([
+        [
+          "MXN",
+          { currency: "mxn", rail: "mx_spei" },
+          { type: "fiat", rail: "mx_spei", clabeNumber: "032180000118359719" },
+          {
+            network: "SPEI",
+            displayName: "SPEI",
+            beneficiaryName: "",
+            clabe: "032180000118359719",
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+          },
+        ],
+        [
+          "BRL",
+          { currency: "brl", rail: "br_pix" },
+          { type: "fiat", rail: "br_pix", pixKey: "3fa85f64-5717-4562-b3fc-2c963f66afa6" },
+          {
+            network: "PIX",
+            displayName: "PIX KEY",
+            beneficiaryName: "",
+            pixKey: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+          },
+        ],
+      ] as const)("creates the %s onramp route", async (currency, source, depositAddress, depositInfo) => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "0.05" },
+          "GET /payment-routes": { paymentRoutes: [onramp] },
+          "POST /payment-routes": {
+            ...onramp,
+            source,
+            depositAddresses: [depositAddress, { type: "fiat", rail: source.rail }],
+          },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "20", sellRate: "20" },
+          depositInfo: [depositInfo],
+        });
+        expect(calls(fetch).slice(1)).toStrictEqual([
+          [
+            `GET /exchange-rates?sourceCurrency=${source.currency}&sourceRail=${source.rail}&destinationCurrency=usdc&destinationRail=optimism`,
+            undefined,
+          ],
+          ["GET /payment-routes?userId=rampPandaId&limit=100", undefined],
+          [
+            "POST /payment-routes",
+            {
+              userId: "rampPandaId",
+              source,
+              destination: { currency: "usdc", rail: "optimism", address: { type: "onchain", address: account } },
+            },
+          ],
+        ]);
+      });
+
+      it("returns 400 when the onramp route is not active", async () => {
+        api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "1" },
+          "GET /payment-routes": { paymentRoutes: [{ ...onramp, status: "pending" }] },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+      });
+
+      it("returns quote and deposit address of the offramp route", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "0.997" },
+          "GET /payment-routes": {
+            paymentRoutes: [
+              { ...offramp, id: "deleted", status: "deleted" },
+              onramp,
+              { ...offramp, id: "base", source: { currency: "usdc", rail: "base" } },
+              { ...offramp, id: "onchain", destination: onramp.destination },
+              {
+                ...offramp,
+                id: "other",
+                destination: { ...offramp.destination, address: { type: "paymentAccount", id: "pa-2" } },
+              },
+              offramp,
+            ],
+          },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "0.997", sellRate: "0.997" },
+          depositInfo: [
+            {
+              network: "OPTIMISM",
+              displayName: "Optimism",
+              address: deposit,
+              fee: "0.0",
+              estimatedProcessingTime: "300",
+              rail: "ach",
+              reference: "EXA 123",
+            },
+          ],
+        });
+        expect(calls(fetch)[1]).toStrictEqual([
+          "GET /exchange-rates?sourceCurrency=usdc&sourceRail=optimism&destinationCurrency=usd&destinationRail=ach",
+          undefined,
+        ]);
+      });
+
+      it("creates the offramp route when missing", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "1" },
+          "GET /payment-routes": { paymentRoutes: [] },
+          "GET /payment-accounts": [
+            { ...paymentAccount, id: "pa-2" },
+            { ...paymentAccount, externalFiatAccount: { ...paymentAccount.externalFiatAccount, rail: "wire" } },
+          ],
+          "POST /payment-routes": {
+            ...offramp,
+            destination: { ...offramp.destination, rail: "wire" },
+            transferMessage: undefined,
+          },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "1", sellRate: "1" },
+          depositInfo: [
+            {
+              network: "OPTIMISM",
+              displayName: "Optimism",
+              address: deposit,
+              fee: "0.0",
+              estimatedProcessingTime: "300",
+              rail: "wire",
+            },
+          ],
+        });
+        expect(calls(fetch).slice(-2)).toStrictEqual([
+          ["GET /payment-accounts?userId=rampPandaId&limit=100", undefined],
+          [
+            "POST /payment-routes",
+            {
+              userId: "rampPandaId",
+              source: { currency: "usdc", rail: "optimism" },
+              destination: { currency: "usd", rail: "wire", address: { type: "paymentAccount", id: "pa-1" } },
+              refundAddress: account,
+            },
+          ],
+        ]);
+      });
+
+      it("creates the mxn offramp route when missing", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "19.75" },
+          "GET /payment-routes": { paymentRoutes: [] },
+          "GET /payment-accounts": [
+            {
+              ...paymentAccount,
+              externalFiatAccount: { ...paymentAccount.externalFiatAccount, currency: "mxn", rail: "mx_spei" },
+            },
+          ],
+          "POST /payment-routes": {
+            ...offramp,
+            destination: { ...offramp.destination, currency: "mxn", rail: "mx_spei" },
+            transferMessage: undefined,
+          },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "MXN", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "19.75", sellRate: "19.75" },
+          depositInfo: [
+            {
+              network: "OPTIMISM",
+              displayName: "Optimism",
+              address: deposit,
+              fee: "0.0",
+              estimatedProcessingTime: "300",
+            },
+          ],
+        });
+        expect(calls(fetch)[1]).toStrictEqual([
+          "GET /exchange-rates?sourceCurrency=usdc&sourceRail=optimism&destinationCurrency=mxn&destinationRail=mx_spei",
+          undefined,
+        ]);
+        expect(calls(fetch).at(-1)).toStrictEqual([
+          "POST /payment-routes",
+          {
+            userId: "rampPandaId",
+            source: { currency: "usdc", rail: "optimism" },
+            destination: { currency: "mxn", rail: "mx_spei", address: { type: "paymentAccount", id: "pa-1" } },
+            refundAddress: account,
+          },
+        ]);
+      });
+
+      it("returns 400 when the external account currency differs", async () => {
+        api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "19.75" },
+          "GET /payment-routes": { paymentRoutes: [offramp] },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "MXN", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "external account currency mismatch" });
+      });
+
+      it("returns 400 when the external account is missing", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "1" },
+          "GET /payment-routes": { paymentRoutes: [] },
+          "GET /payment-accounts": [],
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "external account not found" });
+        expect(calls(fetch).map(([call]) => call)).not.toContain("POST /payment-routes");
+      });
+
+      it.each([
+        ["inactive", { ...offramp, status: "frozen" }],
+        ["without deposit address", { ...offramp, depositAddresses: undefined }],
+      ])("returns 400 when the offramp route is %s", async (_, paymentRoute) => {
+        api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": { exchangeRate: "1" },
+          "GET /payment-routes": { paymentRoutes: [paymentRoute] },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD", direction: "offramp", externalAccountId: "pa-1" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+      });
+
+      it("rethrows unknown panda error", async () => {
+        api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "GET /exchange-rates": () =>
+            Response.json({ error: "BadRequestError", message: "bad rail" }, { status: 400 }),
+          "GET /payment-routes": { paymentRoutes: [onramp] },
+        });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "panda", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+    });
+
+    describe("create external account", () => {
+      it("returns 400 when panda user not started", async () => {
+        await setBridgeCredential({ pandaId: null });
+        const fetch = api({});
+
+        const response = await appClient["external-account"].$post(
+          { json: input },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 when panda user is not approved", async () => {
+        const fetch = api({ "GET /issuing/users/rampPandaId": { ...pandaUser, applicationStatus: "denied" } });
+
+        const response = await appClient["external-account"].$post(
+          { json: input },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(fetch).toHaveBeenCalledOnce();
+      });
+
+      it("creates the payment account and its offramp route", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "POST /payment-accounts": paymentAccount,
+          "POST /payment-routes": offramp,
+        });
+
+        const response = await appClient["external-account"].$post(
+          { json: input },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          id: "pa-1",
+          currency: "USD",
+          ownerName: "John Doe",
+          bankName: "Test Bank",
+          addressValid: true,
+        });
+        expect(calls(fetch).slice(1)).toStrictEqual([
+          [
+            "POST /payment-accounts",
+            {
+              userId: "rampPandaId",
+              type: "externalFiatAccount",
+              nickname: "John Doe",
+              externalFiatAccount: {
+                beneficiaryType: "individual",
+                beneficiaryFirstName: "John",
+                beneficiaryLastName: "Doe",
+                currency: "usd",
+                rail: "ach",
+                thirdParty: false,
+                beneficiaryAddress: {
+                  addressLine1: "123 Main St",
+                  city: "Anytown",
+                  region: "CA",
+                  postalCode: "94105",
+                  countryCode: "US",
+                },
+                bankName: "Test Bank",
+                accountNumber: "1210002481111",
+                routingNumber: "121000248",
+                bankAccountType: "checking",
+              },
+            },
+          ],
+          [
+            "POST /payment-routes",
+            {
+              userId: "rampPandaId",
+              source: { currency: "usdc", rail: "optimism" },
+              destination: { currency: "usd", rail: "ach", address: { type: "paymentAccount", id: "pa-1" } },
+              refundAddress: account,
+            },
+          ],
+        ]);
+      });
+
+      it("creates a business payment account on the wire rail", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "POST /payment-accounts": {
+            id: "pa-3",
+            nickname: "Acme LLC",
+            externalFiatAccount: { beneficiaryBusinessName: "Acme LLC", currency: "usd", rail: "wire" },
+          },
+          "POST /payment-routes": { ...offramp, destination: { ...offramp.destination, rail: "wire" } },
+        });
+
+        const response = await appClient["external-account"].$post(
+          {
+            json: {
+              provider: "panda",
+              currency: "USD",
+              rail: "wire",
+              accountOwnerType: "business",
+              businessName: "Acme LLC",
+              accountNumber: "12345678",
+              routingNumber: "121000248",
+              checkingOrSavings: "savings",
+              address: { ...input.address, streetLine2: "Suite 5" },
+            },
+          },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          id: "pa-3",
+          currency: "USD",
+          ownerName: "Acme LLC",
+          addressValid: true,
+        });
+        expect(calls(fetch)[1]).toStrictEqual([
+          "POST /payment-accounts",
+          {
+            userId: "rampPandaId",
+            type: "externalFiatAccount",
+            nickname: "Acme LLC",
+            externalFiatAccount: {
+              beneficiaryType: "business",
+              beneficiaryBusinessName: "Acme LLC",
+              currency: "usd",
+              rail: "wire",
+              thirdParty: false,
+              beneficiaryAddress: {
+                addressLine1: "123 Main St",
+                addressLine2: "Suite 5",
+                city: "Anytown",
+                region: "CA",
+                postalCode: "94105",
+                countryCode: "US",
+              },
+              accountNumber: "12345678",
+              routingNumber: "121000248",
+              bankAccountType: "savings",
+            },
+          },
+        ]);
+        expect(calls(fetch)[2]?.[1]).toMatchObject({ destination: { rail: "wire" } });
+      });
+
+      it("creates a mxn payment account and its offramp route", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "POST /payment-accounts": {
+            id: "pa-4",
+            nickname: "John Doe",
+            externalFiatAccount: {
+              beneficiaryFirstName: "John",
+              beneficiaryLastName: "Doe",
+              clabeNumber: "032180000118359719",
+              currency: "mxn",
+              rail: "mx_spei",
+            },
+          },
+          "POST /payment-routes": {
+            ...offramp,
+            destination: { ...offramp.destination, currency: "mxn", rail: "mx_spei" },
+          },
+        });
+
+        const response = await appClient["external-account"].$post(
+          {
+            json: {
+              provider: "panda",
+              currency: "MXN",
+              firstName: "John",
+              lastName: "Doe",
+              clabe: "032180000118359719",
+            },
+          },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          id: "pa-4",
+          currency: "MXN",
+          ownerName: "John Doe",
+          addressValid: true,
+        });
+        expect(calls(fetch).slice(1)).toStrictEqual([
+          [
+            "POST /payment-accounts",
+            {
+              userId: "rampPandaId",
+              type: "externalFiatAccount",
+              nickname: "John Doe",
+              externalFiatAccount: {
+                beneficiaryType: "individual",
+                beneficiaryFirstName: "John",
+                beneficiaryLastName: "Doe",
+                currency: "mxn",
+                rail: "mx_spei",
+                thirdParty: false,
+                clabeNumber: "032180000118359719",
+              },
+            },
+          ],
+          [
+            "POST /payment-routes",
+            {
+              userId: "rampPandaId",
+              source: { currency: "usdc", rail: "optimism" },
+              destination: { currency: "mxn", rail: "mx_spei", address: { type: "paymentAccount", id: "pa-4" } },
+              refundAddress: account,
+            },
+          ],
+        ]);
+      });
+
+      it.each([
+        ["individual", { firstName: undefined }],
+        ["business", { accountOwnerType: "business" as const }],
+      ])("returns 400 without the %s beneficiary name", async (_, override) => {
+        const fetch = api({});
+
+        const response = await appClient["external-account"].$post(
+          { json: { ...input, ...override } as never },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for an unknown country", async () => {
+        const fetch = api({ "GET /issuing/users/rampPandaId": pandaUser });
+
+        const response = await appClient["external-account"].$post(
+          { json: { ...input, address: { ...input.address, country: "XXX" } } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid country" });
+        expect(fetch).toHaveBeenCalledOnce();
+      });
+
+      it("returns 400 for an invalid routing number", async () => {
+        const fetch = api({
+          "GET /issuing/users/rampPandaId": pandaUser,
+          "POST /payment-accounts": () =>
+            Response.json({ error: "BadRequestError", message: "Invalid routing number" }, { status: 400 }),
+        });
+
+        const response = await appClient["external-account"].$post(
+          { json: input },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid routing number" });
+        expect(calls(fetch).map(([call]) => call)).not.toContain("POST /payment-routes");
+      });
+
+      it.each([
+        ["a bad request", () => Response.json({ error: "BadRequestError", message: "bad account" }, { status: 400 })],
+        ["an outage", () => new Response("unavailable", { status: 503 })],
+        ["an invalid response", () => Response.json({ id: 1 })],
+      ])("rethrows %s", async (_, failure) => {
+        api({ "GET /issuing/users/rampPandaId": pandaUser, "POST /payment-accounts": failure });
+
+        const response = await appClient["external-account"].$post(
+          { json: input },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+    });
+
+    describe("list external accounts", () => {
+      it("returns 400 when panda user not started", async () => {
+        await setBridgeCredential({ pandaId: null });
+
+        const response = await appClient["external-account"].$get(
+          { query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+      });
+
+      it("lists the usd and mxn payment accounts", async () => {
+        const fetch = api({
+          "GET /payment-accounts": [
+            paymentAccount,
+            {
+              id: "pa-2",
+              nickname: "Acme",
+              externalFiatAccount: { beneficiaryBusinessName: "Acme", currency: "usd", rail: "wire" },
+            },
+            {
+              ...paymentAccount,
+              id: "pa-3",
+              externalFiatAccount: { ...paymentAccount.externalFiatAccount, currency: "eur" },
+            },
+            {
+              id: "pa-4",
+              nickname: "Juan",
+              externalFiatAccount: { beneficiaryFirstName: "Juan", currency: "mxn", rail: "mx_spei" },
+            },
+          ],
+        });
+
+        const response = await appClient["external-account"].$get(
+          { query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual([
+          { id: "pa-1", currency: "USD", ownerName: "John Doe", bankName: "Test Bank", addressValid: true },
+          { id: "pa-2", currency: "USD", ownerName: "Acme", addressValid: true },
+          { id: "pa-4", currency: "MXN", ownerName: "Juan", addressValid: true },
+        ]);
+        expect(calls(fetch)).toStrictEqual([["GET /payment-accounts?userId=rampPandaId&limit=100", undefined]]);
+      });
+    });
+
+    describe("delete external account", () => {
+      it("returns 400 when panda user not started", async () => {
+        await setBridgeCredential({ pandaId: null });
+
+        const response = await appClient["external-account"][":id"].$delete(
+          { param: { id: "pa-1" }, query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
+      });
+
+      it("deletes the payment account and its routes", async () => {
+        const fetch = api({
+          "GET /payment-accounts": [paymentAccount],
+          "GET /payment-routes": {
+            paymentRoutes: [
+              onramp,
+              { ...offramp, id: "route-deleted", status: "deleted" },
+              {
+                ...offramp,
+                id: "route-other",
+                destination: { ...offramp.destination, address: { type: "paymentAccount", id: "pa-2" } },
+              },
+              offramp,
+            ],
+          },
+          "DELETE /payment-routes/route-off": () => new Response(null, { status: 204 }),
+          "DELETE /payment-accounts/pa-1": () => new Response(null, { status: 204 }),
+        });
+
+        const response = await appClient["external-account"][":id"].$delete(
+          { param: { id: "pa-1" }, query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(calls(fetch).slice(2)).toStrictEqual([
+          ["DELETE /payment-routes/route-off", undefined],
+          ["DELETE /payment-accounts/pa-1", undefined],
+        ]);
+      });
+
+      it("returns 400 when the payment account is missing", async () => {
+        const fetch = api({ "GET /payment-accounts": [], "GET /payment-routes": { paymentRoutes: [offramp] } });
+
+        const response = await appClient["external-account"][":id"].$delete(
+          { param: { id: "pa-1" }, query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "external account not found" });
+        expect(calls(fetch).map(([call]) => call)).not.toContain("DELETE /payment-routes/route-off");
+      });
+
+      it("rethrows unknown panda error", async () => {
+        api({
+          "GET /payment-accounts": [paymentAccount],
+          "GET /payment-routes": { paymentRoutes: [] },
+          "DELETE /payment-accounts/pa-1": () => new Response("unavailable", { status: 503 }),
+        });
+
+        const response = await appClient["external-account"][":id"].$delete(
+          { param: { id: "pa-1" }, query: { provider: "panda" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+    });
+  });
 });
+
+const pandaUser = {
+  id: "rampPandaId",
+  applicationStatus: "approved",
+  applicationReason: "",
+  email: "user@example.com",
+  firstName: "First",
+  lastName: "Last",
+  isActive: true,
+} as const;
 
 const mantecaUser = {
   id: "user123",
@@ -3916,8 +4907,11 @@ const externalAccount = {
   ownerName: "John Doe",
 };
 
-function setBridgeCredential(values: { bridgeId?: null | string; salt?: string } = bridgeCredential) {
-  return database.update(credentials).set(values).where(eq(credentials.id, "ramp-bridge"));
+function setBridgeCredential(values?: { bridgeId?: null | string; pandaId?: null | string; salt?: string }) {
+  return database
+    .update(credentials)
+    .set(values ?? { ...bridgeCredential, pandaId: "bridgePandaId" })
+    .where(eq(credentials.id, "ramp-bridge"));
 }
 
 function operation(sender: Address, nonce: bigint) {
@@ -4063,4 +5057,21 @@ function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: st
       contexts: { credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown, inquiry },
     },
   ] as const;
+}
+
+function api(routes: Record<string, (() => Response) | object>) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
+    const { pathname } = new URL(request instanceof Request ? request.url : request);
+    const handler = routes[`${init?.method ?? "GET"} ${pathname}`];
+    if (!handler) return Promise.resolve(new Response("Not Found", { status: 404 }));
+    return Promise.resolve(typeof handler === "function" ? handler() : Response.json(handler));
+  });
+}
+
+function calls(fetch: ReturnType<typeof api>) {
+  return fetch.mock.calls.map(([request, init]) => {
+    const url = new URL(request instanceof Request ? request.url : request);
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    return [`${init?.method ?? "GET"} ${url.pathname}${url.search}`, body];
+  });
 }

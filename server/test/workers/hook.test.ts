@@ -543,6 +543,29 @@ describe("hook worker", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("skips transfers", async () => {
+    webhooks.set("wk-transfer", {
+      id: "wk-transfer",
+      requestBody: {
+        resource: "transactionTransfer",
+        action: "completed",
+        body: {
+          id: "transfer",
+          transfer: { source: { amount: "1", currency: "usd" }, destination: { currency: "usdc" }, status: "settled" },
+        },
+        id: "wk-transfer",
+      },
+      requestSentAt: "2026-01-01T00:00:00.000Z",
+    });
+    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+
+    await jobFinished("wk-transfer");
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(setUser).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("skips card notifications", async () => {
     webhooks.set("wk-notification", {
       id: "wk-notification",

@@ -40,7 +40,7 @@ export default function segment(key: string) {
           properties: {
             amount: number;
             currency: string;
-            provider: "bridge" | "manteca";
+            provider: "bridge" | "manteca" | "panda";
             source: null | string;
             usdcAmount: number;
           };
@@ -50,7 +50,7 @@ export default function segment(key: string) {
           properties: {
             amount: number;
             currency: string;
-            provider: "bridge" | "manteca";
+            provider: "bridge" | "manteca" | "panda";
             source: null | string;
             usdcAmount: number;
           };

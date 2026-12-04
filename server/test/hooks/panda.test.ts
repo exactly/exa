@@ -60,7 +60,7 @@ import createOnesignal from "../../utils/onesignal";
 import createPanda, * as Panda from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
-import createSardine, { session } from "../../utils/sardine";
+import createSardine, { ramp, session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import traceClient from "../../utils/traceClient";
 import wallet from "../../utils/wallet";
@@ -3808,6 +3808,244 @@ describe("dispute", () => {
     });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+  });
+});
+
+describe("payment routes", () => {
+  it.each(["paymentRoute", "microDeposit"] as const)("returns ok on %s", async (resource) => {
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: { resource, action: "created", body: { id: "route-id" }, id: "webhook-id" },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("transfer", () => {
+  const transferAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x7a7"), y: zeroHash });
+  const onramp = {
+    header: { signature: "panda-signature" },
+    json: {
+      resource: "transactionTransfer",
+      action: "created",
+      id: "transfer-webhook",
+      body: {
+        id: "transfer-onramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "100.00", currency: "usd" },
+          destination: { amount: "99.50", currency: "usdc" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+  const offramp = {
+    ...onramp,
+    json: {
+      ...onramp.json,
+      body: {
+        id: "transfer-offramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "50.00", currency: "usdc" },
+          destination: { amount: "49.75", currency: "usd" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+
+  beforeAll(async () => {
+    await database.insert(credentials).values({
+      id: "transfer-cred",
+      publicKey: new Uint8Array(),
+      account: transferAccount,
+      factory: exaAccountFactoryAddress,
+      pandaId: "transfer-user",
+      source: "transfer-source",
+    });
+  });
+
+  beforeEach(() => {
+    sardine.customer.mockClear();
+    segment.track.mockClear();
+  });
+
+  it("notifies received onramp funds", async () => {
+    const response = await appClient.index.$post(onramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Funds received"),
+      contents: t("We received your {{amount}} {{asset}} transfer.", { amount: f("100.00"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/created", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(setUser).toHaveBeenCalledWith({ id: transferAccount });
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("notifies offramp in progress", async () => {
+    const response = await appClient.index.$post(offramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdrawal in progress"),
+      contents: t("Your funds are on the way to your bank"),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/created", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("tracks settled onramp", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Deposited funds"),
+      contents: t("{{amount}} {{asset}} deposited", { amount: f("99.50"), asset: "USDC" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "onramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-onramp",
+        usdc: 99.5,
+        fiat: { amount: 100, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      event: "Onramp",
+      properties: { currency: "usd", amount: 100, provider: "panda", source: "transfer-source", usdcAmount: 99.5 },
+    });
+  });
+
+  it("tracks settled offramp", async () => {
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        action: "completed",
+        body: { ...offramp.json.body, transfer: { ...offramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{asset}} withdrawn", { amount: f("49.75"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "offramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-offramp",
+        usdc: 50,
+        fiat: { amount: 49.75, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      event: "Offramp",
+      properties: { currency: "usd", amount: 49.75, provider: "panda", source: "transfer-source", usdcAmount: 50 },
+    });
+  });
+
+  it("captures push and sardine failures", async () => {
+    const pushError = new Error("push");
+    const sardineError = new Error("sardine");
+    sendPushNotificationMock.mockRejectedValueOnce(pushError);
+    sardine.customer.mockRejectedValueOnce(sardineError);
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(captureException).toHaveBeenCalledWith(pushError, { level: "error" });
+      expect(captureException).toHaveBeenCalledWith(sardineError, { level: "error" });
+    });
+  });
+
+  it.each([
+    ["updated", "processing", "99.50"],
+    ["completed", "refunded", "99.50"],
+    ["completed", "settled", undefined],
+  ] as const)("skips %s %s transfer with amount %s", async (action, status, amount) => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action,
+        body: {
+          ...onramp.json.body,
+          transfer: { ...onramp.json.body.transfer, status, destination: { amount, currency: "usdc" } },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("ignores company transfers", async () => {
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("fails with unknown user", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, userId: "unknown" } },
+      },
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({ code: "user not found" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
   });
 });
 
