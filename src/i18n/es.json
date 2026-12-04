@@ -1122,5 +1122,8 @@
   "Use it to sign in on the Exa app. Here, pick the passkey you created your business account with.": "Úsala para iniciar sesión en la app de Exa. Aquí, elige la llave de acceso con la que creaste tu cuenta empresarial.",
   "Use it to sign in on Exa for Business. Here, pick the passkey you created this account with.": "Úsala para iniciar sesión en Exa for Business. Aquí, elige la llave de acceso con la que creaste esta cuenta.",
   "The quote expired. Review the new amount and confirm again.": "La cotización expiró. Revisa el nuevo monto y confirma de nuevo.",
-  "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Inténtalo de nuevo."
+  "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Inténtalo de nuevo.",
+  "From any bank account": "Desde cualquier cuenta bancaria",
+  "Same or next business day": "Mismo día hábil o el siguiente",
+  "Must be 4 to 17 numbers": "Debe tener de 4 a 17 números"
 }

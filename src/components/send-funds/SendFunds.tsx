@@ -92,7 +92,7 @@ export default function SendFunds() {
                   currency={currency}
                   direction="offramp"
                   network={network}
-                  provider={providerKey as "bridge" | "manteca"}
+                  provider={providerKey as "bridge" | "manteca" | "panda"}
                   status={provider.status}
                 />
               );

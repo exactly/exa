@@ -23,7 +23,7 @@ import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
@@ -59,25 +59,31 @@ export default function Review() {
   const fiatCurrency = isFiatCurrency(currencyString) ? currencyString : undefined;
   const providerString = typeof provider === "string" ? provider : "";
   const amount = parseAmount(typeof amountParameter === "string" ? amountParameter : "0");
-  const ready = !!fiatCurrency && !!contactString && amount > 0n && providerString === "bridge";
+  const panda = providerString === "panda" ? providerString : undefined;
+  const ready = !!fiatCurrency && !!contactString && amount > 0n && (providerString === "bridge" || !!panda);
   const symbol = getSymbol(currencyString);
 
   const { data: recipients } = useQuery({
-    queryKey: ["ramp", "external-accounts"],
-    queryFn: listExternalAccounts,
+    queryKey: ["ramp", "external-accounts", panda],
+    queryFn: () => listExternalAccounts(panda),
   });
   const recipient = recipients?.find((account) => account.id === contactString);
 
   const { data: quote, error: quoteError } = useQuery({
-    queryKey: ["ramp", "quote", "offramp", { currency: fiatCurrency, externalAccountId: contactString }],
+    queryKey: [
+      "ramp",
+      "quote",
+      "offramp",
+      { currency: fiatCurrency, externalAccountId: contactString, provider: providerString },
+    ],
     queryFn: () => {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
       return getRampQuote({
-        provider: "bridge",
+        provider: providerString === "panda" ? "panda" : "bridge",
         direction: "offramp",
         currency: fiatCurrency,
         externalAccountId: contactString,
-      });
+      } as Parameters<typeof getRampQuote>[0]);
     },
     enabled: ready,
   });
@@ -315,7 +321,7 @@ export default function Review() {
                 label={t("Transfer type")}
                 value={
                   <Text emphasized primary>
-                    {bridgeRails[rail].label}
+                    {(panda ? pandaRails : bridgeRails)[rail].label}
                   </Text>
                 }
               />
@@ -345,9 +351,11 @@ export default function Review() {
               label={t("Transfer fee")}
               value={
                 <XStack gap="s2" alignItems="center">
-                  <Text emphasized strikeThrough color="uiNeutralSecondary">
-                    {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
-                  </Text>
+                  {!panda && (
+                    <Text emphasized strikeThrough color="uiNeutralSecondary">
+                      {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
+                    </Text>
+                  )}
                   <Text emphasized color="uiSuccessSecondary">
                     {t("Free")}
                   </Text>

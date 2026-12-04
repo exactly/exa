@@ -23,7 +23,7 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { Percent } from "../../generated/icons/Percent";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
@@ -61,15 +61,20 @@ export default function SendAmount() {
   const { available } = useAsset(marketUSDCAddress);
 
   const { data: quote, error: quoteError } = useQuery({
-    queryKey: ["ramp", "quote", "offramp", { currency: fiatCurrency, externalAccountId: contactString }],
+    queryKey: [
+      "ramp",
+      "quote",
+      "offramp",
+      { currency: fiatCurrency, externalAccountId: contactString, provider: providerString },
+    ],
     queryFn: () => {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
       return getRampQuote({
-        provider: "bridge",
+        provider: providerString === "panda" ? "panda" : "bridge",
         direction: "offramp",
         currency: fiatCurrency,
         externalAccountId: contactString,
-      });
+      } as Parameters<typeof getRampQuote>[0]);
     },
     enabled: !!fiatCurrency && !!contactString,
   });
@@ -101,7 +106,9 @@ export default function SendAmount() {
   const hasError = insufficient || belowMinimum;
   const canContinue = !!rate && amountInTargetCurrency > 0n && !hasError && !missingTransfer;
 
-  if (!fiatCurrency || !contactString || providerString !== "bridge") return <Redirect href="/send-funds" />;
+  if (!fiatCurrency || !contactString || (providerString !== "bridge" && providerString !== "panda")) {
+    return <Redirect href="/send-funds" />;
+  }
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
@@ -245,7 +252,13 @@ export default function SendAmount() {
           <SummaryRow
             icon={<Calendar size={16} color="uiNeutralPlaceholder" />}
             label={t("Delivery time")}
-            value={t(rail ? bridgeRails[rail].time : currencyString === "BRL" ? "Instant" : DELIVERY_TIME)}
+            value={t(
+              rail
+                ? (providerString === "panda" ? pandaRails : bridgeRails)[rail].time
+                : currencyString === "BRL"
+                  ? "Instant"
+                  : DELIVERY_TIME,
+            )}
           />
           <SummaryRow
             icon={<ArrowLeftRight size={16} color="uiNeutralPlaceholder" />}
@@ -254,12 +267,16 @@ export default function SendAmount() {
           />
           <SummaryRow
             icon={<Percent size={16} color="uiNeutralPlaceholder" />}
-            label={t("Bridge transfer fee")}
+            label={t(providerString === "panda" ? "Transfer fee" : "Bridge transfer fee")}
             value={
               <>
-                <Text emphasized strikeThrough color="uiNeutralSecondary">
-                  {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
-                </Text>{" "}
+                {providerString !== "panda" && (
+                  <>
+                    <Text emphasized strikeThrough color="uiNeutralSecondary">
+                      {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
+                    </Text>{" "}
+                  </>
+                )}
                 <Text emphasized color="uiSuccessSecondary">
                   {t("Free")}
                 </Text>

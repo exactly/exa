@@ -167,7 +167,7 @@ export default function AddFunds() {
             )}
             {type === "fiat" && providers && (
               <YStack gap="s5">
-                {(["manteca", "bridge"] as const).map((key) => {
+                {(["manteca", "bridge", "panda"] as const).map((key) => {
                   const provider = providers[key];
                   if (provider.status === "NOT_AVAILABLE") return null;
                   const fiatCurrencies = provider.onramp.currencies.filter((item) => typeof item === "string");
@@ -179,7 +179,9 @@ export default function AddFunds() {
                           ? countryCode === "AR"
                             ? t("From any Argentine bank account in your name")
                             : t("From any account in your name")
-                          : t("From any account")}
+                          : key === "panda"
+                            ? t("From any bank account")
+                            : t("From any account")}
                       </Text>
                       <YStack gap="s3_5">
                         {fiatCurrencies.map((item) => {

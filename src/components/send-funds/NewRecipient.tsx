@@ -28,6 +28,7 @@ import {
   sortCode,
   text,
   ukAccount,
+  usAccount,
   validator,
   wireReference,
   type FieldConfig,
@@ -42,7 +43,7 @@ import { EyeOff } from "../../generated/icons/EyeOff";
 import { Info } from "../../generated/icons/Info";
 import { Landmark } from "../../generated/icons/Landmark";
 import { Zap } from "../../generated/icons/Zap";
-import { bridgeRails, isValidCurrency } from "../../utils/currencies";
+import { bridgeRails, isValidCurrency, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix";
 import queryClient from "../../utils/queryClient";
@@ -67,7 +68,7 @@ export default function NewRecipient() {
   const [amount, setAmount] = useState<string>();
 
   const currencyKey = typeof currency === "string" ? currency : "";
-  const build = forms[currencyKey];
+  const build = (provider === "panda" ? pandaForms : forms)[currencyKey];
 
   const allFields = build ? supersetFields(build) : [];
   const variantField = allFields.find((field) => field.variant);
@@ -124,7 +125,7 @@ export default function NewRecipient() {
       if (stripped.account_documentNumber) {
         stripped.account_documentNumber = stripped.account_documentNumber.replaceAll(/\D/g, "");
       }
-      const payload = { currency: currencyKey, ...nest(stripped) };
+      const payload = { currency: currencyKey, ...(provider === "panda" && { provider }), ...nest(stripped) };
       createMutation.mutate(payload as Parameters<typeof createExternalAccount>[0]);
     },
   });
@@ -622,6 +623,55 @@ function supersetFields(build: (d: { ownerType?: string; variant?: string }) => 
   }
   return [...all.values()];
 }
+
+const pandaForms: Record<string, (d: { ownerType?: string; variant?: string }) => FieldConfig[]> = {
+  USD: ({ ownerType }) => [
+    {
+      path: "rail",
+      label: "Transfer type",
+      placeholder: "Select",
+      kind: "option",
+      variant: true,
+      options: [
+        { value: "ach", icon: Landmark, ...pandaRails.ach },
+        { value: "wire", icon: Zap, ...pandaRails.wire },
+      ],
+    },
+    ownerTypeSelect,
+    ...nameFields(ownerType),
+    {
+      path: "accountNumber",
+      label: "Account number",
+      placeholder: "Enter beneficiary's account number",
+      kind: "text",
+      validate: usAccount,
+    },
+    {
+      path: "routingNumber",
+      label: "Routing number",
+      placeholder: "Enter beneficiary's routing number",
+      kind: "text",
+      validate: routing,
+    },
+    {
+      path: "checkingOrSavings",
+      label: "Account type",
+      placeholder: "Select",
+      kind: "select",
+      options: [
+        { value: "checking", label: "Checking" },
+        { value: "savings", label: "Savings" },
+      ],
+    },
+    { ...bankName, optional: true },
+    ...addressFields({ requireStatePostal: true }),
+  ],
+  MXN: ({ ownerType }) => [
+    ownerTypeSelect,
+    ...nameFields(ownerType),
+    { path: "clabe", label: "CLABE", placeholder: "Enter beneficiary's 18-digit CLABE", kind: "text", validate: clabe },
+  ],
+};
 
 function getSteps(fields: FieldConfig[]): Step[] {
   const optionSteps = fields

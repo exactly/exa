@@ -62,20 +62,16 @@ export default function Ramp() {
   const { currency, provider } = useLocalSearchParams();
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
-  const typedProvider = provider === "bridge" || provider === "manteca" ? provider : undefined;
+  const typedProvider = provider === "bridge" || provider === "manteca" || provider === "panda" ? provider : undefined;
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
 
   const { data, isPending, isError } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
     queryFn: () =>
-      getRampQuote(
-        typedProvider === "bridge"
-          ? ({ provider: "bridge", currency: typedCurrency, direction: "onramp" } as Parameters<typeof getRampQuote>[0])
-          : ({ provider: "manteca", currency: typedCurrency, direction: "onramp" } as Parameters<
-              typeof getRampQuote
-            >[0]),
-      ),
+      getRampQuote({ provider: typedProvider, currency: typedCurrency, direction: "onramp" } as Parameters<
+        typeof getRampQuote
+      >[0]),
     enabled: !!typedCurrency && !!typedProvider,
     refetchInterval: 30_000,
     staleTime: 10_000,
@@ -112,6 +108,7 @@ export default function Ramp() {
   const qrCode = useMemo(() => {
     if (!pixDeposit) return;
     if (pixDeposit.network === "PIX-BR") return pixDeposit.brCode;
+    if (!("merchantCity" in pixDeposit) || !pixDeposit.merchantCity || !pixDeposit.postalCode) return;
     try {
       return createStatic({
         merchantAccountInfo: { key: pixDeposit.pixKey },
@@ -257,7 +254,7 @@ export default function Ramp() {
                       })}
                     </Text>
                   )}
-                  {typedProvider === "bridge" && (
+                  {typedProvider !== "manteca" && (
                     <Text color="uiNeutralPlaceholder" subHeadline>
                       {t("Copy and share your account details to receive transfers into your Exa account in USDC.")}
                     </Text>

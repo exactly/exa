@@ -36,20 +36,21 @@ export default function Recipients() {
   const router = useRouter();
   const insets = useInsets();
   const { currency, provider } = useLocalSearchParams();
+  const panda = provider === "panda" ? provider : undefined;
 
   const {
     data: allRecipients,
     isPending,
     isError,
   } = useQuery({
-    queryKey: ["ramp", "external-accounts"],
-    queryFn: listExternalAccounts,
+    queryKey: ["ramp", "external-accounts", panda],
+    queryFn: () => listExternalAccounts(panda),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: deleteExternalAccount,
+    mutationFn: (id: string) => deleteExternalAccount(id, panda),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
+      queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts", panda] }).catch(reportError);
       toast.success(t("Contact deleted"), { duration: 2000 });
     },
     meta: {
@@ -65,7 +66,7 @@ export default function Recipients() {
     },
   });
 
-  if (typeof currency !== "string" || !isValidCurrency(currency) || provider !== "bridge") {
+  if (typeof currency !== "string" || !isValidCurrency(currency) || (provider !== "bridge" && !panda)) {
     return <Redirect href="/send-funds" />;
   }
 
@@ -167,12 +168,16 @@ export default function Recipients() {
                           params: { currency, provider, contactId: recipient.id },
                         });
                       }}
-                      onEdit={() => {
-                        router.push({
-                          pathname: "/send-funds/edit-recipient",
-                          params: { id: recipient.id, currency, provider },
-                        });
-                      }}
+                      onEdit={
+                        panda
+                          ? undefined
+                          : () => {
+                              router.push({
+                                pathname: "/send-funds/edit-recipient",
+                                params: { id: recipient.id, currency, provider },
+                              });
+                            }
+                      }
                       onDelete={() => {
                         deleteMutation.mutate(recipient.id);
                       }}
@@ -199,7 +204,7 @@ function RecipientRow({
   deleting: boolean;
   fallbackBank: string;
   onDelete: () => void;
-  onEdit: () => void;
+  onEdit?: () => void;
   onSelect: () => void;
   recipient: { addressValid?: boolean; bankName?: string; id: string; ownerName: string };
 }) {
@@ -259,18 +264,20 @@ function RecipientRow({
           paddingTop="s6"
           paddingHorizontal="s5"
         >
-          <Button
-            primary
-            onPress={() => {
-              setOpen(false);
-              onEdit();
-            }}
-          >
-            <Button.Text>{t("Edit contact")}</Button.Text>
-            <Button.Icon>
-              <PencilLine size={20} />
-            </Button.Icon>
-          </Button>
+          {onEdit && (
+            <Button
+              primary
+              onPress={() => {
+                setOpen(false);
+                onEdit();
+              }}
+            >
+              <Button.Text>{t("Edit contact")}</Button.Text>
+              <Button.Icon>
+                <PencilLine size={20} />
+              </Button.Icon>
+            </Button>
+          )}
           <Text
             emphasized
             footnote

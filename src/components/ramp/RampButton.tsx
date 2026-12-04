@@ -24,7 +24,7 @@ export default function RampButton({
   currency: string;
   direction: "offramp" | "onramp";
   network?: string;
-  provider: "bridge" | "manteca";
+  provider: "bridge" | "manteca" | "panda";
   status: "ACTIVE" | "CONTACT_SUPPORT" | "NOT_AVAILABLE" | "NOT_STARTED" | "ONBOARDING";
 }) {
   const business = useIsBusiness();
@@ -104,7 +104,7 @@ export default function RampButton({
   const shortName = t(info?.shortName ?? currency);
   const method = currency in bridgeMethods ? bridgeMethods[currency as keyof typeof bridgeMethods] : undefined;
   const title =
-    provider === "bridge" && method
+    provider !== "manteca" && method
       ? t("{{currency}} via {{method}}", { currency: shortName, method: t(method) })
       : !offramp && provider === "manteca" && currency === "USD"
         ? t("{{currency}} from Argentina", { currency: shortName })
