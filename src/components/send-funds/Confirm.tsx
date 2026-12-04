@@ -544,7 +544,7 @@ export default function Confirm() {
     refetchInterval: deficit ? quoteValidity / 3 : false,
     notifyOnChangeProps: [],
   });
-  const { sendCalls, submitted } = useSend(payChain, { spend });
+  const { sendCalls, submitted, ownerSent } = useSend(payChain, { spend });
   const {
     mutate: send,
     data: receipt,
@@ -1473,11 +1473,13 @@ export default function Confirm() {
             hash={execution?.hash ?? hash}
             chainId={payChain}
             fee={
-              sponsored || ownerPays
-                ? undefined
-                : networkFeeUSD === undefined
-                  ? "—"
-                  : `$${networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              ownerSent
+                ? t("Paid by your wallet")
+                : sponsored
+                  ? undefined
+                  : networkFeeUSD === undefined || ownerPays
+                    ? "—"
+                    : `$${networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
             }
           />
         )}

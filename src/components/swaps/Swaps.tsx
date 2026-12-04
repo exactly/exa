@@ -781,7 +781,7 @@ export default function Swaps() {
       : undefined;
   const deficit = estimate?.shortfall;
   const insufficientGas = !!deficit;
-  const { sendCalls } = useSend(fromChain, { spend: routed ? routedSwap?.spend : proposalSpend });
+  const { sendCalls, ownerSent } = useSend(fromChain, { spend: routed ? routedSwap?.spend : proposalSpend });
 
   const duration =
     route &&
@@ -796,6 +796,7 @@ export default function Swaps() {
     fromAmount: bigint;
     fromToken?: Token;
     networkFeeUSD?: number;
+    ownerPays?: boolean;
     toAmount: bigint;
     tool: string;
     toToken?: Token;
@@ -831,6 +832,7 @@ export default function Swaps() {
         fromAmount,
         fromToken: fromToken?.token,
         networkFeeUSD,
+        ownerPays: estimate?.owner,
         toAmount,
         toToken: toToken?.token,
         tool,
@@ -1473,9 +1475,13 @@ export default function Swaps() {
           chainId={fromChain}
           completed={!!fromToken?.external || crossChain}
           fee={
-            resultRef.current.networkFeeUSD
-              ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-              : undefined
+            ownerSent
+              ? t("Paid by your wallet")
+              : resultRef.current.ownerPays
+                ? "—"
+                : resultRef.current.networkFeeUSD
+                  ? `$${resultRef.current.networkFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : undefined
           }
           hash={executionHash ?? receipt?.transactionHash}
           onClose={() => {

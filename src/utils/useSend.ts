@@ -3,9 +3,11 @@ import { useId, useState } from "react";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import { useSendCalls } from "wagmi";
 
+import chain from "@exactly/common/generated/chain";
+
 import queryClient from "./queryClient";
 import exa from "./wagmi/exa";
-import waitForCalls from "./waitForCalls";
+import waitForCalls, { UO_MAGIC_ID } from "./waitForCalls";
 
 import type { Spend } from "./lifi";
 import type { Address, Hex } from "viem";
@@ -28,7 +30,8 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
     if (result.status !== "success") throw new Error("failed to send");
     return result.receipts?.[0];
   }
-  return { sendCalls, submitted, status, queryKey };
+  const ownerSent = bundle ? chainId !== chain.id && !bundle.endsWith(UO_MAGIC_ID.slice(2)) : undefined;
+  return { sendCalls, submitted, status, queryKey, ownerSent };
 }
 
 function statusOptions(id?: null | string) {
