@@ -16,8 +16,8 @@ import deployedOptions from "../../utils/deployedOptions";
 import { presentArticle } from "../../utils/intercom";
 import {
   balancesOptions,
-  isRestricted,
   isSendable,
+  isStock,
   lifiChainsOptions,
   lifiTokensOptions,
   swappable,
@@ -53,7 +53,6 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
   const { data: dismissed } = useQuery<string[]>({ queryKey: ["settings", "arrivals", address], enabled: !!address });
   const { fetchStatus } = useQuery(balancesOptions(address));
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const { isFetched: kyc } = useKYC();
   const allowlists = useAllowlists();
   const networks = [...new Set(crossChainAssets.map(({ chainId }) => chainId))].filter(
@@ -85,7 +84,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
     .filter(
       (asset) =>
         asset.usdValue > 0 &&
-        !isRestricted(country, allowlists, asset) &&
+        !isStock(allowlists, asset) &&
         (asset.chainId === chain.id
           ? allowed.has(asset.address.toLowerCase())
           : factories[networks.indexOf(asset.chainId)]?.data === true &&
