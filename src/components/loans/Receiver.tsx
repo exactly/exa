@@ -204,6 +204,7 @@ export default function Receiver() {
                             borderLeftWidth={0}
                             minHeight={44}
                             height={44}
+                            aria-label={t("Paste")}
                             onPress={() => {
                               getStringAsync()
                                 .then((text) => {
