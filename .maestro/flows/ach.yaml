@@ -15,15 +15,35 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Edit contact } }
 - tapOn: Edit contact
 - tapOn: Select
-- tapOn: Checking
+- tapOn: Savings
 - tapOn: Save changes
 - assertVisible: Contact updated
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Edit contact } }
 - tapOn: Delete contact
 - assertVisible: You don't have any contacts yet.
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- tapOn: Euros via SEPA
+- assertVisible: Send EUR using your USDC
+- tapOn: Continue
+- tapOn: Accept and continue
+- tapOn: Continue
+- tapOn: Submit
+- assertVisible: Transfer to a new beneficiary
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- tapOn: Home
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: View accounts, center: true } }
+- tapOn: View accounts
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: From any bank account, offset: 1 } }
+- tapOn: { text: Dollars via ACH or WIRE, below: From any bank account }
+- assertVisible: "USD via .*"
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "usd").depositAddresses[0].accountNumber}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- scrollUntilVisible: { element: { id: Settings }, direction: UP }
 - evalScript: ${output.deadline = Date.now() + 60000; output.deposited = undefined}
 - repeat:
     while: { true: "${output.deposited !== 100 && Date.now() < output.deadline}" }
