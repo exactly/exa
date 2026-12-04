@@ -860,13 +860,19 @@ export { APIError, type ErrorCode } from "./queryClient";
 export async function getRampProviders(countryCode?: string, redirectURL?: string) {
   await auth();
   const response = await api.ramp.$get({
-    query: { countryCode, redirectURL, include: ["bridge-on", "bridge-off", "manteca-on", "manteca-off"] },
+    query: {
+      countryCode,
+      redirectURL,
+      include: ["bridge-on", "bridge-off", "manteca-on", "manteca-off", "panda-on", "panda-off"],
+    },
   });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
-  const { manteca, bridge } = await response.json();
+  const body = await response.json();
+  const { manteca, bridge } = body;
+  const panda = "panda" in body ? body.panda : undefined;
   if (!manteca || !bridge) return badProviders();
   const sided =
     "onramp" in manteca
@@ -885,11 +891,13 @@ export async function getRampProviders(countryCode?: string, redirectURL?: strin
         kycCurrencies: "kycCurrencies" in legacy && legacy.kycCurrencies ? sides(legacy.kycCurrencies) : undefined,
         reviewCurrencies:
           "reviewCurrencies" in legacy && legacy.reviewCurrencies ? sides(legacy.reviewCurrencies) : undefined,
+        replacedCurrencies: undefined,
       },
+      panda,
     };
   }
   if (!bridge.on || !bridge.off) return badProviders();
-  return { manteca: sided, bridge: { ...bridge, on: bridge.on, off: bridge.off } };
+  return { manteca: sided, bridge: { ...bridge, on: bridge.on, off: bridge.off }, panda };
 }
 
 function badProviders(): never {
@@ -902,7 +910,7 @@ function sides<T>({ onramp, offramp }: { offramp: T; onramp: T }) {
 export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 queryClient.setQueryDefaults(["ramp", "providers"], {
   meta: {
-    events: ["ramp"],
+    events: ["kyc", "ramp"],
     persist: ({ bridge, ...providers }: RampProviders) => ({
       ...providers,
       bridge: {
@@ -1078,15 +1086,16 @@ export async function startOfframp(
   return response.json();
 }
 
-export async function listExternalAccounts() {
+export async function listExternalAccounts(provider?: "panda") {
   await auth();
-  const response = await api.ramp["external-account"].$get();
+  const response = await api.ramp["external-account"].$get({ query: { provider } });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
   return response.json();
 }
+queryClient.setQueryDefaults(["ramp", "external-accounts"], { meta: { events: ["ramp"] } });
 
 export async function createExternalAccount(
   input: InferRequestType<(typeof api.ramp)["external-account"]["$post"]>["json"],
@@ -1113,9 +1122,9 @@ export async function updateExternalAccount(
   return response.json();
 }
 
-export async function deleteExternalAccount(id: string) {
+export async function deleteExternalAccount(id: string, provider?: "panda") {
   await auth();
-  const response = await api.ramp["external-account"][":id"].$delete({ param: { id } });
+  const response = await api.ramp["external-account"][":id"].$delete({ param: { id }, query: { provider } });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("DELETE", response, code);
