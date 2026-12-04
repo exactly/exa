@@ -19,11 +19,13 @@ import { bridgeMethods, isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, deleteExternalAccount, listExternalAccounts } from "../../utils/server";
+import { APIError, deleteExternalAccount, getRampProviders, listExternalAccounts, origin } from "../../utils/server";
 import useInsets from "../../utils/useInsets";
+import useIsBusiness from "../../utils/useIsBusiness";
 import AddFundsOption from "../add-funds/AddFundsOption";
 import Blocky from "../shared/Blocky";
 import IconButton from "../shared/IconButton";
+import InfoAlert from "../shared/InfoAlert";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
@@ -36,20 +38,35 @@ export default function Recipients() {
   const router = useRouter();
   const insets = useInsets();
   const { currency, provider } = useLocalSearchParams();
+  const panda = provider === "panda" ? provider : undefined;
+  const business = useIsBusiness();
+  const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
+  const redirectURL = `${origin}/send-funds`;
+  const { data: providers } = useQuery({
+    queryKey: ["ramp", "providers", countryCode, redirectURL],
+    queryFn: () => getRampProviders(countryCode, redirectURL),
+    enabled: provider === "bridge" && (business || !!countryCode),
+  });
+  const replaced =
+    provider === "bridge" &&
+    typeof currency === "string" &&
+    !!providers &&
+    "replacedCurrencies" in providers.bridge &&
+    !!(providers.bridge.replacedCurrencies?.offramp as readonly string[] | undefined)?.includes(currency);
 
   const {
     data: allRecipients,
     isPending,
     isError,
   } = useQuery({
-    queryKey: ["ramp", "external-accounts"],
-    queryFn: listExternalAccounts,
+    queryKey: ["ramp", "external-accounts", panda],
+    queryFn: () => listExternalAccounts(panda),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: deleteExternalAccount,
+    mutationFn: (id: string) => deleteExternalAccount(id, panda),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
+      queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts", panda] }).catch(reportError);
       toast.success(t("Contact deleted"), { duration: 2000 });
     },
     meta: {
@@ -65,7 +82,7 @@ export default function Recipients() {
     },
   });
 
-  if (typeof currency !== "string" || !isValidCurrency(currency) || provider !== "bridge") {
+  if (typeof currency !== "string" || !isValidCurrency(currency) || (provider !== "bridge" && !panda)) {
     return <Redirect href="/send-funds" />;
   }
 
@@ -99,12 +116,18 @@ export default function Recipients() {
         <ScrollView flex={1} contentContainerStyle={{ paddingBottom: insets.bottom + getTokens().space.s4.val }}>
           <YStack flex={1} gap="s5">
             <YStack gap="s3_5">
+              {replaced && (
+                <InfoAlert title={t("These contacts are being replaced. New contacts use the new option.")} />
+              )}
               <AddFundsOption
                 icon={<Settings size={24} color="iconBrandDefault" />}
                 title={t("Transfer to a new beneficiary")}
                 subtitle={method ? t("Via {{method}}", { method: t(method) }) : t("Add new beneficiary")}
                 onPress={() => {
-                  router.push({ pathname: "/send-funds/new-recipient", params: { currency, provider } });
+                  router.push({
+                    pathname: "/send-funds/new-recipient",
+                    params: { currency, provider: replaced ? "panda" : provider },
+                  });
                 }}
               />
               {currency === "BRL" && (
@@ -116,7 +139,10 @@ export default function Recipients() {
                     icon={<QrCode size={24} color="iconBrandDefault" />}
                     title={t("Scan QR code")}
                     onPress={() => {
-                      router.push({ pathname: "/send-funds/new-recipient", params: { currency, provider, scan: "1" } });
+                      router.push({
+                        pathname: "/send-funds/new-recipient",
+                        params: { currency, provider, scan: "1" },
+                      });
                     }}
                   />
                 </>
@@ -159,7 +185,14 @@ export default function Recipients() {
                       deleting={deleteMutation.isPending && deleteMutation.variables === recipient.id}
                       onSelect={() => {
                         if (recipient.addressValid === false) {
-                          toast.warning(t("This contact needs review before you can send."), { duration: 3000 });
+                          toast.warning(
+                            "inReview" in recipient
+                              ? t("Your bank details are under review. Try again later.")
+                              : panda
+                                ? t("These bank details can't be used. Contact support.")
+                                : t("This contact needs review before you can send."),
+                            { duration: 3000 },
+                          );
                           return;
                         }
                         router.push({
@@ -167,12 +200,16 @@ export default function Recipients() {
                           params: { currency, provider, contactId: recipient.id },
                         });
                       }}
-                      onEdit={() => {
-                        router.push({
-                          pathname: "/send-funds/edit-recipient",
-                          params: { id: recipient.id, currency, provider },
-                        });
-                      }}
+                      onEdit={
+                        panda && currency !== "USD"
+                          ? undefined
+                          : () => {
+                              router.push({
+                                pathname: "/send-funds/edit-recipient",
+                                params: { id: recipient.id, currency, provider },
+                              });
+                            }
+                      }
                       onDelete={() => {
                         deleteMutation.mutate(recipient.id);
                       }}
@@ -199,7 +236,7 @@ function RecipientRow({
   deleting: boolean;
   fallbackBank: string;
   onDelete: () => void;
-  onEdit: () => void;
+  onEdit?: () => void;
   onSelect: () => void;
   recipient: { addressValid?: boolean; bankName?: string; id: string; ownerName: string };
 }) {
@@ -259,18 +296,20 @@ function RecipientRow({
           paddingTop="s6"
           paddingHorizontal="s5"
         >
-          <Button
-            primary
-            onPress={() => {
-              setOpen(false);
-              onEdit();
-            }}
-          >
-            <Button.Text>{t("Edit contact")}</Button.Text>
-            <Button.Icon>
-              <PencilLine size={20} />
-            </Button.Icon>
-          </Button>
+          {onEdit && (
+            <Button
+              primary
+              onPress={() => {
+                setOpen(false);
+                onEdit();
+              }}
+            >
+              <Button.Text>{t("Edit contact")}</Button.Text>
+              <Button.Icon>
+                <PencilLine size={20} />
+              </Button.Icon>
+            </Button>
+          )}
           <Text
             emphasized
             footnote

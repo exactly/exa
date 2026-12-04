@@ -31,7 +31,7 @@ const targets: Record<Kind, readonly (readonly string[])[]> = {
     ["ramp", "providers"],
   ],
   proposals: [["activity"], ["proposal"], ["proposals"], ...onchain],
-  ramp: [["activity"], ["ramp", "providers"]],
+  ramp: [["activity"], ["ramp", "external-accounts"], ["ramp", "providers"], ["ramp", "quote"]],
 };
 const everything = [...new Set(Object.values(targets).flat())];
 const unauthenticated = [["proposal"], ["proposals"], ...onchain];

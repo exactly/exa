@@ -26,6 +26,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import routeErrors from "../../utils/routeErrors";
 import { APIError, updateExternalAccount } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -80,9 +81,15 @@ export default function EditRecipient() {
   const updateMutation = useMutation({
     mutationFn: (input: Parameters<typeof updateExternalAccount>[1]) =>
       updateExternalAccount(typeof id === "string" ? id : "", input),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
-      toast.success(t("Contact updated"), { duration: 2000 });
+      if ("inReview" in updated) {
+        toast.success(t("Your new bank details are under review. This contact updates once they're approved."), {
+          duration: 3000,
+        });
+      } else {
+        toast.success(t("Contact updated"), { duration: 2000 });
+      }
       router.dismissTo({ pathname: "/send-funds/recipients", params: { currency, provider } });
     },
     meta: {
@@ -101,7 +108,7 @@ export default function EditRecipient() {
     onSubmit: ({ value }) => {
       if (typeof currency !== "string") return;
       const stripped = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ""));
-      const payload = { currency, ...nest(stripped) };
+      const payload = { currency, ...nest(stripped), ...(provider === "panda" && { provider }) };
       updateMutation.mutate(payload as Parameters<typeof updateExternalAccount>[1]);
     },
   });
@@ -249,7 +256,11 @@ export default function EditRecipient() {
 
 const errorMessages: Record<string, string> = {
   "external account not found": "This contact no longer exists",
+  "external account not supported": "This contact can't be edited. Delete it and add it again.",
   "not approved": "Your KYC isn't approved for this currency",
-  "not started": "Bridge setup incomplete",
+  ...routeErrors,
+  "not started": "Bank transfers setup incomplete",
   "no credential": "Session expired, please log in again",
+  "invalid routing number": "Routing number not found, check it and try again",
+  "withdrawal in progress": "Can't edit this contact while a withdrawal is in progress.",
 };
