@@ -1,0 +1,97 @@
+From 67380a81d07a72194757c73bde6570497785bb49 Mon Sep 17 00:00:00 2001
+From: danilo neves cruz <cruzdanilo@gmail.com>
+Date: Fri, 27 Nov 2026 20:59:48 +0000
+Subject: [PATCH] fix: snapshot the iOS app without resolving its query first
+
+Every view hierarchy read snapshots the foreground app through its XCUIApplication query, and XCTest resolves that query inside the app before it asks for the snapshot. On a simulator the resolution takes about 19 ms of every read, more as the app runs longer, and flows read the hierarchy thousands of times.
+
+The handler now asks the accessibility client for a snapshot of the app's accessibility element directly, with the attributes XCTest requests for an element snapshot and the client's default parameters, which carry the max depth the fallback sets. When that request fails, as it does right after launch before the app's accessibility server is up, the read falls back to the query, which waits for the app. It falls back the same way when an XCTest runtime lacks those private APIs or they raise. Every other element still snapshots through its query.
+---
+ .../Handlers/ViewHierarchyHandler.swift       |  2 +-
+ .../Utilities/AXClientProxy.h                 |  2 ++
+ .../Utilities/AXClientProxy.m                 | 33 ++++++++++++++++---
+ 3 files changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
+index aef947c..be28693 100644
+--- a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
++++ b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift
+@@ -284,7 +284,7 @@ struct ViewHierarchyHandler: HTTPHandler {
+     }
+ 
+     private func elementHierarchy(xcuiElement: XCUIElement) throws -> AXElement {
+-        let snapshot = try xcuiElement.snapshot()
++        let snapshot = try (xcuiElement as? XCUIApplication).flatMap { try? AXClientProxy.sharedClient().snapshot(application: $0) as? XCUIElementSnapshot } ?? xcuiElement.snapshot()
+         return elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil)
+     }
+ 
+diff --git a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.h b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.h
+index c1e50ca..0871329 100644
+--- a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.h
++++ b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.h
+@@ -18,4 +18,6 @@
+                                                  error:(NSError **)error
+     NS_SWIFT_NAME(snapshot(of:maxDepth:));
+ 
++- (id)snapshotForApplication:(XCUIApplication *)application error:(NSError **)error NS_SWIFT_NAME(snapshot(application:));
++
+ @end
+diff --git a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m
+index 16c2a33..5e6f245 100644
+--- a/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m
++++ b/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m
+@@ -2,6 +2,7 @@
+ #import "XCAccessibilityElement.h"
+ #import "XCUIDevice.h"
+ #import "XCAXClient_iOS.h"
++#import "XCUIApplication.h"
+ 
+ static id AXClient = nil;
+ 
+@@ -12,10 +13,14 @@ static NSArray *snapshotAttributes(void)
+     dispatch_once(&onceToken, ^{
+         Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
+         SEL selector = NSSelectorFromString(@"sanitizedElementSnapshotHierarchyAttributesForAttributes:isMacOS:");
+-        if ([snapshotClass respondsToSelector:selector]) {
+-            id (*sanitized)(id, SEL, id, BOOL) = (void *)[snapshotClass methodForSelector:selector];
+-            id result = sanitized(snapshotClass, selector, nil, NO);
+-            attributes = [result isKindOfClass:NSSet.class] ? [result allObjects] : result;
++        @try {
++            if ([snapshotClass respondsToSelector:selector]) {
++                id (*sanitized)(id, SEL, id, BOOL) = (void *)[snapshotClass methodForSelector:selector];
++                id result = sanitized(snapshotClass, selector, nil, NO);
++                attributes = [result isKindOfClass:NSSet.class] ? [result allObjects] : result;
++            }
++        } @catch (NSException *exception) {
++            attributes = nil;
+         }
+     });
+     return attributes;
+@@ -70,4 +75,24 @@ static NSArray *snapshotAttributes(void)
+     return result;
+ }
+ 
++- (id)snapshotForApplication:(XCUIApplication *)application error:(NSError **)error
++{
++    NSArray *attributes = snapshotAttributes();
++    if (!attributes || ![AXClient respondsToSelector:@selector(requestSnapshotForElement:attributes:parameters:error:)]) {
++        return nil;
++    }
++    @try {
++        id result = [AXClient requestSnapshotForElement:application.accessibilityElement
++                                             attributes:attributes
++                                             parameters:[AXClient defaultParameters]
++                                                  error:error];
++        if ([result respondsToSelector:NSSelectorFromString(@"rootElementSnapshot")]) {
++            result = [result valueForKey:@"rootElementSnapshot"];
++        }
++        return result;
++    } @catch (NSException *exception) {
++        return nil;
++    }
++}
++
+ @end
+-- 
+2.43.0
+
