@@ -20,6 +20,11 @@ env:
 - assertVisible: "032180000118359719"
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - tapOn: Reals via PIX
+- assertVisible: Bridge needs a few more details to enable BRL.
+- tapOn: Continue
+- assertVisible: Bridge verification 3
+- tapOn: Submit
+- assertVisible: BRL Account details
 - tapOn: Show QR Code
 - assertVisible: Deposit with PIX
 - tapOn: Close
