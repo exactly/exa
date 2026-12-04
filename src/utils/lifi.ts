@@ -603,8 +603,10 @@ export async function getRouteFrom({
   }
   const { estimate, transactionRequest, tool } = quote;
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest });
+  if (getAddress(estimate.approvalAddress) !== transaction.to) throw new Error("approval address mismatch");
   return {
-    ...parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest }),
+    ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
     tool,
     exchange: quote.includedSteps.find(({ type }) => type === "swap")?.tool,
