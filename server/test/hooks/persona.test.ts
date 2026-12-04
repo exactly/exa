@@ -1290,7 +1290,7 @@ describe("business representative", () => {
     vi.spyOn(panda, "createCard");
     vi.spyOn(panda, "createCompanyUser");
     vi.spyOn(panda, "getCards").mockResolvedValue([]);
-    vi.spyOn(panda, "getCompany").mockResolvedValue({ address });
+    vi.spyOn(panda, "getCompany").mockResolvedValue({ address, name: "Company" });
     vi.spyOn(panda, "getCompanyApplication");
     vi.spyOn(panda, "getCompanyUsers");
     vi.spyOn(panda, "updateCompanyUser").mockImplementation((id) => Promise.resolve({ ...user, id, address }));
