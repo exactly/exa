@@ -113,12 +113,15 @@ appId: ${APP_ID ?? "app.exactly"}
       - inputText: "1234"
       - tapOn: Continue
       - tapOn: Economic activity
-      - inputText: "Science\tTravel\t<\t<"
+      - inputText: Science
+      - pressKey: enter
+      - inputText: "\tTravel\t<\t<"
       - scrollUntilVisible: { element: Continue }
       - tapOn: Continue
       - scrollUntilVisible: { element: Select }
       - tapOn: Select
       - inputText: "No"
+      - pressKey: enter
       - scrollUntilVisible: { element: Continue }
       - tapOn: Continue
       - tapOn: I certify that.*
