@@ -53,9 +53,14 @@ export const street = pipe(
   maxLength(35, "Must be 35 characters or less"),
 );
 export const line2 = pipe(string(), maxLength(35, "Must be 35 characters or less"));
+export const pandaStreet = pipe(string(), minLength(1, "Required"), maxLength(100, "Must be 100 characters or less"));
+export const pandaLine2 = pipe(string(), maxLength(100, "Must be 100 characters or less"));
+export const pandaCity = pipe(string(), minLength(1, "Required"), maxLength(50, "Must be 50 characters or less"));
+export const pandaPostal = pipe(string(), minLength(1, "Required"), maxLength(15, "Must be 15 characters or less"));
 export const routing = pipe(string(), regex(/^\d{9}$/, "Must be 9 numbers"));
 export const clabe = pipe(string(), regex(/^\d{18}$/, "Must be 18 numbers"));
 export const ukAccount = pipe(string(), regex(/^\d{8}$/, "Must be 8 numbers"));
+export const usAccount = pipe(string(), regex(/^\d{4,17}$/, "Must be 4 to 17 numbers"));
 export const sortCode = pipe(string(), regex(/^\d{6}$/, "Must be 6 numbers"));
 export const achReference = pipe(
   string(),
@@ -89,7 +94,8 @@ export const countryOptions = countryCodes.map((code) => ({ value: code, label: 
 export function addressFields({
   optionalGroup = false,
   requireStatePostal = false,
-}: { optionalGroup?: boolean; requireStatePostal?: boolean } = {}): FieldConfig[] {
+  panda = false,
+}: { optionalGroup?: boolean; panda?: boolean; requireStatePostal?: boolean } = {}): FieldConfig[] {
   return [
     {
       path: "address_streetLine1",
@@ -97,7 +103,7 @@ export function addressFields({
       placeholder: "Enter address",
       kind: "text",
       optional: optionalGroup,
-      validate: street,
+      validate: panda ? pandaStreet : street,
     },
     {
       path: "address_streetLine2",
@@ -105,7 +111,7 @@ export function addressFields({
       placeholder: "Optional second line",
       kind: "text",
       optional: true,
-      validate: line2,
+      validate: panda ? pandaLine2 : line2,
     },
     {
       path: "address_city",
@@ -113,7 +119,7 @@ export function addressFields({
       placeholder: "Enter city",
       kind: "text",
       optional: optionalGroup,
-      validate: text,
+      validate: panda ? pandaCity : text,
     },
     {
       path: "address_country",
@@ -139,7 +145,7 @@ export function addressFields({
       kind: "text",
       autoCapitalize: "characters",
       optional: optionalGroup || !requireStatePostal,
-      validate: text,
+      validate: panda ? pandaPostal : text,
     },
   ];
 }
