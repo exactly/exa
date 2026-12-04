@@ -23,6 +23,7 @@ import {
   NodeClient,
   nodeContextIntegration,
   requestDataIntegration,
+  setContext,
   setCurrentClient,
   setTag,
   setUser,
@@ -129,7 +130,7 @@ import createOnesignal from "../../utils/onesignal";
 import createPanda, * as Panda from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
-import createSardine, { session } from "../../utils/sardine";
+import createSardine, { ramp, session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import traceClient, { type CallFrame } from "../../utils/traceClient";
@@ -13023,6 +13024,530 @@ describe("dispute", () => {
   });
 });
 
+describe("payment routes", () => {
+  beforeAll(async () => {
+    await database.update(credentials).set({ pandaId: "cred" }).where(eq(credentials.id, "cred"));
+  });
+
+  it("returns ok on microDeposit", async () => {
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: { resource: "microDeposit", action: "created", body: { id: "route-id" }, id: "webhook-id" },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each(["created", "updated"])("publishes a ramp event when a route is %s", async (action) => {
+    const events = await listen(account);
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action,
+        body: { ...activeRoute("route-id", "hook-pa-7"), userId: "cred" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the company ramps when its route changes", async () => {
+    const events = await listen(account);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    const getCompany = vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "cred",
+      name: "Company",
+    });
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action: "updated",
+        body: { id: "route-id", userId: null, companyId: "company", status: "deactivated" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+    expect(getCompany).toHaveBeenCalledExactlyOnceWith("company");
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the ramps of a company without a panda customer", async () => {
+    const companyAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x5e7"), y: zeroHash });
+    await database.insert(credentials).values({
+      id: "route-company",
+      publicKey: new Uint8Array(),
+      account: companyAccount,
+      factory: exaAccountFactoryAddress,
+    });
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "route-company",
+      name: "Company",
+    });
+    const events = await listen(companyAccount);
+    const getPaymentAccounts = vi.spyOn(panda, "getPaymentAccounts");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action: "updated",
+        body: { ...activeRoute("route-id", "hook-pa-7"), userId: null, companyId: "company" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(getPaymentAccounts).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unknown user", { userId: "unknown" }],
+    ["no user or company", {}],
+  ])("ignores a route change for %s", async (_, body) => {
+    const getCompany = vi.spyOn(panda, "getCompany");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: { resource: "paymentRoute", action: "updated", body: { id: "route-id", ...body }, id: "webhook-id" },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompany).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
+describe("transfer", () => {
+  const companyAddress = {
+    line1: "1 Main St",
+    city: "Springfield",
+    region: "IL",
+    postalCode: "62701",
+    countryCode: "US",
+  };
+  const transferAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x7a7"), y: zeroHash });
+  const onramp = {
+    header: { signature: "panda-signature" },
+    json: {
+      resource: "transactionTransfer",
+      action: "created",
+      id: "transfer-webhook",
+      body: {
+        id: "transfer-onramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "100.00", currency: "usd" },
+          destination: { amount: "99.50", currency: "usdc" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+  const offramp = {
+    ...onramp,
+    json: {
+      ...onramp.json,
+      body: {
+        id: "transfer-offramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "50.00", currency: "usdc" },
+          destination: { amount: "49.75", currency: "usd" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+
+  const payoutBody = {
+    id: "payout",
+    transfer: {
+      ...offramp.json.body.transfer,
+      destination: {
+        ...offramp.json.body.transfer.destination,
+        address: { type: "paymentAccount", id: "transfer-account" },
+      },
+    },
+  } as const;
+
+  beforeAll(async () => {
+    await database.insert(credentials).values({
+      id: "transfer-cred",
+      publicKey: new Uint8Array(),
+      account: transferAccount,
+      factory: exaAccountFactoryAddress,
+      pandaId: "transfer-user",
+      source: "transfer-source",
+    });
+  });
+
+  beforeEach(() => {
+    sardine.customer.mockClear();
+    segment.track.mockClear();
+  });
+
+  it("notifies received onramp funds", async () => {
+    const response = await appClient.index.$post(onramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Funds received"),
+      contents: t("We received your {{amount}} {{asset}} transfer.", { amount: f("100.00"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/created", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(setUser).toHaveBeenCalledWith({ id: transferAccount });
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("notifies offramp in progress", async () => {
+    const response = await appClient.index.$post(offramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdrawal in progress"),
+      contents: t("Your funds are on the way to your bank"),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/created", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(setContext).toHaveBeenCalledWith("panda", {
+      id: "transfer-webhook",
+      resource: "transactionTransfer",
+      action: "created",
+      body: { id: "transfer-offramp", status: "processing" },
+    });
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("tracks settled onramp", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Deposited funds"),
+      contents: t("{{amount}} {{asset}} deposited", { amount: f("99.50"), asset: "USDC" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "onramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-onramp",
+        usdc: 99.5,
+        fiat: { amount: 100, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      messageId: "transfer-onramp",
+      event: "Onramp",
+      properties: { currency: "usd", amount: 100, provider: "panda", source: "transfer-source", usdcAmount: 99.5 },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("tracks settled offramp", async () => {
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        action: "completed",
+        body: { ...offramp.json.body, transfer: { ...offramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{asset}} withdrawn", { amount: f("49.75"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "offramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-offramp",
+        usdc: 50,
+        fiat: { amount: 49.75, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      messageId: "transfer-offramp",
+      event: "Offramp",
+      properties: { currency: "usd", amount: 49.75, provider: "panda", source: "transfer-source", usdcAmount: 50 },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("captures push and sardine failures", async () => {
+    const pushError = new Error("push");
+    const sardineError = new Error("sardine");
+    sendPushNotificationMock.mockRejectedValueOnce(pushError);
+    sardine.customer.mockRejectedValueOnce(sardineError);
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(captureException).toHaveBeenCalledWith(pushError, { level: "error" });
+      expect(captureException).toHaveBeenCalledWith(sardineError, { level: "error" });
+    });
+  });
+
+  it.each([
+    ["updated", "processing", "99.50"],
+    ["completed", "refunded", "99.50"],
+    ["completed", "settled", undefined],
+  ] as const)("skips %s %s transfer with amount %s", async (action, status, amount) => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action,
+        body: {
+          ...onramp.json.body,
+          transfer: { ...onramp.json.body.transfer, status, destination: { amount, currency: "usdc" } },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores transfers without a customer", async () => {
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("notifies company transfers", async () => {
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    const getCompany = vi
+      .spyOn(panda, "getCompany")
+      .mockResolvedValue({ address: companyAddress, externalId: "transfer-cred", name: "Company" });
+    const { transfer } = onramp.json.body;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        body: {
+          ...onramp.json.body,
+          transfer: {
+            ...transfer,
+            userId: null,
+            companyId: "company",
+            destination: { ...transfer.destination, amount: null },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+    expect(getCompany).toHaveBeenCalledExactlyOnceWith("company");
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Funds received"),
+      contents: t("We received your {{amount}} {{asset}} transfer.", { amount: f("100.00"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/created", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("skips the company application for a company payout", async () => {
+    await database.insert(credentials).values({
+      id: "transfer-business",
+      publicKey: new Uint8Array(),
+      account: deriveAddress(exaAccountFactoryAddress, { x: padHex("0xb5"), y: zeroHash }),
+      factory: exaAccountFactoryAddress,
+      salt: business,
+    });
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: companyAddress,
+      externalId: "transfer-business",
+      name: "Company",
+    });
+    const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication");
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        action: "completed",
+        body: {
+          ...payoutBody,
+          id: "business-payout",
+          transfer: {
+            ...payoutBody.transfer,
+            userId: null,
+            companyId: "company",
+            status: "settled",
+            destination: {
+              ...payoutBody.transfer.destination,
+              address: { type: "paymentAccount", id: "business-account" },
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompanyApplication).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores company transfers without an external id", async () => {
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({ address: companyAddress, externalId: null, name: "Company" });
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer: { ...transfer, companyId: "company" } } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores transfers without a user or company", async () => {
+    const getCompany = vi.spyOn(panda, "getCompany");
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompany).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("fails with unknown user", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, userId: "unknown" } },
+      },
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({ code: "user not found" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("traces every webhook of a ramp in one trace", async () => {
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const settled = (body: typeof offramp.json.body | typeof onramp.json.body) => ({
+      ...onramp.json,
+      action: "completed",
+      body: { ...body, transfer: { ...body.transfer, status: "settled" } },
+    });
+
+    const responses = await Promise.all(
+      [onramp.json, settled(onramp.json.body), offramp.json, settled(offramp.json.body)].map((json) =>
+        appClient.index.$post({ ...onramp, json: json as never }),
+      ),
+    );
+
+    expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200]);
+    expect(
+      spans
+        .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("panda.transfer."))
+        .map(({ attributes, name, status, trace_id: trace }) => ({
+          description: name,
+          op: attributes["sentry.op"],
+          status: attributes["sentry.status.message"] ?? status,
+          trace,
+          data: attributes["ramp.id"],
+        }))
+        .toSorted((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.op).localeCompare(String(b.op))),
+    ).toStrictEqual(
+      [
+        ["transfer-offramp", "processing"],
+        ["transfer-offramp", "settled"],
+        ["transfer-onramp", "processing"],
+        ["transfer-onramp", "settled"],
+      ].map(([id = "", status]) => ({
+        description: `panda.transfer.${status}`,
+        op: `panda.transfer.${status}`,
+        status: "ok",
+        trace: keccak256(toBytes(id)).slice(2, 34),
+        data: id,
+      })),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
 describe("concurrency", () => {
   let owner2: WalletClient<ReturnType<typeof http>, typeof chain, ReturnType<typeof privateKeyToAccount>>;
   let account2: Address;
@@ -17478,6 +18003,102 @@ describe("sentry events", () => {
     }
     for (const value of personal) expect(JSON.stringify(spans)).not.toContain(value);
   });
+
+  it.each([
+    [
+      "payment route",
+      {
+        resource: "paymentRoute",
+        action: "updated",
+        body: {
+          ...activeRoute("route-id", "hook-pa-7"),
+          userId: "cred",
+          source: { currency: "usd", rail: "ach" },
+          destination: { currency: "usdc", rail: "optimism", address: { type: "onchain", address: account } },
+          depositAddresses: [
+            {
+              type: "fiat",
+              rail: "ach",
+              beneficiaryName: "Jane Roe",
+              beneficiaryAddress: "742 Evergreen Terrace",
+              accountNumber: "707387634773",
+              routingNumber: "043087080",
+            },
+            { type: "fiat", rail: "mx_spei", beneficiaryName: "Jane Roe", clabeNumber: "002010077777777771" },
+            { type: "fiat", rail: "br_pix", beneficiaryName: "Jane Roe", pixKey: "jane@pix.example" },
+          ],
+        },
+        id: "webhook-id",
+      },
+      {
+        depositAddresses: [
+          {
+            type: "fiat",
+            rail: "ach",
+            beneficiaryName: "[redacted]",
+            beneficiaryAddress: "[redacted]",
+            accountNumber: "[redacted]",
+            routingNumber: "[redacted]",
+          },
+          { type: "fiat", rail: "mx_spei", beneficiaryName: "[redacted]", clabeNumber: "[redacted]" },
+          { type: "fiat", rail: "br_pix", beneficiaryName: "[redacted]", pixKey: "[redacted]" },
+        ],
+      },
+    ],
+    [
+      "micro deposit",
+      {
+        resource: "microDeposit",
+        action: "created",
+        body: { id: "route-id", originatorName: "Jane Roe", amount: "0.32" },
+        id: "webhook-id",
+      },
+      { originatorName: "[redacted]", amount: "0.32" },
+    ],
+    [
+      "transfer",
+      {
+        resource: "transactionTransfer",
+        action: "created",
+        body: {
+          id: "transfer-id",
+          transfer: {
+            userId: "cred",
+            status: "processing",
+            source: {
+              amount: "100.00",
+              currency: "usd",
+              rail: "ach",
+              originator: "Jane Roe",
+              originatorAccount: { accountNumber: "707387634773" },
+              memo: "ACH Credit Jane Roe",
+            },
+            destination: { amount: "100.00", currency: "usdc", address: { type: "onchain", address: account } },
+          },
+        },
+        id: "webhook-id",
+      },
+      {
+        transfer: {
+          source: { originator: "[redacted]", originatorAccount: "[redacted]", memo: "[redacted]", amount: "100.00" },
+        },
+      },
+    ],
+  ])("redacts bank details of a %s webhook", async (_, payload, redacted) => {
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getTransfers").mockResolvedValue([]);
+    vi.spyOn(panda, "getPaymentRoutes").mockResolvedValue([]);
+    vi.spyOn(panda, "getPaymentAccounts").mockResolvedValue([]);
+
+    const { events, spans } = await exported(payload);
+
+    expect(JSON.parse(String(served(spans)?.attributes["http.request.body.data"]?.value))).toMatchObject({
+      body: redacted,
+    });
+    for (const value of ["Jane Roe", "Evergreen", "707387634773", "002010077777777771", "jane@pix.example"]) {
+      expect(JSON.stringify({ events, spans })).not.toContain(value);
+    }
+  });
 });
 
 const personal = ["David", "Mayer", "mail@mail.com", "CiQAmdPUf"];
@@ -17944,6 +18565,7 @@ function spyRiskSpan() {
   return assessed.promise;
 }
 
+vi.mock("@sentry/core", { spy: true });
 vi.mock("@sentry/node", { spy: true });
 const pandaLogger = vi.hoisted(() => vi.fn());
 
@@ -17964,4 +18586,14 @@ afterAll(() => Promise.all([refund.close(), hookQueue.close()]));
 
 function amountHash(amount: bigint) {
   return padHex(toHex(amount), { size: 32 });
+}
+
+function activeRoute(id: string, paymentAccountId: string) {
+  return {
+    id,
+    status: "active" as const,
+    source: { currency: "usdc", rail: "optimism" },
+    destination: { currency: "usd", rail: "ach", address: { type: "paymentAccount" as const, id: paymentAccountId } },
+    depositAddresses: [{ type: "onchain" as const, rail: "optimism", address: padHex("0x1", { size: 20 }) }],
+  };
 }
