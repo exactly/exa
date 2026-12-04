@@ -1,5 +1,30 @@
 # @exactly/mobile
 
+## 1.2.70
+
+### Patch Changes
+
+- [#2254](https://github.com/exactly/exa/pull/2254) [`277ba4f`](https://github.com/exactly/exa/commit/277ba4f3af5400c024463861e2170badd62b614d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ add business onboarding slides
+
+- [#2235](https://github.com/exactly/exa/pull/2235) [`7117b32`](https://github.com/exactly/exa/commit/7117b32f0413c08f751ca37a3688447e486555d2) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🩹 expire intercom session on unauthorized
+
+- [#2096](https://github.com/exactly/exa/pull/2096) [`a18369e`](https://github.com/exactly/exa/commit/a18369e052b6d31e31769441e9e89ddb22803e38) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 wait for deposits in send list
+
+- [#2136](https://github.com/exactly/exa/pull/2136) [`074340e`](https://github.com/exactly/exa/commit/074340e0f7d3cf8525536931033b78c42a7c0d8e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 send local e2e events to spotlight only
+
+- [#2185](https://github.com/exactly/exa/pull/2185) [`4e76725`](https://github.com/exactly/exa/commit/4e76725105d311e03859f7aa4db01b8e30899841) Thanks [@patitonar](https://github.com/patitonar)! - 🩹 cap loans at quoted repay
+
+- [#2263](https://github.com/exactly/exa/pull/2263) [`e9bef2e`](https://github.com/exactly/exa/commit/e9bef2eb3be0d1783fb4fc6b0d84c530f6176101) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 redirect business passkeys to exa for business
+
+- [#2136](https://github.com/exactly/exa/pull/2136) [`81c34ce`](https://github.com/exactly/exa/commit/81c34ce24481b9e61b0d015774acca93f60311b8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 open password manager settings on backup rejection
+
+- [#2277](https://github.com/exactly/exa/pull/2277) [`5d14222`](https://github.com/exactly/exa/commit/5d1422268d25d15d050559e8ef1344f8febf5e1e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 fix ios crash on boot reload
+
+- [#2245](https://github.com/exactly/exa/pull/2245) [`64dcd66`](https://github.com/exactly/exa/commit/64dcd66373bd52b1a5dab998265e8ff0b3e5d29b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 hide upgrade banners while upgrading
+
+- Updated dependencies [[`d2b102d`](https://github.com/exactly/exa/commit/d2b102d19fd9268a05e1bdc889576544421b0dca), [`2dd36a4`](https://github.com/exactly/exa/commit/2dd36a43f2f88cec061b24b4405cc89a22e8a51f), [`494a1dc`](https://github.com/exactly/exa/commit/494a1dc634331c686872d20f6f15989b7615bc0c), [`808a15d`](https://github.com/exactly/exa/commit/808a15dbfddfb6f44ad52b6f0cbbbda55b6f1b85), [`eeb1495`](https://github.com/exactly/exa/commit/eeb149526caf75035c11f19fea249ebc7e77ceb8)]:
+  - @exactly/server@0.10.2
+
 ## 1.2.69
 
 ### Patch Changes

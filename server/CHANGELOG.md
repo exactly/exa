@@ -1,5 +1,19 @@
 # @exactly/server
 
+## 0.10.2
+
+### Patch Changes
+
+- [#2136](https://github.com/exactly/exa/pull/2136) [`d2b102d`](https://github.com/exactly/exa/commit/d2b102d19fd9268a05e1bdc889576544421b0dca) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report authenticator model on backup rejection
+
+- [#2263](https://github.com/exactly/exa/pull/2263) [`2dd36a4`](https://github.com/exactly/exa/commit/2dd36a43f2f88cec061b24b4405cc89a22e8a51f) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 name business passkeys
+
+- [#2263](https://github.com/exactly/exa/pull/2263) [`494a1dc`](https://github.com/exactly/exa/commit/494a1dc634331c686872d20f6f15989b7615bc0c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🩹 ignore tenant origins outside app origins
+
+- [#2246](https://github.com/exactly/exa/pull/2246) [`808a15d`](https://github.com/exactly/exa/commit/808a15dbfddfb6f44ad52b6f0cbbbda55b6f1b85) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♻️ share card issuance with persona hook
+
+- [#2206](https://github.com/exactly/exa/pull/2206) [`eeb1495`](https://github.com/exactly/exa/commit/eeb149526caf75035c11f19fea249ebc7e77ceb8) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 tag business accounts in segment
+
 ## 0.10.1
 
 ### Patch Changes
