@@ -860,19 +860,21 @@ export default function Swaps() {
     ? "queued"
     : undeployed
       ? "account"
-      : routeError && !transient
-        ? classify(routeError)
-        : prepareError
-          ? (overdrawn || insufficientCollateral) && isInsufficientBalance
-            ? "balance"
-            : insufficientCollateral
-              ? "collateral"
-              : prepareError === proposalEstimateError
-                ? "estimate"
-                : stalled || (tool && denied.length < 3 && !denied.includes(tool))
-                  ? undefined
-                  : "route"
-          : undefined;
+      : route === null
+        ? "route"
+        : routeError && !transient
+          ? classify(routeError)
+          : prepareError
+            ? (overdrawn || insufficientCollateral) && isInsufficientBalance
+              ? "balance"
+              : insufficientCollateral
+                ? "collateral"
+                : prepareError === proposalEstimateError
+                  ? "estimate"
+                  : stalled || (tool && denied.length < 3 && !denied.includes(tool))
+                    ? undefined
+                    : "route"
+            : undefined;
 
   const nativeToken = lifiChains?.find((item) => item.id === fromChain)?.nativeToken;
   const fromNetworkName = lifiChains?.find((item) => item.id === fromChain)?.name;
@@ -967,7 +969,7 @@ export default function Swaps() {
     },
     onMutate() {
       resultRef.current = {
-        duration,
+        duration: duration ?? undefined,
         fromAmount,
         fromToken: fromToken?.token,
         networkFeeUSD,

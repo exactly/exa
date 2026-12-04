@@ -541,7 +541,7 @@ export async function getRouteFrom({
   toAddress: string;
   toChainId?: number;
   toTokenAddress: string;
-}): Promise<RouteFrom> {
+}): Promise<null | RouteFrom> {
   ensureConfig();
   if (!lifiURL) {
     const from = getAddress(fromTokenAddress);
@@ -603,8 +603,19 @@ export async function getRouteFrom({
   }
   const { estimate, transactionRequest, tool } = quote;
   assert(QuoteEstimate, estimate);
+  const transaction = parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest });
+  const mismatch = (reason: string, expected: bigint | string, actual: bigint | string) => {
+    reportError(new Error(reason), {
+      fingerprint: [reason],
+      extra: { chainId: request.fromChain, tool, expected: String(expected), actual: String(actual) },
+    });
+    return null;
+  };
+  if (getAddress(estimate.approvalAddress) !== transaction.to) {
+    return mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
+  }
   return {
-    ...parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest }),
+    ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
     tool,
     exchange: quote.includedSteps.find(({ type }) => type === "swap")?.tool,

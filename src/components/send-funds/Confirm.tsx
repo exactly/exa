@@ -68,6 +68,7 @@ import {
   statsOptions,
   statusOptions,
   trackable,
+  type RouteFrom,
 } from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
@@ -254,7 +255,7 @@ export default function Confirm() {
   const fromAmount = whole ? balance - gasReserve : requestedFrom;
   const destinationAmount = routed ? requestedAmount : fromAmount;
 
-  const [confirmed, setConfirmed] = useState<Awaited<ReturnType<typeof getRouteFrom>>>();
+  const [confirmed, setConfirmed] = useState<RouteFrom>();
   const [denied, setDenied] = useState<string[]>([]);
   const [enableSimulations, setEnableSimulations] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -984,22 +985,24 @@ export default function Confirm() {
       ? "route"
       : unverified
         ? "ens"
-        : routeError && !transient
-          ? classify(routeError)
-          : prepareError
-            ? stalled
-              ? undefined
-              : (reverted ??
-                (routed && tool && !outage && !estimateFailed
-                  ? denied.length < 3 && !denied.includes(tool)
-                    ? undefined
-                    : "route"
-                  : queued
-                    ? "queued"
-                    : "prepare"))
-            : destinationFailure
-              ? "quote"
-              : undefined;
+        : route === null
+          ? "route"
+          : routeError && !transient
+            ? classify(routeError)
+            : prepareError
+              ? stalled
+                ? undefined
+                : (reverted ??
+                  (routed && tool && !outage && !estimateFailed
+                    ? denied.length < 3 && !denied.includes(tool)
+                      ? undefined
+                      : "route"
+                    : queued
+                      ? "queued"
+                      : "prepare"))
+              : destinationFailure
+                ? "quote"
+                : undefined;
   const highFee = feePercent !== undefined && feePercent > 3;
   const shortfall = deficit
     ? t(
