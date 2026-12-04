@@ -121,6 +121,7 @@ import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
 import { refresh } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
+import createPanda from "../../utils/panda";
 import createPersona from "../../utils/persona";
 import publicClient, { alchemyClient } from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
@@ -5416,8 +5417,10 @@ describe("pay", () => {
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
+          panda: createPanda({ key: "panda", url: "https://panda.test" }),
           persona,
           pay,
+          redis,
         }),
       ).pay.$post({ json: { pay: "qr3" } }, { headers: { "test-credential-id": "block-pay" } });
       const executed = await appClient.index.$post(
@@ -7905,8 +7908,10 @@ describe("pay", () => {
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
+          panda: createPanda({ key: "panda", url: "https://panda.test" }),
           persona,
           pay,
+          redis,
         }),
       ).pay[":userOpHash"].$get({ param: { userOpHash: opHash } }, { headers: { "test-credential-id": "block-pay" } });
 

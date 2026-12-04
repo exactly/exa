@@ -16,6 +16,7 @@ import { Address } from "@exactly/common/validation";
 
 import createPanda from "../../utils/panda";
 import * as Panda from "../../utils/panda";
+import * as PandaRamp from "../../utils/ramps/panda";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -112,6 +113,27 @@ describe("programs", () => {
   });
 });
 
+describe("ramps", () => {
+  afterEach(() => {
+    chainMock.isBase = false;
+  });
+
+  it("quotes on the base rail on base stacks", async () => {
+    chainMock.isBase = true;
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ exchangeRate: "0.999" }));
+
+    await expect(PandaRamp.getQuote(panda, "offramp", "USD")).resolves.toStrictEqual({
+      buyRate: "0.999",
+      sellRate: "0.999",
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://panda.test/exchange-rates?sourceCurrency=usdc&sourceRail=base&destinationCurrency=usd&destinationRail=ach",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
 describe("decline reasons", () => {
   it.each([
     ["frozen card", "frozen card"],
@@ -182,6 +204,31 @@ describe("panda request", () => {
       status: 400,
       message: "invalid",
     });
+  });
+
+  it("gets a company by id", async () => {
+    const companyAddress = {
+      line1: "1 Main St",
+      city: "Springfield",
+      region: "IL",
+      postalCode: "62701",
+      countryCode: "US",
+    };
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ id: "company-id", address: companyAddress, externalId: "credential-id", name: "Company" }),
+      );
+
+    await expect(panda.getCompany("company-id")).resolves.toStrictEqual({
+      address: companyAddress,
+      externalId: "credential-id",
+      name: "Company",
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://panda.test/issuing/companies/company-id",
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("gets a company user without a phone", async () => {
@@ -558,7 +605,7 @@ describe("business application", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json({ id: "company-1", name: "Exa", address: full }));
 
-    await expect(panda.getCompany("company-1")).resolves.toStrictEqual({ address: full });
+    await expect(panda.getCompany("company-1")).resolves.toStrictEqual({ address: full, name: "Exa" });
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://panda.test/issuing/companies/company-1",
       expect.objectContaining({ method: "GET" }),
@@ -569,7 +616,9 @@ describe("business application", () => {
     const user = { email: "authorized@example.com", firstName: "Authorized", lastName: "User" };
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json({ id: "company-1", address: { ...address, line2: null, country: "" } }))
+      .mockResolvedValueOnce(
+        Response.json({ id: "company-1", name: "Exa", address: { ...address, line2: null, country: "" } }),
+      )
       .mockResolvedValueOnce(
         Response.json({
           ...user,

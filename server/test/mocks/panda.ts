@@ -21,7 +21,13 @@ const mock = vi.hoisted(() => {
         current().createCompanyApplication(...parameters),
       createCompanyUser: (...parameters: Parameters<Panda["createCompanyUser"]>) =>
         current().createCompanyUser(...parameters),
+      createPaymentRoute: (...parameters: Parameters<Panda["createPaymentRoute"]>) =>
+        current().createPaymentRoute(...parameters),
       createUser: (...parameters: Parameters<Panda["createUser"]>) => current().createUser(...parameters),
+      deletePaymentAccount: (...parameters: Parameters<Panda["deletePaymentAccount"]>) =>
+        current().deletePaymentAccount(...parameters),
+      deletePaymentRoute: (...parameters: Parameters<Panda["deletePaymentRoute"]>) =>
+        current().deletePaymentRoute(...parameters),
       getApplicationStatus: (...parameters: Parameters<Panda["getApplicationStatus"]>) =>
         current().getApplicationStatus(...parameters),
       getCard: (...parameters: Parameters<Panda["getCard"]>) => current().getCard(...parameters),
@@ -33,10 +39,15 @@ const mock = vi.hoisted(() => {
         current().getCompanyUsers(...parameters),
       getContracts: (...parameters: Parameters<Panda["getContracts"]>) => current().getContracts(...parameters),
       getNonce: (...parameters: Parameters<Panda["getNonce"]>) => current().getNonce(...parameters),
+      getPaymentAccounts: (...parameters: Parameters<Panda["getPaymentAccounts"]>) =>
+        current().getPaymentAccounts(...parameters),
+      getPaymentRoutes: (...parameters: Parameters<Panda["getPaymentRoutes"]>) =>
+        current().getPaymentRoutes(...parameters),
       getPIN: (...parameters: Parameters<Panda["getPIN"]>) => current().getPIN(...parameters),
       getProcessorDetails: (...parameters: Parameters<Panda["getProcessorDetails"]>) =>
         current().getProcessorDetails(...parameters),
       getSecrets: (...parameters: Parameters<Panda["getSecrets"]>) => current().getSecrets(...parameters),
+      getTransfers: (...parameters: Parameters<Panda["getTransfers"]>) => current().getTransfers(...parameters),
       getUser: (...parameters: Parameters<Panda["getUser"]>) => current().getUser(...parameters),
       getWebhook: (...parameters: Parameters<Panda["getWebhook"]>) => current().getWebhook(...parameters),
       getWithdrawal: (...parameters: Parameters<Panda["getWithdrawal"]>) => current().getWithdrawal(...parameters),
