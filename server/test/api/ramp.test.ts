@@ -288,6 +288,25 @@ describe("ramp api", () => {
         expect(depositSpy).not.toHaveBeenCalled();
       });
 
+      it("returns 400 and warns on an unknown manteca user status", async () => {
+        vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, status: "REVIEWING" });
+        const depositSpy = vi.spyOn(manteca, "getDepositDetails");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "ARS" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(depositSpy).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+          level: "warning",
+          fingerprint: ["{{ default }}", "user", "REVIEWING"],
+          contexts: { manteca: { field: "user", value: "REVIEWING" } },
+        });
+      });
+
       it("returns quote and deposit info for manteca ARS", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1000", sellRate: "1010" });

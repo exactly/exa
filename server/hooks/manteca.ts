@@ -6,9 +6,10 @@ import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { v5 } from "uuid";
 import {
-  array,
   boolean,
+  fallback,
   literal,
+  nullish,
   number,
   object,
   optional,
@@ -28,11 +29,12 @@ import { Address } from "@exactly/common/validation";
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import {
+  classify,
   ErrorCodes,
+  Exchange,
   findOperation,
   OrderStatus,
   SyntheticStatus,
-  UserOnboardingTasks,
   UserStatus,
   WithdrawStatus,
 } from "../utils/ramps/manteca";
@@ -62,21 +64,17 @@ const DepositDetectedData = object({
 
 const Payload = variant("event", [
   object({ event: literal("DEPOSIT_DETECTED"), data: DepositDetectedData }),
+  object({ event: literal("USER_ONBOARDING_UPDATE"), data: unknown() }),
   object({
-    event: literal("USER_ONBOARDING_UPDATE"),
+    event: literal("USER_CRIPTO_STATUS_UPDATE"), // cspell:ignore CRIPTO
     data: pipe(
       object({
-        updatedTasks: array(string()),
-        user: object({
-          id: string(),
-          numberId: string(),
-          externalId: string(),
-          exchange: string(),
-          status: picklist(UserStatus),
-          onboarding: UserOnboardingTasks,
-        }),
+        id: string(),
+        externalId: optional(string()),
+        exchange: string(),
+        status: string(),
       }),
-      transform((data) => ({ ...data, userExternalId: data.user.externalId })),
+      transform((user) => ({ ...user, userExternalId: user.externalId })),
     ),
   }),
   object({ event: literal("USER_STATUS_UPDATE"), data: unknown() }),
@@ -146,6 +144,13 @@ const Payload = variant("event", [
           updateReason: string(),
         }),
       }),
+      object({
+        type: literal("USER_BLOCKED"),
+        exchange: nullish(string()),
+        payload: object({ platform: string(), expirationDate: nullish(string()) }),
+      }),
+      object({ type: literal("USER_UNBLOCKED"), exchange: nullish(string()), payload: object({ platform: string() }) }),
+      object({ type: string(), exchange: nullish(string()) }),
     ]),
   }),
   object({
@@ -174,7 +179,20 @@ const Payload = variant("event", [
       type: string(),
     }),
   }),
-  object({ event: literal("SYSTEM_NOTICE"), data: unknown() }),
+  object({
+    event: literal("SYSTEM_NOTICE"),
+    data: fallback(
+      object({
+        type: fallback(nullish(string()), null),
+        entityType: fallback(nullish(string()), null),
+        entity: fallback(
+          nullish(object({ id: nullish(string()), externalId: nullish(string()), userExternalId: nullish(string()) })),
+          null,
+        ),
+      }),
+      { type: null, entityType: null, entity: null },
+    ),
+  }),
 ]);
 
 export default function hook({
@@ -203,14 +221,32 @@ export default function hook({
         return c.json({ code: "deprecated" }, 200);
       }
 
+      if (payload.event === "USER_ONBOARDING_UPDATE") return c.json({ code: "ok" }, 200);
+
       if (payload.event === "SYSTEM_NOTICE") {
-        captureEvent({ message: "MantecaSystemNotice", level: "info" });
+        captureEvent({
+          message: "MantecaSystemNotice",
+          level: "info",
+          fingerprint: ["{{ default }}", String(payload.data.type)],
+          contexts: { details: payload.data },
+        });
         return c.json({ code: "ok" }, 200);
       }
 
       if (payload.event === "COMPLIANCE_NOTICE") {
         // TODO evaluate send a push notification
-        captureEvent({ message: "MantecaComplianceNotice", level: "info" });
+        captureEvent({
+          message: "MantecaComplianceNotice",
+          level: "info",
+          fingerprint: ["{{ default }}", payload.data.type],
+          contexts: {
+            details: {
+              type: payload.data.type,
+              ...("exchange" in payload.data && payload.data.exchange && { exchange: payload.data.exchange }),
+              ...("payload" in payload.data && payload.data.payload),
+            },
+          },
+        });
         return c.json({ code: "ok" }, 200);
       }
 
@@ -331,28 +367,26 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           return c.json({ code: "ok" }, 200);
-        case "USER_ONBOARDING_UPDATE":
-          if (
-            payload.data.user.status === "ACTIVE" &&
-            payload.data.updatedTasks.includes("IDENTITY_VALIDATION") &&
-            payload.data.user.onboarding.IDENTITY_VALIDATION?.status === "COMPLETED"
-          ) {
+        case "USER_CRIPTO_STATUS_UPDATE": // cspell:ignore CRIPTO
+          if (classify("user", UserStatus, payload.data.status, "UNKNOWN") === "ACTIVE") {
+            const id = v5(`https://exact.ly/manteca-user/${payload.data.id}/active`, v5.URL);
             segment.track({
+              messageId: id,
               userId: account,
               event: "RampAccount",
               properties: { provider: "manteca", source: credential.source },
             });
-            onesignal
-              .sendPushNotification({
-                userId: credential.account,
-                headings: t("Fiat onramp activated"),
-                contents: t("Your fiat onramp account has been activated"),
-                idempotencyKey: v5(`https://exact.ly/manteca-user/${payload.data.user.id}/active`, v5.URL),
-              })
-              .catch((error: unknown) => captureException(error, { level: "error" }));
+            if (classify("exchange", Exchange, payload.data.exchange, "UNKNOWN") !== "BRAZIL") {
+              onesignal
+                .sendPushNotification({
+                  userId: credential.account,
+                  headings: t("Fiat onramp activated"),
+                  contents: t("Your fiat onramp account has been activated"),
+                  idempotencyKey: id,
+                })
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+            }
           }
-          return c.json({ code: "ok" }, 200);
-        default:
           return c.json({ code: "ok" }, 200);
       }
     },

@@ -244,7 +244,9 @@ export default function route({
             }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-            if (mantecaUser.status !== "ACTIVE") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            if (Manteca.classify("user", Manteca.UserStatus, mantecaUser.status, "UNKNOWN") !== "ACTIVE") {
+              return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            }
             try {
               const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = manteca.getDepositDetails(
                 query.currency,

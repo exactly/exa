@@ -236,7 +236,8 @@ export default function manteca(key: string, url: string) {
     if (!mantecaUser) {
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
-    if (mantecaUser.status === "ACTIVE") {
+    const status = classify("user", UserStatus, mantecaUser.status, "UNKNOWN");
+    if (status === "ACTIVE") {
       const exchange = mantecaUser.exchange;
       const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
         captureException(error, { level: "error" });
@@ -265,12 +266,16 @@ export default function manteca(key: string, url: string) {
         status: "ACTIVE" as const,
       };
     }
-    if (mantecaUser.status === "INACTIVE") {
+    if (status === "INACTIVE") {
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
-    const hasFailedTasks = Object.values(mantecaUser.onboarding).some(
-      (task) => task.required && task.status === "FAILED",
-    );
+    if (status === "UNKNOWN") return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+    const tasks = Object.entries(mantecaUser.onboarding).map(([step, task]) => ({
+      step,
+      required: task.required,
+      status: classify("task", onboardingTaskStatus, task.status, "IN_PROGRESS"),
+    }));
+    const hasFailedTasks = tasks.some((task) => task.required && task.status === "FAILED");
     if (hasFailedTasks) {
       captureException(new Error("has failed tasks"), {
         level: "warning",
@@ -279,8 +284,22 @@ export default function manteca(key: string, url: string) {
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
     }
-    const hasPendingTasks = Object.values(mantecaUser.onboarding).some(
-      (task) => task.required && task.status === "PENDING",
+    const repeatable = new Set<string>(["IDENTITY_VALIDATION", "TYC_ACCEPTANCE"] satisfies (keyof InferOutput<
+      typeof UserOnboardingTasks
+    >)[]);
+    const hasExpiredTasks = tasks.some(
+      (task) => task.required && task.status === "EXPIRED" && !repeatable.has(task.step),
+    );
+    if (hasExpiredTasks) {
+      captureException(new Error("has expired tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has expired tasks"],
+        contexts: { onboarding: mantecaUser.onboarding },
+      });
+      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+    }
+    const hasPendingTasks = tasks.some(
+      (task) => task.required && (task.status === "PENDING" || task.status === "EXPIRED") && repeatable.has(task.step),
     );
     if (hasPendingTasks) {
       captureException(new Error("has pending tasks"), {
@@ -289,6 +308,13 @@ export default function manteca(key: string, url: string) {
         contexts: { onboarding: mantecaUser.onboarding },
       });
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
+    }
+    if (tasks.some((task) => task.required && task.status === "PENDING")) {
+      captureException(new Error("has waiting tasks"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has waiting tasks"],
+        contexts: { onboarding: mantecaUser.onboarding },
+      });
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
@@ -436,8 +462,9 @@ export default function manteca(key: string, url: string) {
     }
 
     const mantecaUser = await getUser(account);
-    if (mantecaUser?.status === "ACTIVE") return;
-    if (mantecaUser?.status === "INACTIVE") throw new Error(ErrorCodes.MANTECA_USER_INACTIVE);
+    const status = mantecaUser && classify("user", UserStatus, mantecaUser.status, "UNKNOWN");
+    if (status === "ACTIVE") return;
+    if (status === "INACTIVE" || status === "UNKNOWN") throw new Error(ErrorCodes.MANTECA_USER_INACTIVE);
     const personaAccount = await persona.getAccount(credentialId, "manteca");
     if (!personaAccount) throw new Error(ErrorCodes.NO_PERSONA_ACCOUNT);
     const countryCode = personaAccount.attributes["country-code"];
@@ -877,11 +904,11 @@ export const BalancesResponse = object({
   updatedAt: string(),
 });
 
-const onboardingTaskStatus = ["PENDING", "COMPLETED", "FAILED", "IN_PROGRESS"] as const;
+const onboardingTaskStatus = ["PENDING", "COMPLETED", "FAILED", "IN_PROGRESS", "EXPIRED"] as const;
 const OnboardingTaskInfo = optional(
   object({
-    required: boolean(),
-    status: picklist(onboardingTaskStatus),
+    required: optional(boolean(), false),
+    status: string(),
     rejectionReason: optional(string()),
   }),
 );
@@ -889,6 +916,7 @@ export const UserOnboardingTasks = object({
   EMAIL_VALIDATION: OnboardingTaskInfo,
   IDENTITY_DECLARATION: OnboardingTaskInfo,
   BASIC_PERSONAL_DATA_DEFINITION: OnboardingTaskInfo,
+  BASIC_PERSONAL_DATA_DEFINITION_VA: OnboardingTaskInfo,
   TYC_ACCEPTANCE: OnboardingTaskInfo,
   POLITICAL_CONSTRAINTS_VALIDATION: OnboardingTaskInfo,
   SECURITY_VALIDATION: OnboardingTaskInfo,
@@ -896,6 +924,7 @@ export const UserOnboardingTasks = object({
   FEP_DOCUMENTATION_VALIDATION: OnboardingTaskInfo,
   PEP_DOCUMENTATION_VALIDATION: OnboardingTaskInfo,
   SELFIE_VALIDATION: OnboardingTaskInfo,
+  EXTERNAL_LIVENESS_VALIDATION: OnboardingTaskInfo,
   IDENTITY_VALIDATION: OnboardingTaskInfo,
 });
 
@@ -962,7 +991,7 @@ export const NewUserResponse = object({
     numberId: string(),
     externalId: optional(string()),
     sessionId: optional(string()),
-    status: picklist(["ONBOARDING", "ACTIVE", "INACTIVE"]),
+    status: string(),
     type: picklist(["INDIVIDUAL", "BUSINESS"]),
     exchange: picklist(Exchange),
     onboarding: UserOnboardingTasks,
@@ -977,7 +1006,7 @@ export const UserResponse = object({
   numberId: string(),
   externalId: optional(string()),
   sessionId: optional(string()),
-  status: picklist(UserStatus),
+  status: string(),
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
   exchange: picklist(Exchange),
   onboarding: UserOnboardingTasks,
@@ -1169,6 +1198,22 @@ export async function findOperation(hash: string | undefined) {
     if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
     throw error;
   });
+}
+
+export function classify<const T extends string, const F extends string>(
+  field: string,
+  known: readonly T[],
+  value: string,
+  otherwise: F,
+) {
+  const match = known.find((option) => option === value);
+  if (match) return match;
+  captureException(new Error("unknown manteca value"), {
+    level: "warning",
+    fingerprint: ["{{ default }}", field, value],
+    contexts: { manteca: { field, value } },
+  });
+  return otherwise;
 }
 
 export function encodeNonceKey(code: string) {
