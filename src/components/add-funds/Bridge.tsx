@@ -844,8 +844,12 @@ export default function Bridge() {
           return false;
         }
         setBridgeStatus(t("Submitting bridge transaction..."));
-        const calls = routeCalls(from, requiresApproval ? (currentAllowance ?? 0n) : maxUint256);
         const forceAtomic = is(object({ atomic: object({ status: literal("supported") }) }), sourceCapabilities);
+        const calls = routeCalls(
+          from,
+          requiresApproval ? (currentAllowance ?? 0n) : maxUint256,
+          isExaSender || forceAtomic,
+        );
         const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
           isExaSender
             ? sendCallsTx({

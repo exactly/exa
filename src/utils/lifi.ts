@@ -441,18 +441,20 @@ export type RouteFrom = {
 
 export type Spend = { amount: bigint; token: Address };
 
-export function routeCalls(route: RouteFrom, allowed: bigint) {
+export function routeCalls(route: RouteFrom, allowed: bigint, atomic = true) {
   const { amount: required, token } = route.spend;
+  const approve = (value: bigint) => ({
+    to: token,
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      functionName: "approve",
+      args: [getAddress(route.estimate.approvalAddress), value],
+    }),
+  });
   return [
-    ...(allowed >= required ? [] : allowed > 0n ? [0n, required] : [required]).map((value) => ({
-      to: token,
-      data: encodeFunctionData({
-        abi: erc20Abi,
-        functionName: "approve",
-        args: [getAddress(route.estimate.approvalAddress), value],
-      }),
-    })),
+    ...(allowed >= required ? [] : allowed > 0n ? [0n, required] : [required]).map((value) => approve(value)),
     { to: route.to, data: route.data, value: route.value },
+    ...(atomic && token !== zeroAddress ? [approve(0n)] : []),
   ];
 }
 
