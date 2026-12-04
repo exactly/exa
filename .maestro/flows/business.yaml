@@ -3,6 +3,7 @@ env:
   method: ${method ?? "webauthn"}
 ---
 - runFlow: { file: ../subflows/launch.yaml, env: { landing: Add your business details } }
+- assertVisible: Help center
 - tapOn: Continue
 - tapOn: { id: Close }
 - tapOn: Company name

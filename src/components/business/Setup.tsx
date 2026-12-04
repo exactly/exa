@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, Pressable } from "react-native";
+import { Platform } from "react-native";
 
 import { useRouter } from "expo-router";
 
@@ -10,12 +10,12 @@ import { ScrollView, XStack, YStack } from "tamagui";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 
 import Handoff from "./Handoff";
+import Help from "./Help";
 import Question from "./Question";
 import Row from "./Row";
 import Tag from "./Tag";
 import Task from "./Task";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
-import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { CircleCheck } from "../../generated/icons/CircleCheck";
 import { CircleX } from "../../generated/icons/CircleX";
 import { Clock } from "../../generated/icons/Clock";
@@ -303,20 +303,7 @@ export default function Setup() {
               </React.Fragment>
             ))}
           </YStack>
-          <Pressable
-            role="button"
-            hitSlop={15}
-            onPress={() => {
-              present().catch(reportError);
-            }}
-          >
-            <XStack alignSelf="center" alignItems="center" gap="s2">
-              <Text emphasized footnote color="interactiveBaseBrandDefault">
-                {t("Help center")}
-              </Text>
-              <ChevronRight size={16} color="interactiveBaseBrandDefault" />
-            </XStack>
-          </Pressable>
+          <Help />
         </YStack>
       </ScrollView>
       <Handoff

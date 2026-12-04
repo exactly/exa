@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { YStack } from "tamagui";
 
+import Help from "./Help";
 import documents from "../../assets/images/documents.webp";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import errorToast from "../../utils/errorToast";
@@ -34,25 +35,28 @@ export default function Intro() {
             </Text>
           </YStack>
         </YStack>
-        <Button
-          primary
-          disabled={isPending}
-          loading={isPending}
-          onPress={() => {
-            mutate(undefined, {
-              onError(error) {
-                if (error instanceof APIError && error.code === 400) return;
-                errorToast(error, t("Error verifying business"), { duration: 1000 });
-                reportError(error);
-              },
-            });
-          }}
-        >
-          <Button.Text>{t("Continue")}</Button.Text>
-          <Button.Icon>
-            <ArrowRight />
-          </Button.Icon>
-        </Button>
+        <YStack gap="s5">
+          <Button
+            primary
+            disabled={isPending}
+            loading={isPending}
+            onPress={() => {
+              mutate(undefined, {
+                onError(error) {
+                  if (error instanceof APIError && error.code === 400) return;
+                  errorToast(error, t("Error verifying business"), { duration: 1000 });
+                  reportError(error);
+                },
+              });
+            }}
+          >
+            <Button.Text>{t("Continue")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+          <Help />
+        </YStack>
       </View>
     </SafeView>
   );
