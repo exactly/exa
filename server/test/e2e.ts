@@ -78,6 +78,7 @@ import {
   PANDA_TEMPLATE,
 } from "../utils/persona";
 import { clients } from "../utils/publicClient";
+import { getCustomer } from "../utils/ramps/panda";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
@@ -404,6 +405,23 @@ describe("e2e", () => {
             });
             return credential ? c.json(credential) : c.json({ code: "no credential" }, 404);
           });
+          app.get("/e2e/panda", async (c) => {
+            const credential = await database.query.credentials.findFirst({
+              columns: { id: true, pandaId: true, salt: true },
+              where: eq(credentials.account, c.req.query("account") ?? ""),
+            });
+            const client = createPanda({
+              key: env.PANDA_API_KEY ?? "panda",
+              url: env.PANDA_API_URL ?? "https://panda.test",
+            });
+            const found = credential && (await getCustomer(client, credential));
+            if (!found) return c.json({ code: "no panda customer" }, 404);
+            return c.json(
+              await client
+                .getPaymentRoutes(found.customer)
+                .then((routes) => routes.filter(({ status }) => status === "active")),
+            );
+          });
           app.get("/e2e/card", async (c) => {
             const [card, ...rest] = await database
               .select({ id: cardsTable.id, mode: cardsTable.mode, userId: credentials.pandaId })
@@ -652,6 +670,11 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
   const users = new Map<string, User>();
   const cards = new Map<string, Card>();
   const members = new Map<string, Awaited<ReturnType<Panda["getCompanyUsers"]>>>();
+  const paymentAccounts = new Map<string, Awaited<ReturnType<Panda["getPaymentAccounts"]>>>();
+  const paymentRoutes = new Map<string, Awaited<ReturnType<Panda["getPaymentRoutes"]>>>();
+  function owner(customer: Parameters<Panda["getPaymentRoutes"]>[0]) {
+    return "userId" in customer ? customer.userId : customer.companyId;
+  }
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => {
@@ -869,6 +892,84 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
             .mockImplementation((companyId: string, filter?: { email: string }) =>
               Promise.resolve((members.get(companyId) ?? []).filter(({ email }) => !filter || email === filter.email)),
             ),
+          createPaymentAccount: vi
+            .fn()
+            .mockImplementation(
+              (
+                customer: Parameters<Panda["createPaymentAccount"]>[0],
+                account: Parameters<Panda["createPaymentAccount"]>[1],
+                nickname: string,
+              ) => {
+                const paymentAccount = { id: crypto.randomUUID(), nickname, externalFiatAccount: account };
+                paymentAccounts.set(owner(customer), [...(paymentAccounts.get(owner(customer)) ?? []), paymentAccount]);
+                return Promise.resolve(paymentAccount);
+              },
+            ),
+          createPaymentRoute: vi
+            .fn()
+            .mockImplementation(
+              (
+                customer: Parameters<Panda["createPaymentRoute"]>[0],
+                route: Parameters<Panda["createPaymentRoute"]>[1],
+              ) => {
+                const id = crypto.randomUUID();
+                const created = {
+                  ...route,
+                  id,
+                  status: "active" as const,
+                  depositAddresses:
+                    route.source.currency === "mxn"
+                      ? [{ type: "fiat" as const, rail: "mx_spei", clabeNumber: "032180000118359719" }] // cspell:ignore clabe
+                      : route.source.currency === "brl"
+                        ? [{ type: "fiat" as const, rail: "br_pix", pixKey: "3fa85f64-5717-4562-b3fc-2c963f66afa6" }]
+                        : route.source.currency === "usd"
+                          ? (["ach", "wire"] as const).map((rail) => ({
+                              type: "fiat" as const,
+                              rail,
+                              accountNumber: "900000000002",
+                              routingNumber: "101019644",
+                              beneficiaryName: "Test User",
+                              beneficiaryAddress: "123 Test St, New York, NY 10001",
+                              beneficiaryBankName: "Lead Bank",
+                              beneficiaryBankAddress: "1801 Main St, Kansas City, MO 64108",
+                            }))
+                          : [
+                              {
+                                type: "onchain" as const,
+                                rail: route.source.rail,
+                                address: getAddress(slice(keccak256(toBytes(id)), 12)),
+                              },
+                            ],
+                };
+                paymentRoutes.set(owner(customer), [...(paymentRoutes.get(owner(customer)) ?? []), created]);
+                return Promise.resolve(created);
+              },
+            ),
+          deletePaymentAccount: vi.fn().mockImplementation((id: string) => {
+            for (const [userId, list] of paymentAccounts) {
+              paymentAccounts.set(
+                userId,
+                list.filter((account) => account.id !== id),
+              );
+            }
+            return Promise.resolve({});
+          }),
+          deletePaymentRoute: vi.fn().mockImplementation((id: string) => {
+            for (const route of [...paymentRoutes.values()].flat()) if (route.id === id) route.status = "deleted";
+            return Promise.resolve({});
+          }),
+          getExchangeRate: vi.fn().mockResolvedValue({ exchangeRate: "1" }),
+          getPaymentAccounts: vi
+            .fn()
+            .mockImplementation((customer: Parameters<Panda["getPaymentAccounts"]>[0]) =>
+              Promise.resolve(paymentAccounts.get(owner(customer)) ?? []),
+            ),
+          getPaymentRoutes: vi
+            .fn()
+            .mockImplementation((customer: Parameters<Panda["getPaymentRoutes"]>[0]) =>
+              Promise.resolve(paymentRoutes.get(owner(customer)) ?? []),
+            ),
+          getTransfers: vi.fn().mockResolvedValue([]),
         }),
       };
       return Object.assign(mocked, { program: () => mocked, tenants: () => original.served() });
@@ -1168,6 +1269,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
         const rate = { BRL: "5.4", EUR: "0.9", GBP: "0.8", MXN: "18", USD: "1.0", USDC: "1.0", USDT: "1.0" }[to];
         return Promise.resolve({ buyRate: rate, sellRate: rate });
       }),
+      getVirtualAccounts: vi.fn().mockResolvedValue([]),
       listExternalAccounts: vi
         .fn()
         .mockImplementation((customerId: string) => Promise.resolve(accounts.get(customerId) ?? [])),
