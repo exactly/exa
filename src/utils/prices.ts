@@ -41,8 +41,17 @@ export function useHistory(
         const args = query?.queryKey[1].args;
         return Array.isArray(args) && args[0] === feed?.address ? previous : undefined;
       },
-      retry: (failures, error) => failures < 3 && !reverted(error),
-      meta: { dropError: reverted, warnError: () => true },
+      retry: (failures, error) =>
+        failures < 3 &&
+        !(error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError),
+      meta: {
+        dropError: (error) =>
+          error instanceof ContractFunctionExecutionError &&
+          error.cause instanceof ContractFunctionRevertedError &&
+          (error.cause.raw ?? "0x") === "0x" &&
+          (!error.cause.reason || error.cause.reason === "execution reverted"),
+        warnError: () => true,
+      },
       select: ([decimals, updated, prices]) =>
         updated
           ? {
@@ -56,7 +65,11 @@ export function useHistory(
           : null,
     },
   });
-  const fallback = !inverse && (feed === null || reverted(onchain.error));
+  const fallback =
+    !inverse &&
+    (feed === null ||
+      (onchain.error instanceof ContractFunctionExecutionError &&
+        onchain.error.cause instanceof ContractFunctionRevertedError));
   const alchemy = useQuery({
     queryKey: ["prices", token.chainId, token.address.toLowerCase(), token.symbol, range],
     enabled: fallback,
@@ -178,8 +191,4 @@ export function useFeed(token?: { address: string; chainId: number; symbol: stri
     ? feeds.data?.[`cb${symbol.slice(0, -1)}`]
     : (feeds.data?.[symbol] ?? feeds.data?.[alias]);
   return market ? { address: market, stablecoin: !!named?.stablecoin } : (named ?? null);
-}
-
-function reverted(error: unknown) {
-  return error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError;
 }

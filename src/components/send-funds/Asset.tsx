@@ -7,7 +7,7 @@ import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { ChainType } from "@lifi/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { zeroAddress } from "viem";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError, zeroAddress } from "viem";
 import { base } from "viem/chains";
 import { useReadContract } from "wagmi";
 
@@ -119,7 +119,17 @@ export default function AssetSelection() {
     address: auditorAddress,
     abi: auditorAbi,
     functionName: "firewall",
-    query: { enabled: !advanced && !!pending, retry: false },
+    query: {
+      enabled: !advanced && !!pending,
+      retry: false,
+      meta: {
+        dropError: (error) =>
+          error instanceof ContractFunctionExecutionError &&
+          error.cause instanceof ContractFunctionRevertedError &&
+          (error.cause.raw ?? "0x") === "0x" &&
+          (!error.cause.reason || error.cause.reason === "execution reverted"),
+      },
+    },
   });
   const { data: allowed } = useReadContract({
     address: firewall,
