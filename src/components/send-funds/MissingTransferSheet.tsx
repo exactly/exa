@@ -30,7 +30,7 @@ export default function MissingTransferSheet({
   const router = useRouter();
 
   const remove = useMutation({
-    mutationFn: deleteExternalAccount,
+    mutationFn: (id: string) => deleteExternalAccount(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
       router.replace({ pathname: "/send-funds/new-recipient", params: { currency, provider } });

@@ -84,6 +84,8 @@ export default function SendFunds() {
       <YStack gap="s3_5">
         {Object.entries(providers).flatMap(([providerKey, provider]) => {
           if (!("offramp" in provider)) return [];
+          const replacedCurrencies: readonly string[] =
+            "replacedCurrencies" in provider ? (provider.replacedCurrencies?.offramp ?? []) : [];
           return [
             ...provider.offramp.currencies
               .filter((item) => (filter === "crypto") === (typeof item === "object"))
@@ -97,7 +99,8 @@ export default function SendFunds() {
                     currency={currency}
                     direction="offramp"
                     network={network}
-                    provider={providerKey as "bridge" | "manteca"}
+                    provider={providerKey as "bridge" | "manteca" | "panda"}
+                    replaced={!isCrypto && replacedCurrencies.includes(currency)}
                     status={provider.status}
                   />
                 );
@@ -182,7 +185,9 @@ export default function SendFunds() {
                     }}
                   />
                 )}
-                {(!business || transfers === "completed") &&
+                {(!business ||
+                  transfers === "completed" ||
+                  (providers && "panda" in providers && providers.panda.status === "ACTIVE")) &&
                   (business ? hasFiat : hasFiat !== false && chain.id !== base.id) && (
                     <AddFundsOption
                       icon={<Banknote size={24} color="iconBrandDefault" />}

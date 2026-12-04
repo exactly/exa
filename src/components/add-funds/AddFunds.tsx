@@ -90,7 +90,11 @@ export default function AddFunds() {
   const transfers = locked ? profile : step;
 
   const redirectURL = `${origin}/add-funds`;
-  const { data: providers, isPending } = useQuery({
+  const {
+    data: providers,
+    isPending,
+    isRefetching,
+  } = useQuery({
     queryKey: ["ramp", "providers", countryCode, redirectURL],
     queryFn: () => getRampProviders(countryCode, redirectURL),
     enabled: business || !!countryCode,
@@ -171,7 +175,9 @@ export default function AddFunds() {
                     }}
                   />
                 )}
-                {(!business || transfers === "completed") &&
+                {(!business ||
+                  transfers === "completed" ||
+                  (providers && "panda" in providers && providers.panda.status === "ACTIVE")) &&
                   (business ? hasFiat : hasFiat !== false && chain.id !== base.id) && (
                     <AddFundsOption
                       icon={<Banknote size={24} color="iconBrandDefault" />}
@@ -194,13 +200,16 @@ export default function AddFunds() {
             )}
             {type === "fiat" && providers && (
               <YStack gap="s5">
-                {(["manteca", "bridge"] as const).map((key) => {
+                {(["manteca", "bridge", "panda"] as const).map((key) => {
+                  if (!(key in providers)) return null;
                   const provider = providers[key];
                   if (provider.status === "NOT_AVAILABLE") return null;
                   const fiatCurrencies = provider.onramp.currencies.filter((item) => typeof item === "string");
                   const kycCurrencies = "kycCurrencies" in provider ? (provider.kycCurrencies?.onramp ?? []) : [];
                   const reviewCurrencies =
                     "reviewCurrencies" in provider ? (provider.reviewCurrencies?.onramp ?? []) : [];
+                  const replacedCurrencies: readonly string[] =
+                    "replacedCurrencies" in provider ? (provider.replacedCurrencies?.onramp ?? []) : [];
                   if (fiatCurrencies.length === 0 && kycCurrencies.length === 0 && reviewCurrencies.length === 0) {
                     return null;
                   }
@@ -211,7 +220,9 @@ export default function AddFunds() {
                           ? countryCode === "AR"
                             ? t("From any Argentine bank account in your name")
                             : t("From any account in your name")
-                          : t("From any account")}
+                          : key === "panda"
+                            ? t("From any bank account")
+                            : t("From any account")}
                       </Text>
                       <YStack gap="s3_5">
                         {fiatCurrencies.map((item) => {
@@ -221,7 +232,9 @@ export default function AddFunds() {
                               key={item}
                               currency={item}
                               direction="onramp"
+                              pending={isRefetching}
                               provider={key}
+                              replaced={replacedCurrencies.includes(item)}
                               status={provider.status}
                             />
                           );
