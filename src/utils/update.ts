@@ -12,14 +12,21 @@ import {
 } from "expo-updates";
 import type { UpdatesNativeStateMachineContext } from "expo-updates";
 
+import { startInactiveSpan } from "@sentry/react-native";
+
 import queryClient, { persist } from "./queryClient";
 import reportError from "./reportError";
 import { forget, remember } from "../app/+native-intent";
 import splashDark from "../assets/splash-dark.png";
 import splash from "../assets/splash.png";
 
+const born = Date.now();
 let pending = newer(latestContext);
 let available = pending || known(latestContext);
+let answeredAt: number | undefined;
+let outcome: "answer" | "error" | undefined;
+if (available || latestContext.checkError || latestContext.lastCheckForUpdateTime)
+  answer(!available && latestContext.checkError);
 let booting = latestContext.isStartupProcedureRunning;
 let started = false;
 let launching: Promise<boolean> | undefined;
@@ -38,8 +45,10 @@ export function check() {
   if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
   checking ??= checkForUpdateAsync()
     .then(async ({ isAvailable, isRollBackToEmbedded }) => {
-      if (!isAvailable && !isRollBackToEmbedded) return;
-      if (isAvailable || !isEmbeddedLaunch) available = true;
+      const found = isAvailable || (isRollBackToEmbedded && !isEmbeddedLaunch);
+      if (found) available = true;
+      answer();
+      if (!found) return;
       const { isNew, isRollBackToEmbedded: rollback } = await fetchUpdateAsync().catch((error: unknown) => {
         available = false;
         throw error;
@@ -51,6 +60,7 @@ export function check() {
     })
     .finally(() => {
       checking = undefined;
+      answer(true);
       wake();
     });
   return checking;
@@ -108,6 +118,8 @@ const downloaded = new Promise<void>((resolve) => {
   addUpdatesStateChangeListener(({ context }) => {
     if (known(context)) available = true;
     const quiet = !context.isStartupProcedureRunning && !context.isChecking && !context.isDownloading;
+    if (available || newer(context) || context.checkError || (quiet && !checking))
+      answer(!available && !newer(context) && context.checkError);
     if (context.downloadError && !context.isDownloading && !newer(context)) {
       available = false;
       wake();
@@ -139,13 +151,31 @@ if (Platform.OS === "ios" && pending) {
 }
 
 export function launch() {
-  launching ??=
-    pending || available
-      ? Promise.race([downloaded, checking ?? attempt, new Promise((resolve) => setTimeout(resolve, 30_000))]).then(
-          () => reload(undefined, { boot: true }),
-        )
-      : Promise.resolve(false);
   started = true;
+  const ready = Date.now() - born;
+  launching ??= (
+    pending || available
+      ? Promise.race([downloaded, checking ?? attempt, new Promise((resolve) => setTimeout(resolve, 30_000))])
+      : Promise.resolve()
+  ).then(() => {
+    if (Platform.OS !== "web")
+      startInactiveSpan({
+        name: "update launch",
+        op: "app.update",
+        forceTransaction: true,
+        startTime: born,
+        attributes: {
+          "update.embedded": isEmbeddedLaunch,
+          "update.restarts": latestContext.restartCount,
+          "update.ready": ready,
+          "update.answered": answeredAt && answeredAt - born,
+          "update.outcome": outcome ?? "none",
+          "update.available": available,
+          "update.pending": pending,
+        },
+      }).end();
+    return reload(undefined, { boot: true });
+  });
   return launching;
 }
 
@@ -189,6 +219,11 @@ function hold(value: boolean) {
   if (!!queryClient.getQueryData<boolean>(["update", "held"]) === value) return;
   idle = false;
   queryClient.setQueryData(["update", "held"], value);
+}
+
+function answer(failed?: unknown) {
+  answeredAt ??= Date.now();
+  outcome ??= failed ? "error" : "answer";
 }
 
 function known({ isUpdateAvailable, downloadError, latestManifest, rollback }: UpdatesNativeStateMachineContext) {
