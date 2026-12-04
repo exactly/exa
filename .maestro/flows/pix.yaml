@@ -16,16 +16,19 @@ env:
 - tapOn: Pounds via Faster Payments
 - assertVisible: "040004"
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Pesos via SPEI } }
 - tapOn: Pesos via SPEI
-- assertVisible: "032180000118359719"
+- assertVisible: .*MXN account details
+- assertVisible: CLABE
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "mxn").depositAddresses[0].clabeNumber}
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Reals via PIX } }
 - tapOn: Reals via PIX
-- assertVisible: Bridge needs a few more details to enable BRL.
-- tapOn: Continue
-- assertVisible: Bridge verification 3
-- tapOn: Submit
 - assertVisible: .*BRL account details
-- assertVisible: BR Code
+- assertVisible: PIX key
+- evalScript: ${output.panda = JSON.parse(http.get("http://localhost:3000/e2e/panda?account=" + output.account).body)}
+- assertVisible: ${output.panda.find((route) => route.source.currency == "brl").depositAddresses[0].pixKey}
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Copy all } }
 - tapOn: Copy all
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
@@ -33,6 +36,10 @@ env:
 - tapOn: { text: Send, enabled: true }
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Reals via PIX
+- assertVisible: Bridge needs a few more details to enable BRL.
+- tapOn: Continue
+- assertVisible: Bridge verification 3
+- tapOn: Submit
 - runFlow: ../subflows/unverifiedPix.yaml
 - tapOn: Scan QR code
 - tapOn: Enter address
