@@ -18,14 +18,18 @@ export default function RampButton({
   currency,
   direction,
   network,
+  pending,
   provider,
+  replaced,
   status,
   verification,
 }: {
   currency: string;
   direction: "offramp" | "onramp";
   network?: string;
-  provider: "bridge" | "manteca";
+  pending?: boolean;
+  provider: "bridge" | "manteca" | "panda";
+  replaced?: boolean;
   status: "ACTIVE" | "CONTACT_SUPPORT" | "NOT_AVAILABLE" | "NOT_STARTED" | "ONBOARDING";
   verification?: "needed" | "review";
 }) {
@@ -106,7 +110,7 @@ export default function RampButton({
   const shortName = t(info?.shortName ?? currency);
   const method = currency in bridgeMethods ? bridgeMethods[currency as keyof typeof bridgeMethods] : undefined;
   const title =
-    provider === "bridge" && method
+    provider !== "manteca" && method
       ? t("{{currency}} via {{method}}", { currency: shortName, method: t(method) })
       : !offramp && provider === "manteca" && currency === "USD"
         ? t("{{currency}} from Argentina", { currency: shortName })
@@ -114,16 +118,19 @@ export default function RampButton({
 
   return (
     <AddFundsOption
+      disabled={pending && business && status !== "ACTIVE"}
       icon={<Text>{emoji}</Text>}
       title={title}
       subtitle={
-        verification === "needed"
-          ? t("Verification needed")
-          : verification === "review"
-            ? t("Verification in review")
-            : offramp
-              ? t("Send USDC")
-              : t("Receive USDC")
+        replaced
+          ? t("Being replaced")
+          : verification === "needed"
+            ? t("Verification needed")
+            : verification === "review"
+              ? t("Verification in review")
+              : offramp
+                ? t("Send USDC")
+                : t("Receive USDC")
       }
       onPress={handlePress}
     />

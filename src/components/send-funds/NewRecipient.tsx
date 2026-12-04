@@ -8,7 +8,7 @@ import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { getPixKeyType, isCNPJ, isCPF, PixKeyType } from "@pix.js/qrcode";
 import { useForm, useStore } from "@tanstack/react-form";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import {
   achReference,
@@ -28,6 +28,7 @@ import {
   sortCode,
   text,
   ukAccount,
+  usAccount,
   validator,
   wireReference,
   type FieldConfig,
@@ -36,18 +37,22 @@ import Scanner from "./Scanner";
 import TransferTypeSheet from "./TransferTypeSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
+import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
 import { Info } from "../../generated/icons/Info";
 import { Landmark } from "../../generated/icons/Landmark";
 import { Zap } from "../../generated/icons/Zap";
-import { bridgeRails, isValidCurrency } from "../../utils/currencies";
+import { bridgeRails, isValidCurrency, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, createExternalAccount } from "../../utils/server";
+import routeErrors from "../../utils/routeErrors";
+import { APIError, createExternalAccount, getRampProviders, origin } from "../../utils/server";
+import useIsBusiness from "../../utils/useIsBusiness";
+import Checkbox from "../shared/Checkbox";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -65,9 +70,21 @@ export default function NewRecipient() {
   const [openInfo, setOpenInfo] = useState(false);
   const [scanning, setScanning] = useState(scan === "1");
   const [amount, setAmount] = useState<string>();
+  const [own, setOwn] = useState<boolean>();
+
+  const business = useIsBusiness();
+  const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
+  const redirectURL = `${origin}/send-funds`;
+  const { data: providers } = useQuery({
+    queryKey: ["ramp", "providers", countryCode, redirectURL],
+    queryFn: () => getRampProviders(countryCode, redirectURL),
+    enabled: provider === "panda" && (business || !!countryCode),
+    staleTime: 60_000,
+  });
+  const holder = providers && "panda" in providers && "holder" in providers.panda ? providers.panda.holder : undefined;
 
   const currencyKey = typeof currency === "string" ? currency : "";
-  const build = forms[currencyKey];
+  const build = (provider === "panda" ? pandaForms : forms)[currencyKey];
 
   const allFields = build ? supersetFields(build) : [];
   const variantField = allFields.find((field) => field.variant);
@@ -124,7 +141,11 @@ export default function NewRecipient() {
       if (stripped.account_documentNumber) {
         stripped.account_documentNumber = stripped.account_documentNumber.replaceAll(/\D/g, "");
       }
-      const payload = { currency: currencyKey, ...nest(stripped) };
+      const payload = {
+        currency: currencyKey,
+        ...(provider === "panda" && { provider, ownAccount }),
+        ...nest(stripped),
+      };
       createMutation.mutate(payload as Parameters<typeof createExternalAccount>[0]);
     },
   });
@@ -132,6 +153,11 @@ export default function NewRecipient() {
   const currentOwnerType = useStore(form.store, ({ values }) => values.accountOwnerType ?? "");
   const currentVariant = useStore(form.store, ({ values }) => (variantField ? (values[variantField.path] ?? "") : ""));
   const currentCountry = useStore(form.store, ({ values }) => values.address_country ?? "");
+  const typedName = useStore(form.store, ({ values }) =>
+    values.accountOwnerType === "business" ? values.businessName : `${values.firstName} ${values.lastName}`,
+  );
+  const ownable = (currentOwnerType || "individual") === (business ? "business" : "individual");
+  const ownAccount = ownable && (own ?? (!!holder && normalize(typedName ?? "") === normalize(holder.name)));
 
   const visibleFields = build ? build({ ownerType: currentOwnerType, variant: currentVariant }) : [];
   const steps = getSteps(visibleFields);
@@ -303,6 +329,31 @@ export default function NewRecipient() {
                   }}
                 </form.Field>
               ))}
+              {provider === "panda" &&
+                ownable &&
+                currentStep.fields.some(({ path }) => path === "firstName" || path === "businessName") && (
+                  <XStack
+                    gap="s3"
+                    alignItems="center"
+                    cursor="pointer"
+                    role="checkbox"
+                    aria-checked={ownAccount}
+                    onPress={() => {
+                      setOwn(!ownAccount);
+                    }}
+                  >
+                    <Checkbox checked={ownAccount}>
+                      <Checkbox.Indicator>
+                        <Check size={16} color="white" />
+                      </Checkbox.Indicator>
+                    </Checkbox>
+                    <Text secondary caption flex={1}>
+                      {business
+                        ? t("This bank account is under my company's name")
+                        : t("This bank account is under my name")}
+                    </Text>
+                  </XStack>
+                )}
             </YStack>
           </YStack>
         </ScrollView>
@@ -347,6 +398,7 @@ export default function NewRecipient() {
 
       {info && (
         <TransferTypeSheet
+          free={provider === "panda"}
           open={openInfo}
           onClose={() => {
             setOpenInfo(false);
@@ -369,12 +421,14 @@ const pixKeyLabels: Record<PixKeyType, string> = {
 
 const errorMessages: Record<string, string> = {
   "not approved": "Your KYC isn't approved for this currency",
-  "not started": "Bridge setup incomplete",
+  ...routeErrors,
+  "not started": "Bank transfers setup incomplete",
   "no credential": "Session expired, please log in again",
   "external account already exists": "This bank account is already on your list",
   "transfer not found": "This contact needs to be recreated before you can send",
   "invalid bank name": "Bank name not accepted, try a different one",
   "postal code required": "Postal code is required for this country",
+  "invalid routing number": "Routing number not found, check it and try again",
 };
 
 const ownerName: FieldConfig = {
@@ -623,6 +677,56 @@ function supersetFields(build: (d: { ownerType?: string; variant?: string }) => 
   return [...all.values()];
 }
 
+const pandaForms: Record<string, (d: { ownerType?: string; variant?: string }) => FieldConfig[]> = {
+  USD: ({ ownerType }) => [
+    {
+      path: "rail",
+      label: "Transfer type",
+      placeholder: "Select",
+      kind: "option",
+      variant: true,
+      info: true,
+      options: [
+        { value: "ach", icon: Landmark, ...pandaRails.ach },
+        { value: "wire", icon: Zap, ...pandaRails.wire },
+      ],
+    },
+    ownerTypeSelect,
+    ...nameFields(ownerType),
+    {
+      path: "accountNumber",
+      label: "Account number",
+      placeholder: "Enter beneficiary's account number",
+      kind: "text",
+      validate: usAccount,
+    },
+    {
+      path: "routingNumber",
+      label: "Routing number",
+      placeholder: "Enter beneficiary's routing number",
+      kind: "text",
+      validate: routing,
+    },
+    {
+      path: "checkingOrSavings",
+      label: "Account type",
+      placeholder: "Select",
+      kind: "select",
+      options: [
+        { value: "checking", label: "Checking" },
+        { value: "savings", label: "Savings" },
+      ],
+    },
+    { ...bankName, optional: true },
+    ...addressFields({ requireStatePostal: true }),
+  ],
+  MXN: ({ ownerType }) => [
+    ownerTypeSelect,
+    ...nameFields(ownerType),
+    { path: "clabe", label: "CLABE", placeholder: "Enter beneficiary's 18-digit CLABE", kind: "text", validate: clabe },
+  ],
+};
+
 function getSteps(fields: FieldConfig[]): Step[] {
   const optionSteps = fields
     .filter((field) => field.kind === "option")
@@ -644,4 +748,8 @@ function getSteps(fields: FieldConfig[]): Step[] {
 
 function isRecipientField(field: FieldConfig): boolean {
   return field.path === "accountOwnerType" || field.path === "accountOwnerName" || field.path.startsWith("address_");
+}
+
+function normalize(value: string) {
+  return value.normalize("NFD").replaceAll(/\p{M}/gu, "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }

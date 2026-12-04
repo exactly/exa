@@ -55,6 +55,7 @@ export const line2 = pipe(string(), maxLength(35, "Must be 35 characters or less
 export const routing = pipe(string(), regex(/^\d{9}$/, "Must be 9 numbers"));
 export const clabe = pipe(string(), regex(/^\d{18}$/, "Must be 18 numbers"));
 export const ukAccount = pipe(string(), regex(/^\d{8}$/, "Must be 8 numbers"));
+export const usAccount = pipe(string(), regex(/^\d{4,17}$/, "Must be 4 to 17 numbers"));
 export const sortCode = pipe(string(), regex(/^\d{6}$/, "Must be 6 numbers"));
 export const achReference = pipe(
   string(),
