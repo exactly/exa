@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -16,6 +16,7 @@ import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
 
+import MissingTransferSheet from "./MissingTransferSheet";
 import ReferenceSheet from "./ReferenceSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -23,11 +24,12 @@ import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol, pandaRails } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import routeErrors from "../../utils/routeErrors";
 import sameName from "../../utils/sameName";
 import { APIError, getRampQuote, listExternalAccounts, refreshActivity } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
@@ -38,6 +40,7 @@ import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import AssetLogo from "../shared/AssetLogo";
+import Chip from "../shared/Chip";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
@@ -63,27 +66,47 @@ export default function Review() {
   const fiatCurrency = isFiatCurrency(currencyString) ? currencyString : undefined;
   const providerString = typeof provider === "string" ? provider : "";
   const amount = parseAmount(typeof amountParameter === "string" ? amountParameter : "0");
-  const ready = !!fiatCurrency && !!contactString && amount > 0n && providerString === "bridge";
+  const panda = providerString === "panda" ? providerString : undefined;
+  const ready = !!fiatCurrency && !!contactString && amount > 0n && (providerString === "bridge" || !!panda);
   const symbol = getSymbol(currencyString);
 
   const { data: recipients } = useQuery({
-    queryKey: ["ramp", "external-accounts"],
-    queryFn: listExternalAccounts,
+    queryKey: ["ramp", "external-accounts", panda],
+    queryFn: () => listExternalAccounts(panda),
   });
   const recipient = recipients?.find((account) => account.id === contactString);
 
-  const { data: quote, error: quoteError } = useQuery({
-    queryKey: ["ramp", "quote", "offramp", { currency: fiatCurrency, externalAccountId: contactString }],
+  const {
+    data: quote,
+    error: quoteError,
+    refetch: refetchQuote,
+  } = useQuery({
+    queryKey: [
+      "ramp",
+      "quote",
+      "offramp",
+      { currency: fiatCurrency, externalAccountId: contactString, provider: providerString },
+    ],
     queryFn: () => {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
+      if (providerString !== "panda") {
+        return getRampQuote({
+          provider: "bridge",
+          direction: "off",
+          currency: fiatCurrency,
+          externalAccountId: contactString,
+        });
+      }
+      if (fiatCurrency !== "USD" && fiatCurrency !== "MXN") throw new Error("invalid params");
       return getRampQuote({
-        provider: "bridge",
+        provider: "panda",
         direction: "off",
         currency: fiatCurrency,
         externalAccountId: contactString,
       });
     },
     enabled: ready,
+    meta: { events: ["ramp"] },
   });
   const buy = quote?.quote?.buy;
   const rate = buy ? parseAmount(buy, 18) : undefined;
@@ -94,6 +117,9 @@ export default function Review() {
   const reference = depositInfo && "reference" in depositInfo ? depositInfo.reference : undefined;
   const rail = depositInfo && "rail" in depositInfo ? depositInfo.rail : undefined;
   const missingTransfer = quoteError instanceof APIError && quoteError.text === "transfer not found";
+  const replacedContact =
+    providerString === "panda" && quoteError instanceof APIError && quoteError.text === "external account not found";
+  const routeError = quoteError instanceof APIError && quoteError.text ? routeErrors[quoteError.text] : undefined;
 
   const { address: userAddress } = useAccount({ config: exa });
   const { request: proposeSimulation } = useSimulateProposal({
@@ -133,10 +159,21 @@ export default function Review() {
   const sent = transfer.isSuccess || status.data?.status === "success";
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
+  const leaving = replacedContact && !sending && !sent && !submitted;
+  useEffect(() => {
+    if (!leaving) return;
+    queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
+    router.dismissTo({
+      pathname: "/send-funds/recipients",
+      params: { currency: currencyString, provider: providerString },
+    });
+  }, [currencyString, leaving, providerString, router]);
 
   if (!ready) return <Redirect href="/send-funds" />;
 
-  const recipientName = recipient?.verifiedName ?? recipient?.ownerName ?? t("beneficiary");
+  const verifiedName = recipient && "verifiedName" in recipient ? recipient.verifiedName : undefined;
+  const verifiedBank = recipient && "verifiedBank" in recipient ? recipient.verifiedBank : undefined;
+  const recipientName = verifiedName ?? recipient?.ownerName ?? t("beneficiary");
   const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
   const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
 
@@ -319,21 +356,23 @@ export default function Review() {
               value={
                 <YStack alignItems="flex-end" gap="s1">
                   <Text emphasized primary>
-                    {recipient?.verifiedName ?? recipient?.ownerName ?? "—"}
+                    {verifiedName ?? recipient?.ownerName ?? "—"}
                   </Text>
                   <Text emphasized primary>
-                    {recipient?.verifiedBank ?? recipient?.bankName ?? t("Bank account")}
+                    {verifiedBank ?? recipient?.bankName ?? t("Bank account")}
                   </Text>
-                  {recipient?.verifiedName && !sameName(recipient.verifiedName, recipient.ownerName) && (
+                  {recipient && verifiedName && !sameName(verifiedName, recipient.ownerName) && (
                     <Text caption color="uiNeutralSecondary">
                       {t("Saved as {{name}}", { name: recipient.ownerName })}
                     </Text>
                   )}
-                  {(recipient?.currency === "BRL" || recipient?.currency === "MXN") && !recipient.verifiedName && (
-                    <Text caption color="uiWarningSecondary">
-                      {t("Name not confirmed by the bank")}
-                    </Text>
-                  )}
+                  {providerString !== "panda" &&
+                    (recipient?.currency === "BRL" || recipient?.currency === "MXN") &&
+                    !verifiedName && (
+                      <Text caption color="uiWarningSecondary">
+                        {t("Name not confirmed by the bank")}
+                      </Text>
+                    )}
                 </YStack>
               }
             />
@@ -342,7 +381,7 @@ export default function Review() {
                 label={t("Transfer type")}
                 value={
                   <Text emphasized primary>
-                    {bridgeRails[rail].label}
+                    {(panda ? pandaRails : bridgeRails)[rail].label}
                   </Text>
                 }
               />
@@ -372,9 +411,11 @@ export default function Review() {
               label={t("Transfer fee")}
               value={
                 <XStack gap="s2" alignItems="center">
-                  <Text emphasized strikeThrough color="uiNeutralSecondary">
-                    {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
-                  </Text>
+                  {!panda && (
+                    <Text emphasized strikeThrough color="uiNeutralSecondary">
+                      {rail ? bridgeRails[rail].fee : bridgeFee(currencyString)}
+                    </Text>
+                  )}
                   <Text emphasized color="uiSuccessSecondary">
                     {t("Free")}
                   </Text>
@@ -404,23 +445,36 @@ export default function Review() {
           </XStack>
         )}
 
-        {missingTransfer && (
+        {quoteError && !missingTransfer && !replacedContact && (
           <XStack gap="s3" alignItems="flex-start">
             <TriangleAlert size={16} color="uiErrorSecondary" />
             <Text secondary caption flex={1}>
-              {t(
-                "The transfer details saved for this contact aren't available. To send to them, delete the contact and add their account details again.",
-              )}
+              {routeError ? t(routeError) : t("Couldn't load the exchange rate. Please try again.")}
             </Text>
+            <Chip
+              icon={null}
+              label={t("Retry")}
+              selected={false}
+              onPress={() => {
+                refetchQuote().catch(reportError);
+              }}
+            />
           </XStack>
         )}
+
+        <MissingTransferSheet
+          open={missingTransfer}
+          contactId={contactString}
+          currency={currencyString}
+          provider={providerString}
+        />
 
         <Button
           onPress={() => {
             transfer.mutate();
           }}
           primary
-          disabled={!proposeSimulation || !recipientValid || !meetsMinimum || missingTransfer}
+          disabled={!proposeSimulation || !recipientValid || !meetsMinimum || !!quoteError}
         >
           <Button.Text>{t("Confirm and send")}</Button.Text>
           <Button.Icon>
