@@ -23,7 +23,9 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
   async function sendCalls(calls: readonly { data?: Hex; to: Address; value?: bigint }[]) {
     let id = queryClient.getQueryData<null | string>(queryKey);
     if (!id) {
+      setBundle(null);
       ({ id } = await mutateAsync({ chainId, calls, capabilities: spend && { spend } }));
+      setBundle(id);
       queryClient.setQueryData(queryKey, id);
     }
     const result = await queryClient.fetchQuery(statusOptions(id));
