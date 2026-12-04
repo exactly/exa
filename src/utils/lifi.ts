@@ -441,18 +441,22 @@ export type RouteFrom = {
 
 export type Spend = { amount: bigint; token: Address };
 
-export function routeCalls(route: RouteFrom, allowed: bigint) {
+export function routeCalls(route: RouteFrom, allowed: bigint, atomic = true) {
   const { amount: required, token } = route.spend;
+  const approve = (value: bigint) => ({
+    to: token,
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      functionName: "approve",
+      args: [getAddress(route.estimate.approvalAddress), value],
+    }),
+  });
   return [
-    ...(allowed >= required ? [] : allowed > 0n ? [0n, required] : [required]).map((value) => ({
-      to: token,
-      data: encodeFunctionData({
-        abi: erc20Abi,
-        functionName: "approve",
-        args: [getAddress(route.estimate.approvalAddress), value],
-      }),
-    })),
+    ...(allowed >= required ? [] : allowed > 0n && token !== bnbAddress ? [0n, required] : [required]).map((value) =>
+      approve(value),
+    ),
     { to: route.to, data: route.data, value: route.value },
+    ...(atomic && token !== zeroAddress && token !== bnbAddress ? [approve(0n)] : []),
   ];
 }
 
@@ -1053,6 +1057,8 @@ const QuoteEstimate = object({
   feeCosts: optional(array(object({ amountUSD: pipe(string(), decimal()), percentage: pipe(string(), decimal()) }))),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+const bnbAddress = "0xB8c77482e45F1F44dE1745F52C74426C631bDD52";
 
 const QuoteTransaction = object({
   chainId: number(),
