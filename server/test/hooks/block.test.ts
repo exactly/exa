@@ -6074,11 +6074,15 @@ describe("pay", () => {
     });
 
     async function run(id = opHash) {
-      const job = await checks.getJob(id);
-      if (!job) throw new Error("missing job");
-      const done = finished(results, id);
-      await job.promote();
-      await done;
+      await Promise.all([
+        finished(results, id),
+        checks.getJob(id).then(async (job) => {
+          if (!job) throw new Error("missing job");
+          await job.promote().catch(async (error: unknown) => {
+            if (await job.isDelayed()) throw error;
+          });
+        }),
+      ]);
     }
 
     async function retry(id = opHash, now?: number) {
