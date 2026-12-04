@@ -58,7 +58,7 @@ export default function Ramp() {
   const { currency, provider } = useLocalSearchParams();
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
-  const typedProvider = provider === "bridge" || provider === "manteca" ? provider : undefined;
+  const typedProvider = provider === "bridge" || provider === "manteca" || provider === "panda" ? provider : undefined;
   const traceRef = useRef<Span>(undefined);
   useEffect(() => {
     const key = ["ramp", "trace", typedProvider, "onramp"];
@@ -94,17 +94,23 @@ export default function Ramp() {
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
   } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
-    queryFn: () =>
+    queryFn: ({ client, queryKey }) =>
       getRampQuote(
-        typedProvider === "bridge"
-          ? ({ provider: "bridge", currency: typedCurrency, direction: "on" } as Parameters<typeof getRampQuote>[0])
-          : ({ provider: "manteca", currency: typedCurrency, direction: "on" } as Parameters<typeof getRampQuote>[0]),
+        { provider: typedProvider, currency: typedCurrency, direction: "on" } as Parameters<typeof getRampQuote>[0],
         traceRef.current?.isRecording() ? traceRef.current : undefined,
-      ),
+      ).catch((error: unknown) => {
+        if (error instanceof APIError && (error.text === "route on hold" || error.text === "route in review")) {
+          client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined });
+        }
+        throw error;
+      }),
     enabled: !!typedCurrency && !!typedProvider,
-    refetchInterval: (query) => (blocked(query.state.error) ? false : refresh),
+    refetchInterval: ({ state }) =>
+      blocked(state.error) || (state.error instanceof APIError && state.error.text === "route on hold")
+        ? false
+        : refresh,
     staleTime: 10_000,
-    meta: { dropError: (error) => blocked(error) || opening(error) },
+    meta: { dropError: (error) => blocked(error) || opening(error), events: ["ramp"] },
   });
 
   const redirectURL = `${origin}/add-funds`;
@@ -141,10 +147,15 @@ export default function Ramp() {
   }, [data, isError, quoteError, unavailable]);
   const quote = data?.quote;
   const deposit = deposits.at(0);
+  const cards = deposits.filter(
+    (card, index) =>
+      deposits.findIndex((other) => JSON.stringify(depositRows(other)) === JSON.stringify(depositRows(card))) === index,
+  );
   const pixDeposit = deposits.find((d) => d.network === "PIX" || d.network === "PIX-BR");
   const qrCode = useMemo(() => {
     if (!pixDeposit) return;
     if (pixDeposit.network === "PIX-BR") return pixDeposit.brCode;
+    if (!("merchantCity" in pixDeposit) || !pixDeposit.merchantCity || !pixDeposit.postalCode) return;
     try {
       getPixKeyType(pixDeposit.pixKey);
       return toStaticPix(
@@ -232,7 +243,10 @@ export default function Ramp() {
       ...(typedProvider === "manteca"
         ? []
         : [t("Here are my {{currency}} account details 👇", { currency: typedCurrency }), ""]),
-      t("{{currency}} via {{methods}}", { currency: typedCurrency, methods: names }),
+      t("{{currency}} via {{methods}}", {
+        currency: typedCurrency,
+        methods: cards.length > 1 ? account.displayName : names,
+      }),
       depositRows(account)
         .map(({ label, value }) => `${t(label)}: ${value}`)
         .join("\n"),
@@ -285,6 +299,19 @@ export default function Ramp() {
               }}
             />
           )}
+          {typedProvider === "bridge" &&
+            bridge &&
+            "replacedCurrencies" in bridge &&
+            (bridge.replacedCurrencies?.on as readonly string[] | undefined)?.includes(typedCurrency) && (
+              <InfoAlert
+                title={t(
+                  "These bank details are being replaced. Use the new {{currency}} details for future deposits.",
+                  {
+                    currency: typedCurrency,
+                  },
+                )}
+              />
+            )}
           <AnimatedView layout={LinearTransition} gap="s5">
             <YStack gap="s3_5" paddingHorizontal="s3">
               <Text emphasized title3>
@@ -303,57 +330,65 @@ export default function Ramp() {
             </YStack>
             {deposit && (
               <YStack gap="s3_5">
-                <YStack gap="s5" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
-                  {typedProvider === "bridge" && (
-                    <Text emphasized callout>
-                      {t("{{methods}} details", { methods: names })}
-                    </Text>
-                  )}
-                  {qrCode && <QR data={qrCode} size={160} />}
-                  {depositRows(deposit).map(({ label, value }) => (
-                    <XStack key={label} gap="s3_5" alignItems="center">
-                      <YStack flex={1} minWidth="s0" gap="s2">
-                        <Text secondary footnote>
-                          {t(label)}
-                        </Text>
-                        <Text headline>{value || <Skeleton width={100} height={16} />}</Text>
-                      </YStack>
-                      <IconButton
-                        icon={Copy}
-                        color={value ? "interactiveBaseBrandDefault" : "uiNeutralPlaceholder"}
-                        disabled={!value}
-                        aria-label={t("Copy")}
-                        flexShrink={0}
-                        onPress={() => {
-                          if (value) copyToClipboard(value);
-                        }}
-                      />
-                    </XStack>
-                  ))}
-                  <XStack alignItems="center">
-                    <ShareButton
-                      link
-                      onPress={() => openShare({ message: message(deposit), title: t("Share account details") })}
-                    />
-                    {(typedProvider === "bridge" || !shareSupported) && (
-                      <>
-                        {shareSupported && <Separator vertical alignSelf="stretch" borderColor="borderNeutralSoft" />}
-                        <Pressable
-                          role="button"
-                          hitSlop={12}
-                          style={{ flex: 1 }}
-                          onPress={() => {
-                            copyToClipboard(message(deposit));
-                          }}
-                        >
-                          <Text emphasized footnote brand centered>
-                            {t("Copy all")}
-                          </Text>
-                        </Pressable>
-                      </>
+                {cards.map((card) => (
+                  <YStack
+                    key={JSON.stringify(depositRows(card))}
+                    gap="s5"
+                    backgroundColor="backgroundSoft"
+                    padding="s4_5"
+                    borderRadius="r3"
+                  >
+                    {typedProvider !== "manteca" && (
+                      <Text emphasized callout>
+                        {t("{{methods}} details", { methods: cards.length > 1 ? card.displayName : names })}
+                      </Text>
                     )}
-                  </XStack>
-                </YStack>
+                    {qrCode && card === pixDeposit && <QR data={qrCode} size={160} />}
+                    {depositRows(card).map(({ label, value }) => (
+                      <XStack key={label} gap="s3_5" alignItems="center">
+                        <YStack flex={1} minWidth="s0" gap="s2">
+                          <Text secondary footnote>
+                            {t(label)}
+                          </Text>
+                          <Text headline>{value || <Skeleton width={100} height={16} />}</Text>
+                        </YStack>
+                        <IconButton
+                          icon={Copy}
+                          color={value ? "interactiveBaseBrandDefault" : "uiNeutralPlaceholder"}
+                          disabled={!value}
+                          aria-label={t("Copy")}
+                          flexShrink={0}
+                          onPress={() => {
+                            if (value) copyToClipboard(value);
+                          }}
+                        />
+                      </XStack>
+                    ))}
+                    <XStack alignItems="center">
+                      <ShareButton
+                        link
+                        onPress={() => openShare({ message: message(card), title: t("Share account details") })}
+                      />
+                      {(typedProvider !== "manteca" || !shareSupported) && (
+                        <>
+                          {shareSupported && <Separator vertical alignSelf="stretch" borderColor="borderNeutralSoft" />}
+                          <Pressable
+                            role="button"
+                            hitSlop={12}
+                            style={{ flex: 1 }}
+                            onPress={() => {
+                              copyToClipboard(message(card));
+                            }}
+                          >
+                            <Text emphasized footnote brand centered>
+                              {t("Copy all")}
+                            </Text>
+                          </Pressable>
+                        </>
+                      )}
+                    </XStack>
+                  </YStack>
+                ))}
                 {Number.isFinite(rate) && rate > 0 ? (
                   <XStack
                     flexWrap="wrap"
@@ -441,7 +476,11 @@ export default function Ramp() {
                 title={
                   opening(quoteError)
                     ? t("We’re opening your account in your name. Your deposit details will show here soon.")
-                    : t("Error loading account details. Please try again later.")
+                    : quoteError instanceof APIError && quoteError.text === "route on hold"
+                      ? t("Bank deposits are unavailable for your account. Contact support.")
+                      : quoteError instanceof APIError && quoteError.text === "route in review"
+                        ? t("Your deposit details are under review. Try again later.")
+                        : t("Error loading account details. Please try again later.")
                 }
               />
             )}
@@ -490,7 +529,8 @@ export default function Ramp() {
                 </Text>
               </XStack>
             )}
-            {typedProvider === "bridge" ? <BridgeDisclaimer brief /> : <MantecaDisclaimer brief />}
+            {typedProvider === "bridge" && <BridgeDisclaimer brief />}
+            {typedProvider === "manteca" && <MantecaDisclaimer brief />}
           </YStack>
         </YStack>
       </ScrollView>
@@ -512,7 +552,7 @@ function depositRows(
       return [
         { label: "PIX key", value: deposit.pixKey },
         { label: "Beneficiary name", value: deposit.beneficiaryName },
-      ];
+      ].filter(({ value }) => value);
     case "PIX-BR":
       return [
         { label: "BR Code", value: deposit.brCode },
@@ -527,7 +567,7 @@ function depositRows(
         { label: "Beneficiary address", value: deposit.beneficiaryAddress },
         { label: "Bank name", value: deposit.bankName },
         { label: "Bank address", value: deposit.bankAddress },
-      ];
+      ].filter(({ value }) => value);
     case "SEPA": // cspell:ignore sepa
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
@@ -537,7 +577,7 @@ function depositRows(
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
         { label: "CLABE", value: deposit.clabe },
-      ];
+      ].filter(({ value }) => value);
     case "FASTER_PAYMENTS":
       return [
         { label: "Account holder", value: deposit.accountHolderName },
