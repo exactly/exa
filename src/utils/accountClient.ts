@@ -133,13 +133,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
   const transport = custom(publicClient);
   async function signUserOperationHash(uoHash: Hex, chainId = chain.id) {
     if (isSiwe()) {
-      const { address, chainId: current, connector } = getConnection(ownerConfig);
-      const code =
-        address &&
-        current !== chainId &&
-        (await queryClient
-          .fetchQuery(getBytecodeQueryOptions(ownerConfig, { address, chainId }))
-          .catch(() => undefined));
+      const { chainId: current, connector } = getConnection(ownerConfig);
+      const code = current !== chainId && (await ownerCode(chainId).catch(() => undefined));
       const switched =
         current !== undefined &&
         !!code &&
@@ -201,6 +196,17 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     gasEstimator,
   });
   const crossChainAccounts = new Map<number, Promise<Remote>>();
+  async function ownerPays(targetChain: Chain) {
+    if (targetChain.id === chain.id || !isSiwe()) return false;
+    try {
+      const home = await ownerCode(chain.id, 60_000);
+      if (!home || home.startsWith("0xef0100") || (await ownerCode(targetChain.id))) return false;
+      const { account: remote } = await getCrossChainAccount(targetChain);
+      return await remote.isAccountDeployed();
+    } catch {
+      return false;
+    }
+  }
   function getCrossChainAccount(targetChain: Chain) {
     const cached = crossChainAccounts.get(targetChain.id);
     if (cached) return cached;
@@ -466,6 +472,14 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             if (targetChainId !== chain.id) {
               const targetChain = smartAccountChain(targetChainId);
               const remote = await getCrossChainAccount(targetChain);
+              function sendFromOwner() {
+                return sendOwnerCalls({
+                  chainId: targetChainId,
+                  calls: [{ to: accountAddress, data: encodeFunctionData(execute), dataSuffix: suffix }],
+                  experimental_fallback: true,
+                });
+              }
+              if (await ownerPays(targetChain)) return sendFromOwner();
               async function build({ approvals = [], policyId: ids, token }: Payer) {
                 const batch = [...approvals, ...uo];
                 const sender = createSmartAccountClient({
@@ -526,11 +540,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               } catch (error) {
                 if (!isSiwe() || !delegable(error) || !(await remote.account.isAccountDeployed())) throw error;
                 reportError(error, { level: "warning", extra: { cause: error.cause } });
-                return sendOwnerCalls({
-                  chainId: targetChainId,
-                  calls: [{ to: accountAddress, data: encodeFunctionData(execute), dataSuffix: suffix }],
-                  experimental_fallback: true,
-                });
+                return sendFromOwner();
               }
             }
             if (isSiwe() && (await account.isAccountDeployed())) {
@@ -673,6 +683,15 @@ function smartAccountChain(chainId: number) {
 
 function sponsorPolicy(targetChain: Chain) {
   return targetChain.testnet ? "dc767b7d-9ce8-4512-ba67-ebe2cf7a1577" : "cb9db554-658f-46eb-ae73-8bff8ed2556b";
+}
+
+async function ownerCode(chainId: number, staleTime?: number) {
+  const { address } = getConnection(ownerConfig);
+  if (!address) return;
+  return queryClient.fetchQuery({
+    ...getBytecodeQueryOptions(ownerConfig, { address, chainId }),
+    ...(staleTime && { staleTime }),
+  });
 }
 
 function isSiwe() {
