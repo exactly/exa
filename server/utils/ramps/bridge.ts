@@ -1931,6 +1931,10 @@ function sourceRail(source?: (typeof SourceNetwork)[number]) {
   return supportedChain;
 }
 
+export function settlementRail() {
+  return supportedChains[chain.id];
+}
+
 const nativeNetwork = {
   base: { network: "BASE", displayName: "Base" },
   optimism: { network: "OPTIMISM", displayName: "Optimism" },
@@ -2375,6 +2379,7 @@ const UsdAccount = object({
 
 export const ExternalAccountInput = variant("currency", [
   object({
+    provider: optional(literal("bridge")),
     ...UsdAccount.entries,
     rail: literal("wire"),
     reference: optional(
@@ -2389,6 +2394,7 @@ export const ExternalAccountInput = variant("currency", [
     ),
   }),
   object({
+    provider: optional(literal("bridge")),
     ...UsdAccount.entries,
     rail: optional(literal("ach")),
     reference: optional(
@@ -2401,6 +2407,7 @@ export const ExternalAccountInput = variant("currency", [
     ),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("EUR"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2414,6 +2421,7 @@ export const ExternalAccountInput = variant("currency", [
     reference: optional(SepaReference),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("EUR"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2426,6 +2434,7 @@ export const ExternalAccountInput = variant("currency", [
     reference: optional(SepaReference),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("MXN"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2441,6 +2450,7 @@ export const ExternalAccountInput = variant("currency", [
     ),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("BRL"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2452,6 +2462,7 @@ export const ExternalAccountInput = variant("currency", [
     reference: optional(pipe(string(), minLength(1), maxLength(100, "1-100 characters"))),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("GBP"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2464,6 +2475,7 @@ export const ExternalAccountInput = variant("currency", [
     reference: optional(FasterPaymentsReference),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("GBP"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2475,6 +2487,7 @@ export const ExternalAccountInput = variant("currency", [
     reference: optional(FasterPaymentsReference),
   }),
   object({
+    provider: optional(literal("bridge")),
     currency: literal("GBP"),
     address: optional(AddressInput),
     accountOwnerName: AccountOwnerName,
@@ -2488,6 +2501,7 @@ export const ExternalAccountInput = variant("currency", [
 export const UpdateExternalAccountInput = variant("currency", [
   pipe(
     object({
+      provider: optional(literal("bridge")),
       currency: literal("USD"),
       address: optional(AddressInput),
       account: optional(
@@ -2505,7 +2519,11 @@ export const UpdateExternalAccountInput = variant("currency", [
     }),
     check(({ address, account }) => address !== undefined || account !== undefined, "address or account is required"),
   ),
-  object({ currency: picklist(["BRL", "EUR", "GBP", "MXN"]), address: AddressInput }),
+  object({
+    provider: optional(literal("bridge")),
+    currency: picklist(["BRL", "EUR", "GBP", "MXN"]),
+    address: AddressInput,
+  }),
 ]);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- type-only usage
@@ -2717,13 +2735,14 @@ export const ExternalAccount = object({
   ownerName: string(),
 });
 
-const fiatByBridgeCurrency: Partial<Record<(typeof bridgeCurrencies)[number], (typeof fiatCurrencies)[number]>> = {
-  brl: "BRL",
-  eur: "EUR",
-  gbp: "GBP",
-  mxn: "MXN",
-  usd: "USD",
-};
+export const fiatByBridgeCurrency: Partial<Record<(typeof bridgeCurrencies)[number], (typeof fiatCurrencies)[number]>> =
+  {
+    brl: "BRL",
+    eur: "EUR",
+    gbp: "GBP",
+    mxn: "MXN",
+    usd: "USD",
+  };
 
 const transferCurrencies = [
   "brl",
