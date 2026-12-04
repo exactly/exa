@@ -61,7 +61,7 @@ import queryClient, { hydrated, isServer } from "../utils/queryClient";
 import reportError, { classifyError } from "../utils/reportError";
 import { page } from "../utils/segment";
 import { isOffboarded, origin } from "../utils/server";
-import { check, launch, reload, track } from "../utils/update";
+import { check, launch, reload, track, unmounted } from "../utils/update";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
@@ -217,6 +217,7 @@ const ReactQueryDevtools =
 export default wrap(function RootLayout() {
   const navigationContainer = useNavigationContainerRef();
   const [restoring, setRestoring] = useState(true);
+  const { data: held } = useQuery<boolean>({ queryKey: ["update", "held"] }, queryClient);
 
   useServerFonts({
     "SplineSansMono-Medium": SplineSansMonoMedium as FontSource,
@@ -227,6 +228,10 @@ export default wrap(function RootLayout() {
   useEffect(() => {
     routingInstrumentation.registerNavigationContainer(navigationContainer);
   }, [navigationContainer]);
+
+  useEffect(() => {
+    if (held && !restoring) unmounted();
+  }, [held, restoring]);
 
   useEffect(() => {
     const done = () => setRestoring(false);
@@ -284,7 +289,7 @@ export default wrap(function RootLayout() {
                     />
                   )}
                 >
-                  <Navigator />
+                  {held ? null : <Navigator />}
                 </ErrorBoundary>
               </ThemeProvider>
             </SafeAreaProvider>

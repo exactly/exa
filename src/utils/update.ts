@@ -29,6 +29,8 @@ const attempt = new Promise<void>((resolve) => {
 let checking: Promise<void> | undefined;
 let reloading: Promise<boolean> | undefined;
 let current: string | undefined;
+let idle = false;
+let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
 
 export function check() {
@@ -84,9 +86,16 @@ export function track(route: string) {
   current = route;
 }
 
+export function unmounted() {
+  if (!queryClient.getQueryData<boolean>(["update", "held"])) return;
+  idle = true;
+  quieted?.();
+  quieted = undefined;
+}
+
 export function reload(route?: string, { boot = false } = {}) {
   if (!pending || covers.size > 0 || queryClient.isMutating() > 0) return Promise.resolve(false);
-  reloading ??= restart(route ?? current, boot || route !== undefined).then((reloaded) => {
+  reloading ??= restart(route ?? current, boot || route !== undefined, boot).then((reloaded) => {
     if (!reloaded) reloading = undefined;
     return reloaded;
   });
@@ -111,6 +120,15 @@ Promise.race([check(), downloaded, new Promise((resolve) => setTimeout(resolve, 
   .then(() => (started ? false : reload(undefined, { boot: true })))
   .catch(reportError);
 
+if (Platform.OS === "ios" && pending) {
+  queryClient.setQueryData(["update", "held"], true);
+  launch()
+    .then((reloaded) => {
+      if (!reloaded) hold(false);
+    })
+    .catch(reportError);
+}
+
 export function launch() {
   launching ??=
     pending || available
@@ -122,27 +140,46 @@ export function launch() {
   return launching;
 }
 
-async function restart(route: string | undefined, fixed: boolean) {
+async function restart(route: string | undefined, fixed: boolean, boot: boolean) {
   const at = current;
   try {
     if (route) await remember(route);
     await persist().catch(reportError);
     if ((fixed || !route || current === at) && covers.size === 0 && queryClient.isMutating() === 0) {
-      const dark = Appearance.getColorScheme() === "dark";
-      const screen = Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
-      await reloadAsync({
-        reloadScreenOptions: {
-          backgroundColor: dark ? screen?.dark?.backgroundColor : screen?.backgroundColor,
-          ...(Platform.OS === "ios" && { image: dark ? splashDark : splash, imageResizeMode: "contain" }),
-        },
-      });
-      return true;
+      if (boot && Platform.OS === "ios") {
+        hold(true);
+        if (!idle) {
+          await new Promise<void>((resolve) => {
+            quieted = resolve;
+          });
+        }
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      if (!covered() && queryClient.isMutating() === 0) {
+        const dark = Appearance.getColorScheme() === "dark";
+        const screen =
+          Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
+        await reloadAsync({
+          reloadScreenOptions: {
+            backgroundColor: dark ? screen?.dark?.backgroundColor : screen?.backgroundColor,
+            ...(Platform.OS === "ios" && { image: dark ? splashDark : splash, imageResizeMode: "contain" }),
+          },
+        });
+        return true;
+      }
     }
   } catch (error: unknown) {
     reportError(error);
   }
   if (route) await forget().catch(reportError);
+  if (boot) hold(false);
   return false;
+}
+
+function hold(value: boolean) {
+  if (!!queryClient.getQueryData<boolean>(["update", "held"]) === value) return;
+  idle = false;
+  queryClient.setQueryData(["update", "held"], value);
 }
 
 function known({ isUpdateAvailable, downloadError, latestManifest, rollback }: UpdatesNativeStateMachineContext) {
