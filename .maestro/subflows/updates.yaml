@@ -24,6 +24,30 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
 - runFlow: storeCoverage.yaml
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: scrollTo.yaml, env: { element: (Credit|Spending) limit, center: true } }
+- tapOn: (Credit|Spending) limit
+- pressKey: Home
+- assertTrue: '${!http.get("http://localhost:3000/e2e/updates/launched?timeout=5000&n=" + output.update.n).ok}'
+- launchApp: { stopApp: false }
+- tapOn: Close
+- tapOn: Card
+- assertVisible: Card details
+- pressKey: Home
+- runFlow:
+    when: { platform: android }
+    commands:
+      - assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
+- launchApp: { stopApp: false }
+- assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
+- assertVisible: Card details
+- tapOn: Home
+- runFlow: storeCoverage.yaml
+- assertVisible: ${output.update.marker}
+- runFlow: publishUpdate.yaml
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- assertTrue: '${http.get("http://localhost:3000/e2e/updates/downloaded?n=" + output.update.n).ok}'
+- runFlow: storeCoverage.yaml
 - tapOn: Logout
 - assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
 - assertVisible: Create new account
