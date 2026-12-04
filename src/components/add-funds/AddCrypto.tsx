@@ -26,6 +26,7 @@ import reportError from "../../utils/reportError";
 import { getRampQuote } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useMarkets from "../../utils/useMarkets";
+import { cardNetworks } from "../../utils/useReceiveNetworks";
 import AssetLogo from "../shared/AssetLogo";
 import Callout from "../shared/Callout";
 import ChainLogo from "../shared/ChainLogo";
@@ -64,7 +65,7 @@ export default function AddCrypto() {
     typeof chainIdParameter === "string" && Number.isInteger(parsed) && parsed > 0 && parsed !== chain.id
       ? parsed
       : undefined;
-  const card = !!receiveChainId && chains.has(receiveChainId);
+  const card = !!receiveChainId && chains.has(receiveChainId) && cardNetworks.has(receiveChainId);
   const { supportedAssets: cardAssets, isPending: cardPending } = useMarkets({ enabled: card }, receiveChainId);
   const isBridge = provider === "bridge" && !!currency && !!network;
 
