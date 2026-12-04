@@ -76,7 +76,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { InferInput, InferOutput } from "valibot";
 
-const links = vi.hoisted(() => new Map<string, { done: boolean; token: number }>());
+const links = vi.hoisted(() => new Map<string, { done: boolean; fixed: boolean; token: number }>());
 
 describe("e2e", () => {
   it(
@@ -474,7 +474,11 @@ describe("e2e", () => {
             const link = links.get(customer);
             if (!link || String(link.token) !== token) return c.html(html`<p>Link already used</p>`, 410);
             const done = c.req.param("action") === "submit";
-            links.set(customer, { done, token: link.token + 1 });
+            links.set(customer, {
+              done: link.done || done,
+              fixed: link.fixed || (link.done && done),
+              token: link.token + 1,
+            });
             return done
               ? c.html(html`<meta http-equiv="refresh" content="0;url=${redirect}" />`)
               : c.html(html`<p>Progress saved</p>`);
@@ -1022,20 +1026,27 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
             }
             if (customerId && customers.has(customerId)) return Promise.resolve({ ...currencies, status: "ACTIVE" });
             if (customerId) {
-              const link = links.get(customerId) ?? { done: false, token: 1 };
+              const link = links.get(customerId) ?? { done: false, fixed: false, token: 1 };
               links.set(customerId, link);
-              if (link.done) return Promise.resolve({ ...currencies, status: "ACTIVE" });
-              return Promise.resolve({
-                ...currencies,
-                status: "ONBOARDING",
-                kycLink: `http://localhost:3000/e2e/kyc?${String(
-                  new URLSearchParams({
-                    customer: customerId,
-                    token: String(link.token),
-                    redirect: redirectURL ? `${redirectURL}?provider=bridge` : "",
-                  }),
-                )}`,
-              });
+              const kycLink = `http://localhost:3000/e2e/kyc?${String(
+                new URLSearchParams({
+                  customer: customerId,
+                  token: String(link.token),
+                  redirect: redirectURL ? `${redirectURL}?provider=bridge` : "",
+                }),
+              )}`;
+              if (link.fixed) return Promise.resolve({ ...currencies, status: "ACTIVE" });
+              if (link.done) {
+                const active = fiat.filter((currency) => currency !== "BRL");
+                return Promise.resolve({
+                  onramp: { currencies: active },
+                  offramp: { currencies: active },
+                  status: "ACTIVE",
+                  kycLink,
+                  kycCurrencies: { onramp: ["BRL"], offramp: ["BRL"] },
+                });
+              }
+              return Promise.resolve({ ...currencies, status: "ONBOARDING", kycLink });
             }
             const redirect = new URL(redirectURL ?? "");
             redirect.searchParams.set("provider", "bridge");
