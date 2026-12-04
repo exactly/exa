@@ -83,15 +83,14 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
-      const ars = data.output.settlement ?? settlements.ARS;
       const amount = withdraws
-        .filter(({ receiver }) => receiver === ars)
+        .filter(({ receiver }) => receiver === settlements.ARS)
         .reduce((total, { assets }) => total + assets, 0n);
       const unsupported = withdraws
-        .filter(({ receiver }) => receiver !== ars && Object.values(settlements).includes(receiver))
+        .filter(({ receiver }) => receiver !== settlements.ARS && Object.values(settlements).includes(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
       const unknown = (data.output.withdraws ?? withdraws).filter(
-        ({ receiver }) => receiver !== ars && !Object.values(settlements).includes(receiver),
+        ({ receiver }) => receiver !== settlements.ARS && !Object.values(settlements).includes(receiver),
       );
       if (unknown.length > 0 && !job.data.reported?.includes("pay refund unknown settlement")) {
         captureException(new Error("pay refund unknown settlement"), {
@@ -194,7 +193,6 @@ const Check = v.object({
   account: Address,
   code: v.string(),
   expireAt: v.nullish(v.pipe(v.string(), v.isoTimestamp())),
-  settlement: v.optional(Address),
   timestamp: v.number(),
   userOpHash: v.pipe(v.string(), v.toLowerCase(), Hash),
   withdraws: v.optional(v.array(v.object({ assets: v.string(), receiver: Address }))),

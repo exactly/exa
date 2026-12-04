@@ -12,7 +12,6 @@ export type Job = {
   reported?: string[];
   sentryBaggage?: string;
   sentryTrace?: string;
-  settlement?: Address;
   synthetic?: string;
   timestamp: number;
   withdraws?: { assets: string; receiver: Address }[];

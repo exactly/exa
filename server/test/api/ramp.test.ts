@@ -2961,7 +2961,7 @@ describe("ramp api", () => {
         ],
       ] as const)("returns %s", async (_, current, amount, payment, options?: { min?: string; timestamp?: number }) => {
         const { min, timestamp } = { min: "0.1", timestamp: Math.floor(Date.now() / 1000), ...options };
-        await pay.enqueue({ account, amount, code, settlement, timestamp }, userOpHash, 3_600_000);
+        await pay.enqueue({ account, amount, code, timestamp }, userOpHash, 3_600_000);
         vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
         const getSettlements = vi.spyOn(manteca, "getSettlements");
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
@@ -2983,7 +2983,7 @@ describe("ramp api", () => {
 
       it("reads the refund check of a mixed-case hash", async () => {
         await pay.enqueue(
-          { account, amount: "2449218", code, settlement, timestamp: Math.floor(Date.now() / 1000) },
+          { account, amount: "2449218", code, timestamp: Math.floor(Date.now() / 1000) },
           userOpHash,
           3_600_000,
         );

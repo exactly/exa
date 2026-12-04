@@ -3175,7 +3175,6 @@ describe("pay", () => {
         expireAt: lock.expireAt,
         amount: "2449218",
         code,
-        settlement,
         timestamp,
         withdraws: [{ receiver: settlement, assets: "2449218" }],
       },
@@ -3926,7 +3925,6 @@ describe("pay", () => {
           amount: "2449218",
           code: recorded,
           expireAt: null,
-          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
@@ -3938,7 +3936,6 @@ describe("pay", () => {
         amount: "2449218",
         code: recorded,
         expireAt: null,
-        settlement,
         timestamp,
         withdraws: [{ receiver: settlement, assets: "2449218" }],
         sentryBaggage: expect.any(String) as string,
@@ -4713,7 +4710,6 @@ describe("pay", () => {
           amount: "2449218",
           code: recorded,
           expireAt: null,
-          settlement,
           timestamp,
           withdraws: [
             { receiver: settlement, assets: "2449218" },
@@ -4745,18 +4741,45 @@ describe("pay", () => {
       expect(captureEvent).toHaveBeenCalledOnce();
     });
 
-    it("refunds a payment to the settlement seen at the hook after it rotates", async () => {
+    it("reports a payment to a settlement that rotated after the hook", async () => {
       const rotated = parse(validation.Address, padHex("0xa75", { size: 20 }));
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
 
       await appClient.index.$post(withLogs([payment]));
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: rotated });
       await run();
 
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n);
-      expect(captureException).not.toHaveBeenCalled();
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unknown settlement"), {
+        level: "error",
+        contexts: {
+          refund: { account: payer, userOpHash: opHash, amount: "0", withdraws: [`${settlement}:2449218`] },
+        },
+      });
+    });
+
+    it("ignores the settlement carried by a job", async () => {
+      const other = parse(validation.Address, padHex("0xa75", { size: 20 }));
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: other });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment");
+
+      const done = finished(results, opHash);
+      await pay.enqueue({ account: payer, code: recorded, expireAt: null, settlement, timestamp } as never, opHash, 0);
+      await done;
+
+      expect(refundPayment).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unknown settlement"), {
+        level: "error",
+        contexts: {
+          refund: { account: payer, userOpHash: opHash, amount: "0", withdraws: [`${settlement}:2449218`] },
+        },
+      });
     });
 
     it("reports a payment to another settlement that rotated before the check", async () => {
@@ -4956,7 +4979,6 @@ describe("pay", () => {
           account: payer,
           amount: "2449218",
           code: recorded,
-          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
@@ -5077,7 +5099,6 @@ describe("pay", () => {
           expireAt: lock.expireAt,
           amount: "2449218",
           code: recorded,
-          settlement,
           timestamp,
           withdraws: [{ receiver: settlement, assets: "2449218" }],
         },
