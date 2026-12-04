@@ -526,7 +526,7 @@ export default function Bridge() {
     isFetching: isBridgeQuoteFetching,
     refetch: refetchQuote,
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
-  } = useQuery<RouteFrom>({
+  } = useQuery<null | RouteFrom>({
     queryKey: [
       "bridge",
       "quote",
@@ -1390,11 +1390,15 @@ export default function Bridge() {
                   {t("The quote expired. Review the new amount and confirm again.")}
                 </Text>
               )}
-              {bridgeQuoteError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
-                </Text>
-              )}
+              {(!!bridgeQuoteError || bridgeQuote === null) &&
+                senderAddress &&
+                account &&
+                sourceAmount > 0n &&
+                !insufficientBalance && (
+                  <Text caption2 color="interactiveOnBaseWarningSoft">
+                    {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
+                  </Text>
+                )}
               {isEstimateError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
                 <Text caption2 color="interactiveOnBaseWarningSoft">
                   {t("We couldn’t estimate the network fee. Please adjust the amount or try again later.")}
