@@ -1,5 +1,48 @@
 # @exactly/mobile
 
+## 1.2.71
+
+### Patch Changes
+
+- [#2279](https://github.com/exactly/exa/pull/2279) [`04454ee`](https://github.com/exactly/exa/commit/04454ee685291b19c11440c337e9043751bc766a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 reload updates on background
+
+- [#2223](https://github.com/exactly/exa/pull/2223) [`1059d2e`](https://github.com/exactly/exa/commit/1059d2ec29af17435ca9c4449a491f3387e52ee1) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ bridge to every card network
+
+- [`b4d1242`](https://github.com/exactly/exa/commit/b4d1242c9b3d71be0269b17cb73a30c701af2077) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 default swaps from other-network deposits to same network
+
+- [#1775](https://github.com/exactly/exa/pull/1775) [`be77c93`](https://github.com/exactly/exa/commit/be77c93bf0873f3026eb52d37b78c13768fb3fc4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 wait for the refreshed borrow quote in the loan summary
+
+- [#1611](https://github.com/exactly/exa/pull/1611) [`edf4146`](https://github.com/exactly/exa/commit/edf414634b96335b0baa6d5ca612003fab9114ef) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ label home card and unnest details
+
+- [#1598](https://github.com/exactly/exa/pull/1598) [`1c9acc6`](https://github.com/exactly/exa/commit/1c9acc6f9b53983f833708e635a6fc0718cc4fee) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ label icon-only buttons
+
+- [#1598](https://github.com/exactly/exa/pull/1598) [`c7d0f3c`](https://github.com/exactly/exa/commit/c7d0f3c4414eb8d66ff8dd471acfa65561bd14b1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 open requests on top of loan flow
+
+- [#2281](https://github.com/exactly/exa/pull/2281) [`70e0265`](https://github.com/exactly/exa/commit/70e0265ca3b33213bad97d28b9a2a278e4d0c353) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💬 reword recent contact sent date
+
+- [#1720](https://github.com/exactly/exa/pull/1720) [`80f0df1`](https://github.com/exactly/exa/commit/80f0df121b987256439b37bf9935eccb996077c6) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ price wars per usd
+
+- [#2286](https://github.com/exactly/exa/pull/2286) [`4a031b8`](https://github.com/exactly/exa/commit/4a031b8ac452b0772088fd8232161fd7ca653c40) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 hide arrival prompt for stocks in every country
+
+- [#2238](https://github.com/exactly/exa/pull/2238) [`4f43124`](https://github.com/exactly/exa/commit/4f43124895d50b1cdb7a0f448ece16b2451cb032) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ skip duplicate update check on boot
+
+- [#2284](https://github.com/exactly/exa/pull/2284) [`6999ee4`](https://github.com/exactly/exa/commit/6999ee49f8f5a9eb458ab1758bcbe3990e32de83) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 resolve asset market when opened without one
+
+- [#2287](https://github.com/exactly/exa/pull/2287) [`9908ab3`](https://github.com/exactly/exa/commit/9908ab35a29aeba777a2b8cb219e34cd5d8a70d0) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ add help center link to business intro
+
+- [#1640](https://github.com/exactly/exa/pull/1640) [`88c7c99`](https://github.com/exactly/exa/commit/88c7c991fa332fceaf5de648faf975591b60e905) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 hide share without web share support
+
+- [#2282](https://github.com/exactly/exa/pull/2282) [`37588be`](https://github.com/exactly/exa/commit/37588be269e91c020cf925ae9717c1a50d54b787) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 treat unknown networks as unsupported
+
+- [#2105](https://github.com/exactly/exa/pull/2105) [`b7d7068`](https://github.com/exactly/exa/commit/b7d7068490149edb50a8e0a74e59e3a0acaf3152) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ mark send as disabled while it loads
+
+- [#2238](https://github.com/exactly/exa/pull/2238) [`8bfb4a8`](https://github.com/exactly/exa/commit/8bfb4a87e06283b7026a31a779a54c2943500613) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 track update launches and reloads
+
+- [#2283](https://github.com/exactly/exa/pull/2283) [`6c1a0d7`](https://github.com/exactly/exa/commit/6c1a0d706252a26fa81eebf1060834c09fcb218c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 count other-network deposits in receive balance
+
+- Updated dependencies [[`d83c66e`](https://github.com/exactly/exa/commit/d83c66ea61fabe278e4a77ee9200e415d366784d), [`6ae0002`](https://github.com/exactly/exa/commit/6ae0002aee7eb17a92a3797ce70bb01d9ff27777)]:
+  - @exactly/server@0.10.3
+
 ## 1.2.70
 
 ### Patch Changes

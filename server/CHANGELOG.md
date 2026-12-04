@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.10.3
+
+### Patch Changes
+
+- [#2272](https://github.com/exactly/exa/pull/2272) [`d83c66e`](https://github.com/exactly/exa/commit/d83c66ea61fabe278e4a77ee9200e415d366784d) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 read paused and unknown manteca synthetic statuses
+
+- [#2272](https://github.com/exactly/exa/pull/2272) [`6ae0002`](https://github.com/exactly/exa/commit/6ae0002aee7eb17a92a3797ce70bb01d9ff27777) Thanks [@pikonha](https://github.com/pikonha)! - 👔 keep manteca offramp out of onramp sweeps
+
 ## 0.10.2
 
 ### Patch Changes

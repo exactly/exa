@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.2
+
+### Patch Changes
+
+- [#2280](https://github.com/exactly/exa/pull/2280) [`986f48b`](https://github.com/exactly/exa/commit/986f48b2d98de8b470e52c62e1fec0b9e483089d) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 disable pax on production and sandbox
+
 ## 0.6.1
 
 ### Patch Changes
