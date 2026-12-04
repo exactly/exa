@@ -6,6 +6,7 @@ import appId from "@exactly/common/onesignalAppId";
 
 import queryClient, { hydrated, persist } from "./queryClient";
 import reportError from "./reportError";
+import { cover } from "./update";
 
 const { enablePrompt, login, logout } = (
   Platform.OS === "web"
@@ -93,10 +94,22 @@ const { enablePrompt, login, logout } = (
                 }, reportError);
               })
             : Promise.resolve();
+        let uncover: (() => void) | undefined;
+        function release() {
+          uncover?.();
+          uncover = undefined;
+        }
+        if (Platform.OS === "android") {
+          OneSignal.InAppMessages.addEventListener("willDisplay", () => {
+            release();
+            uncover = cover();
+          });
+        }
         OneSignal.InAppMessages.addEventListener("didDismiss", () => {
           queryClient.setQueryData(["onesignal", "dismiss"], Date.now());
           persist().catch(reportError);
           OneSignal.InAppMessages.removeTrigger("onboard");
+          release();
         });
         return {
           enablePrompt: () => {

@@ -89,8 +89,8 @@ export function cover({ native = false } = {}) {
   return uncover;
 }
 
-export function covered() {
-  return covers.size > 0;
+function busy() {
+  return covers.size > 0 || queryClient.isMutating() > 0 || queryClient.isFetching({ queryKey: ["auth"] }) > 0;
 }
 
 export function track(route: string) {
@@ -104,9 +104,9 @@ export function unmounted() {
   quieted = undefined;
 }
 
-export function reload(route?: string, { boot = false } = {}) {
-  if (!pending || covers.size > 0 || queryClient.isMutating() > 0) return Promise.resolve(false);
-  reloading ??= restart(route ?? current, boot || route !== undefined, boot).then((reloaded) => {
+export function reload(route?: string, { boot = false, background = false } = {}) {
+  if (!pending || busy()) return Promise.resolve(false);
+  reloading ??= restart(route ?? current, boot || route !== undefined, boot, background).then((reloaded) => {
     if (!reloaded) reloading = undefined;
     return reloaded;
   });
@@ -179,13 +179,15 @@ export function launch() {
   return launching;
 }
 
-async function restart(route: string | undefined, fixed: boolean, boot: boolean) {
+async function restart(route: string | undefined, fixed: boolean, boot: boolean, background: boolean) {
   const at = current;
+  const away = () => !background || AppState.currentState === "background";
   try {
     if (route) await remember(route);
     await persist().catch(reportError);
-    if ((fixed || !route || current === at) && covers.size === 0 && queryClient.isMutating() === 0) {
-      if (boot && Platform.OS === "ios") {
+    const held = boot && Platform.OS === "ios";
+    if ((fixed || !route || current === at) && !busy() && away()) {
+      if (held) {
         hold(true);
         if (!idle) {
           await new Promise<void>((resolve) => {
@@ -194,7 +196,7 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean)
         }
         await new Promise((resolve) => setTimeout(resolve));
       }
-      if (!covered() && queryClient.isMutating() === 0) {
+      if (!busy() && (held || away())) {
         const dark = Appearance.getColorScheme() === "dark";
         const screen =
           Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;

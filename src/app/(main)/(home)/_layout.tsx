@@ -18,7 +18,7 @@ import { CreditCard } from "../../../generated/icons/CreditCard";
 import { History } from "../../../generated/icons/History";
 import { Home } from "../../../generated/icons/Home";
 import reportError from "../../../utils/reportError";
-import { covered, reload } from "../../../utils/update";
+import { reload } from "../../../utils/update";
 import useInsets from "../../../utils/useInsets";
 import usePendingOperations from "../../../utils/usePendingOperations";
 import { emitTabPress } from "../../../utils/useTabPress";
@@ -76,19 +76,9 @@ export default function HomeLayout() {
   const focused = tabs.findIndex(({ name }) => name === state.routes[state.index]?.name);
   const navigation = useNavigation();
   useEffect(() => {
-    let left: number | undefined;
-    let away = false;
     const subscription = AppState.addEventListener("change", (status) => {
-      if (status !== "active") {
-        if (left === undefined) {
-          left = Date.now();
-          away = covered();
-        }
-        return;
-      }
-      if (left !== undefined && Date.now() - left >= 60_000 && !away && navigation.isFocused())
-        reload().catch(reportError);
-      left = undefined;
+      if (status === "background" && navigation.isFocused())
+        reload(undefined, { boot: true, background: true }).catch(reportError);
     });
     return () => {
       subscription.remove();

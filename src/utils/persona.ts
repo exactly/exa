@@ -9,6 +9,7 @@ import domain from "@exactly/common/domain";
 import queryClient, { type EmbeddingContext } from "./queryClient";
 import reportError from "./reportError";
 import { getKYCTokens, origin, type KYCStatus } from "./server";
+import { cover } from "./update";
 import { isBusiness } from "./useIsBusiness";
 
 import type { UseMutationOptions } from "@tanstack/react-query";
@@ -102,6 +103,7 @@ export function startKYC() {
     if (signal.aborted) throw signal.reason;
 
     const { Inquiry } = await import("react-native-persona");
+    const uncover = cover({ native: true });
     return new Promise<KYCResult>((resolve, reject) => {
       const onAbort = () => reject(new Error("persona inquiry aborted", { cause: signal.reason }));
       signal.addEventListener("abort", onAbort, { once: true });
@@ -124,7 +126,7 @@ export function startKYC() {
         })
         .build()
         .start();
-    });
+    }).finally(uncover);
   })().finally(() => {
     if (current?.controller === controller) current = undefined;
   });
@@ -231,6 +233,7 @@ function startScopedInquiry(
     if (signal.aborted) throw signal.reason;
 
     const { Inquiry } = await import("react-native-persona");
+    const uncover = cover({ native: true });
     return new Promise<InquiryResult>((resolve, reject) => {
       const onAbort = () => reject(new Error("persona inquiry aborted", { cause: signal.reason }));
       signal.addEventListener("abort", onAbort, { once: true });
@@ -253,7 +256,7 @@ function startScopedInquiry(
         })
         .build()
         .start();
-    });
+    }).finally(uncover);
   })().finally(() => {
     if (current?.controller === controller) current = undefined;
   });
