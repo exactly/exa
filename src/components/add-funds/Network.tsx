@@ -100,7 +100,7 @@ export default function Network() {
   );
   const receiving = usable.length > 0 && receivable && !usable.some(({ id }) => id === chain.id) ? [chain] : [];
   const listed = [...receiving, ...deployable];
-  const settled = !isPending && [...chains.keys()].every((id) => id === chain.id || !loading.has(id));
+  const settled = !isPending && [...cards].every((id) => id === chain.id || !loading.has(id));
   function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {
     const target = variant === "bridge" ? { target: names } : {};
     router.push({
