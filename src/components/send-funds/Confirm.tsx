@@ -128,7 +128,9 @@ export default function Confirm() {
   const payNetworkOptions = networkOptions(address, payChain);
   const { data: payMarkets } = useQuery({ ...payNetworkOptions, select: ({ markets }) => markets });
   const market = payMarkets?.find((candidate) => candidate.market === pay);
-  const external = balances?.[payChain]?.find((token) => token.address.toLowerCase() === pay?.toLowerCase()) ?? null;
+  const [paid, setPaid] = useState<NonNullable<typeof balances>[number][number]>();
+  const external =
+    paid ?? balances?.[payChain]?.find((token) => token.address.toLowerCase() === pay?.toLowerCase()) ?? null;
   const paySymbol = market ? (market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3)) : external?.symbol;
   const payDecimals = market?.decimals ?? external?.decimals ?? 18;
   const payPrice = market ? market.usdPrice : parseAmount(external?.priceUSD, 18);
@@ -544,7 +546,7 @@ export default function Confirm() {
     refetchInterval: deficit ? quoteValidity / 3 : false,
     notifyOnChangeProps: [],
   });
-  const { sendCalls, submitted, ownerSent } = useSend(payChain, { spend });
+  const { sendCalls, submitted, ownerSent, queryKey: sendKey } = useSend(payChain, { spend });
   const {
     mutate: send,
     data: receipt,
@@ -556,6 +558,7 @@ export default function Confirm() {
   } = useSingleMutation({
     onMutate() {
       setEnableSimulations(false);
+      if (external) setPaid(external);
     },
     onSuccess() {
       if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
@@ -585,6 +588,7 @@ export default function Confirm() {
     },
     onError(error) {
       setEnableSimulations(true);
+      if (!queryClient.getQueryData(sendKey)) setPaid(undefined);
       if (reportError(error).authKnown) retry();
     },
   });
