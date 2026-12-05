@@ -114,17 +114,15 @@ function parseError(error: unknown) {
       ? root.name
       : undefined;
   const raw =
-    root instanceof Error
-      ? normalizeMessage(root.message)
-      : typeof root === "string"
-        ? normalizeMessage(root)
-        : typeof root === "object" &&
-            root !== null &&
-            "message" in root &&
-            typeof root.message === "string" &&
-            root.message.length > 0
-          ? normalizeMessage(root.message)
-          : undefined;
+    typeof root === "string"
+      ? normalizeMessage(root)
+      : typeof root === "object" &&
+          root !== null &&
+          "message" in root &&
+          typeof root.message === "string" &&
+          root.message.length > 0
+        ? normalizeMessage(root.message)
+        : undefined;
   const fetchFailure = raw?.match(
     /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.) \(([^)]+)\)$/,
   );
