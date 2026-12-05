@@ -176,6 +176,43 @@ init({
         }
       },
     },
+    {
+      name: "BrowserExtension",
+      setup(client) {
+        if (Platform.OS !== "web") return;
+        let wrapper: string | undefined;
+        const probe = new EventTarget();
+        probe.addEventListener("probe", () => {
+          const frame = client
+            .getOptions()
+            .stackParser(new globalThis.Error().stack ?? "")
+            .at(-2);
+          wrapper = frame && `${frame.filename}:${frame.lineno}:${frame.colno}`;
+        });
+        probe.dispatchEvent(new Event("probe"));
+        const extensionErrors = new WeakSet<Error>();
+        client.on("preprocessEvent", (event, { originalException } = {}) => {
+          if (!(originalException instanceof globalThis.Error)) return;
+          const urls = (event.exception?.values ?? [])
+            .flatMap(({ stacktrace }) => stacktrace?.frames ?? [])
+            .filter(({ filename, lineno, colno }) => `${filename}:${lineno}:${colno}` !== wrapper)
+            .flatMap(({ filename }) => (filename && /^[a-z][\w+.-]*:/i.test(filename) ? [filename] : []));
+          if (urls.length > 0 && urls.every((url) => /^(?:[a-z]+-)+extension:|^webkit-masked-url:/.test(url))) {
+            extensionErrors.add(originalException);
+          }
+        });
+        client.on("beforeSendEvent", (event, { originalException } = {}) => {
+          if (
+            originalException instanceof globalThis.Error &&
+            extensionErrors.has(originalException) &&
+            event.exception?.values?.some(({ mechanism }) => mechanism?.handled === false)
+          ) {
+            event.level = "info";
+            event.tags = { ...event.tags, source: "extension" };
+          }
+        });
+      },
+    },
   ],
   beforeSend: (event, hint) => {
     let knownInfo = false;
