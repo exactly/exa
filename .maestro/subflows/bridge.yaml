@@ -19,11 +19,17 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Bridge USDC
 - repeat: { times: 2, commands: [{ runFlow: sign.yaml }] }
 - extendedWaitUntil: { visible: Add funds request sent, timeout: 120000 }
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- tapOn: Home
+- runFlow:
+    file: waitAria.yaml
+    env: { aria: "^[0-9.,]+ USDC on its way from .+ to Anvil2.*$" }
 - runScript:
     file: ../dist/bridge.js
     env: { asset: USDC, destination: Anvil2, to: "${output.deposit}", amount: "50" }
-- runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow:
+    file: waitAriaGone.yaml
+    env: { aria: "^[0-9.,]+ USDC on its way from .+ to Anvil2.*$" }
 - tapOn: Deposit
 - tapOn: With connected wallet
 - runFlow: { file: tapAria.yaml, env: { aria: Select token } }
