@@ -12,16 +12,16 @@ export default function RampWebView({
   onError,
 }: {
   onError?: () => void;
-  onRedirect: (url: string) => void;
+  onRedirect: (url: string, completed: boolean) => void;
   redirectURL: string;
   uri: string;
 }) {
   const redirectedRef = useRef(false);
   const handleRedirect = useCallback(
-    (url: string) => {
+    (url: string, done: boolean) => {
       if (redirectedRef.current) return;
       redirectedRef.current = true;
-      onRedirect(url);
+      onRedirect(url, done);
     },
     [onRedirect],
   );
@@ -30,7 +30,9 @@ export default function RampWebView({
     if (Platform.OS !== "web") return;
     const listener = ({ source, data }: MessageEvent<unknown>) => {
       if (source !== frameRef.current?.contentWindow || typeof data !== "object" || !data || !("name" in data)) return;
-      if (data.name === "complete" || data.name === "fail" || data.name === "exit") handleRedirect(redirectURL);
+      if (data.name === "complete" || data.name === "fail" || data.name === "exit") {
+        handleRedirect(redirectURL, data.name === "complete");
+      }
       if (data.name === "error") {
         onError?.();
         const error = "error" in data && typeof data.error === "object" && data.error ? data.error : {};
@@ -55,7 +57,7 @@ export default function RampWebView({
       onLoad: (event: SyntheticEvent<HTMLIFrameElement>) => {
         try {
           const url = event.currentTarget.contentWindow?.location.href;
-          if (url?.startsWith(redirectURL)) handleRedirect(url);
+          if (url?.startsWith(redirectURL)) handleRedirect(url, completed(url));
         } catch {} // eslint-disable-line no-empty -- cross-origin expected
       },
     });
@@ -66,7 +68,7 @@ export default function RampWebView({
       style={{ flex: 1 }}
       onShouldStartLoadWithRequest={(request) => {
         if (request.url.startsWith(redirectURL)) {
-          handleRedirect(request.url);
+          handleRedirect(request.url, completed(request.url));
           return false;
         }
         return true;
@@ -81,6 +83,15 @@ export default function RampWebView({
       }}
     />
   );
+}
+
+function completed(url: string) {
+  try {
+    const status = new URL(url).searchParams.get("status");
+    return status !== "failed" && status !== "expired" && status !== "declined";
+  } catch {
+    return true;
+  }
 }
 
 function report(url: string, cause: number | string) {
