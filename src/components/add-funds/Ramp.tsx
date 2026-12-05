@@ -9,7 +9,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
-import { createStatic } from "@pix.js/qrcode";
+import { getPixKeyType, staticPixSchema, toStaticPix } from "@pix.js/qrcode";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseISO } from "date-fns";
 
@@ -113,12 +113,20 @@ export default function Ramp() {
     if (!pixDeposit) return;
     if (pixDeposit.network === "PIX-BR") return pixDeposit.brCode;
     try {
-      return createStatic({
-        merchantAccountInfo: { key: pixDeposit.pixKey },
-        merchantName: pixDeposit.beneficiaryName,
-        merchantCity: pixDeposit.merchantCity,
-        postalCode: pixDeposit.postalCode,
-      }).brcode; // cspell:ignore brcode
+      getPixKeyType(pixDeposit.pixKey);
+      return toStaticPix(
+        staticPixSchema.parse({
+          merchantAccountInfo: { gui: "br.gov.bcb.pix", key: pixDeposit.pixKey },
+          merchantCategoryCode: "0000",
+          transactionCurrency: "986",
+          countryCode: "BR",
+          merchantName: pixDeposit.beneficiaryName,
+          merchantCity: pixDeposit.merchantCity,
+          additionalData: { txId: "***" },
+          postalCode: pixDeposit.postalCode,
+          unreservedTemplate: {},
+        }),
+      );
     } catch (error) {
       reportError(error);
     }
