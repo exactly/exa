@@ -4,6 +4,7 @@ pragma solidity ^0.8.0;
 import { ForkTest } from "./Fork.t.sol";
 import { Auditor } from "@exactly/protocol/Auditor.sol";
 import { FixedLib, Market } from "@exactly/protocol/Market.sol";
+import { IAccountLoupe } from "modular-account-libs/interfaces/IAccountLoupe.sol";
 import { FixedPointMathLib } from "solady/utils/FixedPointMathLib.sol";
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 import { OwnersLib } from "webauthn-owner-plugin/OwnersLib.sol";
@@ -22,6 +23,7 @@ import {
   Asset,
   Discovery,
   ExaPreviewer,
+  IAuditor,
   ICollectableMarket,
   IDiscoverableFactory,
   IProposalManager,
@@ -31,6 +33,7 @@ import {
 } from "../src/ExaPreviewer.sol";
 import { BorrowAtMaturityData, IExaAccount, InsufficientLiquidity } from "../src/IExaAccount.sol";
 import { IssuerChecker } from "../src/IssuerChecker.sol";
+import { ProposalManager } from "../src/ProposalManager.sol";
 import { Refunder } from "../src/Refunder.sol";
 
 import { DeployAccount } from "./mocks/Account.s.sol";
@@ -38,8 +41,7 @@ import { MockSwapper } from "./mocks/MockSwapper.sol";
 import { DeployMocks } from "./mocks/Mocks.s.sol";
 import { DeployProtocol } from "./mocks/Protocol.s.sol";
 
-contract ExaPreviewerTest is ForkTest {
-  using FixedPointMathLib for uint256;
+abstract contract ExaPreviewerFixture is ForkTest {
   using OwnersLib for address[];
 
   address internal owner;
@@ -150,6 +152,35 @@ contract ExaPreviewerTest is ForkTest {
       bytes32(uint256(1))
     );
   }
+
+  function _issuerOp(uint256 amount, uint256 timestamp) internal view returns (bytes memory signature) {
+    return _sign(
+      issuerKey,
+      keccak256(
+        abi.encodePacked(
+          "\x19\x01",
+          domainSeparator,
+          keccak256(
+            abi.encode(
+              keccak256(bytes("Collection(address account,uint256 amount,uint40 timestamp)")),
+              account,
+              amount,
+              timestamp
+            )
+          )
+        )
+      )
+    );
+  }
+
+  function _sign(uint256 privateKey, bytes32 digest) internal pure returns (bytes memory) {
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
+    return abi.encodePacked(r, s, v);
+  }
+}
+
+contract ExaPreviewerTest is ExaPreviewerFixture {
+  using FixedPointMathLib for uint256;
 
   // solhint-disable func-name-mixedcase
 
@@ -359,29 +390,178 @@ contract ExaPreviewerTest is ForkTest {
   }
 
   // solhint-enable func-name-mixedcase
+}
 
-  function _issuerOp(uint256 amount, uint256 timestamp) internal view returns (bytes memory signature) {
-    return _sign(
-      issuerKey,
-      keccak256(
-        abi.encodePacked(
-          "\x19\x01",
-          domainSeparator,
-          keccak256(
-            abi.encode(
-              keccak256(bytes("Collection(address account,uint256 amount,uint40 timestamp)")),
-              account,
-              amount,
-              timestamp
-            )
-          )
-        )
-      )
+contract ExaPreviewerProposalManagerTest is ExaPreviewerFixture {
+  // solhint-disable func-name-mixedcase
+
+  function test_pendingProposals_returnsEmpty_whenAccountIsNotDeployed() external view {
+    assertEq(previewer.pendingProposals(address(0xdead)).length, 0);
+  }
+
+  function test_pendingProposals_returnsEmpty_whenAddressIsNotAccount() external view {
+    assertEq(previewer.pendingProposals(address(exaUSDC)).length, 0);
+  }
+
+  function test_pendingProposals_returnsEmpty_whenPluginHasNoProposalManager() external {
+    vm.mockCallRevert(address(exaPlugin), abi.encodeCall(exaPlugin.proposalManager, ()), "");
+    assertEq(previewer.pendingProposals(address(account)).length, 0);
+  }
+
+  function test_pendingProposals_returnsEmpty_whenAccountHasNoPlugin() external {
+    vm.mockCall(
+      address(account),
+      abi.encodeCall(IAccountLoupe.getExecutionFunctionConfig, (IExaAccount.propose.selector)),
+      abi.encode(address(0), bytes21(0), bytes21(0))
+    );
+    assertEq(previewer.pendingProposals(address(account)).length, 0);
+  }
+
+  function test_pendingProposals_followsPluginProposalManager() external {
+    account.poke(exaUSDC);
+    vm.prank(address(account));
+    account.propose(exaUSDC, 10e6, ProposalType.WITHDRAW, abi.encode(address(0x1)));
+
+    _replaceProposalManager();
+    assertEq(previewer.pendingProposals(address(account)).length, 0);
+
+    vm.prank(address(account));
+    account.propose(exaUSDC, 20e6, ProposalType.WITHDRAW, abi.encode(address(0x2)));
+
+    PendingProposal[] memory pendingProposals = previewer.pendingProposals(address(account));
+    assertEq(pendingProposals.length, 1);
+    assertEq(pendingProposals[0].proposal.amount, 20e6);
+  }
+
+  function test_collectDebit_checksLiquidity_withPluginProposalManager() external {
+    account.poke(exaUSDC);
+
+    vm.expectCall(
+      address(_replaceProposalManager()), abi.encodeCall(IProposalManager.checkLiquidity, (address(account)))
+    );
+    vm.expectCall(address(proposalManager), abi.encodeCall(IProposalManager.checkLiquidity, (address(account))), 0);
+    vm.prank(address(account));
+    previewer.collectDebit(10e6, block.timestamp, _issuerOp(10e6, block.timestamp));
+  }
+
+  function test_collectCredit_collects_whenPluginHasNoProposalManager() external {
+    account.poke(exaUSDC);
+    vm.mockCallRevert(address(exaPlugin), abi.encodeCall(exaPlugin.proposalManager, ()), "");
+
+    vm.prank(address(account));
+    previewer.collectCredit(
+      FixedLib.INTERVAL, 10e6, type(uint256).max, block.timestamp, _issuerOp(10e6, block.timestamp)
     );
   }
 
-  function _sign(uint256 privateKey, bytes32 digest) internal pure returns (bytes memory) {
-    (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
-    return abi.encodePacked(r, s, v);
+  function test_collectDebit_collects_whenPluginHasNoProposalManager() external {
+    account.poke(exaUSDC);
+    vm.mockCallRevert(address(exaPlugin), abi.encodeCall(exaPlugin.proposalManager, ()), "");
+
+    vm.prank(address(account));
+    previewer.collectDebit(10e6, block.timestamp, _issuerOp(10e6, block.timestamp));
   }
+
+  function test_collectCollateral_collects_whenPluginHasNoProposalManager() external {
+    account.poke(exaEXA);
+    account.poke(exaUSDC);
+    vm.mockCallRevert(address(exaPlugin), abi.encodeCall(exaPlugin.proposalManager, ()), "");
+
+    uint256 maxAmountIn = 111e18;
+    uint256 minAmountOut = 110e6;
+
+    vm.prank(address(account));
+    previewer.collectCollateral(
+      minAmountOut,
+      exaEXA,
+      maxAmountIn,
+      block.timestamp,
+      abi.encodeCall(
+        MockSwapper.swapExactAmountOut, (address(exa), maxAmountIn, address(usdc), minAmountOut, address(exaPlugin))
+      ),
+      _issuerOp(minAmountOut, block.timestamp)
+    );
+  }
+
+  function test_collectInstallments_collects_whenPluginHasNoProposalManager() external {
+    account.poke(exaUSDC);
+    vm.mockCallRevert(address(exaPlugin), abi.encodeCall(exaPlugin.proposalManager, ()), "");
+
+    uint256[] memory amounts = new uint256[](3);
+    amounts[0] = 10e6;
+    amounts[1] = 10e6;
+    amounts[2] = 10e6;
+
+    vm.prank(address(account));
+    previewer.collectInstallments(
+      FixedLib.INTERVAL, amounts, type(uint256).max, block.timestamp, _issuerOp(30e6, block.timestamp)
+    );
+  }
+
+  // solhint-enable func-name-mixedcase
+
+  function _replaceProposalManager() internal returns (ProposalManager other) {
+    DeployProposalManager pm = new DeployProposalManager();
+    pm.run();
+    other = pm.proposalManager();
+    other.grantRole(other.PROPOSER_ROLE(), address(exaPlugin));
+    exaPlugin.setProposalManager(other);
+  }
+}
+
+contract ExaPreviewerProposalManagerLookupTest is ForkTest {
+  ExaPreviewer internal previewer;
+  address internal account;
+  address internal plugin;
+
+  function setUp() external {
+    previewer = new ExaPreviewer(IAuditor(address(0)), ICollectableMarket(address(0)));
+    account = makeAddr("account");
+    plugin = makeAddr("plugin");
+    vm.etch(account, hex"00");
+    vm.etch(plugin, hex"00");
+    vm.mockCall(
+      account,
+      abi.encodeCall(IAccountLoupe.getExecutionFunctionConfig, (IExaAccount.propose.selector)),
+      abi.encode(plugin, bytes21(0), bytes21(0))
+    );
+    vm.mockCall(
+      plugin, abi.encodeCall(ExaPlugin(payable(plugin)).proposalManager, ()), abi.encode(makeAddr("proposalManager"))
+    );
+  }
+
+  // solhint-disable func-name-mixedcase
+
+  function test_proposalManager_returnsPluginProposalManager() external {
+    assertEq(address(previewer.proposalManager(account)), makeAddr("proposalManager"));
+  }
+
+  function test_proposalManager_followsPluginProposalManager() external {
+    vm.mockCall(plugin, abi.encodeCall(ExaPlugin(payable(plugin)).proposalManager, ()), abi.encode(makeAddr("other")));
+    assertEq(address(previewer.proposalManager(account)), makeAddr("other"));
+  }
+
+  function test_proposalManager_returnsZero_whenAccountIsNotDeployed() external view {
+    assertEq(address(previewer.proposalManager(address(0xdead))), address(0));
+  }
+
+  function test_proposalManager_returnsZero_whenAddressIsNotAccount() external view {
+    assertEq(address(previewer.proposalManager(address(previewer))), address(0));
+  }
+
+  function test_proposalManager_returnsZero_whenPluginHasNoProposalManager() external {
+    vm.mockCallRevert(plugin, abi.encodeCall(ExaPlugin(payable(plugin)).proposalManager, ()), "");
+    assertEq(address(previewer.proposalManager(account)), address(0));
+  }
+
+  function test_proposalManager_returnsZero_whenAccountHasNoPlugin() external {
+    vm.mockCall(
+      account,
+      abi.encodeCall(IAccountLoupe.getExecutionFunctionConfig, (IExaAccount.propose.selector)),
+      abi.encode(address(0), bytes21(0), bytes21(0))
+    );
+    assertEq(address(previewer.proposalManager(account)), address(0));
+  }
+
+  // solhint-enable func-name-mixedcase
 }

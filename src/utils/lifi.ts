@@ -68,7 +68,6 @@ import chain, {
   marketUSDCAddress,
   marketWETHAddress,
   mockSwapperAbi,
-  proposalManagerAddress,
   chains as protocols,
   swapperAddress,
 } from "@exactly/common/generated/chain";
@@ -125,7 +124,7 @@ export const lifiTokensOptions = queryOptions({
         code: encodeDeployData({
           abi: exaPreviewerAbi,
           bytecode: exaPreviewerCode,
-          args: [auditorAddress, marketUSDCAddress, proposalManagerAddress],
+          args: [auditorAddress, marketUSDCAddress],
         }),
       });
       return marketTokens(markets);
