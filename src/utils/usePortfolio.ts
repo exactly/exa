@@ -2,14 +2,13 @@ import { useCallback, useMemo } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
-import { formatUnits, zeroAddress } from "viem";
+import { formatUnits } from "viem";
 
 import chain from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { floatingDepositRates, WAD, withdrawLimit } from "@exactly/lib";
 
-import { balancesOptions } from "./lifi";
-import { marketWETH } from "./networkOptions";
+import { balancesOptions, lifiTokensOptions } from "./lifi";
 import useAccount from "./useAccount";
 import useMarkets from "./useMarkets";
 
@@ -58,15 +57,16 @@ export default function usePortfolio(options?: {
   const network = options?.chainId ?? chain.id;
   const {
     markets,
+    balances: walletBalances,
     supportedAssets,
     rateSnapshot,
     timestamp,
-    balance,
     received,
     isPending: isMarketsPending,
   } = useMarkets(undefined, network);
 
   const { data: balances, isLoading: isBalancesPending } = useQuery(balancesOptions(account));
+  const { data: lifiTokens } = useQuery(lifiTokensOptions);
 
   const portfolio = useMemo(() => {
     if (!markets) return { depositMarkets: [], balanceUSD: 0n, collateralUSD: 0n };
@@ -133,28 +133,27 @@ export default function usePortfolio(options?: {
   }, [markets, network]);
 
   const externalAssets = useMemo<ExternalAsset[]>(() => {
-    const tokens = balances?.[network] ?? [];
-    if (!markets || tokens.length === 0) return [];
+    if (!markets) return [];
     const marketAddresses = new Set(markets.map(({ market }) => market.toLowerCase()));
-    const weth = marketWETH(network);
-    const amounts = new Map<string, bigint>(
-      markets.flatMap(({ asset, balance: held, market }) => [
-        [asset.toLowerCase(), held] as const,
-        ...(market === weth && balance !== undefined ? [[zeroAddress, balance] as const] : []),
-      ]),
-    );
-    return tokens
+    const tokens = balances?.[network] ?? [];
+    const onchain = received !== undefined && tokens.every(({ at }) => at < received) ? walletBalances : undefined;
+    const held = tokens
       .filter((token) => !marketAddresses.has(token.address.toLowerCase()))
-      .flatMap((token) => {
-        const asset = toExternalAsset({
-          ...token,
-          amount:
-            (received !== undefined && token.at < received ? amounts.get(token.address.toLowerCase()) : undefined) ??
-            token.amount,
-        });
-        return asset ? [asset] : [];
+      .map((token) => {
+        const amount = onchain?.[token.address.toLowerCase() as ViemAddress];
+        return amount === undefined ? token : { ...token, amount };
       });
-  }, [balance, balances, markets, network, received]);
+    const listed = new Set(held.map(({ address }) => address.toLowerCase()));
+    const arrived = Object.entries(onchain ?? {}).flatMap(([address, amount]) => {
+      if (amount === 0n || listed.has(address)) return [];
+      const token = lifiTokens?.find((t) => (t.chainId as number) === network && t.address.toLowerCase() === address);
+      return token ? [{ ...token, amount }] : [];
+    });
+    return [...held, ...arrived].flatMap((token) => {
+      const asset = toExternalAsset(token);
+      return asset ? [asset] : [];
+    });
+  }, [balances, lifiTokens, markets, network, received, walletBalances]);
 
   const crossChainAssets = useMemo<ExternalAsset[]>(() => {
     if (!balances) return [];
