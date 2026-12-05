@@ -1855,8 +1855,8 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
-        BRL: parse(Address, padHex("0xb1", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
       await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       await expect(settlements.getSettlement("BRL")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
@@ -1887,7 +1887,7 @@ describe("manteca utils", () => {
 
       await expect(settlements.getSettlements()).rejects.toThrow(ServiceError);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        BRL: parse(Address, padHex("0xb1", { size: 20 })),
+        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
       await expect(settlements.getSettlement("ARS")).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
@@ -1925,11 +1925,11 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
     });
 
-    it("picks the first of two settlements of the entity", async () => {
+    it("lists every settlement of the entity and picks the first one to pay", async () => {
       const settlements = createManteca("manteca", "https://manteca.test");
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchResponse({
@@ -1945,8 +1945,9 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 })), parse(Address, padHex("0xa6", { size: 20 }))],
       });
+      await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -1981,8 +1982,8 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa4", { size: 20 })),
-        BRL: parse(Address, padHex("0xb1", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa4", { size: 20 }))],
+        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
     });
 
@@ -2004,16 +2005,16 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(company(padHex("0xa6", { size: 20 })));
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(10 * 60_000 - 1);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledOnce();
       vi.setSystemTime(10 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa6", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa6", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual([
@@ -2036,11 +2037,11 @@ describe("manteca utils", () => {
       await settlements.getSettlements();
       vi.setSystemTime(10 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(20 * 60_000 - 1);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
@@ -2060,7 +2061,7 @@ describe("manteca utils", () => {
       await settlements.getSettlements();
       vi.setSystemTime(55 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: parse(Address, padHex("0xa5", { size: 20 })),
+        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(60 * 60_000);
       await expect(settlements.getSettlements()).rejects.toThrow(ServiceError);

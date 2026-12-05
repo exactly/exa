@@ -194,11 +194,13 @@ export default function hook({
         }));
       function settle() {
         return (outflows.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
-          (settlements: Record<string, Address>) => ({
+          (settlements: Record<string, [Address, ...Address[]]>) => ({
             failure: undefined,
             settlements,
             settled: outflows.filter(({ args }) =>
-              Object.values(settlements).some((settlement) => isAddressEqual(settlement, args.receiver)),
+              Object.values(settlements)
+                .flat()
+                .some((settlement) => isAddressEqual(settlement, args.receiver)),
             ),
           }),
           (error: unknown) => ({ failure: error, settlements: undefined, settled: outflows }),
@@ -353,6 +355,7 @@ export default function hook({
                       receiver: v.parse(Address, receiver),
                       assets: String(assets),
                     }));
+                  const ars = settlements?.ARS;
                   let queued = false;
                   let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
                   if (args.success && code) {
@@ -365,15 +368,17 @@ export default function hook({
                             (current) => ({ expireAt: current?.expireAt ?? null }),
                             () => undefined,
                           )),
-                          ...(settlements?.ARS && {
+                          ...(ars && {
                             amount: String(
                               sent
-                                .filter(({ receiver }) => receiver === settlements.ARS)
+                                .filter(({ receiver }) => ars.includes(receiver))
                                 .reduce((total, { assets }) => total + BigInt(assets), 0n),
                             ),
                           }),
                           ...(settlements && {
-                            withdraws: sent.filter(({ receiver }) => Object.values(settlements).includes(receiver)),
+                            withdraws: sent.filter(({ receiver }) =>
+                              Object.values(settlements).flat().includes(receiver),
+                            ),
                           }),
                           code,
                           timestamp,
@@ -403,7 +408,7 @@ export default function hook({
                         sender,
                         settlements,
                         logs: events,
-                        refund: queued && sent.some(({ receiver }) => receiver === settlements.ARS),
+                        refund: queued && sent.some(({ receiver }) => ars?.includes(receiver)),
                       }),
                     )
                     .then(async (result) => {

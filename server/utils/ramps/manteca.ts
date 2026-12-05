@@ -333,16 +333,16 @@ export default function manteca(key: string, url: string) {
     return { buyRate: quote.buy, sellRate: quote.sell };
   }
   async function getSettlement(asset: string) {
-    const { [asset]: settlement } = await getSettlements();
-    if (!settlement) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
-    return settlement;
+    const { [asset]: settlements } = await getSettlements();
+    if (!settlements) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+    return settlements[0];
   }
   async function getSettlements() {
     const find = await getAddresses();
     return Object.fromEntries(
       Object.entries(SettlementEntity).flatMap(([asset, entity]) => {
-        const [settlement] = find("SETTLEMENT", entity);
-        return settlement ? [[asset, settlement] as const] : [];
+        const [first, ...others] = find("SETTLEMENT", entity);
+        return first ? [[asset, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
       }),
     );
   }
@@ -1104,7 +1104,7 @@ export async function pay(
     nonce: bigint;
     refund: boolean;
     sender: Address;
-    settlements: Record<string, Address>;
+    settlements: Record<string, [Address, ...Address[]]>;
     success: boolean;
     userOpHash: Hash;
   },
@@ -1114,7 +1114,9 @@ export async function pay(
     ({ address, args }) =>
       isAddressEqual(address, marketUSDCAddress) &&
       isAddressEqual(args.owner, sender) &&
-      Object.values(settlements).some((settlement) => isAddressEqual(settlement, args.receiver)),
+      Object.values(settlements)
+        .flat()
+        .some((settlement) => isAddressEqual(settlement, args.receiver)),
   );
   const paid = withdraws.reduce((total, { args }) => total + args.assets, 0n);
   const contexts = { payment: { account: sender, userOpHash, amount: String(paid) } };
@@ -1173,10 +1175,10 @@ export async function pay(
     }
     return { code: ErrorCodes.INVALID_PAYMENT };
   }
-  const { [lock.paymentAsset]: receiver } = settlements;
-  if (!receiver) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+  const { [lock.paymentAsset]: receivers } = settlements;
+  if (!receivers) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
   const assets = withdraws
-    .filter(({ args }) => isAddressEqual(args.receiver, receiver))
+    .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
     .reduce((total, { args }) => total + args.assets, 0n);
   if (assets * 100n < parseUnits(lock.paymentAgainstAmount, 8)) {
     if (paid > 0n) {

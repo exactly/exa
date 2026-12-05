@@ -121,15 +121,16 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, account),
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
-      const settlements = await manteca.getSettlements();
+      const { ARS: ars, ...others } = await manteca.getSettlements();
+      const foreign = new Set(Object.values(others).flat());
       const amount = withdraws
-        .filter(({ receiver }) => receiver === settlements.ARS)
+        .filter(({ receiver }) => ars?.includes(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
       const unsupported = withdraws
-        .filter(({ receiver }) => receiver !== settlements.ARS && Object.values(settlements).includes(receiver))
+        .filter(({ receiver }) => !ars?.includes(receiver) && foreign.has(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
       const unknown = (data.output.withdraws ?? withdraws).filter(
-        ({ receiver }) => receiver !== settlements.ARS && !Object.values(settlements).includes(receiver),
+        ({ receiver }) => !ars?.includes(receiver) && !foreign.has(receiver),
       );
       if (unknown.length > 0 && !job.data.reported?.includes("pay refund unknown settlement")) {
         captureException(new Error("pay refund unknown settlement"), {
