@@ -42,7 +42,7 @@ import { Clock } from "../../generated/icons/Clock";
 import { Repeat } from "../../generated/icons/Repeat";
 import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
-import { callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
+import { callsResult, callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
 import {
   balancesOptions,
   bridgeSlippage,
@@ -66,6 +66,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import { track } from "../../utils/useBridges";
 import useDeployments from "../../utils/useDeployments";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
@@ -745,8 +746,20 @@ export default function Bridge() {
               },
             })
           : await sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls });
-        const status = await callsStatus(senderConfig, sent.id);
+        const { status, hash } = await callsResult(senderConfig, sent.id);
         if (status === "failure") throw new Error("failed to submit bridge transaction");
+        if (hash && destinationToken) {
+          track(account, {
+            amount: from.toAmount,
+            duration: from.estimate.executionDuration,
+            fromChain: source.chain,
+            id: hash,
+            toChain: destinationChainId,
+            tool: from.tool,
+            toToken: destinationToken,
+            wallet: !isExaSender,
+          });
+        }
         setBridgeStatus(t("Bridge transaction submitted"));
       } finally {
         const keep = !isExaSender && expired && mountedRef.current;

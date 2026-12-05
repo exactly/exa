@@ -811,6 +811,11 @@ type Payer = {
 };
 
 export async function callsStatus(config: Config, id: string, chainId?: number) {
+  const { status } = await callsResult(config, id, chainId);
+  return status;
+}
+
+export async function callsResult(config: Config, id: string, chainId?: number) {
   try {
     const bundle =
       isHex(id) && chainId !== undefined ? concat([id, numberToHex(chainId, { size: 32 }), TX_MAGIC_ID]) : id;
@@ -821,14 +826,16 @@ export async function callsStatus(config: Config, id: string, chainId?: number) 
         chainId: hexToNumber(trim(sliceHex(bundle, -64, -32))),
         onReplaced: (replacement) => (reason = replacement.reason),
       });
-      if (receipt.status === "reverted" || reason === "cancelled" || reason === "replaced") return "failure";
-      return "success";
+      if (receipt.status === "reverted" || reason === "cancelled" || reason === "replaced") {
+        return { status: "failure" as const, hash: undefined };
+      }
+      return { status: "success" as const, hash: receipt.transactionHash };
     }
-    const { status } = await waitForCalls(config, bundle);
-    return status;
+    const { status, receipts } = await waitForCalls(config, bundle);
+    return { status, hash: receipts?.at(-1)?.transactionHash };
   } catch (error) {
     reportError(error, { level: "warning" });
-    return "unknown";
+    return { status: "unknown" as const, hash: undefined };
   }
 }
 

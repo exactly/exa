@@ -11,8 +11,16 @@
   "in {{count}} payments_other": "in {{count}} payments",
   "Installments selected_one": "{{count}} installment selected",
   "Installments selected_other": "{{count}} installments selected",
-  "Pending requests → {{count}}_one": "Pending request → {{count}}",
-  "Pending requests → {{count}}_other": "Pending requests → {{count}}",
+  "{{count}} failed_one": "{{count}} failed",
+  "{{count}} failed_other": "{{count}} failed",
+  "{{count}} pending_one": "{{count}} pending",
+  "{{count}} pending_other": "{{count}} pending",
+  "{{count}} pending operations_one": "{{count}} pending operation",
+  "{{count}} pending operations_other": "{{count}} pending operations",
+  "{{count}} pending operations, the last arrives in about {{minutes}} min_one": "{{count}} pending operation, arriving in about {{minutes}} min",
+  "{{count}} pending operations, the last arrives in about {{minutes}} min_other": "{{count}} pending operations, the last arrives in about {{minutes}} min",
+  "Pending operations → {{count}}_one": "Pending operation → {{count}}",
+  "Pending operations → {{count}}_other": "Pending operations → {{count}}",
   "You repay {{count}} installments of_one": "You repay {{count}} installment of",
   "You repay {{count}} installments of_other": "You repay {{count}} installments of"
 }

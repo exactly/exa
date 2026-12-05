@@ -33,7 +33,7 @@ export default function ProfileHeader() {
   const router = useRouter();
   const theme = useTheme();
   const {
-    count,
+    pending,
     proposals: { isFetching: pendingProposalsFetching },
   } = usePendingOperations();
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
@@ -97,9 +97,9 @@ export default function ProfileHeader() {
             aria-label={hidden ? t("Show sensitive") : t("Hide sensitive")}
             onPress={toggle}
           />
-          {count > 0 && (
+          {pending > 0 && (
             <Pressable
-              aria-label={t("Pending proposals")}
+              aria-label={t("Pending operations")}
               disabled={pendingProposalsFetching}
               onPress={() => {
                 router.push("/pending-proposals");

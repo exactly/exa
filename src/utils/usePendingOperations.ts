@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 
-import { skipToken, useMutationState, useQueries } from "@tanstack/react-query";
+import { skipToken, useMutationState, useQueries, useQuery } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { zeroAddress } from "viem";
 
@@ -12,6 +12,7 @@ import ProposalType, {
 } from "@exactly/common/ProposalType";
 
 import useAccount from "./useAccount";
+import { bridgesOptions } from "./useBridges";
 import exa from "./wagmi/exa";
 
 import type { RouteFrom } from "./lifi";
@@ -19,6 +20,8 @@ import type { MutationState, UseQueryResult } from "@tanstack/react-query";
 
 export default function usePendingOperations() {
   const { address: exaAccount } = useAccount({ config: exa });
+  const { address: account } = useAccount();
+  const { data: bridges } = useQuery(bridgesOptions(account));
   const proposals = useQueries({
     queries: chainIds.map((chainId) => ({
       queryKey: ["proposals", exaAccount, chainId],
@@ -38,13 +41,18 @@ export default function usePendingOperations() {
       refetchInterval: 30_000,
     })),
     combine: useCallback(
-      <T>(results: UseQueryResult<T[]>[]) => ({
-        data: results.flatMap(({ data }) => data ?? []),
+      <T extends { chainId: number; nonce: bigint }>(results: UseQueryResult<T[]>[]) => ({
+        data: results
+          .flatMap(({ data }) => data ?? [])
+          .filter(
+            ({ chainId, nonce }) =>
+              !bridges?.some(({ fromChain, proposal }) => fromChain === chainId && proposal?.nonce === nonce),
+          ),
         isFetching: results[0]?.isFetching ?? false,
         isPendingOn: (chainId: number) => results[chainIds.indexOf(chainId)]?.isPending ?? false,
         refetch: () => Promise.all(results.map(({ refetch }) => refetch())),
       }),
-      [],
+      [bridges],
     ),
   });
 
@@ -82,7 +90,13 @@ export default function usePendingOperations() {
     [proposals.data],
   );
 
-  return { count: proposals.data.length + mutations.length, isProcessing, mutations, proposals };
+  return {
+    count: proposals.data.length + mutations.length,
+    isProcessing,
+    mutations,
+    pending: proposals.data.length + mutations.length + (bridges?.length ?? 0),
+    proposals,
+  };
 }
 
 const chainIds = [chain.id, ...[...chains.keys()].filter((id) => id !== chain.id)];
