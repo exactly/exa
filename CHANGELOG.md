@@ -1,5 +1,52 @@
 # @exactly/mobile
 
+## 1.2.72
+
+### Patch Changes
+
+- [#2213](https://github.com/exactly/exa/pull/2213) [`e618eac`](https://github.com/exactly/exa/commit/e618eac24aee41960a0444ab6795efae48d8f82d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ list card networks on select network
+
+- [#2289](https://github.com/exactly/exa/pull/2289) [`7b4ff01`](https://github.com/exactly/exa/commit/7b4ff017c51f2cbf8993abbd74445e93945980c7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 send from undeployed owner wallets
+
+- [#2138](https://github.com/exactly/exa/pull/2138) [`ae89c4d`](https://github.com/exactly/exa/commit/ae89c4d6def9d2cec933afd02dd604cdaa35e5c5) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 skip installment split below pool count
+
+- [#2289](https://github.com/exactly/exa/pull/2289) [`aebe913`](https://github.com/exactly/exa/commit/aebe91302b6d1f5090fe47689fc3ba4d5ba566cf) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 show fees paid by owner wallet
+
+- [#2294](https://github.com/exactly/exa/pull/2294) [`abfe95e`](https://github.com/exactly/exa/commit/abfe95e6657b4834c21b1d3e018a812d5f5b72fc) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep bridge guidance on remote collateral
+
+- [#2296](https://github.com/exactly/exa/pull/2296) [`edb3c04`](https://github.com/exactly/exa/commit/edb3c0498fbd9df46a3b2095bdeb3181b0ce3277) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 use headset icon for support
+
+- [#2299](https://github.com/exactly/exa/pull/2299) [`ce5b983`](https://github.com/exactly/exa/commit/ce5b983d5e3632c641aa73a034dfd7b0499b1b58) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 report ens and wallet capability failures
+
+- [#2273](https://github.com/exactly/exa/pull/2273) [`4c57169`](https://github.com/exactly/exa/commit/4c57169099ab20a9e30c0e7612f785443e049610) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 explain pending account setup
+
+- [#2213](https://github.com/exactly/exa/pull/2213) [`b7ea08b`](https://github.com/exactly/exa/commit/b7ea08be4138a2735bcb028185524d463a1d1dbc) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ redesign address copied sheet
+
+- [#2293](https://github.com/exactly/exa/pull/2293) [`636f529`](https://github.com/exactly/exa/commit/636f5291cf4a4a1eade3c5d28f11269f372fb360) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show owner wallet fee on result screens
+
+- [#1626](https://github.com/exactly/exa/pull/1626) [`0f89252`](https://github.com/exactly/exa/commit/0f892526ea139dfbeef3345a5f1d03cb3906da15) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 fix web history after browser back and forward
+
+- [#2299](https://github.com/exactly/exa/pull/2299) [`3545096`](https://github.com/exactly/exa/commit/3545096d0890b552171495fc4b5c0fbc0c49e83c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 drop missing firewall revert from sentry
+
+- [#2303](https://github.com/exactly/exa/pull/2303) [`c66b98a`](https://github.com/exactly/exa/commit/c66b98aade1c58a50a4b50a720886593c94a0397) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 build pix code without canvas
+
+- [#2289](https://github.com/exactly/exa/pull/2289) [`0875931`](https://github.com/exactly/exa/commit/087593131a3ced9faac5f1f37c0aad10c18ef3c7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 route transaction status by chain
+
+- [#2138](https://github.com/exactly/exa/pull/2138) [`b516b88`](https://github.com/exactly/exa/commit/b516b883c91091cea91b5c33d861215fea5321ad) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 mark installments too small to split
+
+- [#2288](https://github.com/exactly/exa/pull/2288) [`4a3ace8`](https://github.com/exactly/exa/commit/4a3ace8c13942043e31bf5ebf398456f39c72a2d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 tag browser extension errors as info
+
+- [#2301](https://github.com/exactly/exa/pull/2301) [`36fcf50`](https://github.com/exactly/exa/commit/36fcf50c0130fdd59436e28ec2bbcccad48b6094) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep sent token on send result
+
+- [#2295](https://github.com/exactly/exa/pull/2295) [`3746d3b`](https://github.com/exactly/exa/commit/3746d3bc627c5da5bddc7f6ca7e30b25e47e10ff) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 reset fee route on new send
+
+- [#2294](https://github.com/exactly/exa/pull/2294) [`868d180`](https://github.com/exactly/exa/commit/868d180276a0a1bb8263a014ddbcce145ab1dc32) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ unblock network picker on remote markets
+
+- [#2288](https://github.com/exactly/exa/pull/2288) [`b37f874`](https://github.com/exactly/exa/commit/b37f874b5a5a3b9b300b372ed01178ee0dfc483f) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix crash on non-string error message
+
+- Updated dependencies [[`2a0c6f8`](https://github.com/exactly/exa/commit/2a0c6f850bf55d54a73fb906f5a0c813f202fe52), [`2442373`](https://github.com/exactly/exa/commit/2442373fc8aed7360b24cec8448a431503209717), [`1cccf6f`](https://github.com/exactly/exa/commit/1cccf6fab307d5fe380e250612cd84eb907f0bc7)]:
+  - @exactly/server@0.11.0
+
 ## 1.2.71
 
 ### Patch Changes
