@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from "react";
 
-import { skipToken, useMutationState, useQueries } from "@tanstack/react-query";
+import { skipToken, useMutationState, useQueries, useQuery } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
-import { zeroAddress } from "viem";
+import { isAddressEqual, zeroAddress } from "viem";
 
 import chain, { appPreviewerAbi, appPreviewerCode, chains } from "@exactly/common/generated/chain";
 import ProposalType, {
@@ -12,13 +12,17 @@ import ProposalType, {
 } from "@exactly/common/ProposalType";
 
 import useAccount from "./useAccount";
+import { bridgesOptions } from "./useBridges";
 import exa from "./wagmi/exa";
 
 import type { RouteFrom } from "./lifi";
 import type { MutationState, UseQueryResult } from "@tanstack/react-query";
+import type { Address } from "viem";
 
 export default function usePendingOperations() {
   const { address: exaAccount } = useAccount({ config: exa });
+  const { address: account } = useAccount();
+  const { data: bridges } = useQuery(bridgesOptions(account));
   const proposals = useQueries({
     queries: chainIds.map((chainId) => ({
       queryKey: ["proposals", exaAccount, chainId],
@@ -31,20 +35,31 @@ export default function usePendingOperations() {
               code: appPreviewerCode,
               args: [exaAccount, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }],
             });
-            return wallet.proposals.map((proposal) => ({ ...proposal, chainId }));
+            const { proposalManager } = wallet.proposalManager;
+            return wallet.proposals.map((proposal) => ({ ...proposal, chainId, proposalManager }));
           }
         : skipToken,
       gcTime: 0,
       refetchInterval: 30_000,
     })),
     combine: useCallback(
-      <T>(results: UseQueryResult<T[]>[]) => ({
-        data: results.flatMap(({ data }) => data ?? []),
+      <T extends { chainId: number; nonce: bigint; proposalManager: Address }>(results: UseQueryResult<T[]>[]) => ({
+        data: results
+          .flatMap(({ data }) => data ?? [])
+          .filter(
+            ({ chainId, nonce, proposalManager }) =>
+              !bridges?.some(
+                ({ fromChain, proposal }) =>
+                  fromChain === chainId &&
+                  proposal?.nonce === nonce &&
+                  isAddressEqual(proposal.proposalManager, proposalManager),
+              ),
+          ),
         isFetching: results[0]?.isFetching ?? false,
         isPendingOn: (chainId: number) => results[chainIds.indexOf(chainId)]?.isPending ?? false,
         refetch: () => Promise.all(results.map(({ refetch }) => refetch())),
       }),
-      [],
+      [bridges],
     ),
   });
 
@@ -82,7 +97,13 @@ export default function usePendingOperations() {
     [proposals.data],
   );
 
-  return { count: proposals.data.length + mutations.length, isProcessing, mutations, proposals };
+  return {
+    count: proposals.data.length + mutations.length,
+    isProcessing,
+    mutations,
+    pending: proposals.data.length + mutations.length + (bridges?.length ?? 0),
+    proposals,
+  };
 }
 
 const chainIds = [chain.id, ...[...chains.keys()].filter((id) => id !== chain.id)];

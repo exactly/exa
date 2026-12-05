@@ -11,26 +11,12 @@ import { ScrollView, Separator, Spinner, XStack, YStack } from "tamagui";
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
-import {
-  BaseError,
-  encodeEventTopics,
-  encodeFunctionData,
-  erc20Abi,
-  formatUnits,
-  getAddress,
-  maxUint256,
-  zeroAddress,
-} from "viem";
+import { BaseError, encodeFunctionData, erc20Abi, formatUnits, getAddress, maxUint256, zeroAddress } from "viem";
 import { base } from "viem/chains";
 import { useReadContract, useSimulateContract } from "wagmi";
 
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
-import {
-  auditorAbi,
-  marketAbi,
-  proposalManagerAbi,
-  upgradeableModularAccountAbi,
-} from "@exactly/common/generated/hooks";
+import { auditorAbi, marketAbi, upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import revertReason from "@exactly/common/revertReason";
 import { Address } from "@exactly/common/validation";
@@ -57,6 +43,7 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { Repeat } from "../../generated/icons/Repeat";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { DeploymentError, estimateCalls } from "../../utils/accountClient";
+import decodeProposal from "../../utils/decodeProposal";
 import deployedOptions, { deploymentMessage, stakedOptions } from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
 import executionOptions from "../../utils/executionOptions";
@@ -88,6 +75,7 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
 import useBeginKYC from "../../utils/useBeginKYC";
+import { track } from "../../utils/useBridges";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
@@ -852,12 +840,24 @@ export default function Swaps() {
       };
       updateSwap((old) => ({ ...old, enableSimulations: false }));
     },
-    onSuccess() {
+    onSuccess(sent) {
       queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
       for (const id of new Set([fromChain, toChain])) {
         queryClient.invalidateQueries({ queryKey: networkOptions(account, id).queryKey }).catch(reportError);
       }
       updateSwap((old) => ({ ...old, fromAmount: 0n, toAmount: 0n }));
+      const { toAmount: amount, toToken: received, tool: used, duration: arrival } = resultRef.current;
+      if (!sent || !account || !crossChain || !received) return;
+      track(account, {
+        amount,
+        duration: arrival,
+        fromChain,
+        id: sent.transactionHash,
+        proposal: decodeProposal(sent),
+        toChain,
+        tool: used || undefined,
+        toToken: received,
+      });
     },
     onSettled() {
       queryClient.removeQueries({ queryKey: ["lifi", "route"] });
@@ -868,14 +868,7 @@ export default function Swaps() {
     },
   });
 
-  const proposal = useMemo(() => {
-    if (!receipt) return;
-    const [topic] = encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed" });
-    const log = receipt.logs.find(({ topics }) => topics[0] === topic);
-    return log?.topics[2]
-      ? { proposalManager: log.address, nonce: BigInt(log.topics[2]), since: receipt.blockNumber }
-      : undefined;
-  }, [receipt]);
+  const proposal = useMemo(() => receipt && decodeProposal(receipt), [receipt]);
   const { data: execution } = useQuery(
     executionOptions(fromChain, account, proposal?.proposalManager, proposal?.nonce, proposal?.since),
   );

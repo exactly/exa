@@ -40,4 +40,4 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: { text: Close, below: Funding request sent }
 - runFlow:
     file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending proposals, tap: Home }
+    env: { aria: Pending operations, tap: Home }

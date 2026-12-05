@@ -14,7 +14,6 @@ import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import { getTransactionReceipt, readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
 import {
-  encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
   erc4626Abi,
@@ -44,6 +43,7 @@ import { OctagonX } from "../../generated/icons/OctagonX";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
 import { estimateCalls } from "../../utils/accountClient";
+import decodeProposal from "../../utils/decodeProposal";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import estimate from "../../utils/estimate";
 import executionOptions from "../../utils/executionOptions";
@@ -65,6 +65,7 @@ import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import { track } from "../../utils/useBridges";
 import useDestinations from "../../utils/useDestinations";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
@@ -560,8 +561,20 @@ export default function Confirm() {
       setEnableSimulations(false);
       if (external) setPaid(external);
     },
-    onSuccess() {
+    onSuccess(sent: Awaited<ReturnType<typeof sendCalls>>) {
       if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+      if (!sent || !address || !routed || !route || !destination) return;
+      track(address, {
+        amount: route.toAmount,
+        duration: arrival,
+        fromChain: payChain,
+        id: sent.transactionHash,
+        proposal: decodeProposal(sent),
+        receiver: receiverHex && receiverHex.toLowerCase() !== address.toLowerCase() ? receiverHex : undefined,
+        toChain: destinationChain,
+        tool: route.tool,
+        toToken: destination,
+      });
     },
     async mutationFn() {
       if ((!sendReady && !submitted) || !receiver) throw new Error("not ready");
@@ -645,14 +658,7 @@ export default function Confirm() {
   ]);
 
   const hash = receipt?.transactionHash;
-  const proposal = useMemo(() => {
-    if (!receipt) return;
-    const [topic] = encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed" });
-    const log = receipt.logs.find(({ topics }) => topics[0] === topic);
-    return log?.topics[2]
-      ? { proposalManager: log.address, nonce: BigInt(log.topics[2]), since: receipt.blockNumber }
-      : undefined;
-  }, [receipt]);
+  const proposal = useMemo(() => receipt && decodeProposal(receipt), [receipt]);
   const { data: execution } = useQuery(
     executionOptions(payChain, address, proposal?.proposalManager, proposal?.nonce, proposal?.since),
   );

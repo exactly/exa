@@ -6,6 +6,7 @@ import { useRouter } from "expo-router";
 
 import { XStack, YStack } from "tamagui";
 
+import { useQuery, type MutationState } from "@tanstack/react-query";
 import { extractChain, type Chain } from "viem";
 import * as chains from "viem/chains";
 
@@ -27,10 +28,16 @@ import { Coins } from "../../generated/icons/Coins";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { SearchSlash } from "../../generated/icons/SearchSlash";
 import { Shuffle } from "../../generated/icons/Shuffle";
+import { X } from "../../generated/icons/X";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
+import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useBridges, { dismiss, formatAmount, refresh, useChainName } from "../../utils/useBridges";
 import usePendingOperations from "../../utils/usePendingOperations";
+import AssetLogo from "../shared/AssetLogo";
+import { describe, palette, Progress, progressOf, short, toneOf, useLogoSize } from "../shared/BridgeBanner";
+import ChainLogo from "../shared/ChainLogo";
 import IconButton from "../shared/IconButton";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
@@ -38,7 +45,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 import type { RouteFrom } from "../../utils/lifi";
-import type { MutationState } from "@tanstack/react-query";
+import type { Tracked } from "../../utils/useBridges";
 import type { TFunction } from "i18next";
 
 type Proposal = {
@@ -143,6 +150,7 @@ export default function PendingProposals() {
     mutations,
     proposals: { refetch: refetchPendingProposals, data: pendingProposals },
   } = usePendingOperations();
+  const { bridges, now } = useBridges();
   return (
     <SafeView fullScreen>
       <View fullScreen padded>
@@ -160,7 +168,7 @@ export default function PendingProposals() {
           />
           <View flexDirection="row" alignItems="center">
             <Text color="uiNeutralSecondary" fontSize={15} fontWeight="bold">
-              {t("Pending requests")}
+              {t("Pending operations")}
             </Text>
           </View>
           <IconButton
@@ -173,18 +181,31 @@ export default function PendingProposals() {
         </View>
         <ScrollView
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl onRefresh={() => refetchPendingProposals()} />}
+          refreshControl={<RefreshControl onRefresh={() => Promise.all([refetchPendingProposals(), refresh()])} />}
         >
           <View flex={1}>
-            {count === 0 && (
+            {count === 0 && bridges.length === 0 && (
               <YStack alignItems="center" justifyContent="center" gap="s4" paddingTop="s4">
                 <Text textAlign="center" color="uiNeutralSecondary" emphasized headline>
                   🙌
                 </Text>
                 <Text textAlign="center" color="uiNeutralSecondary" footnote>
-                  {t("There are no pending requests!")}
+                  {t("There are no pending operations!")}
                 </Text>
               </YStack>
+            )}
+            {bridges.length > 0 && (
+              <Text caption emphasized color="uiNeutralSecondary" paddingTop="s2">
+                {t("Bridges")}
+              </Text>
+            )}
+            {bridges.map((bridge) => (
+              <BridgeItem key={bridge.id} bridge={bridge} now={now} />
+            ))}
+            {count > 0 && bridges.length > 0 && (
+              <Text caption emphasized color="uiNeutralSecondary" paddingTop="s4">
+                {t("Requests")}
+              </Text>
             )}
             {pendingProposals.map(({ chainId, nonce, proposal }) => {
               return <ProposalItem key={`${chainId}:${nonce}`} chainId={chainId} proposal={proposal} />;
@@ -192,15 +213,85 @@ export default function PendingProposals() {
             {mutations.map((mutation) => {
               return <MutationItem key={mutation.id} mutation={mutation} />;
             })}
+            {count > 0 && (
+              <View paddingHorizontal="s8" paddingTop="s4">
+                <Text color="uiNeutralPlaceholder" caption2 textAlign="center">
+                  {t("Each request takes about 1 minute to complete and is processed in order.")}
+                </Text>
+              </View>
+            )}
           </View>
         </ScrollView>
-        <View paddingHorizontal="s8">
-          <Text color="uiNeutralPlaceholder" caption2 textAlign="center">
-            {t("Each request takes about 1 minute to complete and is processed in order.")}
-          </Text>
-        </View>
       </View>
     </SafeView>
+  );
+}
+
+function BridgeItem({ bridge, now }: { bridge: Tracked; now: number }) {
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
+  const { address } = useAccount();
+  const name = useChainName();
+  const size = useLogoSize();
+  const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
+  const [, color] = palette(toneOf(bridge.state));
+  const progress = progressOf(bridge, now);
+  const dismissible = bridge.result !== undefined || bridge.state === "unconfirmed";
+  const onDismiss = () => {
+    dismiss(address, bridge.id);
+  };
+  return (
+    <XStack
+      gap="s4"
+      paddingVertical="s3"
+      alignItems="flex-start"
+      accessible
+      aria-label={describe(bridge, now, t, name, language, hidden)}
+      {...(dismissible && {
+        accessibilityActions: [{ name: "dismiss", label: t("Dismiss") }],
+        onAccessibilityAction: onDismiss,
+      })}
+    >
+      <AssetLogo
+        uri={bridge.toToken.logoURI}
+        symbol={bridge.toToken.symbol}
+        chainId={bridge.toChain}
+        width={32}
+        height={32}
+      />
+      <YStack flex={1} gap="s2">
+        <XStack alignItems="center" justifyContent="space-between" gap="s3">
+          <Text subHeadline numberOfLines={1} flexShrink={1}>
+            {`${hidden ? "***" : formatAmount(bridge, language)} ${bridge.toToken.symbol}`}
+          </Text>
+          <Text footnote emphasized numberOfLines={1} flexShrink={0} color={color}>
+            {short(bridge, now, t)}
+          </Text>
+        </XStack>
+        <XStack alignItems="center" justifyContent="space-between" gap="s3">
+          <XStack alignItems="center" gap="s2" flexShrink={1}>
+            <ChainLogo chainId={bridge.fromChain} size={size} />
+            <Text footnote color="uiNeutralSecondary">
+              →
+            </Text>
+            <ChainLogo chainId={bridge.toChain} size={size} />
+            {bridge.receiver && (
+              <Text footnote color="uiNeutralSecondary" numberOfLines={1} flexShrink={1}>
+                {shortenHex(bridge.receiver, 4, 4)}
+              </Text>
+            )}
+          </XStack>
+          {dismissible && (
+            <IconButton icon={X} size={16} color="uiNeutralSecondary" aria-label={t("Dismiss")} onPress={onDismiss} />
+          )}
+        </XStack>
+        {progress !== undefined && (
+          <Progress color={color} value={progress} duration={bridge.duration} timestamp={bridge.timestamp} />
+        )}
+      </YStack>
+    </XStack>
   );
 }
 

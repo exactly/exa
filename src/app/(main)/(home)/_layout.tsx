@@ -66,7 +66,7 @@ function TabItem({
 
 export default function HomeLayout() {
   const { t } = useTranslation();
-  const { count } = usePendingOperations();
+  const { pending } = usePendingOperations();
   const { NavigationContent, state } = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
   });
@@ -152,7 +152,7 @@ export default function HomeLayout() {
                       title={t(title)}
                       Icon={Icon}
                       isFocused={index === focused}
-                      showNotification={name === "activity" && count > 0}
+                      showNotification={name === "activity" && pending > 0}
                     />
                   </TabTrigger>
                 ))}
