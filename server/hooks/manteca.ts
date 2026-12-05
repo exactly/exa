@@ -248,20 +248,14 @@ export default function hook({
       }
 
       if (payload.event === "PAYMENT_REFUND") {
-        const operation = await findOperation(payload.data.paymentExternalId).catch((error: unknown) => {
-          captureException(error, { level: "warning" });
-        });
-        if (operation) setUser({ id: operation.sender });
+        await identify(payload.data.paymentExternalId);
         captureEvent({ message: "MantecaPaymentRefund", level: "error", contexts: { details: payload.data } });
         return c.json({ code: "ok" }, 200);
       }
 
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
         const { stages, userExternalId, ...details } = payload.data;
-        const operation = await findOperation(details.externalId).catch((error: unknown) => {
-          captureException(error, { level: "warning" });
-        });
-        if (operation) setUser({ id: operation.sender });
+        await identify(details.externalId);
         const isOfframp = details.externalId?.startsWith(offramp);
         if (isOfframp) {
           const account = safeParse(Address, `0x${userExternalId}`);
@@ -293,10 +287,7 @@ export default function hook({
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
         if (payload.data.status === "CANCELLED") {
           const userOpHash = payload.data.externalId.slice("refund-".length);
-          const operation = await findOperation(userOpHash).catch((error: unknown) => {
-            captureException(error, { level: "warning" });
-          });
-          if (operation) setUser({ id: operation.sender });
+          await identify(userOpHash);
           captureEvent({
             message: "pay refund cancelled",
             level: "error",
@@ -316,10 +307,7 @@ export default function hook({
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("topup-")) {
         if (payload.data.status === "CANCELLED") {
           const userOpHash = payload.data.externalId.slice("topup-".length);
-          const operation = await findOperation(userOpHash).catch((error: unknown) => {
-            captureException(error, { level: "warning" });
-          });
-          if (operation) setUser({ id: operation.sender });
+          await identify(userOpHash);
           captureEvent({
             message: "pay top up cancelled",
             level: "error",
@@ -341,18 +329,7 @@ export default function hook({
               : (["order", payload.data.assetAmount] as const);
           const { id, asset, externalId } = payload.data;
           const userOpHash = externalId && isHash(externalId) ? externalId : undefined;
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const operation = await Promise.race([
-            findOperation(userOpHash),
-            new Promise<undefined>((resolve) => {
-              timer = setTimeout(resolve, 3000, undefined);
-            }),
-          ])
-            .catch((error: unknown) => {
-              captureException(error, { level: "warning" });
-            })
-            .finally(() => clearTimeout(timer));
-          if (operation) setUser({ id: operation.sender });
+          await identify(userOpHash);
           captureEvent({
             message: `${userOpHash ? "pay" : "company"} ${kind} cancelled`,
             level: "error",
@@ -518,6 +495,21 @@ function rampDirection(asset: string): "offramp" | "onramp" {
     default:
       return "onramp";
   }
+}
+
+async function identify(hash: string | undefined) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const operation = await Promise.race([
+    findOperation(hash),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, 5000, undefined);
+    }),
+  ])
+    .catch((error: unknown) => {
+      captureException(error, { level: "warning" });
+    })
+    .finally(() => clearTimeout(timer));
+  if (operation) setUser({ id: operation.sender });
 }
 
 function headerValidator(signingKey: string) {
