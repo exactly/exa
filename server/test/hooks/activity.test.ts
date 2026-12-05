@@ -1560,6 +1560,7 @@ function createHook(current = alchemy, queue: ReturnType<typeof createPokeQueue>
     poke: queue,
     redis,
     sardine: createSardine("sardine", "https://sardine.test"),
+    views: database,
   });
 }
 
