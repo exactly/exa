@@ -7,7 +7,7 @@ import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, inWindow, name, type Job } from "./job";
-import { decodeNonceKey, ErrorCodes, findOperation } from "../../utils/ramps/manteca";
+import { decodeNonceKey, ErrorCodes, findOperation, PayCurrency, RefundCurrency } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -71,7 +71,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           return later("pay refund not found");
         }
         if (refund.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
-        await topUp(parseUnits(refund.amount, 6));
+        await topUp(parseUnits(refund.amount, 6), data.output.currency);
         if (job.data.toppedUp === false) return later("pay top up not sent");
         return;
       }
@@ -121,16 +121,22 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, account),
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
-      const { ARS: ars, ...others } = await manteca.getSettlements();
-      const foreign = new Set(Object.values(others).flat());
+      const settlements = await manteca.getSettlements();
+      const currency = RefundCurrency.find((asset) =>
+        withdraws.some(({ receiver }) => settlements[asset]?.includes(receiver)),
+      );
+      const refundable = currency && settlements[currency];
+      const foreign = new Set(
+        Object.entries(settlements).flatMap(([asset, listed]) => (asset === currency ? [] : listed)),
+      );
       const amount = withdraws
-        .filter(({ receiver }) => ars?.includes(receiver))
+        .filter(({ receiver }) => refundable?.includes(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
       const unsupported = withdraws
-        .filter(({ receiver }) => !ars?.includes(receiver) && foreign.has(receiver))
+        .filter(({ receiver }) => !refundable?.includes(receiver) && foreign.has(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
       const unknown = (data.output.withdraws ?? withdraws).filter(
-        ({ receiver }) => !ars?.includes(receiver) && !foreign.has(receiver),
+        ({ receiver }) => !refundable?.includes(receiver) && !foreign.has(receiver),
       );
       if (unknown.length > 0 && !job.data.reported?.includes("pay refund unknown settlement")) {
         captureException(new Error("pay refund unknown settlement"), {
@@ -149,7 +155,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           reported: [...(job.data.reported ?? []), "pay refund unknown settlement"],
         });
       }
-      if (amount > 0n) {
+      if (currency && amount > 0n) {
         const min = await manteca.getMinimum();
         if (min === undefined) return later("pay minimum unavailable");
         if (!inWindow(job.timestamp, timestamp)) {
@@ -163,66 +169,68 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             contexts: { refund: { account, userOpHash, amount: String(amount), min } },
           });
         } else {
-          const withdraw = await manteca.refundPayment(userOpHash, account, amount).catch(async (error: unknown) => {
-            if (error instanceof Error && error.message === ErrorCodes.NO_FUNDS) {
-              captureException(new Error("pay refund principal underfunded", { cause: error }), {
-                level: "error",
-                fingerprint: ["pay-refund-no-funds"],
-                contexts: { refund: { account, userOpHash, amount: String(amount) } },
-              });
-              if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
-                await manteca.getTopUp(userOpHash).then(
-                  async (sent) => {
-                    if (sent === null && !job.data.reported?.includes("pay top up not found")) {
-                      captureEvent({
-                        message: "pay top up not found",
+          const withdraw = await manteca
+            .refundPayment(userOpHash, account, amount, currency)
+            .catch(async (error: unknown) => {
+              if (error instanceof Error && error.message === ErrorCodes.NO_FUNDS) {
+                captureException(new Error("pay refund principal underfunded", { cause: error }), {
+                  level: "error",
+                  fingerprint: ["pay-refund-no-funds"],
+                  contexts: { refund: { account, userOpHash, amount: String(amount) } },
+                });
+                if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
+                  await manteca.getTopUp(userOpHash).then(
+                    async (sent) => {
+                      if (sent === null && !job.data.reported?.includes("pay top up not found")) {
+                        captureEvent({
+                          message: "pay top up not found",
+                          level: "error",
+                          tags: { userOpHash },
+                          contexts: { refund: { account, userOpHash, amount: String(amount) } },
+                        });
+                        await job.updateData({
+                          ...job.data,
+                          reported: [...(job.data.reported ?? []), "pay top up not found"],
+                        });
+                      }
+                      if (sent?.status === "CANCELLED") {
+                        captureEvent({
+                          message: "pay top up cancelled",
+                          level: "error",
+                          tags: { userOpHash },
+                          contexts: { refund: { account, userOpHash, withdraw: sent.id, amount: sent.amount } },
+                        });
+                        await job.updateData({
+                          ...job.data,
+                          reported: [...(job.data.reported ?? []), "pay top up cancelled"],
+                        });
+                      }
+                    },
+                    async (error_: unknown) => {
+                      const report = `pay top up status unavailable: ${kind(error_)}`;
+                      if (job.data.reported?.includes(report)) return;
+                      captureException(new Error("pay top up status unavailable", { cause: error_ }), {
                         level: "error",
-                        tags: { userOpHash },
+                        fingerprint: ["pay-top-up-status-unavailable"],
                         contexts: { refund: { account, userOpHash, amount: String(amount) } },
                       });
-                      await job.updateData({
-                        ...job.data,
-                        reported: [...(job.data.reported ?? []), "pay top up not found"],
-                      });
-                    }
-                    if (sent?.status === "CANCELLED") {
-                      captureEvent({
-                        message: "pay top up cancelled",
-                        level: "error",
-                        tags: { userOpHash },
-                        contexts: { refund: { account, userOpHash, withdraw: sent.id, amount: sent.amount } },
-                      });
-                      await job.updateData({
-                        ...job.data,
-                        reported: [...(job.data.reported ?? []), "pay top up cancelled"],
-                      });
-                    }
-                  },
-                  async (error_: unknown) => {
-                    const report = `pay top up status unavailable: ${kind(error_)}`;
-                    if (job.data.reported?.includes(report)) return;
-                    captureException(new Error("pay top up status unavailable", { cause: error_ }), {
-                      level: "error",
-                      fingerprint: ["pay-top-up-status-unavailable"],
-                      contexts: { refund: { account, userOpHash, amount: String(amount) } },
-                    });
-                    await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), report] });
-                  },
-                );
+                      await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), report] });
+                    },
+                  );
+                }
+                await topUp(amount, currency);
+                if (throttled) return later("pay top up not sent");
+              } else if (!job.data.reported?.includes(String(error)) && job.attemptsMade + 1 < attempts) {
+                captureException(error, {
+                  level: "error",
+                  contexts: { refund: { account, userOpHash, amount: String(amount) } },
+                });
+                await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), String(error)] });
               }
-              await topUp(amount);
-              if (throttled) return later("pay top up not sent");
-            } else if (!job.data.reported?.includes(String(error)) && job.attemptsMade + 1 < attempts) {
-              captureException(error, {
-                level: "error",
-                contexts: { refund: { account, userOpHash, amount: String(amount) } },
-              });
-              await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), String(error)] });
-            }
-            throw error;
-          });
+              throw error;
+            });
           if (withdraw.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
-          await job.updateData({ ...job.data, refunded: true });
+          await job.updateData({ ...job.data, currency, refunded: true });
           captureEvent({
             message: "PayRefund",
             level: "warning",
@@ -238,7 +246,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
               },
             },
           });
-          await topUp(parseUnits(withdraw.amount, 6));
+          await topUp(parseUnits(withdraw.amount, 6), currency);
         }
       }
       if (unsupported > 0n) {
@@ -249,9 +257,9 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
       if (job.data.refunded && job.data.toppedUp === false) return later("pay top up not sent");
 
-      async function topUp(value: bigint) {
+      async function topUp(value: bigint, asset: (typeof PayCurrency)[number]) {
         if (job.data.toppedUp) return;
-        await manteca.topUp(userOpHash, value).then(
+        await manteca.topUp(userOpHash, value, asset).then(
           () => job.updateData({ ...job.data, toppedUp: true }),
           async (error: unknown) => {
             await job.updateData({ ...job.data, toppedUp: false });
@@ -304,6 +312,7 @@ function kind(error: unknown) {
 const Check = v.object({
   account: Address,
   code: v.string(),
+  currency: v.optional(v.picklist(PayCurrency), "ARS"),
   expireAt: v.nullish(v.pipe(v.string(), v.isoTimestamp())),
   refunded: v.optional(v.boolean()),
   timestamp: v.number(),

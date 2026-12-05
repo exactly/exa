@@ -340,7 +340,7 @@ export default function manteca(key: string, url: string) {
   async function getSettlements() {
     const find = await getAddresses();
     return Object.fromEntries(
-      Object.entries(SettlementEntity).flatMap(([asset, entity]) => {
+      Object.entries(Company).flatMap(([asset, { entity }]) => {
         const [first, ...others] = find("SETTLEMENT", entity);
         return first ? [[asset, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
       }),
@@ -531,7 +531,14 @@ export default function manteca(key: string, url: string) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
   }
-  async function refundPayment(userOpHash: string, address: Address, amount: bigint) {
+  async function refundPayment(
+    userOpHash: string,
+    address: Address,
+    amount: bigint,
+    currency: (typeof PayCurrency)[number],
+  ) {
+    if (!RefundCurrency.includes(currency)) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+    const { user, entity } = Company[currency];
     const network = Supported[chain.id];
     if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
     const destination = { address, network };
@@ -539,15 +546,15 @@ export default function manteca(key: string, url: string) {
       WithdrawLocks,
       "/crypto/v2/withdraw-locks",
       {},
-      { userAnyId: "Exactly-argentina", asset: "USDC", destination },
+      { userAnyId: user, asset: "USDC", destination },
       "POST",
       10_000,
     );
     if (!lock) throw new Error("missing withdraw lock");
     const withdraw = await withdrawOrder({
       externalId: `refund-${userOpHash}`,
-      userAnyId: "Exactly-argentina",
-      legalEntity: "WALLET_ARG",
+      userAnyId: user,
+      legalEntity: entity,
       asset: "USDC",
       amount: formatUnits(amount, 6),
       withdrawLockCode: lock.code,
@@ -570,11 +577,11 @@ export default function manteca(key: string, url: string) {
         },
       });
     }
-    await balances("Exactly-argentina")
+    await balances(user)
       .then(
         ({
           balances: {
-            WALLET_ARG: { USDC: balance },
+            [entity]: { USDC: balance },
           },
         }) => {
           // TODO size the refund cash with the team
@@ -591,10 +598,10 @@ export default function manteca(key: string, url: string) {
       });
     return { created: true, ...withdraw };
   }
-  async function topUp(userOpHash: string, amount: bigint) {
+  async function topUp(userOpHash: string, amount: bigint, currency: (typeof PayCurrency)[number]) {
     const network = Supported[chain.id];
     if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
-    const [address, ...others] = new Set((await getAddresses())("COLLECT", SettlementEntity.ARS));
+    const [address, ...others] = new Set((await getAddresses())("COLLECT", Company[currency].entity));
     if (!address) throw new Error("missing collect address");
     if (others.length > 0) throw new Error("ambiguous collect address");
     await request(
@@ -603,7 +610,7 @@ export default function manteca(key: string, url: string) {
       {},
       {
         externalId: `topup-${userOpHash}`,
-        group: SettlementEntity.ARS,
+        group: Company[currency].entity,
         asset: "USDC",
         amount: formatUnits(amount, 6),
         network,
@@ -895,7 +902,11 @@ const CompanyResponse = object({
 });
 
 export const PayCurrency = ["ARS", "BRL"] as const;
-const SettlementEntity: Record<(typeof PayCurrency)[number], string> = { ARS: "WALLET_ARG", BRL: "CRYPTO_GLOBAL" };
+const Company = {
+  ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
+  BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
+} as const satisfies Record<(typeof PayCurrency)[number], { entity: string; user: string }>;
+export const RefundCurrency: (typeof PayCurrency)[number][] = ["ARS"];
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
@@ -932,7 +943,13 @@ export const BalancesResponse = object({
 
     USDC: optional(string()),
   }),
-  balances: optional(object({ WALLET_ARG: optional(object({ USDC: optional(string(), "0") }), {}) }), {}),
+  balances: optional(
+    object({
+      WALLET_ARG: optional(object({ USDC: optional(string(), "0") }), {}),
+      CRYPTO_GLOBAL: optional(object({ USDC: optional(string(), "0") }), {}),
+    }),
+    {},
+  ),
   updatedAt: string(),
 });
 

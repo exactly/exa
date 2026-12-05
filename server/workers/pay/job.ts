@@ -1,3 +1,4 @@
+import type { PayCurrency } from "../../utils/ramps/manteca";
 import type { Address } from "@exactly/common/validation";
 
 export const name = "pay";
@@ -7,6 +8,7 @@ export type Job = {
   account: Address;
   amount?: string;
   code: string;
+  currency?: (typeof PayCurrency)[number];
   expireAt?: null | string;
   missing?: boolean;
   refunded?: boolean;

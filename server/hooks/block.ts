@@ -64,7 +64,7 @@ import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, pay } from "../utils/ramps/manteca";
+import { decodeNonceKey, pay, RefundCurrency } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -355,7 +355,10 @@ export default function hook({
                       receiver: v.parse(Address, receiver),
                       assets: String(assets),
                     }));
-                  const ars = settlements?.ARS;
+                  const currency = RefundCurrency.find((asset) =>
+                    sent.some(({ receiver }) => settlements?.[asset]?.includes(receiver)),
+                  );
+                  const refundable: readonly Address[] = (currency && settlements?.[currency]) ?? [];
                   let queued = false;
                   let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
                   if (args.success && code) {
@@ -368,10 +371,10 @@ export default function hook({
                             (current) => ({ expireAt: current?.expireAt ?? null }),
                             () => undefined,
                           )),
-                          ...(ars && {
+                          ...(RefundCurrency.some((asset) => settlements?.[asset]) && {
                             amount: String(
                               sent
-                                .filter(({ receiver }) => ars.includes(receiver))
+                                .filter(({ receiver }) => refundable.includes(receiver))
                                 .reduce((total, { assets }) => total + BigInt(assets), 0n),
                             ),
                           }),
@@ -408,7 +411,7 @@ export default function hook({
                         sender,
                         settlements,
                         logs: events,
-                        refund: queued && sent.some(({ receiver }) => ars?.includes(receiver)),
+                        refund: queued && sent.some(({ receiver }) => refundable.includes(receiver)),
                       }),
                     )
                     .then(async (result) => {
