@@ -15,7 +15,7 @@ export default function queue(redis: Redis) {
     close: () => instance.close(),
     ready: () => instance.ready(),
     enqueue: (data: Omit<Job, "sentryBaggage" | "sentryTrace">, id: string, delay: number) =>
-      instance.enqueue(data, id, { delay }),
+      instance.enqueue(data, { jobId: id, delay }),
     getJob: (id: string) => instance.getJob(id) as Promise<BullMQ.Job<Job> | undefined>,
   };
 }
