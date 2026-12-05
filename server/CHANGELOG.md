@@ -1,5 +1,21 @@
 # @exactly/server
 
+## 0.11.0
+
+### Minor Changes
+
+- [#2262](https://github.com/exactly/exa/pull/2262) [`2a0c6f8`](https://github.com/exactly/exa/commit/2a0c6f850bf55d54a73fb906f5a0c813f202fe52) Thanks [@pikonha](https://github.com/pikonha)! - ✨ top up refund float from company credit
+
+### Patch Changes
+
+- [#1970](https://github.com/exactly/exa/pull/1970) [`eecf537`](https://github.com/exactly/exa/commit/eecf537e839987f5e04c372ffc45fab1b26b6295) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 bound manteca receipt lookups
+
+- [#1970](https://github.com/exactly/exa/pull/1970) [`98bf7a7`](https://github.com/exactly/exa/commit/98bf7a70d7f7f68e5e2f743ccaf9743714bf29e1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 handle manteca company webhooks
+
+- [#2262](https://github.com/exactly/exa/pull/2262) [`2442373`](https://github.com/exactly/exa/commit/2442373fc8aed7360b24cec8448a431503209717) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 use manteca settlement for refund amount
+
+- [#2298](https://github.com/exactly/exa/pull/2298) [`1cccf6f`](https://github.com/exactly/exa/commit/1cccf6fab307d5fe380e250612cd84eb907f0bc7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 match pay withdraws against every listed settlement
+
 ## 0.10.3
 
 ### Patch Changes
