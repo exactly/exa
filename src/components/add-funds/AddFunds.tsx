@@ -6,7 +6,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
-import { isAddress } from "viem";
+import { BaseError, CallExecutionError, ContractFunctionRevertedError, isAddress } from "viem";
 import { base, mainnet } from "viem/chains";
 import { useEnsName } from "wagmi";
 
@@ -49,7 +49,27 @@ export default function AddFunds() {
     config: ownerConfig,
     chainId: mainnet.id,
     address: ownerAccount,
-    query: { staleTime: 24 * 60 * 60 * 1000, retry: false, meta: { dropError: () => true } },
+    query: {
+      staleTime: 24 * 60 * 60 * 1000,
+      retry: false,
+      meta: {
+        dropError: (error) => {
+          if (!(error instanceof BaseError)) return false;
+          const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
+          if (
+            revert instanceof ContractFunctionRevertedError &&
+            (revert.raw !== undefined || !revert.reason || revert.reason.startsWith("execution reverted"))
+          ) {
+            return true;
+          }
+          const lookup = error.walk((cause) => cause instanceof BaseError && cause.name === "OffchainLookupError"); // cspell:ignore offchain
+          const callback =
+            lookup instanceof BaseError ? lookup.walk((cause) => cause instanceof CallExecutionError) : null;
+          if (callback) reportError(callback.cause ?? callback);
+          return !!lookup;
+        },
+      },
+    },
   });
 
   const { data: method } = useQuery<AuthMethod>({ queryKey: ["method"] });

@@ -11,13 +11,18 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { switchChain } from "@wagmi/core";
 import { is, literal, object } from "valibot";
 import {
+  BaseError,
+  CallExecutionError,
+  ContractFunctionRevertedError,
   encodeFunctionData,
   erc20Abi,
   formatUnits,
   getAddress,
   isAddress,
   maxUint256,
+  MethodNotFoundRpcError,
   parseAbi,
+  UnsupportedProviderMethodError,
   zeroAddress,
 } from "viem";
 import { mainnet } from "viem/chains";
@@ -130,7 +135,27 @@ export default function Bridge() {
     config: ownerConfig,
     chainId: mainnet.id,
     address: isExaSender ? undefined : senderAddress,
-    query: { staleTime: 24 * 60 * 60 * 1000, retry: false, meta: { dropError: () => true } },
+    query: {
+      staleTime: 24 * 60 * 60 * 1000,
+      retry: false,
+      meta: {
+        dropError: (error) => {
+          if (!(error instanceof BaseError)) return false;
+          const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
+          if (
+            revert instanceof ContractFunctionRevertedError &&
+            (revert.raw !== undefined || !revert.reason || revert.reason.startsWith("execution reverted"))
+          ) {
+            return true;
+          }
+          const lookup = error.walk((cause) => cause instanceof BaseError && cause.name === "OffchainLookupError"); // cspell:ignore offchain
+          const callback =
+            lookup instanceof BaseError ? lookup.walk((cause) => cause instanceof CallExecutionError) : null;
+          if (callback) reportError(callback.cause ?? callback);
+          return !!lookup;
+        },
+      },
+    },
   });
   const { data: capabilities, isLoading: isCapabilitiesLoading } = useCapabilities({
     config: ownerConfig,
@@ -139,7 +164,10 @@ export default function Bridge() {
       enabled: !isExaSender && !!senderAddress,
       staleTime: 5 * 60_000,
       retry: false,
-      meta: { dropError: () => true },
+      meta: {
+        dropError: (error) =>
+          error instanceof UnsupportedProviderMethodError || error instanceof MethodNotFoundRpcError,
+      },
     },
   });
   const { mutateAsync: sendCallsTx } = useSendCalls({ config: senderConfig });
