@@ -20,6 +20,7 @@ import { Blocks } from "../../generated/icons/Blocks";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { Wallet } from "../../generated/icons/Wallet";
+import fundingExit from "../../utils/fundingExit";
 import { presentArticle } from "../../utils/intercom";
 import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -115,7 +116,7 @@ export default function AddFunds() {
                     router.replace("/add-funds");
                   }
                 } else {
-                  router.dismissTo("/(main)/(home)");
+                  router.dismissTo(fundingExit("/(main)/(home)"));
                 }
               }}
             />
