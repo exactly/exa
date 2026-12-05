@@ -11,7 +11,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - waitForAnimationToEnd
 - tapOn: Rollover
 - tapOn: Review refinance details
-- tapOn: Confirm rollover
+- tapOn: { text: Confirm rollover, enabled: true }
 - runFlow: sign.yaml
 - tapOn: Payments
 - assertVisible: Processing

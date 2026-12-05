@@ -275,7 +275,6 @@ export default function Asset() {
                     opacity={supported ? 1 : 0.5}
                     role="button"
                     aria-label={title}
-                    aria-disabled={disabled}
                     onPress={
                       disabled
                         ? undefined

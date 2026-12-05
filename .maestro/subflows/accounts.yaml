@@ -21,7 +21,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Turn USD transfers to onchain USDC
 - tapOn: Continue
 - assertVisible: Open your Bridge virtual account
-- tapOn: Accept and continue
+- tapOn: { text: Accept and continue, enabled: true }
 - tapOn: Continue
 - assertVisible: Bridge verification 1
 - tapOn: Save and exit
