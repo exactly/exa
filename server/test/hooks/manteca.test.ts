@@ -1414,47 +1414,87 @@ describe("manteca hook", () => {
   });
 
   describe("when a merchant withdrawal status is updated", () => {
-    it("captures a withdrawal of the company as an error without retrying", async () => {
-      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      const payload = {
-        event: "WITHDRAW_STATUS_UPDATE",
-        data: {
-          amount: "4128.09",
-          asset: "ARS",
-          externalId: userOpHash,
-          id: "6af4a2b5f66675b8af775fd8",
-          status: "CANCELLED",
+    it.each([
+      ["with the account of its operation", merchantWithdraw, operation(account), { id: account }],
+      ["without an operation", merchantWithdraw, null, undefined],
+      ["when the operation lookup fails", merchantWithdraw, new Error("bundler down"), undefined],
+      [
+        "of the company",
+        { ...merchantWithdraw, userExternalId: "Exactly-argentina" },
+        operation(account),
+        { id: account },
+      ],
+      [
+        "of the company to an address",
+        { ...merchantWithdraw, destination: account, userExternalId: "Exactly-argentina", userNumberId: "100114168" },
+        operation(account),
+        { id: account },
+      ],
+      [
+        "of the company to a qr",
+        {
+          ...merchantWithdraw,
+          destination: "ARS-.-5800.00-.-merchant-.-ARG-.-0-.-qr3-.-PLUSBILLETERA", // cspell:ignore PLUSBILLETERA
+          network: "QR3",
           userExternalId: "Exactly-argentina",
+          userNumberId: "100114168",
         },
-      };
+        operation(account),
+        { id: account },
+      ],
+      [
+        "of the company to a bank",
+        { ...fiatWithdraw, externalId: userOpHash, userExternalId: "Exactly-argentina" },
+        operation(account),
+        { id: account },
+      ],
+    ] as const)("reports a cancelled merchant withdrawal once %s", async (_, data, result, user) => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi.spyOn(publicClient, "request");
+      if (result instanceof Error) request.mockRejectedValueOnce(result);
+      else request.mockResolvedValueOnce(result);
+      const payload = { event: "WITHDRAW_STATUS_UPDATE", data };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "invalid account address" });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
-        level: "error",
-        contexts: {
-          details: {
-            event: "WITHDRAW_STATUS_UPDATE",
-            id: "6af4a2b5f66675b8af775fd8",
-            externalId: userOpHash,
-            asset: "ARS",
-            amount: "4128.09",
-            status: "CANCELLED",
-          },
-        },
-      });
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "pay withdraw cancelled",
+          level: "error",
+          tags: { userOpHash },
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            withdraw: { id: data.id, externalId: userOpHash, asset: data.asset, amount: data.amount },
+          }),
+        }),
+      );
+      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual(user ? [[user]] : []);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        result instanceof Error ? [[result, { level: "warning" }]] : [],
+      );
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("keeps a fiat withdrawal of the company on the company path", async () => {
+    it.each([
+      ["PENDING", undefined],
+      ["EXECUTED", undefined],
+      ["PENDING", "Exactly-brazil"],
+      ["EXECUTED", "Exactly-brazil"],
+    ] as const)("doesn't report a %s merchant withdrawal of %s", async (status, company) => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi.spyOn(publicClient, "request");
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
-        data: { ...fiatWithdraw, externalId: userOpHash, userExternalId: "Exactly-argentina" },
+        data: { ...merchantWithdraw, status, userExternalId: company },
       };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -1462,20 +1502,69 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "invalid account address" });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
-        level: "error",
-        contexts: {
-          details: {
-            event: "WITHDRAW_STATUS_UPDATE",
-            id: "withdraw456",
-            externalId: userOpHash,
-            asset: "ARS",
-            amount: "697.28",
-            status: "CANCELLED",
-          },
-        },
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(request).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["without an external id", undefined],
+      ["with an external id that isn't a hash", "treasury-1"],
+    ])("reports a cancelled company withdrawal %s without a pay", async (_, externalId) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      const request = vi.spyOn(publicClient, "request");
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: { ...merchantWithdraw, externalId, userExternalId: "Exactly-argentina" },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
       });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.not.objectContaining({ tags: expect.anything() }), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+      );
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "company withdraw cancelled",
+          level: "error",
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            withdraw: { id: "6b142acd2b7fa66fd89303bd", externalId, asset: "ARS", amount: "5800.00" },
+          }),
+        }),
+      );
+      expect(request).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects a withdrawal of a user outside the company map", async () => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: { ...merchantWithdraw, userExternalId: "Exactly-chile" },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     });
 
@@ -1637,6 +1726,258 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(captureEvent).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when the receipt lookup stalls", () => {
+    it.each([
+      [
+        "a payment refund",
+        "PAYMENT_REFUND",
+        {
+          amount: "4128.09",
+          asset: "ARS",
+          partial: false,
+          paymentExternalId: userOpHash,
+          paymentNumberId: "70516",
+          refundReason: "User initiated refund",
+          refundedAt: "2026-11-11T14:16:04.288-03:00",
+          userId: "6adff39f0ee31861fc20cdaf",
+          userNumberId: "100114168",
+        },
+        "MantecaPaymentRefund",
+      ],
+      [
+        "a synthetic status update",
+        "SYNTHETIC_STATUS_UPDATE",
+        { ...refundedSynthetic, externalId: userOpHash },
+        "MantecaSyntheticStatusUpdate",
+      ],
+      [
+        "a cancelled pay refund",
+        "WITHDRAW_STATUS_UPDATE",
+        {
+          amount: "1.0",
+          asset: "USDC",
+          destination: account,
+          externalId: `refund-${userOpHash}`,
+          id: "6b058b534f2bf5256e10c47f",
+          status: "CANCELLED",
+          userExternalId: "Exactly-argentina",
+          userNumberId: "100114168",
+        },
+        "pay refund cancelled",
+      ],
+      [
+        "a cancelled pay top-up",
+        "WITHDRAW_STATUS_UPDATE",
+        {
+          amount: "2.449218",
+          asset: "USDC",
+          destination: account,
+          externalId: `topup-${userOpHash}`,
+          id: "6b11a6125a21fdb97b1555e3",
+          status: "CANCELLED",
+        },
+        "pay top up cancelled",
+      ],
+      ["a cancelled merchant withdrawal", "WITHDRAW_STATUS_UPDATE", merchantWithdraw, "pay withdraw cancelled"],
+    ] as const)("reports %s without its sender", async (_, event, data, message) => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi.spyOn(publicClient, "request").mockReturnValueOnce(new Promise(() => undefined));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const payload = { event, data };
+      const pending = appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+      const response = await pending;
+      vi.useRealTimers();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message }));
+      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("waits for a slow lookup up to its bound", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi
+        .spyOn(publicClient, "request")
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 4999, operation(account))));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const payload = { event: "WITHDRAW_STATUS_UPDATE", data: merchantWithdraw };
+      const pending = appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+      const response = await pending;
+      vi.useRealTimers();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: "pay withdraw cancelled" }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when a company webhook arrives", () => {
+    it.each(["Exactly-argentina", "Exactly-brazil"])("acknowledges a deposit of %s", async (company) => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const payload = {
+        event: "DEPOSIT_DETECTED",
+        data: {
+          id: "deposit123",
+          asset: "ARS",
+          amount: "1000",
+          userExternalId: company,
+          userNumberId: "456",
+          userLegalId: "30000000000",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(["PENDING", "COMPLETED"])("acknowledges a %s order", async (status) => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi.spyOn(publicClient, "request");
+      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, status } };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(request).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["of a pay", userOpHash, "pay order cancelled", operation(account), { userOpHash }],
+      ["without a pay", "treasury-1", "company order cancelled", undefined, undefined],
+    ] as const)("reports a cancelled order %s without converting", async (_, externalId, message, result, tags) => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const request = vi.spyOn(publicClient, "request");
+      if (result) request.mockResolvedValueOnce(result);
+      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, externalId, status: "CANCELLED" } };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message,
+          level: "error",
+          ...(tags && { tags }),
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          contexts: expect.objectContaining({
+            order: { id: "6b142acd2b7fa66fd89303c1", externalId, asset: "USDC", amount: "8.32000000" },
+          }),
+        }),
+      );
+      expect(vi.mocked(request).mock.calls).toStrictEqual(result ? [[receiptQuery, { dedupe: true }]] : []);
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual(result ? [[{ id: account }]] : []);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      expect(manteca.withdrawBalance).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+
+    it("acknowledges an onboarding update", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      const payload = {
+        event: "USER_ONBOARDING_UPDATE",
+        data: {
+          updatedTasks: ["IDENTITY_VALIDATION"],
+          user: {
+            id: "user123",
+            numberId: "456",
+            externalId: "Exactly-argentina",
+            exchange: "ARGENTINA",
+            status: "ACTIVE",
+            onboarding: { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" } },
+          },
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("rejects a user outside the company map as an invalid account address", async () => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "Exactly-chile" } };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "invalid account address" });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
+        level: "error",
+        contexts: { details: { rawAccount: "0xExactly-chile" } },
+      });
+      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
     });
   });
 
@@ -1875,6 +2216,28 @@ const offrampSynthetic = {
 const userOpHash = padHex("0x4337", { size: 32 });
 
 const receiptQuery = { method: "eth_getUserOperationReceipt", params: [userOpHash] };
+
+const merchantWithdraw = {
+  amount: "5800.00",
+  asset: "ARS",
+  externalId: userOpHash,
+  id: "6b142acd2b7fa66fd89303bd",
+  status: "CANCELLED",
+};
+
+const companyOrder = {
+  id: "6b142acd2b7fa66fd89303c1",
+  against: "ARS",
+  asset: "USDC",
+  assetAmount: "8.32000000",
+  effectivePrice: "697.12",
+  exchange: "ARGENTINA",
+  externalId: userOpHash,
+  side: "SELL",
+  status: "COMPLETED",
+  userExternalId: "Exactly-argentina",
+  userNumberId: "100114168",
+};
 
 function operation(sender: string) {
   return {

@@ -906,6 +906,7 @@ const Company = {
   ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
   BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
 } as const satisfies Record<(typeof PayCurrency)[number], { entity: string; user: string }>;
+export const CompanyUser = picklist(Object.values(Company).map(({ user }) => user));
 export const RefundCurrency: (typeof PayCurrency)[number][] = ["ARS"];
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
