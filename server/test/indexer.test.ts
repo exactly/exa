@@ -1,7 +1,24 @@
 import { and, desc, eq } from "drizzle-orm";
 import assert from "node:assert";
-import { createPublicClient, erc20Abi, hexToBigInt, http, padHex, parseEventLogs, zeroHash, type Hex } from "viem";
-import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import {
+  concatHex,
+  createPublicClient,
+  createWalletClient,
+  encodeAbiParameters,
+  encodeFunctionData,
+  erc20Abi,
+  getAbiItem,
+  getAddress,
+  hexToBigInt,
+  http,
+  keccak256,
+  padHex,
+  parseEventLogs,
+  toEventSelector,
+  zeroHash,
+  type Hex,
+} from "viem";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil } from "viem/chains";
 import { describe, expect, it, vi } from "vitest";
 
@@ -14,6 +31,7 @@ import {
   factories,
   marketAbi,
   marketUSDCAddress,
+  mockPluginAddress,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -208,6 +226,87 @@ describe("indexer", () => {
     );
   });
 
+  it("keeps plugins installed after the creation block out of exa plugins", async () => {
+    assert.ok(mockPluginAddress, "expected the mock plugin");
+    const owner = createWalletClient({
+      chain: anvil,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const created = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+    await anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n });
+    await anvilClient.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: exaAccountFactoryAddress,
+        abi: exaAccountFactoryAbi,
+        functionName: "createAccount",
+        args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+      }),
+    });
+    const installed = await anvilClient.waitForTransactionReceipt({
+      hash: await owner.writeContract({
+        address: created,
+        abi: upgradeableModularAccountAbi,
+        functionName: "executeBatch",
+        args: [[{ target: created, value: 0n, data: await installMock(mockPluginAddress) }]],
+      }),
+    });
+    expect(installed.status).toBe("success");
+    await indexed(installed.blockNumber);
+
+    await expect(
+      database
+        .select({ address: plugins.address })
+        .from(plugins)
+        .where(and(eq(plugins.chainId, anvil.id), eq(plugins.account, created.toLowerCase() as Hex))),
+    ).resolves.toStrictEqual(
+      expect.arrayContaining([
+        { address: exaPluginAddress.toLowerCase() },
+        { address: mockPluginAddress.toLowerCase() },
+      ]),
+    );
+    await expect(
+      database
+        .select()
+        .from(exaPlugins)
+        .where(and(eq(exaPlugins.chainId, anvil.id), eq(exaPlugins.address, mockPluginAddress.toLowerCase() as Hex))),
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("ignores plugins allowed by contracts that are not exa plugins", async () => {
+    const allowed = padHex("0xa111", { size: 20 });
+    const emitter = padHex("0xe111", { size: 20 });
+    await anvilClient.setCode({ address: emitter, bytecode: "0x60603603806060600037604035602035600035836000a300" });
+    const receipt = await anvilClient.waitForTransactionReceipt({
+      hash: await anvilClient.sendTransaction({
+        to: emitter,
+        data: concatHex([
+          toEventSelector(getAbiItem({ abi: exaPluginAbi, name: "PluginAllowed" })),
+          padHex(allowed),
+          padHex(emitter),
+          encodeAbiParameters([{ type: "bool" }], [true]),
+        ]),
+        account: null,
+      }),
+    });
+    expect(parseEventLogs({ abi: exaPluginAbi, eventName: "PluginAllowed", logs: receipt.logs })).toStrictEqual([
+      {
+        ...receipt.logs[0],
+        address: emitter,
+        eventName: "PluginAllowed",
+        args: { plugin: getAddress(allowed), sender: getAddress(emitter), allowed: true },
+      },
+    ]);
+    await indexed(receipt.blockNumber);
+
+    await expect(
+      database
+        .select()
+        .from(exaPlugins)
+        .where(and(eq(exaPlugins.chainId, anvil.id), eq(exaPlugins.address, allowed))),
+    ).resolves.toStrictEqual([]);
+  });
+
   it.each(chains)("indexes the collector and the proposal manager delay on $name", async (chain) => {
     const client = createPublicClient({ chain, transport: http() });
     const [collector, proposalManager] = await Promise.all([
@@ -248,4 +347,22 @@ async function indexed(block: bigint) {
     },
     { timeout: 30_000 },
   );
+}
+
+async function installMock(plugin: Hex) {
+  const manifest = await anvilClient.readContract({
+    address: plugin,
+    abi: exaPluginAbi,
+    functionName: "pluginManifest",
+  });
+  return encodeFunctionData({
+    abi: upgradeableModularAccountAbi,
+    functionName: "installPlugin",
+    args: [
+      plugin,
+      keccak256(encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [manifest])),
+      "0x",
+      [],
+    ],
+  });
 }
