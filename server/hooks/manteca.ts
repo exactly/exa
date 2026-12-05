@@ -9,6 +9,7 @@ import {
   array,
   boolean,
   fallback,
+  is,
   literal,
   nullish,
   number,
@@ -18,19 +19,20 @@ import {
   pipe,
   record,
   safeParse,
-  startsWith,
   string,
   transform,
   unknown,
   variant,
   type InferInput,
 } from "valibot";
+import { isHash } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import {
+  CompanyUser,
   ErrorCodes,
   findOperation,
   offramp,
@@ -106,8 +108,7 @@ const Payload = variant("event", [
       amount: string(),
       userExternalId: optional(
         pipe(
-          string(),
-          startsWith("Exactly-"),
+          CompanyUser,
           transform(() => undefined),
         ),
       ),
@@ -329,12 +330,37 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
-      if (payload.data.userExternalId === undefined) {
-        captureException(new Error("invalid account address"), {
-          level: "error",
-          contexts: { details: { event: payload.event, ...payload.data } },
-        });
-        return c.json({ code: "invalid account address" }, 200);
+      if (payload.data.userExternalId === undefined || is(CompanyUser, payload.data.userExternalId)) {
+        if (
+          (payload.event === "WITHDRAW_STATUS_UPDATE" || payload.event === "ORDER_STATUS_UPDATE") &&
+          payload.data.status === "CANCELLED"
+        ) {
+          const [kind, amount] =
+            payload.event === "WITHDRAW_STATUS_UPDATE"
+              ? (["withdraw", payload.data.amount] as const)
+              : (["order", payload.data.assetAmount] as const);
+          const { id, asset, externalId } = payload.data;
+          const userOpHash = externalId && isHash(externalId) ? externalId : undefined;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const operation = await Promise.race([
+            findOperation(userOpHash),
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(resolve, 3000, undefined);
+            }),
+          ])
+            .catch((error: unknown) => {
+              captureException(error, { level: "warning" });
+            })
+            .finally(() => clearTimeout(timer));
+          if (operation) setUser({ id: operation.sender });
+          captureEvent({
+            message: `${userOpHash ? "pay" : "company"} ${kind} cancelled`,
+            level: "error",
+            ...(userOpHash && { tags: { userOpHash } }),
+            contexts: { [kind]: { id, externalId, asset, amount } },
+          });
+        }
+        return c.json({ code: "ok" }, 200);
       }
 
       const rawAccount = `0x${payload.data.userExternalId}`;
