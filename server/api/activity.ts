@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq } from "drizzle-orm";
+import { and, arrayOverlaps, eq, inArray, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { validator as vValidator } from "hono-openapi/valibot";
@@ -35,42 +35,28 @@ import {
   type InferInput,
   type InferOutput,
 } from "valibot";
-import {
-  encodeEventTopics,
-  getAbiItem,
-  hexToBigInt,
-  parseAbi,
-  slice,
-  toFunctionSelector,
-  TransactionReceiptNotFoundError,
-  zeroHash,
-  type Log,
-} from "viem";
+import { TransactionReceiptNotFoundError, zeroHash } from "viem";
 
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
   debtManagerAddress,
-  exaPluginAbi,
   exaPreviewerAbi,
   exaPreviewerAddress,
   isBase,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
-  proposalManagerAbi,
-  proposalManagerAddress,
-  upgradeableModularAccountAbi,
 } from "@exactly/common/generated/chain";
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import { Address, Hash, type Hex } from "@exactly/common/validation";
 import { effectiveRate, WAD } from "@exactly/lib";
 
+import * as indexer from "../database/indexer";
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
 import publicClient, { clients } from "../utils/publicClient";
 import Statement from "../utils/Statement";
-import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
@@ -120,21 +106,29 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       const account = parse(Address, credential.account);
       setUser({ id: account });
 
+      const owner = account.toLowerCase() as Hex;
       const [markets, plugins] = await Promise.all([
         publicClient
           .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
           .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
         !ignore("repay") || !ignore("sent") || !ignore("received")
-          ? publicClient
-              .getContractEvents({
-                abi: upgradeableModularAccountAbi,
-                eventName: "PluginInstalled",
-                address: account,
-                toBlock: "latest",
-                fromBlock: 0n,
-                strict: true,
-              })
-              .then((logs) => new Set(logs.map(({ args }) => args.plugin.toLowerCase() as Hex)))
+          ? Promise.all([
+              database
+                .select({ plugin: indexer.accounts.owner })
+                .from(indexer.accounts)
+                .where(and(eq(indexer.accounts.chainId, chain.id), eq(indexer.accounts.address, owner))),
+              database
+                .select({ plugin: indexer.plugins.address })
+                .from(indexer.plugins)
+                .innerJoin(
+                  indexer.exaPlugins,
+                  and(
+                    eq(indexer.exaPlugins.chainId, indexer.plugins.chainId),
+                    eq(indexer.exaPlugins.address, indexer.plugins.address),
+                  ),
+                )
+                .where(and(eq(indexer.plugins.chainId, chain.id), eq(indexer.plugins.account, owner))),
+            ]).then(([owners, installed]) => new Set([...owners, ...installed].flatMap(({ plugin }) => plugin ?? [])))
           : Promise.resolve(forbid(new Set<Hex>())),
       ]);
 
@@ -146,257 +140,161 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
 
       const repayPromise =
         !ignore("repay") || !ignore("received")
-          ? publicClient.getContractEvents({
-              abi: marketAbi,
-              eventName: "RepayAtMaturity",
-              address: [...markets.keys()],
-              args: { caller: [...plugins, debtManagerAddress], borrower: account },
-              toBlock: "latest",
-              fromBlock: 0n,
-              strict: true,
-            })
+          ? database
+              .select()
+              .from(indexer.repays)
+              .where(
+                and(
+                  eq(indexer.repays.chainId, chain.id),
+                  eq(indexer.repays.account, owner),
+                  inArray(indexer.repays.caller, [...plugins, debtManagerAddress.toLowerCase() as Hex]),
+                  inArray(indexer.repays.market, [...markets.keys()]),
+                ),
+              )
+              .orderBy(indexer.repays.block, indexer.repays.logIndex)
           : Promise.resolve(forbid([]));
 
       const [deposits, repays, withdraws, borrows] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
-              publicClient
-                .getContractEvents({
-                  abi: marketAbi,
-                  eventName: "Deposit",
-                  address: [...markets.keys()],
-                  args: { caller: account, owner: account },
-                  toBlock: "latest",
-                  fromBlock: 0n,
-                  strict: true,
-                })
-                .then((logs) =>
-                  logs.map((log) =>
-                    parse(DepositActivity, { ...log, market: market(log.address) } satisfies InferInput<
-                      typeof DepositActivity
-                    >),
+              database
+                .select()
+                .from(indexer.deposits)
+                .where(
+                  and(
+                    eq(indexer.deposits.chainId, chain.id),
+                    eq(indexer.deposits.account, owner),
+                    eq(indexer.deposits.caller, owner),
+                    inArray(indexer.deposits.market, [...markets.keys()]),
                   ),
-                ),
+                )
+                .orderBy(indexer.deposits.block, indexer.deposits.logIndex),
               repayPromise,
             ]).then(([deposit, repay]) =>
-              deposit.filter(
-                ({ transactionHash }) => !repay.some(({ transactionHash: repayHash }) => repayHash === transactionHash),
-              ),
+              deposit
+                .filter(({ hash }) => !repay.some(({ hash: repayHash }) => repayHash === hash))
+                .map((row) => parse(DepositActivity, { ...row, market: market(row.market) })),
             ),
         ignore("repay")
           ? []
-          : repayPromise.then((logs) =>
-              logs
-                .filter(({ args }) => maturity === undefined || Number(args.maturity) === maturity)
-                .map((log) =>
-                  parse(RepayActivity, {
-                    ...log,
-                    market: market(log.address),
-                  } satisfies InferInput<typeof RepayActivity>),
-                ),
+          : repayPromise.then((rows) =>
+              rows
+                .filter((row) => maturity === undefined || Number(row.maturity) === maturity)
+                .map((row) => parse(RepayActivity, { ...row, market: market(row.market) })),
             ),
         ignore("sent")
           ? []
-          : publicClient.getBlockNumber({ cacheTime: 0 }).then((toBlock) =>
-              Promise.all([
-                publicClient.getContractEvents({
-                  abi: marketAbi,
-                  eventName: "Withdraw",
-                  address: [...markets.keys()],
-                  args: { caller: account, owner: account },
-                  toBlock,
-                  fromBlock: 0n,
-                  strict: true,
-                }),
-                publicClient.getContractEvents({
-                  abi: proposalManagerAbi,
-                  eventName: "Proposed",
-                  address: proposalManagerAddress,
-                  args: { account, market: marketWETHAddress },
-                  toBlock,
-                  fromBlock: 0n,
-                  strict: true,
-                }),
-                publicClient.getContractEvents({
-                  abi: proposalManagerAbi,
-                  eventName: "ProposalNonceSet",
-                  address: proposalManagerAddress,
-                  args: { account, executed: true },
-                  toBlock,
-                  fromBlock: 0n,
-                  strict: true,
-                }),
-              ]).then(async ([withdraw, proposed, executed]) => {
-                const sent = (nonce: bigint | undefined) =>
-                  proposed.find(
-                    ({ args }) =>
-                      args.nonce === nonce &&
-                      (args.proposalType === (ProposalType.Withdraw as number) ||
-                        args.proposalType === (ProposalType.Redeem as number)),
+          : Promise.all([
+              database
+                .select()
+                .from(indexer.withdraws)
+                .where(
+                  and(
+                    eq(indexer.withdraws.chainId, chain.id),
+                    eq(indexer.withdraws.account, owner),
+                    eq(indexer.withdraws.caller, owner),
+                    inArray(indexer.withdraws.market, [...markets.keys()]),
+                  ),
+                )
+                .orderBy(indexer.withdraws.block, indexer.withdraws.logIndex),
+              database
+                .select()
+                .from(indexer.proposals)
+                .where(
+                  and(
+                    eq(indexer.proposals.chainId, chain.id),
+                    eq(indexer.proposals.account, owner),
+                    eq(indexer.proposals.market, marketWETHAddress.toLowerCase() as Hex),
+                    inArray(indexer.proposals.proposalType, [ProposalType.Withdraw, ProposalType.Redeem]),
+                  ),
+                ),
+              database
+                .select()
+                .from(indexer.legacyProposals)
+                .where(
+                  and(
+                    eq(indexer.legacyProposals.chainId, chain.id),
+                    eq(indexer.legacyProposals.account, owner),
+                    eq(indexer.legacyProposals.market, marketWETHAddress.toLowerCase() as Hex),
+                  ),
+                )
+                .orderBy(indexer.legacyProposals.block, indexer.legacyProposals.logIndex),
+            ]).then(([withdraw, proposed, legacyProposals]) =>
+              withdraw
+                .map((row) => {
+                  if (!collectors.has(row.receiver) && !plugins.has(row.receiver) && row.receiver !== owner) return row;
+                  if (row.market !== marketWETHAddress.toLowerCase() || !plugins.has(row.receiver)) return;
+                  if (row.proposalManager === row.receiver) {
+                    const proposal = legacyProposals.findLast(
+                      ({ plugin, block, logIndex }) =>
+                        plugin === row.receiver &&
+                        (block < row.block || (block === row.block && logIndex < row.logIndex)),
+                    );
+                    return { ...row, receiver: proposal?.receiver ?? row.receiver };
+                  }
+                  const proposal = proposed.find(
+                    ({ proposalManager, nonce }) => proposalManager === row.proposalManager && nonce === row.nonce,
                   );
-                const executions = Map.groupBy(executed, ({ transactionHash }) => transactionHash);
-                const withdrawal = [
-                  marketWETHAddress.toLowerCase(),
-                  ...encodeEventTopics({
-                    abi: marketAbi,
-                    eventName: "Withdraw",
-                    args: { caller: account, owner: account },
-                  }).filter((topic) => topic !== null),
-                ].join(":");
-                function frame(to: null | string, input: Hex, context?: bigint | null) {
-                  if (to?.toLowerCase() !== account.toLowerCase()) return context;
-                  if (input.startsWith("0x3ccfd60b")) return null;
-                  return input.startsWith(
-                    toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "executeProposal" })),
-                  )
-                    ? hexToBigInt(slice(input, 4, 36))
-                    : context;
-                }
-                function walk({ to, input, error, logs: events = [], calls = [] }: CallFrame, context?: bigint | null) {
-                  if (error) return [];
-                  const current = frame(to, input, context);
-                  return [
-                    ...events
-                      .filter(({ address, topics }) => {
-                        const [signature, from, , holder] = String(topics).split(",");
-                        return `${address.toLowerCase()}:${signature}:${from}:${holder}` === withdrawal;
-                      })
-                      .map(() => current),
-                    ...calls.flatMap((call): (bigint | null | undefined)[] => walk(call, current)),
-                  ];
-                }
-                const resolved = new Map<string, (typeof proposed)[number] | Hex | undefined>();
-                let legacy:
-                  | Promise<{ address: Hex; args: { receiver?: Hex }; blockNumber: bigint; logIndex: number }[]>
-                  | undefined;
-                await Promise.all(
-                  [
-                    ...Map.groupBy(
-                      withdraw.filter(({ address }) => address.toLowerCase() === marketWETHAddress.toLowerCase()),
-                      ({ transactionHash }) => transactionHash,
-                    ),
-                  ].map(async ([hash, logs]) => {
-                    const pending = logs
-                      .filter(({ args }) => plugins.has(args.receiver.toLowerCase() as Hex))
-                      .filter((log) => {
-                        const nonce = executions.get(hash)?.findLast(({ logIndex }) => logIndex < log.logIndex)
-                          ?.args.nonce;
-                        const proposal = nonce === undefined ? undefined : sent(nonce - 1n);
-                        if (proposal) resolved.set(`${hash}:${log.logIndex}`, proposal);
-                        return !proposal;
-                      });
-                    if (pending.length === 0) return;
-                    const scopes = await publicClient
-                      .getTransaction({ hash })
-                      .then(async ({ to, input }) => {
-                        if (
-                          to?.toLowerCase() === account.toLowerCase() &&
-                          input.startsWith(
-                            toFunctionSelector(getAbiItem({ abi: exaPluginAbi, name: "collectCollateral" })),
-                          )
-                        ) {
-                          return logs.map(() => undefined);
-                        }
-                        const direct = frame(to, input);
-                        if (direct !== undefined) return logs.map(() => direct);
-                        const result = walk(await traceClient.traceTransaction(hash));
-                        if (result.length !== logs.length) throw new Error("withdraw trace mismatch");
-                        return result;
-                      })
-                      .catch((error: unknown) => {
-                        captureException(error, { level: "error" });
-                      });
-                    if (!scopes) return;
-                    for (const log of pending) {
-                      const scope = scopes[logs.indexOf(log)];
-                      resolved.set(
-                        `${hash}:${log.logIndex}`,
-                        scope === null
-                          ? await (legacy ??= publicClient
-                              .getContractEvents({
-                                abi: parseAbi([
-                                  "event Proposed(address indexed account, address indexed market, address indexed receiver, uint256 amount, uint256 unlock)",
-                                ]),
-                                eventName: "Proposed",
-                                address: [...plugins] as Hex[],
-                                args: { account, market: marketWETHAddress },
-                                fromBlock: 0n,
-                                toBlock,
-                                strict: true,
-                              })
-                              .catch((error: unknown) => {
-                                captureException(error, { level: "error" });
-                                return [];
-                              })).then(
-                              (proposals) =>
-                                proposals.findLast(
-                                  ({ address, blockNumber, logIndex }) =>
-                                    address.toLowerCase() === log.args.receiver.toLowerCase() &&
-                                    (blockNumber << 32n) + BigInt(logIndex) <
-                                      (log.blockNumber << 32n) + BigInt(log.logIndex),
-                                )?.args.receiver ?? log.args.receiver,
-                            )
-                          : sent(scope),
-                      );
-                    }
-                  }),
-                );
-                return withdraw
-                  .map((log) => {
-                    const receiver = log.args.receiver.toLowerCase() as Hex;
-                    if (!collectors.has(receiver) && !plugins.has(receiver) && receiver !== account.toLowerCase()) {
-                      return log;
-                    }
-                    if (log.address.toLowerCase() === marketWETHAddress.toLowerCase() && plugins.has(receiver)) {
-                      const resolution = resolved.get(`${log.transactionHash}:${log.logIndex}`);
-                      if (!resolution) return;
-                      return {
-                        ...log,
-                        args: {
-                          ...log.args,
-                          receiver: typeof resolution === "string" ? resolution : decodeWithdraw(resolution.args.data),
-                        },
-                      } satisfies Log<bigint, number, false, undefined, true, typeof marketAbi, "Withdraw">;
-                    }
-                  })
-                  .filter((log) => !!log)
-                  .map((log) =>
-                    parse(WithdrawActivity, { ...log, market: market(log.address) } satisfies InferInput<
-                      typeof WithdrawActivity
-                    >),
-                  );
-              }),
+                  if (!proposal) return;
+                  return { ...row, receiver: decodeWithdraw(proposal.data) };
+                })
+                .filter((row) => !!row)
+                .map((row) => parse(WithdrawActivity, { ...row, market: market(row.market) })),
             ),
         ignore("card")
           ? undefined
-          : publicClient
-              .getContractEvents({
-                abi: marketAbi,
-                eventName: "BorrowAtMaturity",
-                address: marketUSDCAddress,
-                args: { borrower: account },
-                toBlock: "latest",
-                fromBlock: 0n,
-                strict: true,
-              })
-              .then((logs) =>
-                logs.reduce((map, { args, transactionHash, blockNumber }) => {
-                  const data = map.get(transactionHash);
-                  if (!data) return map.set(transactionHash, { blockNumber, events: [args] });
-                  data.events.push(args);
+          : database
+              .select({ latest: indexer.checkpoints.latest })
+              .from(indexer.checkpoints)
+              .where(eq(indexer.checkpoints.chainId, chain.id))
+              .then(async ([checkpoint]) => {
+                if (!checkpoint) throw new Error("indexer not ready");
+                const block = BigInt(checkpoint.latest.slice(26, 42));
+                const [rows, recent] = await Promise.all([
+                  database
+                    .select()
+                    .from(indexer.borrows)
+                    .where(
+                      and(
+                        eq(indexer.borrows.chainId, chain.id),
+                        eq(indexer.borrows.account, owner),
+                        eq(indexer.borrows.market, marketUSDCAddress.toLowerCase() as Hex),
+                        lt(indexer.borrows.block, block),
+                      ),
+                    )
+                    .orderBy(indexer.borrows.block, indexer.borrows.logIndex),
+                  publicClient
+                    .getContractEvents({
+                      address: marketUSDCAddress,
+                      abi: marketAbi,
+                      eventName: "BorrowAtMaturity",
+                      args: { borrower: account },
+                      fromBlock: block,
+                      strict: true,
+                    })
+                    .then((logs) =>
+                      Promise.all(
+                        Map.groupBy(logs, ({ blockNumber }) => blockNumber)
+                          .entries()
+                          .map(([blockNumber, events]) =>
+                            publicClient
+                              .getBlock({ blockNumber })
+                              .then(({ timestamp }) =>
+                                events.map(({ transactionHash: hash, args }) => ({ hash, timestamp, ...args })),
+                              ),
+                          ),
+                      ),
+                    ),
+                ]);
+                return [...rows, ...recent.flat()].reduce((map, { hash, timestamp, maturity: m, assets, fee }) => {
+                  const data = map.get(hash);
+                  if (!data) return map.set(hash, { timestamp, events: [{ maturity: m, assets, fee }] });
+                  data.events.push({ maturity: m, assets, fee });
                   return map;
-                }, new Map<Hash, { blockNumber: bigint; events: (typeof logs)[number]["args"][] }>()),
-              ),
+                }, new Map<Hash, { events: { assets: bigint; fee: bigint; maturity: bigint }[]; timestamp: bigint }>());
+              }),
       ]);
-      const blocks = await Promise.all(
-        [
-          ...new Set(
-            [...deposits, ...repays, ...withdraws, ...(borrows?.values() ?? [])].map(({ blockNumber }) => blockNumber),
-          ),
-        ].map((blockNumber) => publicClient.getBlock({ blockNumber })),
-      );
-      const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const purchases =
         !ignore("card") && borrows && maturity !== undefined
           ? await (() => {
@@ -472,7 +370,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                 if (filtered.length === 0) return null;
                 return {
                   events: maturity !== undefined && b.events.length > 1 ? b.events : filtered,
-                  timestamp: b.blockNumber && timestamps.get(b.blockNumber),
+                  timestamp: b.timestamp,
                 };
               }),
             });
@@ -541,7 +439,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                 ...(payload as object),
                 hash,
                 events,
-                blockTimestamp: borrow?.blockNumber && timestamps.get(borrow.blockNumber),
+                blockTimestamp: borrow?.timestamp,
               },
             );
             if (cryptomate.success) {
@@ -587,14 +485,9 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             });
           }),
         ),
-        ...[...deposits, ...repays, ...withdraws].map(({ blockNumber, ...event }) => {
-          const timestamp = timestamps.get(blockNumber);
-          if (timestamp) return { ...event, timestamp: new Date(Number(timestamp) * 1000).toISOString() };
-          captureException(new Error("block not found"), {
-            level: "error",
-            contexts: { event: { ...event, timestamp } },
-          });
-        }),
+        ...deposits,
+        ...repays,
+        ...withdraws,
       ]
         .filter(<T>(value: T | undefined): value is T => value !== undefined)
         .toSorted((a, b) => b.timestamp.localeCompare(a.timestamp) || collator.compare(b.id, a.id));
@@ -1003,30 +896,32 @@ export const InstallmentsActivity = pipe(
 );
 
 export const OnchainActivity = object({
-  args: object({ assets: bigint() }),
+  assets: bigint(),
   market: object({ decimals: number(), symbol: string(), usdPrice: bigint() }),
-  blockNumber: bigint(),
-  transactionHash: Hash,
+  block: bigint(),
+  timestamp: bigint(),
+  hash: Hash,
   transactionIndex: number(),
   logIndex: number(),
 });
 
 function transformActivity({
-  args: { assets: value },
+  assets: value,
   market: { decimals, symbol, usdPrice },
-  blockNumber,
-  transactionHash,
+  block,
+  timestamp,
+  hash,
   transactionIndex,
   logIndex,
 }: InferOutput<typeof OnchainActivity>) {
   const baseUnit = 10 ** decimals;
   return {
-    id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`,
+    id: `${chain.id}:${block}:${transactionIndex}:${logIndex}`,
     currency: symbol,
     amount: Number(value) / baseUnit,
     usdAmount: Number((value * usdPrice) / WAD) / baseUnit,
-    blockNumber,
-    transactionHash,
+    timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+    transactionHash: hash,
   };
 }
 
@@ -1036,19 +931,19 @@ export const DepositActivity = pipe(
 );
 
 export const RepayActivity = pipe(
-  object({ ...OnchainActivity.entries, args: object({ assets: bigint(), positionAssets: bigint() }) }),
+  object({ ...OnchainActivity.entries, positionAssets: bigint() }),
   transform((activity) => ({
     ...transformActivity(activity),
-    positionAmount: Number(activity.args.positionAssets) / 10 ** activity.market.decimals,
+    positionAmount: Number(activity.positionAssets) / 10 ** activity.market.decimals,
     type: "repay" as const,
   })),
 );
 
 export const WithdrawActivity = pipe(
-  object({ ...OnchainActivity.entries, args: object({ assets: bigint(), receiver: Address }) }),
+  object({ ...OnchainActivity.entries, receiver: Address }),
   transform((activity) => ({
     ...transformActivity(activity),
-    receiver: activity.args.receiver,
+    receiver: activity.receiver,
     type: "sent" as const,
   })),
 );
