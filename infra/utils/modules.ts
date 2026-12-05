@@ -82,17 +82,19 @@ export default define({
         "onesignal-api-key",
         "onesignal-api-keys",
         "panda-api-key",
+        "panda-base-api-key",
         "postgres-url",
         "sardine-api-key",
         "segment-write-key",
         "webhooks-key",
       ],
-      shared: ["panda-api-url", "redis-url", "sardine-api-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "redis-url", "sardine-api-url"],
       signers: ["settler", "issuer"],
     },
     persona: {
       secrets: [
         "panda-api-key",
+        "panda-base-api-key",
         "pax-api-key",
         "persona-api-key",
         "persona-webhook-secret",
@@ -101,6 +103,7 @@ export default define({
       ],
       shared: [
         "panda-api-url",
+        "panda-base-api-url",
         "pax-api-url",
         "pax-associate-id-key",
         "persona-api-url",
@@ -118,7 +121,10 @@ export default define({
       shared: ["redis-url"],
     },
     credit: { secrets: ["onesignal-api-key", "onesignal-api-keys", "postgres-url"], shared: ["redis-url"] },
-    hook: { secrets: ["panda-api-key", "postgres-url"], shared: ["panda-api-url", "redis-url"] },
+    hook: {
+      secrets: ["panda-api-key", "panda-base-api-key", "postgres-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "redis-url"],
+    },
     mockfi: { secrets: ["postgres-url"], shared: ["redis-url"], signers: ["bridger"] },
     pay: { secrets: ["manteca-api-key"], shared: ["manteca-api-url", "redis-url"] },
     poke: {
@@ -129,13 +135,14 @@ export default define({
     refund: {
       secrets: [
         "panda-api-key",
+        "panda-base-api-key",
         "onesignal-api-key",
         "onesignal-api-keys",
         "postgres-url",
         "sardine-api-key",
         "segment-write-key",
       ],
-      shared: ["panda-api-url", "redis-url", "sardine-api-url"],
+      shared: ["panda-api-url", "panda-base-api-url", "redis-url", "sardine-api-url"],
       signers: ["refunder"],
     },
     subscribe: { secrets: ["alchemy-webhooks-key", "postgres-url"], shared: ["redis-url"], timeout: "1800s" },
