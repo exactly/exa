@@ -21,7 +21,7 @@ export default function queue(redis: Redis) {
     }: Omit<Job, "sentryBaggage" | "sentryTrace">) {
       await instance.enqueue(
         { account, assets, chainId, factory, publicKey, salt, source },
-        [chainId, account].join("-"),
+        { jobId: [chainId, account].join("-") },
       );
     },
     async backfill(chainId: number, accounts: Batch["accounts"]) {
