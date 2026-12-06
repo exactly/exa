@@ -106,7 +106,9 @@ export default function HomeLayout() {
             paddingLeft={insets.left}
             paddingRight={insets.right}
             paddingBottom={Math.max(insets.bottom, getTokens().space.s6.val)}
-            onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+            onLayout={({ nativeEvent }) => {
+              if (nativeEvent.layout.height > 0) setHeight(nativeEvent.layout.height);
+            }}
           >
             <XStack
               marginHorizontal="s4"
