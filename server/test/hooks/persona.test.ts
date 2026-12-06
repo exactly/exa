@@ -3,14 +3,16 @@ import * as pax from "../mocks/pax";
 import "../mocks/persona";
 import * as sardine from "../mocks/sardine";
 import "../mocks/sentry";
+import "../mocks/wallet";
 
 import { captureException, setUser } from "@sentry/node";
+import { Queue, QueueEvents } from "bullmq";
 import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { parse } from "valibot";
 import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
@@ -23,11 +25,15 @@ import createPersonaHook from "../../hooks/persona";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona, * as Persona from "../../utils/persona";
+import { bullmq } from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
+import { name as allowName } from "../../workers/allow/job";
+import createAllow from "../../workers/allow/queue";
+import { tip } from "../redis";
 
-import type createAllow from "../../workers/allow/queue";
 import type * as C from "@exactly/common/generated/chain";
+import type { EventEmitter } from "node:events";
 
 const allow = {
   backfill: vi.fn<ReturnType<typeof createAllow>["backfill"]>(),
@@ -298,7 +304,13 @@ describe("with reference", () => {
   });
 
   it("returns 200 if already created", async () => {
-    await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
+    await database
+      .update(credentials)
+      .set({ otherPandaId: "otherPandaId", pandaId: "pandaId" })
+      .where(eq(credentials.id, referenceId));
+    onTestFinished(async () => {
+      await database.update(credentials).set({ otherPandaId: null }).where(eq(credentials.id, referenceId));
+    });
     const response = await appClient.index.$post({
       ...personaPayload,
       json: {
@@ -330,6 +342,8 @@ describe("with reference", () => {
           account,
           chainId,
           factory,
+          otherPandaId: "otherPandaId",
+          pandaId: "pandaId",
           publicKey: owner.toLowerCase(),
           salt: zeroAddress,
           source: null,
@@ -820,7 +834,10 @@ describe("card limit case", () => {
   afterEach(async () => {
     vi.resetAllMocks();
     await database.delete(cards).where(eq(cards.credentialId, referenceId));
-    await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, referenceId));
+    await database
+      .update(credentials)
+      .set({ otherPandaId: null, pandaId: null })
+      .where(eq(credentials.id, referenceId));
   });
 
   afterAll(async () => {
@@ -898,11 +915,72 @@ describe("card limit case", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("does not update the card limit of another tenant", async () => {
+  it("updates the card limit of a base program card on the op stack", async () => {
+    await database.update(credentials).set({ otherPandaId: "basePandaId" }).where(eq(credentials.id, referenceId));
+    await database
+      .insert(cards)
+      .values([{ id: "case-card-base", credentialId: referenceId, tenant: "BASE", lastFour: "4321" }]);
+    vi.spyOn(panda, "tenants").mockReturnValue(["OP", "BASE"]);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "updateCardLimit").mockResolvedValueOnce(cardLimitUpdateResponse);
+    vi.spyOn(panda, "updateCard").mockResolvedValueOnce(cardUpdateResponse);
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, 20_000);
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+    expect(panda.updateCard).toHaveBeenCalledExactlyOnceWith({
+      id: "case-card-base",
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("updates the card limit of every program card", async () => {
+    await database
+      .update(credentials)
+      .set({ otherPandaId: "basePandaId", pandaId: "pandaId" })
+      .where(eq(credentials.id, referenceId));
+    await database.insert(cards).values([
+      { id: "case-card-op", credentialId: referenceId, tenant: "OP", lastFour: "1234" },
+      { id: "case-card-base", credentialId: referenceId, tenant: "BASE", lastFour: "4321" },
+    ]);
+    vi.spyOn(panda, "tenants").mockReturnValue(["OP", "BASE"]);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
+      data: { attributes: { "reference-id": referenceId } },
+    });
+    vi.spyOn(persona, "updateCardLimit").mockResolvedValueOnce(cardLimitUpdateResponse);
+    vi.spyOn(panda, "updateCard").mockResolvedValue(cardUpdateResponse);
+    const response = await postCase(casePayload({ status: "Approved", cardLimitUsd: 20_000 }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, 20_000);
+    expect(program.mock.calls).toStrictEqual([["OP"], ["BASE"]]);
+    expect(panda.updateCard).toHaveBeenCalledTimes(2);
+    expect(panda.updateCard).toHaveBeenCalledWith({
+      id: "case-card-op",
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(panda.updateCard).toHaveBeenCalledWith({
+      id: "case-card-base",
+      limit: { amount: 2_000_000, frequency: "per7DayPeriod" },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("does not update the card limit of another tenant without its panda id", async () => {
     await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
     await database
       .insert(cards)
       .values([{ id: "case-card-other", credentialId: referenceId, tenant: "BASE", lastFour: "4321" }]);
+    vi.spyOn(panda, "tenants").mockReturnValue(["OP", "BASE"]);
+    const program = vi.spyOn(panda, "program");
     vi.spyOn(persona, "getInquiryById").mockResolvedValueOnce({
       data: { attributes: { "reference-id": referenceId } },
     });
@@ -913,6 +991,7 @@ describe("card limit case", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(persona.updateCardLimit).toHaveBeenCalledExactlyOnceWith(referenceId, 20_000);
+    expect(program).not.toHaveBeenCalled();
     expect(panda.updateCard).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -1222,6 +1301,7 @@ describe("business representative", () => {
           account,
           chainId,
           factory,
+          pandaId: "business-user",
           publicKey: owner.toLowerCase(),
           salt,
           source: null,
@@ -1241,6 +1321,49 @@ describe("business representative", () => {
     ).resolves.toStrictEqual([
       { id: "business-card", lastFour: "4321", productId: CLASSIC_PRODUCT_ID, status: "ACTIVE", tenant: "BASE" },
     ]);
+  });
+
+  it.each([
+    { base: true, ids: { otherPandaId: "other-user", pandaId: "business-user" } },
+    { base: false, ids: { otherPandaId: "business-user", pandaId: "other-user" } },
+  ])("keeps the other program id in the allow jobs (base $base)", async ({ base, ids }) => {
+    mocks.isBase.mockReturnValue(base);
+    if (!base) vi.spyOn(panda, "program").mockReturnValue(panda);
+    await database
+      .update(credentials)
+      .set(base ? { otherPandaId: "other-user" } : { pandaId: "other-user" })
+      .where(eq(credentials.id, referenceId));
+    onTestFinished(async () => {
+      await database.update(credentials).set({ otherPandaId: null }).where(eq(credentials.id, referenceId));
+    });
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+    vi.mocked(panda.getCompanyUsers)
+      .mockResolvedValueOnce([{ id: "business-user", email: "owner@example.com", walletAddress: account }])
+      .mockResolvedValueOnce([]);
+    vi.mocked(panda.createCompanyUser).mockResolvedValueOnce(user);
+    vi.mocked(panda.createCard).mockResolvedValueOnce(card);
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({ referenceId, status: "approved", weeklyCardLimit: 2000 }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(allow.enqueue.mock.calls).toStrictEqual(
+      [...chains.keys()].map((chainId) => [
+        {
+          account,
+          chainId,
+          factory,
+          ...ids,
+          publicKey: owner.toLowerCase(),
+          salt,
+          source: null,
+        },
+      ]),
+    );
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("adopts the active card of the authorized user", async () => {
@@ -1480,30 +1603,78 @@ describe("business representative", () => {
     );
   });
 
-  it("ignores the representative inquiry outside base", async () => {
-    mocks.isBase.mockReturnValue(false);
+  describe("outside base", () => {
+    const queued = createAllow(bullmq);
+    const queue = new Queue(allowName, { connection: bullmq });
+    const queuedClient = testClient(
+      createPersonaHook({
+        allow: queued,
+        database,
+        panda,
+        pax: createPax(paxConfig),
+        persona,
+        personaWebhookSecret: "persona",
+        sardine: createSardine(sardineConfig.key, sardineConfig.url),
+      }).app,
+    );
+    let events: QueueEvents;
 
-    const response = await appClient.index.$post({
-      header: { "persona-signature": "t=1,v1=sha256" },
-      json: representativePayload({ referenceId, status: "approved", weeklyCardLimit: 2000 }),
+    beforeAll(async () => {
+      events = new QueueEvents(allowName, { connection: bullmq, lastEventId: await tip(bullmq, queue) });
+      await events.waitUntilReady();
     });
 
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(panda.getCompanyApplication).not.toHaveBeenCalled();
-    expect(panda.getCompanyUsers).not.toHaveBeenCalled();
-    expect(panda.createCompanyUser).not.toHaveBeenCalled();
-    expect(panda.createCard).not.toHaveBeenCalled();
-    expect(panda.getCards).not.toHaveBeenCalled();
-    expect(allow.enqueue).not.toHaveBeenCalled();
-    expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
-    await expect(
-      database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
-    ).resolves.toStrictEqual({ pandaId: null });
-    await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
-      [],
-    );
+    afterAll(async () => {
+      await Promise.all([events.close(), queue.close(), queued.close()]);
+    });
+
+    it("creates the base program card and publishes the allow jobs", async () => {
+      mocks.isBase.mockReturnValue(false);
+      const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+      vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+      vi.mocked(panda.getCompanyUsers)
+        .mockResolvedValueOnce([{ id: "business-user", email: "owner@example.com", walletAddress: account }])
+        .mockResolvedValueOnce([]);
+      vi.mocked(panda.createCompanyUser).mockResolvedValueOnce(user);
+      vi.mocked(panda.createCard).mockResolvedValueOnce(card);
+      const ids = [...chains.keys()].map((chainId) => `${chainId}-${account}`);
+      const added = Promise.all(
+        ids.map(
+          (id) =>
+            new Promise<string>((resolve) => {
+              const emitter: EventEmitter = events;
+              emitter.once(`added:${id}`, () => resolve(id));
+            }),
+        ),
+      );
+
+      const response = await queuedClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: representativePayload({ referenceId, status: "approved", weeklyCardLimit: 2000 }),
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+      expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
+      expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
+        ["authorized-user", CLASSIC_PRODUCT_ID, 200_000, "evt_representative_123", undefined, undefined, undefined],
+      ]);
+      await expect(
+        database.query.credentials.findFirst({
+          columns: { otherPandaId: true, pandaId: true },
+          where: eq(credentials.id, referenceId),
+        }),
+      ).resolves.toStrictEqual({ otherPandaId: "business-user", pandaId: null });
+      await expect(
+        database.query.cards.findMany({
+          columns: { id: true, tenant: true },
+          where: eq(cards.credentialId, referenceId),
+        }),
+      ).resolves.toStrictEqual([{ id: "business-card", tenant: "BASE" }]);
+      await expect(added).resolves.toStrictEqual(ids);
+      await Promise.all(ids.map((id) => queue.remove(id)));
+    });
   });
 
   it("ignores a representative inquiry that is not approved", async () => {
@@ -1565,6 +1736,24 @@ describe("business representative", () => {
     expect(panda.createCard).not.toHaveBeenCalled();
     expect(panda.getCards).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("ignores an unknown reference from another domain without a base program", async () => {
+    mocks.isBase.mockReturnValue(false);
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({
+        note: "other.exactly.app",
+        referenceId: "unknown-representative",
+        status: "approved",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "other domain" });
+    expect(captureException).not.toHaveBeenCalled();
+    expect(panda.getCompanyApplication).not.toHaveBeenCalled();
+    expect(panda.createCard).not.toHaveBeenCalled();
   });
 
   it("returns already created when an active card exists", async () => {

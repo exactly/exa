@@ -31,13 +31,14 @@ import {
 import { bytesToHex } from "viem";
 
 import domain from "@exactly/common/domain";
-import { chains, isBase } from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
+import { home, homeFirst, pandaUser } from "../utils/panda";
 import {
   ADDRESS_TEMPLATE,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -329,13 +330,12 @@ export default function hook({
           .getInquiryById(inquiryId)
           .then((r) => r.data.attributes);
         const credential = await database.query.credentials.findFirst({
-          columns: { pandaId: true },
+          columns: { otherPandaId: true, pandaId: true },
           where: eq(credentials.id, referenceId),
           with: {
             cards: {
-              columns: { id: true },
-              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
-              limit: 2,
+              columns: { id: true, tenant: true },
+              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), inArray(cards.tenant, panda.tenants())),
             },
           },
         });
@@ -344,10 +344,16 @@ export default function hook({
           captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "ok" }, 200);
         }
-        if (credential.cards.length > 1) {
+        if (
+          credential.cards.some((card, index, all) => all.findIndex(({ tenant }) => tenant === card.tenant) !== index)
+        ) {
           captureException(new Error("multiple cards"), { level: "error", contexts: { credential: { referenceId } } });
           return c.json({ code: "multiple cards" }, 200);
         }
+        const owned = homeFirst(credential.cards).flatMap((card) => {
+          const pandaId = pandaUser(credential, card.tenant);
+          return pandaId ? [{ ...card, pandaId }] : [];
+        });
         await persona.updateCardLimit(referenceId, limitUsd).catch((error: unknown) => {
           captureException(error, {
             level: "error",
@@ -355,34 +361,37 @@ export default function hook({
               cardLimitDrift: {
                 referenceId,
                 limitUsd,
-                pandaId: credential.pandaId ?? null,
-                cardId: credential.cards[0]?.id ?? null,
+                pandaId: owned[0]?.pandaId ?? null,
+                cardId: owned[0]?.id ?? null,
               },
             },
           });
           throw error;
         });
-        if (credential.pandaId && credential.cards[0]) {
-          await panda
-            .updateCard({
-              id: credential.cards[0].id,
-              limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" },
-            })
-            .catch((error: unknown) => {
-              captureException(error, {
-                level: "error",
-                contexts: {
-                  cardLimitDrift: {
-                    referenceId,
-                    limitUsd,
-                    pandaId: credential.pandaId,
-                    cardId: credential.cards[0]?.id ?? null,
+        await Promise.all(
+          owned.map((card) =>
+            panda
+              .program(card.tenant)
+              .updateCard({
+                id: card.id,
+                limit: { amount: limitUsd * 100, frequency: "per7DayPeriod" },
+              })
+              .catch((error: unknown) => {
+                captureException(error, {
+                  level: "error",
+                  contexts: {
+                    cardLimitDrift: {
+                      referenceId,
+                      limitUsd,
+                      pandaId: card.pandaId,
+                      cardId: card.id,
+                    },
                   },
-                },
-              });
-              throw error;
-            });
-        }
+                });
+                throw error;
+              }),
+          ),
+        );
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "manteca") {
@@ -397,10 +406,18 @@ export default function hook({
       }
       if (payload.template === "representative") {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.representative");
-        if (!isBase || payload.data.attributes.status !== "approved") return c.json({ code: "ok" }, 200);
+        if (payload.data.attributes.status !== "approved") return c.json({ code: "ok" }, 200);
         const { referenceId, note } = payload.data.attributes;
         const credential = await database.query.credentials.findFirst({
-          columns: { account: true, factory: true, pandaId: true, publicKey: true, salt: true, source: true },
+          columns: {
+            account: true,
+            factory: true,
+            otherPandaId: true,
+            pandaId: true,
+            publicKey: true,
+            salt: true,
+            source: true,
+          },
           where: eq(credentials.id, referenceId),
           with: {
             cards: {
@@ -417,11 +434,12 @@ export default function hook({
         const account = parse(Address, credential.account);
         setUser({ id: account });
         if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
-        const application = await panda.getCompanyApplication(referenceId);
+        const company = panda.program("BASE");
+        const application = await company.getCompanyApplication(referenceId);
         if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
         const pandaId: string =
-          credential.pandaId ??
-          (await panda
+          pandaUser(credential, "BASE") ??
+          (await company
             .getCompanyUsers(application.id)
             .then((users) =>
               users.find(({ walletAddress }) => walletAddress && parse(Address, walletAddress) === account),
@@ -430,7 +448,7 @@ export default function hook({
               if (!user) throw new Error("company user not found");
               return database
                 .update(credentials)
-                .set({ pandaId: user.id })
+                .set(home() === "BASE" ? { pandaId: user.id } : { otherPandaId: user.id })
                 .where(eq(credentials.id, referenceId))
                 .then(() => user.id);
             }));
@@ -440,6 +458,9 @@ export default function hook({
               account,
               chainId,
               factory: parse(Address, credential.factory),
+              ...(home() === "BASE"
+                ? { pandaId, ...(credential.otherPandaId && { otherPandaId: credential.otherPandaId }) }
+                : { otherPandaId: pandaId, ...(credential.pandaId && { pandaId: credential.pandaId }) }),
               publicKey: bytesToHex(credential.publicKey),
               salt: parse(Address, credential.salt),
               source: credential.source,
@@ -448,10 +469,10 @@ export default function hook({
         );
         const { value: mail } = payload.data.attributes.fields.authUserEmail;
         try {
-          const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(
+          const holder = await company.getCompanyUsers(application.id, { email: mail }).then(
             async (users) =>
               users.find((user) => user.email?.toLowerCase() === mail.toLowerCase()) ??
-              (await panda.createCompanyUser(
+              (await company.createCompanyUser(
                 application.id,
                 {
                   email: mail,
@@ -466,8 +487,9 @@ export default function hook({
             database,
             holder: holder.id,
             idempotencyKey: c.req.valid("json").data.id,
-            panda,
+            panda: company,
             productId: CLASSIC_PRODUCT_ID,
+            tenant: "BASE",
             details: () => ({
               limit:
                 payload.data.attributes.fields.weeklyCardLimit?.value == null
@@ -513,7 +535,15 @@ export default function hook({
       const { referenceId, note, fields } = attributes;
 
       const credential = await database.query.credentials.findFirst({
-        columns: { account: true, factory: true, pandaId: true, publicKey: true, salt: true, source: true },
+        columns: {
+          account: true,
+          factory: true,
+          otherPandaId: true,
+          pandaId: true,
+          publicKey: true,
+          salt: true,
+          source: true,
+        },
         where: eq(credentials.id, referenceId),
       });
       if (!credential) {
@@ -534,6 +564,8 @@ export default function hook({
                 account: account.output,
                 chainId,
                 factory: parse(Address, current.factory),
+                ...(current.otherPandaId && { otherPandaId: current.otherPandaId }),
+                ...(current.pandaId && { pandaId: current.pandaId }),
                 publicKey: bytesToHex(current.publicKey),
                 salt: parse(Address, current.salt),
                 source: current.source,
