@@ -36,7 +36,9 @@ export function readContract<
   parameters: ReadContractParameters<abi, functionName, args>,
   network?: string,
 ): ReadContractReturnType<abi, functionName, args> {
-  const { address, code, functionName, abi, args } = parameters as ReadContractParameters & { code?: Hex };
+  const { address, blockNumber, code, functionName, abi, args } = parameters as ReadContractParameters & {
+    code?: Hex;
+  };
   const data = encodeFunctionData({ functionName, args, abi });
   return decodeFunctionResult({
     functionName,
@@ -54,6 +56,7 @@ export function readContract<
               }),
             }
           : { to: address, data },
+        blockNumber === undefined ? "latest" : toHex(blockNumber),
       ],
       network,
     ),
@@ -99,7 +102,7 @@ const urls: Partial<Record<string, string>> = {};
 export default function anvil(method: "eth_blockNumber" | "eth_chainId", params: readonly [], network?: string): Hex;
 export default function anvil(
   method: "eth_call",
-  params: readonly [transaction: ExactPartial<TransactionRequest>],
+  params: readonly [transaction: ExactPartial<TransactionRequest>, block: BlockNumber<Hex> | BlockTag],
   network?: string,
 ): Hex;
 export default function anvil(
@@ -155,7 +158,7 @@ export default function anvil(
 export default function anvil(method: string, params: readonly unknown[], network?: string) {
   const url = network
     ? (urls[network] ??= (
-        JSON.parse(http.get("http://localhost:3000/e2e/lifi/v1/chains").body) as {
+        JSON.parse(http.get("http://localhost:3000/hooks/mockfi/v1/chains").body) as {
           chains: { metamask: { rpcUrls: string[] }; name: string }[];
         }
       ).chains.find(({ name }) => name === network)?.metamask.rpcUrls[0])
