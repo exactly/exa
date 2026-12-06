@@ -248,13 +248,13 @@ describe("indexer source", () => {
           encodeFunctionData({
             abi: exaPluginAbi,
             functionName: "propose",
-            args: [market, amount, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver])],
+            args: [market, amount / 2n, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [receiver])],
           }),
         ],
         gas: 6_666_666n,
       }),
     });
-    expect(receipt.status).toBe("success");
+    expect(receipt).toMatchObject({ status: "success" });
     const [proposed] = parseEventLogs({ abi: proposalManagerAbi, eventName: "Proposed", logs: receipt.logs });
     if (!proposed) throw new Error("missing proposal");
     const { timestamp: proposedAt } = await target.getBlock({ blockNumber: receipt.blockNumber });
@@ -265,7 +265,7 @@ describe("indexer source", () => {
     await vi.waitUntil(
       async () =>
         (await target.readContract({ address: asset, abi: erc20Abi, functionName: "balanceOf", args: [receiver] })) ===
-        amount,
+        amount / 2n,
       { timeout: 30_000, interval: 200 },
     );
     await expect(
