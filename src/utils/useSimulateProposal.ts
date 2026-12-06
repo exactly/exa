@@ -36,7 +36,6 @@ export default function useSimulateProposal({
   enabled = true,
   fresh,
   market,
-  poll = false,
   ...proposal
 }: {
   account: Address | undefined;
@@ -45,7 +44,6 @@ export default function useSimulateProposal({
   enabled?: boolean;
   fresh?: () => boolean;
   market: Address | undefined;
-  poll?: boolean;
 } & (
   | {
       assetOut: Address | undefined;
@@ -82,7 +80,7 @@ export default function useSimulateProposal({
     }
   | { proposalType: typeof ProposalType.Withdraw; receiver: Address | undefined }
 )) {
-  const proposalPreview = useProposalPreview({ account, chainId, enabled, poll, fresh: true });
+  const proposalPreview = useProposalPreview({ account, chainId, enabled, fresh: true });
   const { preview, delay, timestamp, blockNumber } = proposalPreview;
   const nonce = preview?.queueNonce;
   const executed = preview?.nonce;
@@ -204,13 +202,11 @@ export function useProposalPreview({
   chainId,
   enabled = true,
   fresh = false,
-  poll = false,
 }: {
   account: Address | undefined;
   chainId: number;
   enabled?: boolean;
   fresh?: boolean;
-  poll?: boolean;
 }) {
   const multicall3Address = alchemyChains.get(chainId)?.contracts?.multicall3?.address;
   const reads = useReadContracts({
@@ -256,12 +252,7 @@ export function useProposalPreview({
     stateOverride: [{ address: previewerAddress, code: appPreviewerDeployedCode }],
     query: {
       enabled: enabled && !!account && !!multicall3Address,
-      refetchInterval: ({ state: { data, error } }) =>
-        error
-          ? 20_000
-          : poll && data && data[0].wallet.proposalManager.queueNonce > data[0].wallet.proposalManager.nonce
-            ? 5000
-            : false,
+      refetchInterval: ({ state: { error } }) => (error ? 20_000 : false),
     },
   });
   const data = !fresh || reads.isFetchedAfterMount ? reads.data : undefined;

@@ -6,6 +6,7 @@ import { Redis } from "ioredis";
 import api from ".";
 import * as schema from "../database/schema";
 import supervise, { disabled, own } from "../supervise";
+import { close as drain, listen, publisher } from "../utils/events";
 import createIntercom from "../utils/intercom";
 import createPanda from "../utils/panda";
 import createPax from "../utils/pax";
@@ -73,6 +74,8 @@ supervise(
       segment,
       walletExtension,
     ]) => {
+      publisher(database);
+      const events = listen(database.$client);
       const { app, ready } = api({
         authSecret,
         bridge,
@@ -92,10 +95,14 @@ supervise(
         walletExtension,
       });
       return own(
-        {
-          app: new Hono().route("/api", app),
-          ready: Promise.all([ready, credit.ready(), pay.ready(), subscribe.ready()]),
-        },
+        own(
+          {
+            app: new Hono().route("/api", app),
+            drain,
+            ready: Promise.all([ready, events.ready, credit.ready(), pay.ready(), subscribe.ready()]),
+          },
+          () => events.close(),
+        ),
         () => database.$client.end(),
         () => secrets.close(),
         () => segment.close(),
