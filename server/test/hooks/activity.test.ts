@@ -23,12 +23,13 @@ import {
   type PrivateKeyAccount,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil } from "viem/chains";
+import { anvil, moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import {
   allowlists,
+  chains,
   exaAccountFactoryAddress,
   exaPreviewerAbi,
   exaPreviewerAddress,
@@ -43,7 +44,7 @@ import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
 import createAlchemy, { activityChain, activityUrl, type Webhook } from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
-import publicClient from "../../utils/publicClient";
+import publicClient, { clients } from "../../utils/publicClient";
 import redis, { bullmq } from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import { name as pokeName } from "../../workers/poke/job";
@@ -451,6 +452,100 @@ describe("address activity", () => {
         },
       ]);
       await queue.remove(id).catch(() => undefined);
+    });
+
+    it("notifies yield and skips market shares on another protocol network", async () => {
+      const network = chains.get(moonbeamDev.id);
+      if (!network) throw new Error("missing network");
+      const id = `${moonbeamDev.id}-${account}-${ETH}`;
+      const eth = activityPayload.json.event.activity[0];
+      const add = vi.spyOn(Queue.prototype, "add");
+      onTestFinished(() => add.mockRestore());
+
+      const response = await deliver(
+        hook.app,
+        JSON.stringify({
+          ...activityPayload.json,
+          createdAt: "2026-12-06T08:30:00.000Z",
+          webhookId: "ANVIL2",
+          event: {
+            network: "ANVIL2",
+            activity: [
+              { ...eth, toAddress: account },
+              {
+                ...activityPayload.json.event.activity[1],
+                toAddress: account,
+                rawContract: { address: network.marketWETH, rawValue: "0x1" },
+              },
+            ],
+          },
+        }),
+        "activity",
+      );
+
+      expect(response.status).toBe(200);
+      const jobs = await Promise.all(add.mock.results.map(({ value }) => value as Promise<Job<Poke>>));
+      expect(jobs.filter((job) => job.id === id).map(({ data }) => data)).toEqual([
+        {
+          account,
+          assets: [ETH],
+          chainId: moonbeamDev.id,
+          factory: exaAccountFactoryAddress,
+          origin: "activity",
+          publicKey: owner.address.toLowerCase(),
+          salt: zeroAddress,
+          source: null,
+          sentryBaggage: expect.any(String) as string,
+          sentryTrace: expect.any(String) as string,
+        },
+      ]);
+      expect(jobs.filter(({ data }) => data.account === account).map((job) => job.id)).toStrictEqual([id]);
+      await queue.remove(id).catch(() => undefined);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received and instantly started earning yield", {
+          amount: Object.fromEntries(
+            Object.entries(f(eth.value)).map(([language, amount]) => [language, `${amount} ETH`]),
+          ),
+        }),
+        idempotencyKey: v5(`https://exact.ly/activity/${moonbeamDev.id}/${eth.hash}/external/${account}`, v5.URL),
+      });
+      const remote = clients.get(moonbeamDev.id);
+      if (!remote) throw new Error("missing client");
+      const markets = await remote.readContract({
+        address: network.exaPreviewer,
+        functionName: "markets",
+        abi: exaPreviewerAbi,
+      });
+      const usdPrice = markets.find(({ market }) => getAddress(market) === getAddress(network.marketWETH))?.usdPrice;
+      if (usdPrice === undefined) throw new Error("missing weth market");
+      const activityId = `${moonbeamDev.id}/${eth.hash}/external/${account}`;
+      const deposit = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
+      const from = getAddress(eth.fromAddress);
+      await vi.waitUntil(() => sardineCustomer.mock.calls.length > 0, 5000);
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+        flow: { id: deposit, name: "deposit", type: "transaction" },
+        sessionKey: deposit,
+        checkpoints: ["aml_crypto"],
+        customer: { id: account },
+        transaction: {
+          id: activityId,
+          createdAtMillis: Date.parse("2026-12-06T08:30:00.000Z"),
+          actionType: "deposit",
+          amount: eth.value * Number(formatUnits(usdPrice, 18)),
+          currencyCode: "USD",
+          itemCategory: eth.asset,
+          paymentMethod: {
+            type: "crypto",
+            crypto: { assetSymbol: eth.asset, network: undefined, address: account, transactionHash: eth.hash },
+          },
+        },
+        counterparty: { id: from, paymentMethod: { type: "crypto", crypto: { network: undefined, address: from } } },
+      });
+      expect(poke.enqueue).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
