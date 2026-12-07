@@ -20,7 +20,7 @@ import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { testClient } from "hono/testing";
 import { env } from "node:process";
-import { nonEmpty, parse, pipe, string } from "valibot";
+import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
 import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash } from "viem";
 import { entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
@@ -32,7 +32,7 @@ import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import route from "../../api/ramp";
-import database, { credentials } from "../../database";
+import database, { credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
 import { BusinessApplicationError } from "../../utils/panda";
 import createPersona, { ADDRESS_TEMPLATE, MANTECA_TEMPLATE_WITH_ID_CLASS, PANDA_TEMPLATE } from "../../utils/persona";
@@ -2470,6 +2470,14 @@ describe("ramp api", () => {
       type: "QR3_PAYMENT",
     };
 
+    function post(locked: Awaited<ReturnType<typeof manteca.lockPayment>> = lock) {
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+      vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(locked);
+      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+      return appClient.pay.$post({ json: { pay: "qr3" } }, { headers: { "test-credential-id": "ramp-test" } });
+    }
+
     it("returns 400 for no credential", async () => {
       const response = await appClient.pay.$post(
         { json: { pay: "qr3" } },
@@ -3353,6 +3361,208 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(500);
         expect(getSettlement).not.toHaveBeenCalled();
+      });
+
+      describe("with recent payments", () => {
+        const accepted = {
+          paymentRecipientName: "Ricardo Fort",
+          paymentRecipientLegalId: "20505736195",
+          paymentAssetAmount: "1706.37",
+          paymentAsset: "ARS",
+          paymentAgainstAmount: "2.44921774",
+          paymentPrice: "696.70000000",
+        };
+
+        afterEach(() => database.delete(transactions).where(eq(transactions.credentialId, "ramp-test")));
+
+        it("returns 409 for a pending payment to the same recipient", async () => {
+          const pending = await save([accepted]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+          expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["the payment", { ...accepted, paymentRecipientName: undefined }, undefined],
+          ["the lock", accepted, { paymentRecipientName: undefined }],
+        ])("returns 409 for a pending payment without a recipient name on %s", async (_, body, changes) => {
+          const pending = await save([body]);
+
+          const response = await post(changes && { ...lock, ...changes });
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+        });
+
+        it.each([
+          [409, [accepted]],
+          [200, []],
+        ])("answers %i with manteca calls to lock, minimum and settlement only", async (status, bodies) => {
+          await save(bodies);
+          const others = (Object.keys(manteca) as (keyof typeof manteca)[])
+            .filter((key) => key !== "lockPayment" && key !== "getMinimum" && key !== "getSettlement")
+            .map((key) => vi.spyOn(manteca, key));
+
+          const response = await post();
+
+          expect(response.status).toBe(status);
+          for (const spy of others) expect(spy).not.toHaveBeenCalled();
+        });
+
+        it("returns 409 for the same amount written with other decimals", async () => {
+          const pending = await save([{ ...accepted, paymentAssetAmount: "1706.370" }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+        });
+
+        it("returns 409 for a payment whose synthetic runs", async () => {
+          const pending = await save([accepted, { synthetic: "synthetic" }, { status: "STARTING" }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+        });
+
+        it("returns 409 for the newest of two pending payments", async () => {
+          await save([accepted], new Date(Date.now() - 60_000));
+          const newest = await save([accepted]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: newest });
+        });
+
+        it("returns 409 for a payment 19 minutes old", async () => {
+          const pending = await save([accepted], new Date(Date.now() - 19 * 60_000));
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+        });
+
+        it.each([
+          ["completed", [{ status: "COMPLETED" }]],
+          ["cancelled", [{ status: "CANCELLED" }]],
+          ["refunded", [{ refund: "EXECUTED" }]],
+          ["with a cancelled refund", [{ refund: "CANCELLED" }]],
+        ])("locks after a payment %s", async (_, bodies) => {
+          await save([accepted, { synthetic: "synthetic" }, ...bodies]);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["its synthetic", { synthetic: "synthetic" }],
+          ["a synthetic status", { status: "ACTIVE" }],
+        ])("returns 409 for a rejected payment an overlapping delivery executes, seen by %s", async (_, executed) => {
+          const pending = await save([accepted, { rejected: "INSUFFICIENT_CREDIT" }, executed]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("locks again after manteca rejects the payment", async () => {
+          await save([accepted, { rejected: "INSUFFICIENT_CREDIT" }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["to another recipient", { paymentRecipientLegalId: "20111111112" }],
+          ["to another recipient with the same id", { paymentRecipientName: "Other Merchant" }],
+          ["without a recipient", { paymentRecipientLegalId: undefined }],
+          ["in another asset", { paymentAsset: "BRL" }],
+          ["for another amount", { paymentAssetAmount: "1706.38" }],
+        ])("locks with a pending payment %s", async (_, changes) => {
+          await save([{ ...accepted, ...changes }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+        });
+
+        it("locks without a recipient id on both the lock and the payment", async () => {
+          await save([{ ...accepted, paymentRecipientLegalId: undefined }]);
+
+          const response = await post({ ...lock, paymentRecipientLegalId: undefined });
+
+          expect(response.status).toBe(200);
+        });
+
+        it("locks with a payment not accepted yet", async () => {
+          await save([]);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+        });
+
+        it("locks with a payment 21 minutes old", async () => {
+          await save([accepted], new Date(Date.now() - 21 * 60_000));
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+        });
+
+        it("locks with a pending payment of another account", async () => {
+          await save([accepted], new Date(), "ramp-bridge");
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+          await database.delete(transactions).where(eq(transactions.credentialId, "ramp-bridge"));
+        });
+
+        it("reports a payment it cannot read and counts it as absent", async () => {
+          const unreadable = padHex("0xbad", { size: 32 });
+          const orderBy = vi
+            .fn()
+            .mockResolvedValueOnce([
+              { id: unreadable, payload: { type: "pay", bodies: [{ ...accepted, paymentAssetAmount: "1,706.37" }] } },
+            ]);
+          vi.spyOn(database, "select").mockReturnValueOnce({
+            from: () => ({ where: () => ({ orderBy }) }),
+          } as unknown as ReturnType<typeof database.select>);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ValiError), {
+            level: "error",
+            contexts: { pay: { id: unreadable } },
+          });
+        });
+
+        it("fails without a lock when the payments read fails", async () => {
+          vi.spyOn(database, "select").mockImplementationOnce(() => {
+            throw new Error("database");
+          });
+
+          const response = await post();
+
+          expect(response.status).toBe(500);
+          expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
+        });
       });
     });
 
@@ -4634,6 +4844,23 @@ const externalAccount = {
   id: "ext-acc-1",
   ownerName: "John Doe",
 };
+
+async function save(bodies: object[], createdAt = new Date(), credentialId = "ramp-test") {
+  const id = padHex(`0x${crypto.randomUUID().replaceAll("-", "")}`, { size: 32 });
+  await database.insert(transactions).values({
+    id,
+    credentialId,
+    hashes: [zeroHash],
+    payload: {
+      type: "pay",
+      bodies: [
+        { withdraws: [{ id: "10:1:0:0", assets: "2449218" }], createdAt: createdAt.toISOString() },
+        ...bodies.map((body) => ({ ...body, createdAt: createdAt.toISOString() })),
+      ],
+    },
+  });
+  return id;
+}
 
 function setBridgeCredential(values: { bridgeId?: null | string; salt?: string } = bridgeCredential) {
   return database.update(credentials).set(values).where(eq(credentials.id, "ramp-bridge"));

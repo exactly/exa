@@ -1208,12 +1208,16 @@ export async function pay(
     refund,
     settlements,
     accept,
+    reject,
+    rejected,
   }: {
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: InferOutput<typeof PaymentLockResponse> | null | undefined;
     logs: Log[];
     nonce: bigint;
     refund: boolean;
+    reject: (rejection: string) => Promise<unknown>;
+    rejected: boolean;
     sender: Address;
     settlements: Record<string, [Address, ...Address[]]>;
     success: boolean;
@@ -1329,8 +1333,12 @@ export async function pay(
     }
     return { code: "invalid payment" };
   }
+  if (rejected) {
+    outcome("rejected", code);
+    return { code: "invalid payment" };
+  }
   await accept(lock);
-  return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
+  return await ramp.executePayment(code, userOpHash).catch(async (error: unknown) => {
     if (
       !(error instanceof ServiceError) ||
       error.status >= 500 ||
@@ -1350,6 +1358,7 @@ export async function pay(
       tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },
       contexts: { payment: { ...contexts.payment, code, status: error.status } },
     });
+    await reject(response.success ? response.output.internalStatus : String(error.status));
     return { code: "invalid payment" };
   });
 }
