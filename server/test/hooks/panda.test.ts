@@ -2038,6 +2038,7 @@ describe("card operations", () => {
         expect(transaction).toStrictEqual({
           id: cardId,
           cardId,
+          credentialId: null,
           hashes: transaction?.hashes,
           payload: { type: "panda", bodies: transaction?.hashes.map((hash) => bodies.get(hash)) },
         });
@@ -2079,6 +2080,7 @@ describe("card operations", () => {
         ).resolves.toStrictEqual({
           id: "mismatched",
           cardId: "other-card",
+          credentialId: null,
           hashes: [zeroHash],
           payload: { bodies: [], type: "panda" },
         });
