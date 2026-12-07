@@ -149,9 +149,9 @@ export default function Pay() {
       )
         throw new UnconfirmedError("payment already sent");
       const deadline = Date.parse(target.expireAt) - 30_000;
+      const signs: [number, number][] = [];
       const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
         const started = Date.now();
-        const signs: [number, number][] = [];
         try {
           return await mutateSendCalls({
             chainId: chain.id,
@@ -184,9 +184,10 @@ export default function Pay() {
         }
       }).catch(async (error: unknown) => {
         if (
-          (error instanceof BaseError &&
+          signs.length > 0 &&
+          ((error instanceof BaseError &&
             !!error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError)) ||
-          (await sent(sender, nonceKey).catch(() => true))
+            (await sent(sender, nonceKey).catch(() => true)))
         )
           throw new UnconfirmedError("payment unconfirmed", { cause: error });
         if (Date.now() >= deadline) throw new ExpiredError("payment price expired", { cause: error });
