@@ -460,6 +460,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 nonceKey?: unknown;
                 operation?: unknown;
                 retry?: () => void;
+                signed?: (start: number, end: number) => void;
                 spend?: Spend;
               };
               chainId?: Hex;
@@ -578,7 +579,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             }
             async function submit(uoStruct: UserOperationStruct, until: number) {
               if (Date.now() >= until) throw new Error("deadline exceeded");
+              const start = Date.now();
               const signed = await client.signUserOperation({ uoStruct });
+              capabilities?.signed?.(start, Date.now());
               if (Date.now() >= until) throw new Error("deadline exceeded");
               return { signed, hash: await client.sendRawUserOperation(signed, account.getEntryPoint().address) };
             }
