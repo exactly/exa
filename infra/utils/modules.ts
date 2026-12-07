@@ -33,6 +33,7 @@ export default define({
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
+      env: { LEGACY_WITHDRAW: "legacyWithdraw" },
       secrets: [
         "alchemy-block-key",
         "alchemy-webhooks-key",

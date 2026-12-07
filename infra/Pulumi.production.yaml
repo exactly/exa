@@ -5,6 +5,7 @@ config:
   exa:bridgeMinimum: 1
   exa:disabled: [activity, api, block, business, chat, panda, pax, pay]
   exa:domain: web.exactly.app
+  exa:legacyWithdraw: standby
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
