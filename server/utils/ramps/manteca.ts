@@ -54,6 +54,7 @@ import type { IdentityDocument } from "../persona";
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
 export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
+export const transfer = "transfer-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -74,6 +75,7 @@ export default function manteca(key: string, url: string) {
     getDepositDetails,
     getLimits,
     getMinimum,
+    getOwner,
     getPayCountries,
     getPaymentLock,
     getProvider,
@@ -84,10 +86,12 @@ export default function manteca(key: string, url: string) {
     getSettlements,
     getSynthetic,
     getTopUp,
+    getTransfer,
     getUser,
     initiateOnboarding,
     lockPayment,
     onboarding,
+    rampOn,
     refundPayment,
     topUp,
     uploadIdentityFile,
@@ -404,6 +408,18 @@ export default function manteca(key: string, url: string) {
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
+  async function getOwner(address: string) {
+    const { externalId } = await request(
+      AccountResponse,
+      `/wallet/v1/accounts/${encodeURIComponent(address)}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    );
+    const owner = safeParse(Address, `0x${externalId?.split("-")[0]}`);
+    return owner.success ? owner.output : undefined;
+  }
   async function getRampSynthetic(id: string) {
     return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
   }
@@ -412,6 +428,9 @@ export default function manteca(key: string, url: string) {
   }
   async function getTopUp(userOpHash: string) {
     return await getWithdraw(`topup-${userOpHash}`);
+  }
+  async function getTransfer(id: string) {
+    return await request(TransferResponse, `/wallet/v1/transfers/${id}`, {}, undefined, "GET", 10_000);
   }
   async function getWithdraw(externalId: string) {
     return await request(WithdrawResponse, `/crypto/v2/withdraws/${externalId}`, {}, undefined, "GET", 10_000).catch(
@@ -629,6 +648,55 @@ export default function manteca(key: string, url: string) {
     for (const result of results) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
+  }
+  async function rampOn(account: Address, tin: string, id: string, against: string, againstAmount: string) {
+    const network = supportedChains[chain.id];
+    if (!network) throw new Error("not supported chain id");
+    const externalId = `${transfer}${id}`;
+    return await request(
+      SyntheticResponse,
+      "/crypto/v2/synthetics/ramp-on",
+      {},
+      {
+        externalId,
+        userAnyId: account.replace("0x", ""),
+        asset: "USDC",
+        against,
+        againstAmount,
+        balanceSource: "VIRTUAL_ACCOUNT",
+        destination: {
+          address: account,
+          network,
+          declaration: {
+            ownerCategory: "NON_VASP", // cspell:ignore VASP
+            type: "SELF_CUSTODY",
+            holder: { personType: "REAL", isNational: against === "BRL", legalId: tin },
+          },
+        },
+      },
+      "POST",
+      10_000,
+    ).catch(async (error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string") {
+        if (error.cause.includes("SYNTHETIC_EXISTS") || error.cause.includes("DUPLICATE_REQUEST")) {
+          const synthetic = await getSynthetic(externalId);
+          if (synthetic) return synthetic;
+        }
+        const { cause } = error;
+        const rejection = (
+          [
+            ["BLOCKED_UIF", "blocked uif"],
+            ["MIN_SIZE", "invalid order size"],
+            ["NO_FUNDS", "no funds"],
+            ["OPERATION_BLOCKED", "operation blocked"],
+            ["USER_BLOCKED", "user blocked"],
+            ["USER_NEEDS_EXTRA_DOC", "user needs extra doc"],
+          ] as const
+        ).find(([code]) => cause.includes(code));
+        if (rejection) throw new Error(rejection[1], { cause: error });
+      }
+      throw error;
+    });
   }
   async function refundPayment(
     userOpHash: string,
@@ -1025,10 +1093,12 @@ export const RampSyntheticResponse = object({
   id: string(),
   userExternalId: string(),
   userNumberId: string(),
+  details: optional(object({ assetAmountOperated: optional(string()), againstAmountOperated: optional(string()) }), {}),
   stages: record(
     string(),
     object({
       stageType: string(),
+      against: nullish(string()),
       legalEntity: nullish(string()),
       assetToRefund: nullish(string()),
       amountToRefund: nullish(string()),
@@ -1039,6 +1109,9 @@ export const RampSyntheticResponse = object({
 });
 
 export const DepositResponse = object({ network: nullish(string()) });
+
+const AccountResponse = object({ externalId: nullish(string()) });
+const TransferResponse = object({ to: nullish(string()) });
 
 const CompanyResponse = object({
   banking: object({
