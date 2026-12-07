@@ -1208,6 +1208,9 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         return Promise.resolve(synthetic);
       }),
       getMinimum: vi.fn().mockResolvedValue("1"),
+      getPayCountries: vi
+        .fn()
+        .mockResolvedValue((Object.keys(payees) as (keyof typeof payees)[]).map((asset) => original.payCountry(asset))),
       getPaymentDestination: vi
         .fn()
         .mockImplementation((destination: string) =>
