@@ -2339,6 +2339,162 @@ describe("manteca utils", () => {
     }
   });
 
+  describe("getOwner", () => {
+    const account = parse(Address, padHex("0xa11ce", { size: 20 }));
+
+    it("reads the account that owns a virtual account", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId: `${account.slice(2).toLowerCase()}-BRL` }),
+        );
+
+      await expect(manteca.getOwner("a1b2")).resolves.toBe(account);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/wallet/v1/accounts/a1b2");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it.each([
+      ["no external id", {}],
+      ["an external id that is no account", { externalId: "va5-probe-ars" }],
+      ["a null external id", { externalId: null }],
+    ])("returns nothing for %s", async (_, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", ...body }));
+
+      await expect(manteca.getOwner("a1b2")).resolves.toBeUndefined();
+    });
+  });
+
+  describe("getTransfer", () => {
+    it("reads a transfer", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ id: "64c3", to: "a1b2", type: "DEPOSIT", status: "COMPLETED" }));
+
+      await expect(manteca.getTransfer("64c3")).resolves.toStrictEqual({ to: "a1b2" });
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/wallet/v1/transfers/64c3");
+    });
+
+    it("reads a transfer without recipient", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ id: "64c3", to: null, type: "DEPOSIT" }));
+
+      await expect(manteca.getTransfer("64c3")).resolves.toStrictEqual({ to: null });
+    });
+  });
+
+  describe("rampOn", () => {
+    const account = parse(Address, padHex("0xa11ce", { size: 20 }));
+    const synthetic = {
+      id: "synthetic456",
+      numberId: "2401",
+      externalId: "transfer-64c3",
+      status: "STARTING",
+      type: "RAMP_OPERATION",
+    };
+
+    it.each([
+      [optimism.id, "OPTIMISM", "BRL", true],
+      [base.id, "BASE", "ARS", false],
+    ])("converts a deposit on chain %i to usdc in the account", async (id, network, against, isNational) => {
+      chainMock.id = id;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", against, "150.00")).resolves.toStrictEqual(synthetic);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/ramp-on");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("POST");
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
+        externalId: "transfer-64c3",
+        userAnyId: account.slice(2),
+        asset: "USDC",
+        against,
+        againstAmount: "150.00",
+        balanceSource: "VIRTUAL_ACCOUNT",
+        destination: {
+          address: account,
+          network,
+          declaration: {
+            ownerCategory: "NON_VASP", // cspell:ignore VASP
+            type: "SELF_CUSTODY",
+            holder: { personType: "REAL", isNational, legalId: "12345678909" },
+          },
+        },
+      });
+    });
+
+    it("throws on an unsupported chain", async () => {
+      chainMock.id = 1;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "150.00")).rejects.toThrow(
+        "not supported chain id",
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [409, { internalStatus: "SYNTHETIC_EXISTS", message: "Synthetic exists" }],
+      [400, { internalStatus: "DUPLICATE_REQUEST", message: "Same request executed too many times." }],
+    ])("returns the existing conversion on %i %o", async (status, error) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(status, JSON.stringify(error)))
+        .mockResolvedValueOnce(mockFetchResponse({ ...synthetic, status: "COMPLETED" }));
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "150.00")).resolves.toStrictEqual({
+        ...synthetic,
+        status: "COMPLETED",
+      });
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/transfer-64c3");
+      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("GET");
+    });
+
+    it("throws when the existing conversion is not found", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(409, JSON.stringify({ internalStatus: "SYNTHETIC_EXISTS", message: "Synthetic exists" })),
+        )
+        .mockResolvedValueOnce(
+          mockFetchError(404, JSON.stringify({ internalStatus: "SYNTHETIC_NF", message: "Synthetic not found" })),
+        );
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "150.00")).rejects.toThrow(ServiceError);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      [400, "MIN_SIZE", "invalid order size"],
+      [400, "NO_FUNDS", "no funds"],
+      [400, "BLOCKED_UIF", "blocked uif"],
+      [409, "OPERATION_BLOCKED", "operation blocked"],
+      [400, "USER_BLOCKED", "user blocked"],
+      [400, "USER_NEEDS_EXTRA_DOC", "user needs extra doc"],
+    ])("maps a %i %s rejection", async (status, internalStatus, code) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(status, JSON.stringify({ internalStatus, message: "rejected" })),
+      );
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "1.00")).rejects.toThrow(new Error(code));
+    });
+
+    it.each([
+      [400, JSON.stringify({ internalStatus: "INVALID_REQUEST", message: "bad request" })],
+      [429, JSON.stringify({ internalStatus: "TOO_MANY_REQUESTS", message: "slow down" })],
+      [500, ""],
+    ])("rethrows a %i error", async (status, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, body));
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "150.00")).rejects.toThrow(ServiceError);
+    });
+
+    it("rethrows a network error", async () => {
+      const error = new Error("network down");
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(error);
+
+      await expect(manteca.rampOn(account, "12345678909", "64c3", "BRL", "150.00")).rejects.toBe(error);
+    });
+  });
+
   describe("getRampSynthetic", () => {
     it("reads a stage with null deposit ids", async () => {
       vi.mocked(captureException).mockClear();
@@ -2350,7 +2506,7 @@ describe("manteca utils", () => {
       };
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
 
-      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual({ ...synthetic, details: {} });
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -2371,7 +2527,7 @@ describe("manteca utils", () => {
       };
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
 
-      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual(synthetic);
+      await expect(manteca.getRampSynthetic(synthetic.id)).resolves.toStrictEqual({ ...synthetic, details: {} });
     });
 
     it("reads the stages of a synthetic", async () => {
@@ -2379,9 +2535,10 @@ describe("manteca utils", () => {
         id: "6b116d3d5a21fdb97b14b78d",
         userExternalId: "rampoff", // cspell:ignore rampoff
         userNumberId: "100117212",
+        details: { assetAmountOperated: "1.00000000", againstAmountOperated: "1455.00" },
         stages: {
           "1": { stageType: "DEPOSIT", legalEntity: "CRYPTO_ARG", depositIds: ["6b116e825a21fdb97b14badf"] },
-          "2": { stageType: "ORDER", legalEntity: "CRYPTO_ARG" },
+          "2": { stageType: "ORDER", legalEntity: "CRYPTO_ARG", against: "ARS" },
           "4": { stageType: "REFUND", assetToRefund: "USDC", amountToRefund: "1.00000000" },
         },
       };
