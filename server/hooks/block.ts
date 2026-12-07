@@ -33,7 +33,6 @@ import {
   ExecutionRevertedError,
   formatUnits,
   getAbiItem,
-  isAddress,
   isAddressEqual,
   parseEventLogs,
   toEventSelector,
@@ -117,9 +116,15 @@ export default function hook({
     return mutex;
   }
 
+  function isLegacyWithdraw({ market, proposalType }: { market: Address; proposalType: ProposalType }) {
+    return (
+      (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+      isAddressEqual(market, marketWETHAddress)
+    );
+  }
   async function legacyWithdrawPrimary() {
     const primary = await redis.get(`legacy-withdraw:${chain.id}`);
-    return primary === null || (isAddress(primary, { strict: false }) && isAddressEqual(primary, executor.address));
+    return primary === null || isAddressEqual(v.parse(Address, primary), executor.address);
   }
   function skipLegacyWithdraw(
     destination: string,
@@ -135,6 +140,8 @@ export default function hook({
           op: "queue.process",
           attributes: {
             account,
+            "messaging.system": "redis",
+            "messaging.operation.type": "process",
             "messaging.destination.name": destination,
             "messaging.message.id": id,
           },
@@ -560,9 +567,7 @@ export default function hook({
       timestamp,
       unlock,
     } = proposal;
-    const legacy =
-      (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
-      isAddressEqual(market, marketWETHAddress);
+    const legacy = isLegacyWithdraw(proposal);
     const bodySize = Buffer.byteLength(message);
 
     const processProposal = () =>
@@ -611,6 +616,7 @@ export default function hook({
             async () => {
               if (legacy && !(await legacyWithdrawPrimary())) {
                 skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
                 return;
               }
               if (legacy && (await redis.zscore("proposals", message)) === null) {
@@ -764,6 +770,12 @@ export default function hook({
                   )
                   .toSorted((a, b) => Number(a.nonce - b.nonce));
                 setContext("exa", { idleProposals });
+                const [next] = idleProposals;
+                if (next && isLegacyWithdraw(next) && !(await legacyWithdrawPrimary())) {
+                  skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+                  parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
+                  return;
+                }
                 for (const p of idleProposals) await scheduleProposal(p);
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "rescheduled" });
                 return redis.zrem("proposals", message);

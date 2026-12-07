@@ -851,6 +851,8 @@ describe("proposal", () => {
           op: "queue.process",
           attributes: {
             account: withdraw.args.account,
+            "messaging.system": "redis",
+            "messaging.operation.type": "process",
             "messaging.destination.name": "proposals",
             "messaging.message.id": queued[0]?.id,
           },
@@ -921,6 +923,8 @@ describe("proposal", () => {
           op: "queue.process",
           attributes: {
             account: withdraw.args.account,
+            "messaging.system": "redis",
+            "messaging.operation.type": "process",
             "messaging.destination.name": "proposals",
             "messaging.message.id": queued[0]?.id,
           },
@@ -961,6 +965,86 @@ describe("proposal", () => {
           args: [bobAccount],
         }),
       ).resolves.toBe(withdraw.args.nonce + 1n);
+    });
+    it("leaves the next proposals of the account until the legacy withdraw primary runs the withdraw", async () => {
+      const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      const [next] = await getLogs([await proposeWithdraw(69_000_000n, padHex("0x69", { size: 20 }))]);
+      if (!next) throw new Error("missing next proposal");
+      await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+      vi.setSystemTime(new Date(Number(next.args.unlock + 10n) * 1000));
+      await redis.set(`legacy-withdraw:${chain.id}`, padHex("0x1", { size: 20 }));
+      onTestFinished(async () => {
+        await redis.del(`legacy-withdraw:${chain.id}`);
+      });
+      const calls: unknown[] = [];
+      if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+      const exaSend = keeper.exaSend.bind(keeper);
+      vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) => {
+        if (isAddressEqual(call.address, withdraw.args.account)) calls.push([call.functionName, call.args?.[0]]);
+        return exaSend(span, call, options);
+      });
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const skips = () =>
+        vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw");
+
+      const response = await post([
+        { topics: withdraw.topics, data: withdraw.data, account: { address: withdraw.address } },
+        { topics: next.topics, data: next.data, account: { address: next.address } },
+      ]);
+      await vi.waitUntil(() => skips().length === 2, 26_666);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(response.status).toBe(200);
+      expect(calls).toStrictEqual([["executeProposal", next.args.nonce]]);
+      const messages = await redis.zrange("proposals", 0, -1);
+      const queued = messages
+        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint }>(message))
+        .filter(({ account }) => account === withdraw.args.account);
+      expect(queued.map(({ nonce }) => nonce).toSorted()).toStrictEqual([withdraw.args.nonce, next.args.nonce]);
+      expect(skips().map(([options]) => options.attributes?.["messaging.message.id"])).toStrictEqual([
+        queued.find(({ nonce }) => nonce === withdraw.args.nonce)?.id,
+        queued.find(({ nonce }) => nonce === next.args.nonce)?.id,
+      ]);
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce);
+
+      await redis.del(`legacy-withdraw:${chain.id}`);
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const removals = waitForProposalRemovals([
+        { account: withdraw.args.account, nonce: withdraw.args.nonce },
+        { account: next.args.account, nonce: next.args.nonce },
+      ]);
+      await createBlockHook(defaults).ready;
+      await removals;
+
+      await vi.waitUntil(
+        () =>
+          publicClient
+            .readContract({
+              address: proposalManagerAddress,
+              abi: proposalManagerAbi,
+              functionName: "nonces",
+              args: [bobAccount],
+            })
+            .then((nonce) => nonce === next.args.nonce + 1n),
+        26_666,
+      );
+      await vi.waitUntil(
+        () =>
+          redis
+            .zrange("proposals", 0, -1)
+            .then((left) =>
+              left.every((message) => deserialize<{ account: Address }>(message).account !== withdraw.args.account),
+            ),
+        26_666,
+      );
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 2, 26_666);
     });
   });
 
@@ -1009,6 +1093,69 @@ describe("proposal", () => {
         }),
       ).resolves.toBe(redeem.args.nonce + 1n);
       expect(captureException).not.toHaveBeenCalled();
+    });
+    it("leaves the redeem to the legacy withdraw primary", async () => {
+      const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      await redis.set(`legacy-withdraw:${chain.id}`, padHex("0x1", { size: 20 }));
+      onTestFinished(async () => {
+        await redis.del(`legacy-withdraw:${chain.id}`);
+      });
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      const checked = waitForLegacyWithdrawPrimary();
+
+      const response = await postProposal(redeem);
+      await checked;
+
+      expect(response.status).toBe(200);
+      expect(exaSend.mock.calls.filter(([, call]) => isAddressEqual(call.address, redeem.args.account))).toStrictEqual(
+        [],
+      );
+      const messages = await redis.zrange("proposals", 0, -1);
+      const queued = messages
+        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint; unlock: bigint }>(message))
+        .filter(({ account, nonce }) => account === redeem.args.account && nonce === redeem.args.nonce);
+      expect(queued.map(({ account, nonce, unlock }) => ({ account, nonce, unlock }))).toStrictEqual([
+        { account: redeem.args.account, nonce: redeem.args.nonce, unlock: redeem.args.unlock },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(startSpan).toHaveBeenCalledWith(
+        {
+          name: "skip legacy withdraw",
+          op: "queue.process",
+          attributes: {
+            account: redeem.args.account,
+            "messaging.system": "redis",
+            "messaging.operation.type": "process",
+            "messaging.destination.name": "proposals",
+            "messaging.message.id": queued[0]?.id,
+          },
+        },
+        expect.any(Function),
+      );
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(redeem.args.nonce);
+
+      await redis.del(`legacy-withdraw:${chain.id}`);
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
+      await createBlockHook(defaults).ready;
+      await removals;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 1, 26_666);
+
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(redeem.args.nonce + 1n);
     });
   });
 
@@ -2662,8 +2809,38 @@ describe("legacy withdraw", () => {
     expect(captureException).toHaveBeenCalledWith(error);
   });
 
-  it("leaves legacy withdrawals to the legacy withdraw primary", async () => {
+  it("reports an invalid legacy withdraw primary and keeps legacy withdrawals queued", async () => {
     await redis.set(`legacy-withdraw:${chain.id}`, "none");
+    onTestFinished(async () => {
+      await redis.del(`legacy-withdraw:${chain.id}`);
+    });
+    const amount = 1_396_000n;
+    const exaSend = vi.spyOn(keeper, "exaSend");
+
+    const response = await appClient.index.$post(legacyPayload(amount));
+    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0, 26_666);
+
+    expect(response.status).toBe(200);
+    expect(exaSend).not.toHaveBeenCalled();
+    const [[error] = []] = vi.mocked(captureException).mock.calls;
+    expect(error).toBeInstanceOf(ValiError);
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+      [error, { level: "error", fingerprint: revertFingerprint(error) }],
+    ]);
+    expect(
+      vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw"),
+    ).toStrictEqual([]);
+    const queued = await redis.zrange("withdraw", 0, -1);
+    expect(
+      queued
+        .map((message) => deserialize<{ account: Address; amount: bigint }>(message))
+        .filter((withdraw) => withdraw.account === withdrawAccount && withdraw.amount === amount)
+        .map(({ account, amount: queuedAmount }) => ({ account, amount: queuedAmount })),
+    ).toStrictEqual([{ account: withdrawAccount, amount }]);
+  });
+
+  it("leaves legacy withdrawals to the legacy withdraw primary", async () => {
+    await redis.set(`legacy-withdraw:${chain.id}`, padHex("0x1", { size: 20 }));
     onTestFinished(async () => {
       await redis.del(`legacy-withdraw:${chain.id}`);
     });
@@ -2690,6 +2867,8 @@ describe("legacy withdraw", () => {
         op: "queue.process",
         attributes: {
           account: withdrawAccount,
+          "messaging.system": "redis",
+          "messaging.operation.type": "process",
           "messaging.destination.name": "withdraw",
           "messaging.message.id": queued[0]?.id,
         },
