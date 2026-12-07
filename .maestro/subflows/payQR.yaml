@@ -1,0 +1,7 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- tapOn: { text: Pay, enabled: true }
+- runScript: { file: ../dist/hookActivity.js, env: { account: "${output.account}", pay: "${amount}" } }
+- assertVisible: Paid to .*
+- tapOn: Close
