@@ -217,8 +217,21 @@ jobs:
         env: { EXPO_PUBLIC_CI: "true" }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 } # cspell:ignore temurin
-      - uses: actions/cache@v6
-        with: { path: .maestro/build, key: "maestro-${{ runner.os }}-${{ steps.script.outputs.hash }}" }
+      - id: pull
+        name: pull
+        run: timeout 30 patches/build.sh pull || echo cache=true >> "$GITHUB_OUTPUT"
+        working-directory: .maestro
+      - uses: actions/cache/restore@v6
+        id: maestro
+        if: steps.pull.outputs.cache == 'true' || (github.ref_name == 'main' && matrix.flow == 'portfolio')
+        with:
+          path: .maestro/build
+          key: maestro-${{ runner.os }}-${{ steps.script.outputs.hash }}
+          lookup-only: ${{ steps.pull.outputs.cache != 'true' }}
+      - if: github.ref_name != 'main' && steps.pull.outputs.cache == 'true' && steps.maestro.outputs.cache-hit != 'true'
+        name: source
+        run: patches/build.sh source
+        working-directory: .maestro
       - if: github.ref_name == 'main'
         name: maestro
         run: echo ${{ steps.script.outputs.hash }} | cmp -s - .maestro/build/hash || for run in $(gh run list -w maestro.yaml -c "$GITHUB_SHA" --json databaseId -q '.[].databaseId'); do timeout 900 gh run watch -i 10 "$run" > /dev/null || true; done
@@ -251,6 +264,9 @@ jobs:
           wait $!
           echo "pr=$(cat "$RUNNER_TEMP/pr")" >> "$GITHUB_OUTPUT"
         env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && matrix.flow == 'portfolio' && steps.maestro.outcome == 'success' && steps.maestro.outputs.cache-hit != 'true' && hashFiles('.maestro/build/hash') != '' }}
+        with: { path: .maestro/build, key: "${{ steps.maestro.outputs.cache-primary-key }}" }
       - uses: actions/cache/save@v6
         if: github.ref_name == 'main' && matrix.flow == 'portfolio'
         with: { path: ~/.nx, key: "${{ steps.nx.outputs.cache-primary-key }}" }
