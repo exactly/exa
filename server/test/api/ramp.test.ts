@@ -1,5 +1,5 @@
 // cspell:ignore SEPA, SPEI, GABCDEFGHIJ
-import "../mocks/auth";
+import authenticatedAt from "../mocks/auth";
 import "../mocks/bridge";
 import "../mocks/manteca";
 import "../mocks/persona";
@@ -1030,6 +1030,7 @@ describe("ramp api", () => {
           expect(bridge.getOfframpDepositDetails).toHaveBeenCalledWith(
             "ext-acc-1",
             expect.any(String),
+            authenticatedAt,
             bridgeCustomer,
             "USD",
           );
@@ -3387,6 +3388,7 @@ describe("ramp api", () => {
       expect(transferSpy).toHaveBeenCalledWith(
         bridgeCustomer.id,
         deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+        authenticatedAt,
         externalAccount.id,
         externalAccount.currency,
         undefined,
@@ -3408,6 +3410,7 @@ describe("ramp api", () => {
       expect(transferSpy).toHaveBeenCalledWith(
         bridgeCustomer.id,
         deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+        authenticatedAt,
         externalAccount.id,
         externalAccount.currency,
         "wire",
@@ -3440,6 +3443,7 @@ describe("ramp api", () => {
       expect(transferSpy).toHaveBeenCalledWith(
         bridgeCustomer.id,
         deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+        authenticatedAt,
         externalAccount.id,
         "EUR",
         undefined,
@@ -3484,6 +3488,7 @@ describe("ramp api", () => {
         [
           bridgeCustomer.id,
           deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+          authenticatedAt,
           externalAccount.id,
           "EUR",
           undefined,

@@ -16,6 +16,7 @@ import { Address } from "@exactly/common/validation";
 import database, { credentials } from "../../database";
 import createPersona, * as Persona from "../../utils/persona";
 import createBridge, * as Bridge from "../../utils/ramps/bridge";
+import ServiceError from "../../utils/ServiceError";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
 
@@ -27,6 +28,7 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => ({
 vi.mock("@sentry/core", { spy: true });
 
 const persona = { ...Persona, ...createPersona("persona", "https://persona.test") };
+const attestedAt = new Date("2026-01-02T03:04:05.000Z");
 const ramp = createBridge("bridge", "https://bridge.test");
 const bridge = {
   ...Bridge,
@@ -4220,19 +4222,19 @@ describe("bridge utils", () => {
     it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
       chainMock.id = 1;
 
-      await expect(bridge.getDepositDetails("USD", account, activeCustomer)).rejects.toThrow(
+      await expect(bridge.getDepositDetails("USD", account, attestedAt, activeCustomer)).rejects.toThrow(
         bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
       );
     });
 
     it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
       await expect(
-        bridge.getDepositDetails("USD", account, { ...activeCustomer, status: "under_review" }),
+        bridge.getDepositDetails("USD", account, attestedAt, { ...activeCustomer, status: "under_review" }),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
     });
 
     it("throws NOT_AVAILABLE_CURRENCY when currency is not endorsed", async () => {
-      await expect(bridge.getDepositDetails("EUR", account, activeCustomer)).rejects.toThrow(
+      await expect(bridge.getDepositDetails("EUR", account, attestedAt, activeCustomer)).rejects.toThrow(
         bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
       );
     });
@@ -4242,7 +4244,7 @@ describe("bridge utils", () => {
         fetchResponse({ count: 1, data: [usdVirtualAccount(account)] }),
       );
 
-      const result = await bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement);
+      const result = await bridge.getDepositDetails("USD", account, attestedAt, activeCustomerWithBaseEndorsement);
 
       expect(result).toHaveLength(2);
       expect(result[0]).toStrictEqual({
@@ -4277,7 +4279,7 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(fetchResponse(usdVirtualAccount(account)));
 
-      const result = await bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement);
+      const result = await bridge.getDepositDetails("USD", account, attestedAt, activeCustomerWithBaseEndorsement);
 
       expect(result).toHaveLength(2);
       const createCall = fetchSpy.mock.calls[1];
@@ -4290,7 +4292,7 @@ describe("bridge utils", () => {
           beneficiary: {
             is_self: true,
             wallet_type: "self_custodied", // cspell:ignore custodied
-            wallet_attested_ownership_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/) as unknown,
+            wallet_attested_ownership_at: attestedAt.toISOString(),
           },
         },
       });
@@ -4303,7 +4305,7 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(fetchResponse(usdVirtualAccount(account, "base")));
 
-      await bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement);
+      await bridge.getDepositDetails("USD", account, attestedAt, activeCustomerWithBaseEndorsement);
 
       expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
         destination: { currency: "usdc", payment_rail: "base", address: account },
@@ -4317,7 +4319,7 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(fetchResponse({ count: 1, data: [usdVirtualAccount(account)] }))
         .mockResolvedValueOnce(fetchResponse(usdVirtualAccount(account, "base")));
 
-      await bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement);
+      await bridge.getDepositDetails("USD", account, attestedAt, activeCustomerWithBaseEndorsement);
 
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
@@ -4330,7 +4332,7 @@ describe("bridge utils", () => {
         fetchResponse({ count: 1, data: [eurVirtualAccount(account)] }),
       );
 
-      const result = await bridge.getDepositDetails("EUR", account, activeCustomerWithSepaEndorsement);
+      const result = await bridge.getDepositDetails("EUR", account, attestedAt, activeCustomerWithSepaEndorsement);
 
       expect(result).toHaveLength(1);
       expect(result[0]).toStrictEqual({
@@ -4353,7 +4355,7 @@ describe("bridge utils", () => {
         endorsements: [endorsement("base", "approved"), endorsement("spei", "approved")],
       };
 
-      const result = await bridge.getDepositDetails("MXN", account, customer);
+      const result = await bridge.getDepositDetails("MXN", account, attestedAt, customer);
 
       expect(result).toHaveLength(1);
       expect(result[0]).toStrictEqual({
@@ -4376,7 +4378,7 @@ describe("bridge utils", () => {
         endorsements: [endorsement("base", "approved"), endorsement("pix", "approved")],
       };
 
-      const result = await bridge.getDepositDetails("BRL", account, customer);
+      const result = await bridge.getDepositDetails("BRL", account, attestedAt, customer);
 
       expect(result).toHaveLength(1);
       expect(result[0]).toStrictEqual({
@@ -4399,7 +4401,7 @@ describe("bridge utils", () => {
         endorsements: [endorsement("base", "approved"), endorsement("pix", "approved")],
       };
 
-      const result = await bridge.getDepositDetails("BRL", account, customer);
+      const result = await bridge.getDepositDetails("BRL", account, attestedAt, customer);
 
       expect(result).toHaveLength(1);
       expect(result[0]).toStrictEqual(
@@ -4414,13 +4416,13 @@ describe("bridge utils", () => {
 
       const customer = { ...activeCustomer, endorsements: [endorsement("pix_onramp", "approved")] };
 
-      await expect(bridge.getDepositDetails("BRL", account, customer)).resolves.toHaveLength(1);
+      await expect(bridge.getDepositDetails("BRL", account, attestedAt, customer)).resolves.toHaveLength(1);
     });
 
     it("rejects BRL deposit details for a customer holding only pix_offramp", async () => {
       const customer = { ...activeCustomer, endorsements: [endorsement("pix_offramp", "approved")] };
 
-      await expect(bridge.getDepositDetails("BRL", account, customer)).rejects.toThrow(
+      await expect(bridge.getDepositDetails("BRL", account, attestedAt, customer)).rejects.toThrow(
         bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
       );
     });
@@ -4430,7 +4432,12 @@ describe("bridge utils", () => {
         fetchResponse({ count: 1, data: [gbpVirtualAccount(account)] }),
       );
 
-      const result = await bridge.getDepositDetails("GBP", account, activeCustomerWithFasterPaymentsEndorsement);
+      const result = await bridge.getDepositDetails(
+        "GBP",
+        account,
+        attestedAt,
+        activeCustomerWithFasterPaymentsEndorsement,
+      );
 
       expect(result).toHaveLength(1);
       expect(result[0]).toStrictEqual({
@@ -4452,9 +4459,9 @@ describe("bridge utils", () => {
         fetchResponse({ count: 1, data: [usdVirtualAccount(wrongAccount)] }),
       );
 
-      await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).rejects.toThrow(
-        bridge.ErrorCodes.INVALID_ACCOUNT,
-      );
+      await expect(
+        bridge.getDepositDetails("USD", account, attestedAt, activeCustomerWithBaseEndorsement),
+      ).rejects.toThrow(bridge.ErrorCodes.INVALID_ACCOUNT);
     });
   });
 
@@ -4943,16 +4950,22 @@ describe("bridge utils", () => {
 
     it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
       await expect(
-        bridge.getOfframpDepositDetails("ext-acc-1", account, { ...activeCustomer, status: "under_review" }, "USD"),
+        bridge.getOfframpDepositDetails(
+          "ext-acc-1",
+          account,
+          attestedAt,
+          { ...activeCustomer, status: "under_review" },
+          "USD",
+        ),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
     });
 
     it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
       chainMock.id = 1;
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
         expect.objectContaining({ level: "error" }),
@@ -4962,20 +4975,21 @@ describe("bridge utils", () => {
     it("throws EXTERNAL_ACCOUNT_NOT_FOUND when external account is missing", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(404, "not_found"));
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-missing", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-missing", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND);
     });
 
     it("throws EXTERNAL_ACCOUNT_CURRENCY_MISMATCH when query currency does not match the external account", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")));
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "EUR")).rejects.toThrow(
-        bridge.ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "EUR"),
+      ).rejects.toThrow(bridge.ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH);
     });
 
     it("returns deposit details from existing static template", async () => {
+      vi.mocked(captureException).mockClear();
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
@@ -4986,7 +5000,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD");
 
       expect(result).toStrictEqual([
         {
@@ -4999,7 +5013,53 @@ describe("bridge utils", () => {
           reference: undefined,
         },
       ]);
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls[2]?.[0]).toContain("/travel_rule_data/tr-ext-acc-1-usd");
+      expect(fetchSpy.mock.calls[2]?.[1]?.method).toBe("POST");
+      expect((fetchSpy.mock.calls[2]?.[1]?.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+        `tr-ext-acc-1-usd-${attestedAt.getTime()}`,
+      );
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
+        originator: {
+          is_self: true,
+          wallet_type: "self_custodied", // cspell:ignore custodied
+          wallet_attested_ownership_at: attestedAt.toISOString(),
+        },
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns deposit details when travel rule submission fails", async () => {
+      vi.mocked(captureException).mockClear();
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [staticTemplate({ externalAccountId: "ext-acc-1", currency: "usd", toAddress: deposit })],
+          }),
+        )
+        .mockResolvedValueOnce(fetchError(500, "internal error"));
+
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD");
+
+      expect(result).toStrictEqual([
+        {
+          network: "OPTIMISM",
+          displayName: "Optimism",
+          address: deposit,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+          rail: "ach",
+          reference: undefined,
+        },
+      ]);
+      await vi.waitFor(() =>
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new ServiceError("Bridge", 500, "internal error"), {
+          level: "error",
+        }),
+      );
     });
 
     it.each([
@@ -5076,7 +5136,7 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse(accountCurrency)))
         .mockResolvedValueOnce(fetchResponse({ count: 1, data: [template] }));
 
-      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, currency);
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, currency);
 
       expect(result).toStrictEqual([
         {
@@ -5102,7 +5162,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "EUR");
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "EUR");
 
       expect(result).toStrictEqual([
         {
@@ -5135,7 +5195,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD");
 
       expect(result).toStrictEqual([
         {
@@ -5156,9 +5216,9 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
     });
@@ -5181,9 +5241,9 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
 
@@ -5198,9 +5258,9 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
 
@@ -5214,9 +5274,9 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        "bad address",
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow("bad address");
     });
 
     it("throws on a null to_address", async () => {
@@ -5229,17 +5289,17 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        "bad address",
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow("bad address");
     });
 
     it("throws NOT_AVAILABLE_CURRENCY when bridge currency has no payment rail mapping", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(externalAccountResponse("usdc")));
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-usdc", account, activeCustomer, "USDC")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-usdc", account, attestedAt, activeCustomer, "USDC"),
+      ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY);
     });
 
     it("reuses an existing static template that is not in awaiting_funds state", async () => {
@@ -5258,7 +5318,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD");
+      const result = await bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD");
 
       expect(result).toStrictEqual([
         {
@@ -5271,8 +5331,9 @@ describe("bridge utils", () => {
           reference: undefined,
         },
       ]);
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
-      expect(fetchSpy.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls.filter((call) => call[1]?.method === "POST")).toHaveLength(1);
+      expect(fetchSpy.mock.calls[2]?.[0]).toContain("/travel_rule_data/");
     });
 
     it("ignores canceled templates", async () => {
@@ -5291,9 +5352,9 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
-      );
+      await expect(
+        bridge.getOfframpDepositDetails("ext-acc-1", account, attestedAt, activeCustomer, "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
   });
@@ -5305,9 +5366,9 @@ describe("bridge utils", () => {
     it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
       chainMock.id = 1;
 
-      await expect(bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-1", "USD")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
-      );
+      await expect(
+        bridge.createOfframpTransfer(activeCustomer.id, account, attestedAt, "ext-acc-1", "USD"),
+      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
         expect.objectContaining({ level: "error" }),
@@ -5316,7 +5377,7 @@ describe("bridge utils", () => {
 
     it("throws NOT_AVAILABLE_CURRENCY when currency has no payment rail mapping", async () => {
       await expect(
-        bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-usdc", "USDC" as never),
+        bridge.createOfframpTransfer(activeCustomer.id, account, attestedAt, "ext-acc-usdc", "USDC" as never),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY);
     });
 
@@ -5421,6 +5482,7 @@ describe("bridge utils", () => {
       const result = await bridge.createOfframpTransfer(
         activeCustomer.id,
         account,
+        attestedAt,
         "ext-acc-1",
         currency,
         rail,
@@ -5436,6 +5498,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "optimism" },
         destination,
         features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
   });
@@ -5447,7 +5516,7 @@ describe("bridge utils", () => {
 
     it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, {
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, attestedAt, {
           ...activeCustomer,
           status: "under_review",
         }),
@@ -5458,7 +5527,7 @@ describe("bridge utils", () => {
       chainMock.id = 1;
 
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, attestedAt, activeCustomer),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
@@ -5468,7 +5537,7 @@ describe("bridge utils", () => {
 
     it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL when currency is not supported on the payment rail", async () => {
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDC", "TRON", tronAddress, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDC", "TRON", tronAddress, account, attestedAt, activeCustomer),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
     });
 
@@ -5484,7 +5553,14 @@ describe("bridge utils", () => {
         }),
       );
 
-      const result = await bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer);
+      const result = await bridge.getCryptoOfframpDepositDetails(
+        "USDT",
+        "TRON",
+        tronAddress,
+        account,
+        attestedAt,
+        activeCustomer,
+      );
 
       expect(result).toStrictEqual([
         { network: "OPTIMISM", displayName: "Optimism", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
@@ -5497,6 +5573,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "optimism" },
         destination: { currency: "usdt", payment_rail: "tron", to_address: tronAddress },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
 
@@ -5513,7 +5596,7 @@ describe("bridge utils", () => {
       );
 
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, attestedAt, activeCustomer),
       ).rejects.toThrow("bad address");
     });
 
@@ -5526,7 +5609,7 @@ describe("bridge utils", () => {
       );
 
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, attestedAt, activeCustomer),
       ).rejects.toThrow(bridge.ErrorCodes.INVALID_DEPOSIT_ADDRESS);
     });
 
@@ -5534,7 +5617,7 @@ describe("bridge utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(500, "internal error"));
 
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, attestedAt, activeCustomer),
       ).rejects.toThrow("internal error");
     });
 
@@ -5551,7 +5634,14 @@ describe("bridge utils", () => {
         }),
       );
 
-      const result = await bridge.getCryptoOfframpDepositDetails("USDC", "BASE", baseAddress, account, activeCustomer);
+      const result = await bridge.getCryptoOfframpDepositDetails(
+        "USDC",
+        "BASE",
+        baseAddress,
+        account,
+        attestedAt,
+        activeCustomer,
+      );
 
       expect(result).toStrictEqual([
         { network: "OPTIMISM", displayName: "Optimism", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
@@ -5562,6 +5652,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "optimism" },
         destination: { currency: "usdc", payment_rail: "base", to_address: baseAddress },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
 
@@ -5578,7 +5675,14 @@ describe("bridge utils", () => {
         }),
       );
 
-      const result = await bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer);
+      const result = await bridge.getCryptoOfframpDepositDetails(
+        "USDT",
+        "TRON",
+        tronAddress,
+        account,
+        attestedAt,
+        activeCustomer,
+      );
 
       expect(result).toStrictEqual([
         { network: "BASE", displayName: "Base", address: deposit, fee: "0.0", estimatedProcessingTime: "300" },
@@ -5589,6 +5693,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "base" },
         destination: { currency: "usdt", payment_rail: "tron", to_address: tronAddress },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
 
@@ -5597,7 +5708,7 @@ describe("bridge utils", () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(
-        bridge.getCryptoOfframpDepositDetails("USDC", "BASE", deposit, account, activeCustomer),
+        bridge.getCryptoOfframpDepositDetails("USDC", "BASE", deposit, account, attestedAt, activeCustomer),
       ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -5615,7 +5726,7 @@ describe("bridge utils", () => {
         }),
       );
 
-      await bridge.getCryptoOfframpDepositDetails("USDC", "SOLANA", solanaAddress, account, activeCustomer);
+      await bridge.getCryptoOfframpDepositDetails("USDC", "SOLANA", solanaAddress, account, attestedAt, activeCustomer);
 
       expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
         on_behalf_of: activeCustomer.id,
@@ -5623,6 +5734,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "optimism" },
         destination: { currency: "usdc", payment_rail: "solana", to_address: solanaAddress },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
 
@@ -5640,7 +5758,15 @@ describe("bridge utils", () => {
         }),
       );
 
-      await bridge.getCryptoOfframpDepositDetails("USDC", "STELLAR", stellarAddress, account, activeCustomer, memo);
+      await bridge.getCryptoOfframpDepositDetails(
+        "USDC",
+        "STELLAR",
+        stellarAddress,
+        account,
+        attestedAt,
+        activeCustomer,
+        memo,
+      );
 
       expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
         on_behalf_of: activeCustomer.id,
@@ -5648,6 +5774,13 @@ describe("bridge utils", () => {
         source: { currency: "usdc", payment_rail: "optimism" },
         destination: { currency: "usdc", payment_rail: "stellar", to_address: stellarAddress, blockchain_memo: memo },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: {
+          originator: {
+            is_self: true,
+            wallet_type: "self_custodied", // cspell:ignore custodied
+            wallet_attested_ownership_at: attestedAt.toISOString(),
+          },
+        },
       });
     });
   });
