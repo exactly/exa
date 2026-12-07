@@ -19,7 +19,7 @@ import {
   type PrivateKeyAccount,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import {
@@ -39,19 +39,14 @@ import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
+import createPoke from "../../workers/poke/queue";
 
-import type createPoke from "../../workers/poke/queue";
 import type * as C from "@exactly/common/generated/chain";
 
 const alchemy = createAlchemy("webhooks");
 const onesignal = createOnesignal("onesignal");
-const poke = {
-  backfill: vi.fn<ReturnType<typeof createPoke>["backfill"]>().mockResolvedValue(),
-  close: vi.fn<ReturnType<typeof createPoke>["close"]>().mockResolvedValue(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createPoke>["enqueue"]>().mockResolvedValue(),
-  promote: vi.fn<ReturnType<typeof createPoke>["promote"]>().mockResolvedValue(),
-};
+const queue = createPoke(redis);
+const poke = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 
 const activityHook = createHook();
 const client = testClient(activityHook.app);
@@ -72,12 +67,14 @@ const appClient = {
 
 beforeAll(() => activityHook.ready);
 
+afterAll(() => poke.close());
+
 describe("address activity", () => {
   let owner: PrivateKeyAccount;
   let account: Address;
 
   beforeEach(async () => {
-    poke.enqueue.mockReset().mockResolvedValue();
+    poke.enqueue.mockReset();
     owner = privateKeyToAccount(generatePrivateKey());
     account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
 
