@@ -2680,7 +2680,7 @@ describe("legacy withdraw", () => {
     const queued = messages
       .map((message) => deserialize<{ account: Address; amount: bigint; id: string }>(message))
       .filter((withdraw) => withdraw.account === withdrawAccount && withdraw.amount === amount);
-    expect(queued.map((withdraw) => ({ account: withdraw.account, amount: withdraw.amount }))).toStrictEqual([
+    expect(queued.map(({ account, amount: queuedAmount }) => ({ account, amount: queuedAmount }))).toStrictEqual([
       { account: withdrawAccount, amount },
     ]);
     expect(captureException).not.toHaveBeenCalled();
