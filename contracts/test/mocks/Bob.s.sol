@@ -179,6 +179,8 @@ contract BobScript is BaseScript {
 
     vm.broadcast(acct("admin"));
     proposalManager.grantRole(keccak256("COLLECTOR_ROLE"), address(0x5e7));
+    vm.broadcast(acct("admin"));
+    proposalManager.grantRole(keccak256("COLLECTOR_ROLE"), address(0x5e8));
 
     IssuerChecker checker = IssuerChecker(_deploy("IssuerChecker", broadcastArguments("IssuerChecker")));
     string[] memory targets =
