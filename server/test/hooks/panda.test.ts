@@ -24,7 +24,9 @@ import {
   erc20Abi,
   hexToBigInt,
   http,
+  keccak256,
   padHex,
+  toBytes,
   toHex,
   zeroAddress,
   zeroHash,
@@ -235,6 +237,9 @@ describe("card operations", () => {
       });
 
       it("fails with card not found", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
         const response = await appClient.index.$post({
           ...authorization,
           json: {
@@ -248,6 +253,9 @@ describe("card operations", () => {
           code: "card not found",
           rejectionCode: "UNKNOWN",
         });
+        const span = spans.find(({ description }) => description === "panda.tx.requested");
+        expect(span).toHaveProperty("status", "not_found");
+        expect(span?.data).not.toHaveProperty("http.response.status_code");
       });
 
       it("fails with frozen card", async () => {
@@ -1440,6 +1448,121 @@ describe("card operations", () => {
           },
           authorization.json.id,
         );
+      });
+
+      it("traces every webhook of a purchase in one trace", async () => {
+        const cardId = "traced";
+        const id = crypto.randomUUID();
+        const traceId = keccak256(toBytes(id)).slice(2, 34);
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "7777", mode: 0 }]);
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        onTestFinished(() => Panda.getMutex(account)?.release());
+        const spend = {
+          ...authorization.json.body.spend,
+          cardId,
+          amount: 7777,
+          authorizedAmount: 7777,
+          localAmount: 7777,
+          authorizedAt: new Date().toISOString(),
+        };
+
+        const responses = [
+          await appClient.index.$post({
+            ...authorization,
+            json: { ...authorization.json, body: { ...authorization.json.body, id, spend } },
+          }),
+          await appClient.index.$post({
+            ...authorization,
+            json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id, spend } },
+          }),
+          await appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              action: "completed",
+              body: {
+                ...authorization.json.body,
+                id,
+                spend: { ...spend, status: "completed", postedAt: new Date().toISOString() },
+              },
+            },
+          }),
+        ];
+
+        expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200]);
+        await expect(Promise.all(responses.map((response) => response.json()))).resolves.toStrictEqual([
+          { code: "ok" },
+          { code: "ok" },
+          { code: "ok" },
+        ]);
+        expect(
+          spans
+            .filter(({ op }) => op?.startsWith("panda.tx."))
+            .map(({ data, description, op, status, trace_id: trace }) => ({
+              description,
+              event: data["panda.event"],
+              op,
+              status,
+              trace,
+              transaction: data["panda.transaction"],
+            })),
+        ).toStrictEqual(
+          [
+            ["requested", "panda.tx.requested"],
+            ["created", "panda.tx.collect"],
+            ["completed", "panda.tx.capture.settlement"],
+          ].map(([action, op]) => ({
+            description: `panda.tx.${action}`,
+            event: authorization.json.id,
+            op,
+            status: "ok",
+            trace: traceId,
+            transaction: id,
+          })),
+        );
+        expect(spans.find(({ op }) => op === "exa.collect")).toHaveProperty("trace_id", traceId);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("skips the purchase trace without a sentry client", async () => {
+        const cardId = "traced-unbound";
+        const id = crypto.randomUUID();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "7778", mode: 0 }]);
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        onTestFinished(() => Panda.getMutex(account)?.release());
+        vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              id,
+              spend: {
+                ...authorization.json.body.spend,
+                cardId,
+                amount: 7778,
+                authorizedAmount: 7778,
+                localAmount: 7778,
+                authorizedAt: new Date().toISOString(),
+              },
+            },
+          },
+        });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(spans.filter(({ trace_id }) => trace_id === keccak256(toBytes(id)).slice(2, 34))).toStrictEqual([]);
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("clears with bad card entry shapes", async () => {
@@ -2739,6 +2862,9 @@ describe("card operations", () => {
         const track = vi.spyOn(segment, "track").mockReturnValue();
         const updateUser = vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
         vi.spyOn(keeper, "exaSend").mockRejectedValueOnce(new Error("settlement failed"));
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
         const completeResponse = await appClient.index.$post({
           ...authorization,
           json: {
@@ -2762,6 +2888,10 @@ describe("card operations", () => {
         });
 
         expect(completeResponse.status).toBe(569);
+        expect(spans.find(({ description }) => description === "panda.tx.completed")).toHaveProperty(
+          "status",
+          "internal_error",
+        );
         expect(updateUser).not.toHaveBeenCalled();
         expect(pandaLogger).not.toHaveBeenCalledWith("suspicious-user:%j", expect.anything());
         expect(track).toHaveBeenCalledWith({

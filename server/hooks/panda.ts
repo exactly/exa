@@ -1,8 +1,12 @@
 import { vValidator } from "@hono/valibot-validator";
+import { dynamicSamplingContextToSentryBaggageHeader, getDynamicSamplingContextFromClient } from "@sentry/core";
 import {
   captureException,
   captureMessage,
+  continueTrace,
   getActiveSpan,
+  getClient,
+  getSpanStatusFromHttpCode,
   SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
   setTag,
@@ -136,6 +140,27 @@ export default function hook({
       return c.text("unauthorized", 401);
     }),
     vValidator("json", Payload, validatorHook({ code: "bad panda", status: 400, debug })),
+    (c, next) => {
+      const payload = c.req.valid("json");
+      const client = getClient();
+      if (payload.resource !== "transaction" || !client) return next();
+      const hash = keccak256(toBytes(payload.body.id ?? payload.id));
+      const traceId = hash.slice(2, 34);
+      return continueTrace(
+        {
+          sentryTrace: `${traceId}-${hash.slice(34, 50)}`,
+          baggage: dynamicSamplingContextToSentryBaggageHeader({
+            ...getDynamicSamplingContextFromClient(traceId, client),
+            sample_rand: String(Number.parseInt(hash.slice(-13), 16) / 2 ** 52),
+          }),
+        },
+        () =>
+          startSpan({ name: `panda.tx.${payload.action}`, op: `panda.tx.${payload.action}` }, async (span) => {
+            await next();
+            span.setStatus(getSpanStatusFromHttpCode(c.res.status));
+          }),
+      );
+    },
     async (c) => {
       const payload = c.req.valid("json");
       getActiveSpan()?.setAttributes({ "panda.event": payload.id, "panda.transaction": payload.body.id });
