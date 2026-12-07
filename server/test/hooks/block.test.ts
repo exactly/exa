@@ -807,6 +807,7 @@ describe("proposal", () => {
     });
     it("skips the withdraw when the legacy withdraw primary changes before it executes", async () => {
       const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      const setStatus = await spyTransactionSetStatus("exa.execute");
       const key = `legacy-withdraw:${chain.id}`;
       await redis.set(key, bob.account.address);
       onTestFinished(async () => {
@@ -834,6 +835,7 @@ describe("proposal", () => {
 
       expect(response.status).toBe(200);
       expect(reads).toBe(2);
+      expect(setStatus.mock.calls).toStrictEqual([[{ code: core.SPAN_STATUS_OK, message: "skipped" }]]);
       expect(
         exaSend.mock.calls.filter(([, call]) => isAddressEqual(call.address, withdraw.args.account)),
       ).toStrictEqual([]);
@@ -984,6 +986,7 @@ describe("proposal", () => {
         return exaSend(span, call, options);
       });
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const setStatus = await spyTransactionSetStatus("exa.execute");
       const skips = () =>
         vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw");
 
@@ -996,6 +999,17 @@ describe("proposal", () => {
 
       expect(response.status).toBe(200);
       expect(calls).toStrictEqual([["executeProposal", next.args.nonce]]);
+      expect(setStatus.mock.calls).toStrictEqual([
+        [{ code: core.SPAN_STATUS_ERROR, message: "NotNext()" }],
+        [{ code: core.SPAN_STATUS_ERROR, message: "internal_error" }],
+        [{ code: core.SPAN_STATUS_OK, message: "skipped" }],
+      ]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "executeProposal" }),
+          { level: "warning", fingerprint: ["{{ default }}", "NotNext"] },
+        ],
+      ]);
       const messages = await redis.zrange("proposals", 0, -1);
       const queued = messages
         .map((message) => deserialize<{ account: Address; id: string; nonce: bigint }>(message))
@@ -7832,6 +7846,23 @@ function matchWithdraw(amount: bigint, account: Address, market: Address, receiv
       );
     },
   };
+}
+
+async function spyTransactionSetStatus(name: string) {
+  const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
+  const setStatus = vi.fn();
+  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    realStartSpan(options, (span) => {
+      if (options.name === name && options.forceTransaction) {
+        const originalSetStatus = span.setStatus.bind(span);
+        span.setStatus = (...args: Parameters<typeof span.setStatus>) => {
+          setStatus(...args);
+          return originalSetStatus(...args);
+        };
+      }
+      return callback(span);
+    })) as typeof startSpan);
+  return setStatus;
 }
 
 async function spyScopeSetUser() {
