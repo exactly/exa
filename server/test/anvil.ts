@@ -62,11 +62,11 @@ async function start(dump = false) {
       chainId: id,
       ...(state && { loadState: snapshot(index) }),
       ...(dump && { dumpState: snapshot(index), preserveHistoricalStates: true }),
-      port: Number(new URL(rpcUrls.default.http[0]).port) + (env.NODE_ENV === "e2e" ? 1 : 0),
+      port: Number(new URL(rpcUrls.default.http[0]).port) + (dump ? 0 : 1),
     }),
   );
   await Promise.all(instances.map((instance) => instance.start()));
-  const rpcs = env.NODE_ENV === "e2e" ? chains.map((chain) => alchemy(chain)) : [];
+  const rpcs = dump ? [] : await Promise.all(chains.map((chain) => alchemy(chain)));
   const docker = env.NODE_ENV === "e2e" && !env.CI && (await $`docker info`.then(() => true).catch(() => false));
   if (docker) {
     await $({ cwd: "test" })`docker compose down`;
@@ -134,7 +134,6 @@ async function start(dump = false) {
   }
 
   const bob = privateKeyToAddress(padHex("0xb0b"));
-  let started: Promise<unknown> | undefined;
   if (state) {
     await Promise.all(
       chains.map(async (chain) => {
@@ -194,19 +193,20 @@ async function start(dump = false) {
     await forge("test/mocks/Mocks.s.sol");
 
     await forge("test/mocks/Account.s.sol");
-    const [plugin, , paymaster] = parse(
-      object({
-        transactions: tuple([
-          object({ contractName: literal("WebauthnOwnerPlugin"), contractAddress: Address }),
-          object({ contractName: literal("UpgradeableModularAccount") }),
-          object({ contractName: literal("VerifyingPaymaster"), contractAddress: Address }),
-        ]),
-      }),
-      JSON.parse(await readFile("node_modules/@exactly/plugin/broadcast/Account.s.sol/31337/run-latest.json", "utf8")),
-    ).transactions;
-    shell.env.BROADCAST_WEBAUTHNOWNERPLUGIN_ADDRESS = plugin.contractAddress;
-    started = Promise.all(rpcs.map((rpc) => rpc.start(paymaster.contractAddress)));
-
+  }
+  const [plugin, , paymaster] = parse(
+    object({
+      transactions: tuple([
+        object({ contractName: literal("WebauthnOwnerPlugin"), contractAddress: Address }),
+        object({ contractName: literal("UpgradeableModularAccount") }),
+        object({ contractName: literal("VerifyingPaymaster"), contractAddress: Address }),
+      ]),
+    }),
+    JSON.parse(await readFile("node_modules/@exactly/plugin/broadcast/Account.s.sol/31337/run-latest.json", "utf8")),
+  ).transactions;
+  shell.env.BROADCAST_WEBAUTHNOWNERPLUGIN_ADDRESS = plugin.contractAddress;
+  const started = Promise.all(rpcs.map((rpc) => rpc.start(paymaster.contractAddress)));
+  if (!state) {
     await forge("test/mocks/ExaBusinessTenant.s.sol");
     await forge("script/IssuerChecker.s.sol");
     await forge("script/ProposalManager.s.sol");
@@ -229,6 +229,7 @@ async function start(dump = false) {
     await $(shell)`forge script test/mocks/BobExecute.s.sol --tc BobExecuteScript
         --unlocked --rpc-url ${foundry.rpcUrls.default.http[0]} --broadcast --skip-simulation --offline`;
     await anvilClient.stopImpersonatingAccount({ address: keeper.address });
+    if (env.NODE_ENV !== "e2e") await forge("test/mocks/EntryPoint.s.sol");
   }
   if (dump) {
     await Promise.all(instances.map((instance) => instance.stop()));
@@ -465,7 +466,7 @@ const Protocol = object({
   ]),
 });
 
-function alchemy(chain: (typeof chains)[number]) {
+async function alchemy(chain: (typeof chains)[number]) {
   const port = Number(new URL(chain.rpcUrls.default.http[0]).port);
   const bundler = Instance.alto({
     entrypoints: [entryPoint06Address],
@@ -473,6 +474,7 @@ function alchemy(chain: (typeof chains)[number]) {
     utilityPrivateKey: padHex("0x4337"),
     rpcUrl: `http://localhost:${port + 1}`,
     safeMode: true,
+    maxBlockRange: 10_000,
     port: port + 2,
   });
   const agent = new Agent({ keepAlive: true });
@@ -494,11 +496,42 @@ function alchemy(chain: (typeof chains)[number]) {
     }
     text(incoming)
       .then(async (body) => {
-        const { id, method, params } = JSON.parse(body) as {
-          id?: number;
-          method?: string;
-          params?: [unknown];
-        };
+        const payload = JSON.parse(body) as unknown;
+        if (Array.isArray(payload)) {
+          const batch = payload as { id?: number; method?: string }[];
+          const plain = batch.filter(
+            ({ method }) => !/^pm_|alchemy_getTokenBalances|UserOperation|EntryPoints/.test(method ?? ""),
+          );
+          const grouped =
+            plain.length > 0
+              ? post(
+                  `http://localhost:${port + 1}`,
+                  plain.map((item) =>
+                    item.method === "rundler_maxPriorityFeePerGas" // cspell:ignore rundler
+                      ? { jsonrpc: "2.0", id: item.id, method: "eth_maxPriorityFeePerGas", params: [] }
+                      : item,
+                  ),
+                ).then(
+                  (answers) =>
+                    Array.isArray(answers)
+                      ? (answers as { id?: number }[])
+                      : plain.map(({ id }) => failure(id, answers)),
+                  (error: unknown) => plain.map(({ id }) => failure(id, error)),
+                )
+              : Promise.resolve([]);
+          const responses = await Promise.all(
+            batch.map((item) =>
+              plain.includes(item)
+                ? grouped.then(
+                    (answers) => answers.find(({ id }) => id === item.id) ?? failure(item.id, "missing answer"),
+                  )
+                : post(`http://127.0.0.1:${port}`, item).catch((error: unknown) => failure(item.id, error)),
+            ),
+          );
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(responses));
+          return;
+        }
+        const { id, method, params } = payload as { id?: number; method?: string; params?: [unknown] };
         if (method === "alchemy_getTokenBalances" && chain.id !== anvil.id) {
           outgoing
             .writeHead(400, { "content-type": "application/json" })
@@ -582,8 +615,14 @@ function alchemy(chain: (typeof chains)[number]) {
               : body,
           );
       })
-      .catch((error: unknown) => outgoing.writeHead(500).end(String(error)));
-  }).listen(port);
+      .catch((error: unknown) => {
+        if (!outgoing.headersSent) outgoing.writeHead(500);
+        outgoing.end(String(error));
+      });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject).listen(port, env.NODE_ENV === "e2e" ? undefined : "127.0.0.1", resolve);
+  });
   return {
     async start(address: Hex) {
       paymaster = address;
@@ -595,6 +634,25 @@ function alchemy(chain: (typeof chains)[number]) {
       await bundler.stop();
     },
   };
+}
+
+function post(url: string, body: unknown) {
+  return fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(async (response) => {
+    const answer = await response.text();
+    try {
+      return JSON.parse(answer) as unknown;
+    } catch {
+      throw new Error(answer);
+    }
+  });
+}
+
+function failure(id: number | undefined, error: unknown) {
+  return { jsonrpc: "2.0", id, error: { code: -32_603, message: String(error) } };
 }
 
 function snapshot(index: number) {
