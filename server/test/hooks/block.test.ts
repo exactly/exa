@@ -1246,7 +1246,21 @@ describe("proposal", () => {
 
       expect(response.status).toBe(200);
       expect(injected).toBe(true);
-      expect(setStatus).toHaveBeenCalledWith({ code: core.SPAN_STATUS_OK, message: "rescheduled" });
+      expect(setStatus.mock.calls).toStrictEqual([
+        [{ code: core.SPAN_STATUS_OK }],
+        [{ code: core.SPAN_STATUS_OK }],
+        [{ code: core.SPAN_STATUS_ERROR, message: "NotNext()" }],
+        [{ code: core.SPAN_STATUS_ERROR, message: "internal_error" }],
+        [{ code: core.SPAN_STATUS_OK, message: "rescheduled" }],
+        [{ code: core.SPAN_STATUS_OK }],
+        [{ code: core.SPAN_STATUS_OK }],
+      ]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "executeProposal" }),
+          { level: "warning", fingerprint: ["{{ default }}", "NotNext"] },
+        ],
+      ]);
       expect(
         vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw"),
       ).toStrictEqual([]);
