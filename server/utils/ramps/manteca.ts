@@ -60,9 +60,11 @@ export default function manteca(key: string, url: string) {
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   let principals: undefined | { expiry: number; response: Promise<string[]> };
   let live: undefined | { at: number; value: string[] };
+  let sampled = 0;
   return {
     acceptTermsAndConditions,
     balances,
+    checkCredit,
     convertBalanceToUsdc,
     createOrder,
     executePayment,
@@ -94,6 +96,34 @@ export default function manteca(key: string, url: string) {
   }
   async function balances(userAnyId: string) {
     return await request(BalancesResponse, `/crypto/v2/user-balances/${userAnyId}`, {}, undefined, "GET", 10_000);
+  }
+  function checkCredit() {
+    if (Date.now() - sampled < 60_000) return;
+    sampled = Date.now();
+    for (const [group, floor] of Object.entries({
+      WALLET_ARG: 1_000_000_000n,
+      CRYPTO_GLOBAL: 100_000_000n,
+      CRYPTO_ARG: 40_000_000n,
+    })) {
+      request(object({ USDT: optional(string(), "0") }), `/crypto/v2/accounting/net-balance?group=${group}`)
+        .then(({ USDT: balance }) => {
+          if (parseUnits(balance, 6) < floor) {
+            captureException(new Error("pay credit low"), {
+              level: "warning",
+              fingerprint: ["pay-credit-low", group],
+              tags: { group },
+              contexts: { credit: { group, balance } },
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          captureException(new Error("pay credit unavailable", { cause: error }), {
+            level: "error",
+            fingerprint: ["pay-credit-unavailable", group],
+            tags: { group },
+          });
+        });
+    }
   }
   async function convertBalanceToUsdc(userNumberId: string, against: string) {
     const userBalances = await balances(userNumberId);
