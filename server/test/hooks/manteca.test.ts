@@ -2895,6 +2895,7 @@ describe("manteca hook", () => {
       ["EXECUTED", undefined],
       ["PENDING", "Exactly-brazil"],
       ["EXECUTED", "Exactly-brazil"],
+      ["EXECUTED", "Exactly-venezuela"],
     ] as const)("doesn't report a %s merchant withdrawal of %s", async (status, company) => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
@@ -2958,11 +2959,11 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("rejects a withdrawal of a user outside the company map", async () => {
+    it("rejects a withdrawal of a user without the principal prefix", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
-        data: { ...merchantWithdraw, userExternalId: "Exactly-chile" },
+        data: { ...merchantWithdraw, userExternalId: "treasury" },
       };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -3229,36 +3230,39 @@ describe("manteca hook", () => {
   });
 
   describe("when a company webhook arrives", () => {
-    it.each(["Exactly-argentina", "Exactly-brazil"])("acknowledges a deposit of %s", async (company) => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
-      vi.spyOn(segment, "track").mockReturnValue();
-      const payload = {
-        event: "DEPOSIT_DETECTED",
-        data: {
-          id: "deposit123",
-          asset: "ARS",
-          amount: "1000",
-          userExternalId: company,
-          userNumberId: "456",
-          userLegalId: "30000000000",
-          network: "ARG_FIAT_TRANSFER",
-        },
-      };
-      const response = await appClient.index.$post({
-        header: { "md-webhook-signature": createSignature(payload) },
-        json: payload as never,
-      });
+    it.each(["Exactly-argentina", "Exactly-brazil", "Exactly-venezuela"])(
+      "acknowledges a deposit of %s",
+      async (company) => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+        vi.spyOn(segment, "track").mockReturnValue();
+        const payload = {
+          event: "DEPOSIT_DETECTED",
+          data: {
+            id: "deposit123",
+            asset: "ARS",
+            amount: "1000",
+            userExternalId: company,
+            userNumberId: "456",
+            userLegalId: "30000000000",
+            network: "ARG_FIAT_TRANSFER",
+          },
+        };
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        });
 
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
-      expect(segment.track).not.toHaveBeenCalled();
-      expect(sardineCustomer).not.toHaveBeenCalled();
-      expect(sendPushNotificationMock).not.toHaveBeenCalled();
-      expect(setUser).not.toHaveBeenCalled();
-      expect(captureEvent).not.toHaveBeenCalled();
-      expect(captureException).not.toHaveBeenCalled();
-    });
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
+        expect(segment.track).not.toHaveBeenCalled();
+        expect(sardineCustomer).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(setUser).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      },
+    );
 
     it.each(["PENDING", "COMPLETED"])("acknowledges a %s order", async (status) => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
@@ -3352,9 +3356,9 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("rejects a user outside the company map as an invalid account address", async () => {
+    it("rejects a user without the principal prefix as an invalid account address", async () => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
-      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "Exactly-chile" } };
+      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "treasury" } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
@@ -3364,7 +3368,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "invalid account address" });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
         level: "error",
-        contexts: { details: { rawAccount: "0xExactly-chile" } },
+        contexts: { details: { rawAccount: "0xtreasury" /* cspell:ignore xtreasury */ } },
       });
       expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();

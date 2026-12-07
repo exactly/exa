@@ -26,7 +26,6 @@ import {
 } from "valibot";
 import { isAddressEqual, parseUnits } from "viem";
 
-import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
@@ -166,7 +165,7 @@ export default function route({
             direction: optional(literal("onramp")),
             provider: literal("manteca"),
           }),
-          object({ currency: picklist(Manteca.PayCurrency), direction: literal("pay"), provider: literal("manteca") }),
+          object({ currency: Manteca.PayCurrency, direction: literal("pay"), provider: literal("manteca") }),
           object({
             currency: picklist(Bridge.FiatCurrency),
             direction: optional(literal("onramp")),
@@ -236,12 +235,19 @@ export default function route({
         switch (query.provider) {
           case "manteca": {
             if (query.direction === "pay") {
-              const [quote, min] = await Promise.all([
-                manteca.getQuote(`USDC_${query.currency}`),
-                manteca.getMinimum(),
-              ]);
-              if (!quote) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
-              return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+              try {
+                const [quote, min] = await Promise.all([
+                  manteca.getQuote(`USDC_${query.currency}`),
+                  manteca.getMinimum(),
+                ]);
+                if (!quote) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
+                return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+              } catch (error) {
+                if (error instanceof Error && error.message === Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY) {
+                  return c.json({ code: error.message }, 400);
+                }
+                throw error;
+              }
             }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
@@ -255,7 +261,10 @@ export default function route({
               );
               return c.json(
                 {
-                  quote: (await manteca.getQuote(`USDC_${query.currency}`)) satisfies QuoteResponse,
+                  quote: (await manteca.getQuote(`USDC_${query.currency}`).catch((error: unknown) => {
+                    captureException(error, { level: "error" });
+                    return undefined; // eslint-disable-line unicorn/no-useless-undefined -- void fails satisfies
+                  })) satisfies QuoteResponse,
                   depositInfo,
                 },
                 200,
@@ -587,9 +596,9 @@ export default function route({
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. A destination in ARS, or without a readable currency, takes an Argentine national id. A destination in BRL takes a national id of any country but Brazil, then an Argentine passport. Without such a document for the currency of the destination, it returns \`400\` with \`no document\`, and when the payer cannot pay the destination, \`400\` with \`payer rejected\`.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. The currency of the destination comes from the provider. A destination in ARS takes an Argentine national id, then a national id of any other country. A destination in BRL takes a national id of any country but Brazil, then an Argentine passport. Any other destination takes a national id of any country, then an Argentine passport. Each document is tried in that order, newest first, while the provider rejects the payer. Without such a document for the currency of the destination, it returns \`400\` with \`no document\` and the currency of the destination as \`asset\`, and when the provider rejects every document, \`400\` with \`payer rejected\`.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when the provider quotes it. A destination in a country without payments enabled, or in a currency without settlement, returns \`400\` with \`not supported currency\`.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
@@ -607,9 +616,10 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             description: "Destination without amount",
             content: {
               "application/json": {
-                schema: resolver(object({ recipient: optional(string()), asset: picklist(Manteca.PayCurrency) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(
+                  object({ recipient: optional(string()), asset: Manteca.PayCurrency, price: optional(string()) }),
+                  { errorMode: "ignore" },
+                ),
               },
             },
           },
@@ -631,6 +641,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                       Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY,
                       Manteca.ErrorCodes.PAYER_REJECTED,
                     ]),
+                    asset: optional(Manteca.PayCurrency),
                   }),
                   { errorMode: "ignore" },
                 ),
@@ -662,33 +673,54 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
-        const currency = parsePay(payment.pay)?.currency;
-        if (currency && !is(picklist(Manteca.PayCurrency), currency)) {
-          return c.json({ code: Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY }, 400);
-        }
 
-        const personaAccount = await persona.getAccount(credentialId, "basic").catch((error: unknown) => {
-          if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
-            return;
-          }
-          throw error;
-        });
-        if (!personaAccount) return c.json({ code: Manteca.ErrorCodes.NO_PERSONA_ACCOUNT }, 400);
-        const { documents } = personaAccount.attributes.fields;
-        const [document] = payerDocuments(documents.value, currency);
-        if (!document) return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT }, 400);
-        getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
         try {
-          const lock = await manteca.lockPayment({
-            paymentDestination: payment.pay,
-            amount: payment.amount,
-            against: "USDC",
-            sender: {
-              ...document,
-              name: personaAccount.attributes.fields.name.value.first.value,
-              surname: personaAccount.attributes.fields.name.value.last.value,
-            },
+          const [account, destination] = await Promise.allSettled([
+            persona.getAccount(credentialId, "basic").catch((error: unknown) => {
+              if (
+                error instanceof ValiError &&
+                error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))
+              ) {
+                return;
+              }
+              throw error;
+            }),
+            manteca.getPaymentDestination(payment.pay),
+          ]);
+          if (
+            destination.status === "rejected" &&
+            destination.reason instanceof Error &&
+            destination.reason.message === Manteca.ErrorCodes.INVALID_PAY
+          ) {
+            return c.json({ code: Manteca.ErrorCodes.INVALID_PAY }, 400);
+          }
+          if (account.status === "rejected") throw account.reason;
+          if (!account.value) return c.json({ code: Manteca.ErrorCodes.NO_PERSONA_ACCOUNT }, 400);
+          if (destination.status === "rejected") throw destination.reason;
+          const { documents, name } = account.value.attributes.fields;
+          const { paymentAsset, paymentExchange } = destination.value;
+          getActiveSpan()?.setAttributes({
+            "pay.input": payment.amount,
+            "pay.asset": paymentAsset,
+            "pay.exchange": paymentExchange,
           });
+          if (!is(Manteca.PayCurrency, paymentAsset)) {
+            return c.json({ code: Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY }, 400);
+          }
+          const [first, ...others] = payerDocuments(documents.value, paymentAsset).map((document) => ({
+            ...document,
+            name: name.value.first.value,
+            surname: name.value.last.value,
+          }));
+          if (!first) return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT, asset: paymentAsset }, 400);
+          const { document, lock } = await others.reduce(
+            (attempt, next) =>
+              attempt.catch((error: unknown) => {
+                if (error instanceof Error && error.message === Manteca.ErrorCodes.PAYER_REJECTED) return locking(next);
+                throw error;
+              }),
+            locking(first),
+          );
           getActiveSpan()?.setAttributes({
             "pay.code": lock.code,
             "pay.asset": lock.paymentAsset,
@@ -698,7 +730,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             "pay.expiry": lock.expireAt,
           });
           const asset = lock.paymentAsset;
-          if (!is(picklist(Manteca.PayCurrency), asset)) {
+          if (!is(Manteca.PayCurrency, asset)) {
             return c.json({ code: Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY }, 400);
           }
           if (
@@ -707,9 +739,9 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                 legalId === document.legalId && legalIdNationality === document.legalIdNationality,
             )
           ) {
-            return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT }, 400);
+            return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT, asset }, 400);
           }
-          if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
+          if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset, price: lock.paymentPrice }, 206);
           if (!lock.sender) throw new Error("lock without sender");
           if (!isSender(document, lock.sender)) {
             getActiveSpan()?.setAttributes({ "pay.rejection": "SENDER_MISMATCH" });
@@ -752,11 +784,18 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             error instanceof Error &&
             (error.message === Manteca.ErrorCodes.INVALID_AMOUNT ||
               error.message === Manteca.ErrorCodes.INVALID_PAY ||
+              error.message === Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY ||
               error.message === Manteca.ErrorCodes.PAYER_REJECTED)
           ) {
             return c.json({ code: error.message }, 400);
           }
           throw error;
+        }
+
+        function locking(sender: InferInput<typeof Manteca.PaymentLock>["sender"]) {
+          return manteca
+            .lockPayment({ paymentDestination: payment.pay, amount: payment.amount, against: "USDC", sender })
+            .then((lock) => ({ document: sender, lock }));
         }
       },
     )
@@ -998,7 +1037,7 @@ const PayLock = object({
   expireAt: string(),
   recipient: optional(string()),
   receiver: Address,
-  asset: picklist(Manteca.PayCurrency),
+  asset: Manteca.PayCurrency,
   assetAmount: string(),
 });
 

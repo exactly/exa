@@ -31,6 +31,34 @@ afterEach(() => {
 });
 
 describe("instrument", () => {
+  it("filters the payment destination out of breadcrumbs", () => {
+    const breadcrumb = { category: "http", data: { "http.query": "?paymentDestination=pix&a=1", status_code: 200 } };
+
+    expect(config.beforeBreadcrumb?.(breadcrumb)).toStrictEqual({
+      category: "http",
+      data: { "http.query": "?paymentDestination=[Filtered]&a=1", status_code: 200 },
+    });
+    expect(config.beforeBreadcrumb?.({ message: "log" })).toStrictEqual({ message: "log" });
+  });
+
+  it("filters the payment destination out of spans", () => {
+    const span = {
+      data: {
+        "url.full": "https://manteca.test/info?paymentDestination=pix#top",
+        "url.path": "/info",
+        "url.query": "?paymentDestination=pix",
+      },
+    };
+
+    expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
+      data: {
+        "url.full": "https://manteca.test/info?paymentDestination=[Filtered]#top",
+        "url.path": "/info",
+        "url.query": "?paymentDestination=[Filtered]",
+      },
+    });
+  });
+
   it("titles failed queries by their database cause", () => {
     const cause = new Error('column "salt" does not exist');
     const error = new DrizzleQueryError("select salt from credentials", [], cause);

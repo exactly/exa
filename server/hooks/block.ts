@@ -67,7 +67,7 @@ import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, pay, RefundCurrency } from "../utils/ramps/manteca";
+import { decodeNonceKey, entityOf, pay, RefundCurrency } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -359,9 +359,10 @@ export default function hook({
                       assets: String(assets),
                     }));
                   const currency = RefundCurrency.find((asset) =>
-                    sent.some(({ receiver }) => settlements?.[asset]?.includes(receiver)),
+                    sent.some(({ receiver }) => settlements?.[entityOf(asset)]?.includes(receiver)),
                   );
-                  const refundable: readonly Address[] = (currency && settlements?.[currency]) ?? [];
+                  const refundable: readonly Address[] =
+                    (currency ? settlements?.[entityOf(currency)] : undefined) ?? [];
                   if (!(args.success && code) && !settlements) continue;
                   const active = getActiveSpan();
                   const request = active && getRootSpan(active);
@@ -401,7 +402,7 @@ export default function hook({
                                   (current) => ({ expireAt: current?.expireAt ?? null }),
                                   () => undefined,
                                 )),
-                                ...(RefundCurrency.some((asset) => settlements?.[asset]) && {
+                                ...(RefundCurrency.some((asset) => settlements?.[entityOf(asset)]) && {
                                   amount: String(
                                     sent
                                       .filter(({ receiver }) => refundable.includes(receiver))

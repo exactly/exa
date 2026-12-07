@@ -2,6 +2,7 @@ import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sen
 import {
   array,
   boolean,
+  custom,
   is,
   nullish,
   object,
@@ -11,6 +12,7 @@ import {
   picklist,
   pipe,
   record,
+  regex,
   safeParse,
   string,
   transform,
@@ -46,7 +48,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
-import type { IdentificationClasses, IdentityDocument } from "../persona";
+import type { IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -67,6 +69,7 @@ export default function manteca(key: string, url: string) {
     getDepositDetails,
     getLimits,
     getMinimum,
+    getPaymentDestination,
     getPaymentLock,
     getProvider,
     getRampSynthetic,
@@ -228,6 +231,25 @@ export default function manteca(key: string, url: string) {
     }
     return await minimum.response.then((cached) => cached?.value);
   }
+  async function getPaymentDestination(destination: string) {
+    return await request(
+      object({ paymentAsset: string(), paymentExchange: optional(string()) }),
+      `/crypto/v2/info/payment-destination?paymentDestination=${encodeURIComponent(destination)}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).catch((error: unknown) => {
+      if (
+        error instanceof ServiceError &&
+        typeof error.cause === "string" &&
+        error.cause.includes(MantecaApiErrorCodes.INVALID_QR)
+      ) {
+        throw new Error(ErrorCodes.INVALID_PAY, { cause: error });
+      }
+      throw error;
+    });
+  }
   async function getPaymentLock(code: string) {
     return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
@@ -375,22 +397,29 @@ export default function manteca(key: string, url: string) {
       "GET",
       10_000,
     ).catch((error: unknown) => {
+      if (
+        error instanceof ServiceError &&
+        typeof error.cause === "string" &&
+        error.cause.includes(MantecaApiErrorCodes.PRICE_NOT_FOUND)
+      ) {
+        throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY, { cause: error });
+      }
       captureException(error, { level: "error" });
     });
     if (!quote) return;
     return { buyRate: quote.buy, sellRate: quote.sell };
   }
-  async function getSettlement(asset: string) {
-    const { [asset]: settlements } = await getSettlements();
+  async function getSettlement(currency: string) {
+    const { [entityOf(currency)]: settlements } = await getSettlements();
     if (!settlements) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
     return settlements[0];
   }
   async function getSettlements() {
     const find = await getAddresses();
     return Object.fromEntries(
-      Object.entries(Company).flatMap(([asset, { entity }]) => {
+      (["WALLET_ARG", "CRYPTO_GLOBAL"] as const).flatMap((entity) => {
         const [first, ...others] = find("SETTLEMENT", entity);
-        return first ? [[asset, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
+        return first ? [[entity, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
       }),
     );
   }
@@ -486,6 +515,14 @@ export default function manteca(key: string, url: string) {
             throw new Error(ErrorCodes.INVALID_AMOUNT, { cause: error });
           if (cause.includes(MantecaApiErrorCodes.INVALID_QR))
             throw new Error(ErrorCodes.INVALID_PAY, { cause: error });
+          if (
+            error.status === 403 &&
+            cause.includes(MantecaApiErrorCodes.PERMISSIONS) &&
+            /not enabled for qr payments/i.test(cause)
+          ) {
+            captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });
+            throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY, { cause: error });
+          }
           const rejection = (
             ["INVALID_LEGAL_ID", "PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const
           ).find((status) => cause.includes(MantecaApiErrorCodes[status]));
@@ -594,14 +631,10 @@ export default function manteca(key: string, url: string) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
   }
-  async function refundPayment(
-    userOpHash: string,
-    address: Address,
-    amount: bigint,
-    currency: (typeof PayCurrency)[number],
-  ) {
-    if (!RefundCurrency.includes(currency)) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
-    const { user, entity } = Company[currency];
+  async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
+    if (!(RefundCurrency as readonly string[]).includes(currency)) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+    const user = "Exactly-argentina";
+    const entity = entityOf(currency);
     const network = Supported[chain.id];
     if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
     const destination = { address, network };
@@ -661,10 +694,10 @@ export default function manteca(key: string, url: string) {
       });
     return { created: true, ...withdraw };
   }
-  async function topUp(userOpHash: string, amount: bigint, currency: (typeof PayCurrency)[number]) {
+  async function topUp(userOpHash: string, amount: bigint, currency: string) {
     const network = Supported[chain.id];
     if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
-    const [address, ...others] = new Set((await getAddresses())("COLLECT", Company[currency].entity));
+    const [address, ...others] = new Set((await getAddresses())("COLLECT", entityOf(currency)));
     if (!address) throw new Error("missing collect address");
     if (others.length > 0) throw new Error("ambiguous collect address");
     await request(
@@ -673,7 +706,7 @@ export default function manteca(key: string, url: string) {
       {},
       {
         externalId: `topup-${userOpHash}`,
-        group: Company[currency].entity,
+        group: entityOf(currency),
         asset: "USDC",
         amount: formatUnits(amount, 6),
         network,
@@ -998,6 +1031,7 @@ export const RampSyntheticResponse = object({
     string(),
     object({
       stageType: string(),
+      side: nullish(string()),
       legalEntity: nullish(string()),
       assetToRefund: nullish(string()),
       amountToRefund: nullish(string()),
@@ -1022,13 +1056,11 @@ const CompanyResponse = object({
   }),
 });
 
-export const PayCurrency = ["ARS", "BRL"] as const;
-const Company = {
-  ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
-  BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
-} as const satisfies Record<(typeof PayCurrency)[number], { entity: string; user: string }>;
-export const CompanyUser = picklist(Object.values(Company).map(({ user }) => user));
-export const RefundCurrency: (typeof PayCurrency)[number][] = ["ARS"];
+export const PayCurrency = pipe(string(), regex(/^[A-Z]{3}$/));
+export const CompanyUser = custom<`Exactly-${string}`>(
+  (value) => typeof value === "string" && /^Exactly-[a-z-]+$/.test(value),
+);
+export const RefundCurrency = ["ARS"] as const satisfies readonly ["ARS"];
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
@@ -1331,7 +1363,7 @@ export async function pay(
     }
     return { code: ErrorCodes.INVALID_PAYMENT };
   }
-  const { [lock.paymentAsset]: receivers } = settlements;
+  const { [entityOf(lock.paymentAsset)]: receivers } = settlements;
   if (!receivers) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
   const assets = withdraws
     .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
@@ -1384,24 +1416,23 @@ export async function pay(
 
 export function payerDocuments(
   documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
-  currency = "ARS",
+  currency: string,
 ) {
-  if (!is(picklist(PayCurrency), currency)) return [];
+  if (!is(PayCurrency, currency)) return [];
   return (
-    { ARS: ["id"], BRL: ["id", "pp"] } satisfies Record<
-      (typeof PayCurrency)[number],
-      readonly (typeof IdentificationClasses)[number][]
-    >
-  )[currency].flatMap((idClass) =>
+    currency === "ARS"
+      ? ([
+          ["id", (country: string) => country === "AR"],
+          ["id", (country: string) => country !== "AR"],
+        ] as const)
+      : ([
+          ["id", (country: string) => currency !== "BRL" || country !== "BR"],
+          ["pp", (country: string) => country === "AR"],
+        ] as const)
+  ).flatMap(([idClass, allowed]) =>
     documents
       .toReversed()
-      .filter(
-        ({ value }) =>
-          value.id_class.value === idClass &&
-          (currency === "ARS" || idClass === "pp"
-            ? value.id_issuing_country.value === "AR"
-            : value.id_issuing_country.value !== "BR"),
-      )
+      .filter(({ value }) => value.id_class.value === idClass && allowed(value.id_issuing_country.value))
       .map(({ value }) => ({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value })),
   );
 }
@@ -1414,6 +1445,10 @@ export function isSender(
     legalId(document.legalId) === legalId(sender.legalId) &&
     (!sender.legalIdNationality || document.legalIdNationality === sender.legalIdNationality)
   );
+}
+
+export function entityOf(currency: string) {
+  return currency === "ARS" ? "WALLET_ARG" : "CRYPTO_GLOBAL";
 }
 
 export async function findOperation(hash: string | undefined) {
@@ -1485,6 +1520,8 @@ const MantecaApiErrorCodes = {
   NO_FUNDS: "NO_FUNDS",
   PAYER_BLOCKED: "PAYER_BLOCKED",
   PAYER_NAME_MISMATCH: "PAYER_NAME_MISMATCH",
+  PERMISSIONS: "PERMISSIONS",
+  PRICE_NOT_FOUND: "PRICE_NF",
   RESTRICTED_NATIONALITY: "RESTRICTED_NATIONALITY",
   SYNTHETIC_EXISTS: "SYNTHETIC_EXISTS",
   SYNTHETIC_NOT_FOUND: "SYNTHETIC_NF",
