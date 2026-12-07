@@ -1,5 +1,5 @@
 // cspell:ignoreRegExp /[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]+/g
-// cspell:ignore Aleksandrovskii ELMASRY João José Kahra Konstantinopolskii Konstantinopolskiialeksandr Masry Müller Petrov Qahtani Shaka Shamri Shar Tahrir Xiaoming Zhang Ｊｏｈｎ
+// cspell:ignore Aleksandrovskii ELMASRY João José Kahra Konstantinopolskii Konstantinopolskiialeks Masry Müller Petrov Petrova Qahtani Shaka Shamri Shar Tahrir Vodkina Xiaoming Zhang Ｊｏｈｎ
 import { describe, expect, it } from "vitest";
 
 import { cardName, latinAddress, latinName, normalizePostalCode } from "../../utils/identity";
@@ -120,6 +120,8 @@ describe("identity", () => {
       { first: "小明", last: "Smith", country: "CN", displayName: "Xiaoming Smith" },
       { first: "Ｊｏｈｎ", last: "张", country: "CN", displayName: "John Zhang" },
       { first: "Ｊｏｈｎ", last: "Smith", country: "US", displayName: "John Smith" },
+      { first: "Christopher", last: "Петров-Водкина", country: "RU", displayName: "Christopher Petrov-Vodkina" },
+      { first: "Александр", last: "Константинопольский", country: "RU", displayName: "A. Konstantinopolskii" },
       {
         first: "Александр",
         last: "Александровский-Петров",
@@ -133,6 +135,12 @@ describe("identity", () => {
         displayName: "A. Al-Shamri Al-Qahtani",
       },
       {
+        first: "Ivan",
+        last: "Александровский Петрова Смирнова",
+        country: "RU",
+        displayName: "I. Aleksandrovskii Petrova",
+      },
+      {
         first: "Константин",
         last: "Константинопольский-Александровский",
         country: "RU",
@@ -142,7 +150,7 @@ describe("identity", () => {
         first: "Константин",
         last: "Константинопольскийалександровский",
         country: "RU",
-        displayName: "K. Konstantinopolskiialeksandr",
+        displayName: "K. Konstantinopolskiialeks",
       },
     ])("fits $first $last", ({ first, last, country, displayName }) => {
       expect(cardName({ first, last }, country)).toBe(displayName);

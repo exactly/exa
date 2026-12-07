@@ -1,5 +1,6 @@
 import anyAscii from "any-ascii";
 
+import { cardNameLimit } from "./panda";
 import { latin, transliterateAddress, transliterateName } from "./transliterate";
 
 export { lossless } from "./transliterate";
@@ -55,17 +56,17 @@ export function cardName(...parameters: Parameters<typeof latinName>) {
   const name = latinName(...parameters);
   if (!name) return;
   const full = `${name.first} ${name.last}`;
-  if (full.length <= 30) return full;
+  if (full.length <= cardNameLimit) return full;
   const initial = `${name.first.charAt(0)}. ${name.last}`;
-  if (initial.length <= 30) return initial;
+  if (initial.length <= cardNameLimit) return initial;
   for (const separator of [/(?<=\s)/u, /(?<=[\s-])/u]) {
     let out = "";
     for (const part of initial.split(separator)) {
-      if (`${out}${part}`.trimEnd().replace(/-$/u, "").length > 30) break;
+      if (`${out}${part}`.trimEnd().replace(/-$/u, "").length > cardNameLimit) break;
       out += part;
     }
     out = out.trimEnd().replace(/-$/u, "");
     if (out.includes(" ")) return out;
   }
-  return initial.slice(0, 30);
+  return initial.slice(0, cardNameLimit);
 }

@@ -700,6 +700,8 @@ export const PINResponse = pipe(
   transform(({ encryptedPin }) => ({ pin: encryptedPin })),
 );
 
+export const cardNameLimit = 26;
+
 const CreateCardRequest = object({
   type: picklist(["physical", "virtual"]),
   status: picklist(["active", "canceled", "locked", "notActivated"]),
@@ -715,7 +717,7 @@ const CreateCardRequest = object({
     ]),
   }),
   configuration: object({
-    displayName: optional(pipe(string(), maxLength(30))),
+    displayName: optional(pipe(string(), maxLength(cardNameLimit))),
     productId: picklist([BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID]),
     virtualCardArt: string(),
   }),
