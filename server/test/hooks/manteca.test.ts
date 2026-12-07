@@ -38,6 +38,7 @@ import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
+import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
@@ -294,9 +295,10 @@ describe("manteca hook", () => {
   });
 
   it.each([
-    ["an unknown type", "USER_REVIEWED", { platform: "GENERAL" }],
-    ["a known type of unexpected shape", "USER_BLOCKED", "GENERAL"],
-  ])("captures a compliance notice of %s with its type and exchange", async (_, type, details) => {
+    ["an unknown type", "USER_REVIEWED", { platform: "GENERAL" }, {}],
+    ["a known type of unexpected shape", "USER_BLOCKED", "GENERAL", {}],
+    ["a limit update of unexpected shape", "OPERATION_LIMIT_UPDATED", "GENERAL", { tags: { legalId: true } }],
+  ])("captures a compliance notice of %s with its type and exchange", async (_, type, details, extra) => {
     vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = {
       event: "COMPLIANCE_NOTICE",
@@ -320,11 +322,15 @@ describe("manteca hook", () => {
       level: "info",
       fingerprint: ["{{ default }}", type],
       contexts: { details: { type, exchange: "ARGENTINA" } },
+      ...extra,
     });
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("returns ok for CLOSE_TO_OPERATION_LIMIT notice", async () => {
+  it.each([
+    ["number", { limit: 1000, operatedAmount: 900 }],
+    ["string", { limit: "1000", operatedAmount: "900" }],
+  ])("reports a CLOSE_TO_OPERATION_LIMIT notice with %s amounts", async (_, amounts) => {
     vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = {
       event: "COMPLIANCE_NOTICE",
@@ -333,7 +339,7 @@ describe("manteca hook", () => {
         exchange: "ARGENTINA",
         legalId: "12345678",
         message: "close to limit",
-        payload: { limit: 1000, operatedAmount: 900, timeframe: "MONTHLY" },
+        payload: { ...amounts, timeframe: "YEAR", type: "EXCHANGE" },
       },
     };
     const response = await appClient.index.$post({
@@ -347,12 +353,15 @@ describe("manteca hook", () => {
       message: "MantecaComplianceNotice",
       level: "info",
       fingerprint: ["{{ default }}", "CLOSE_TO_OPERATION_LIMIT"],
-      contexts: { details: { type: "CLOSE_TO_OPERATION_LIMIT", exchange: "ARGENTINA", ...payload.data.payload } },
+      contexts: { details: { type: "CLOSE_TO_OPERATION_LIMIT", exchange: "ARGENTINA", ...amounts, timeframe: "YEAR" } },
     });
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("returns ok for OPERATION_LIMIT_UPDATED notice", async () => {
+  it.each([
+    ["with", { legalId: "12345678" }, true],
+    ["without", {}, false],
+  ])("reports an OPERATION_LIMIT_UPDATED notice %s legal id", async (_, extra, legalId) => {
     vi.mocked(captureEvent).mockReturnValueOnce("event");
     const payload = {
       event: "COMPLIANCE_NOTICE",
@@ -366,6 +375,7 @@ describe("manteca hook", () => {
           timeframe: "MONTHLY",
           updateReason: "compliance review",
         },
+        ...extra,
       },
     };
     const response = await appClient.index.$post({
@@ -380,6 +390,7 @@ describe("manteca hook", () => {
       level: "info",
       fingerprint: ["{{ default }}", "OPERATION_LIMIT_UPDATED"],
       contexts: { details: { type: "OPERATION_LIMIT_UPDATED", exchange: "ARGENTINA", ...payload.data.payload } },
+      tags: { legalId },
     });
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -2887,6 +2898,7 @@ describe("manteca hook", () => {
 
     it("handles invalid order size error gracefully", async () => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("invalid order size"));
+      vi.mocked(captureEvent).mockReturnValueOnce("");
       const payload = {
         event: "DEPOSIT_DETECTED",
         data: {
@@ -2906,6 +2918,182 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+        message: "MantecaInvalidOrderSize",
+        level: "error",
+        contexts: { deposit: { id: "deposit123", amount: "1", asset: "ARS" } },
+      });
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    describe("when manteca refuses the conversion", () => {
+      const deposit = {
+        event: "DEPOSIT_DETECTED",
+        data: {
+          id: "deposit123",
+          asset: "ARS",
+          amount: "1000",
+          userExternalId,
+          userNumberId: "456",
+          userLegalId: "12345678",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      };
+      const order = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "CANCELLED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const cases = [
+        [
+          "deposit",
+          deposit,
+          { id: "deposit123", amount: "1000", asset: "ARS" },
+          "https://exact.ly/manteca-deposit/deposit123/blocked",
+        ],
+        ["order", order, { id: "order123", asset: "ARS" }, "https://exact.ly/manteca-order/order123/blocked"],
+      ] as const;
+
+      describe.each([
+        ["blocked uif", "Manteca needs proof of your source of funds to convert your {{asset}}. Contact support."],
+        ["user needs extra doc", "Manteca needs additional documents to convert your {{asset}}. Contact support."],
+      ])("with %s", (reason, copy) => {
+        it.each(cases)("holds the %s and warns the user", async (kind, payload, context, key) => {
+          vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error(reason));
+          vi.mocked(captureEvent).mockReturnValueOnce("");
+          const response = await appClient.index.$post({
+            header: { "md-webhook-signature": createSignature(payload) },
+            json: payload as never,
+          });
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+          expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+            message: "MantecaDepositHeld",
+            level: "error",
+            tags: { reason },
+            contexts: { [kind]: context },
+          });
+          expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+            userId: account,
+            headings: t("Deposit on hold"),
+            contents: t(copy, {
+              asset: "ARS",
+            }),
+            idempotencyKey: v5(key, v5.URL),
+          });
+          expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+            kind === "order"
+              ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
+              : [],
+          );
+        });
+      });
+
+      it.each(cases)("fails the delivery of a held %s when the warning fails", async (kind, payload, context, key) => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("blocked uif"));
+        vi.mocked(captureEvent).mockReturnValueOnce("");
+        sendPushNotificationMock.mockRejectedValueOnce(new Error("push failed"));
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        });
+
+        expect(response.status).toBe(500);
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings: t("Deposit on hold"),
+          contents: t("Manteca needs proof of your source of funds to convert your {{asset}}. Contact support.", {
+            asset: "ARS",
+          }),
+          idempotencyKey: v5(key, v5.URL),
+        });
+        expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+          message: "MantecaDepositHeld",
+          level: "error",
+          tags: { reason: "blocked uif" },
+          contexts: { [kind]: context },
+        });
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+          kind === "order"
+            ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
+            : [],
+        );
+      });
+
+      it("acknowledges a cancelled order below the minimum size", async () => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("invalid order size"));
+        vi.mocked(captureEvent).mockReturnValueOnce("");
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(order) },
+          json: order as never,
+        });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+          message: "MantecaInvalidOrderSize",
+          level: "error",
+          contexts: { order: { id: "order123", asset: "ARS" } },
+        });
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+          [new Error("order cancelled"), { level: "error", contexts: { details: { account } } }],
+        ]);
+      });
+
+      describe.each([
+        ["an error", new Error("manteca down")],
+        [
+          "a server error that reads as a hold",
+          new ServiceError("Manteca", 500, JSON.stringify({ internalStatus: "BLOCKED_UIF", message: "blocked uif" })),
+        ],
+      ])("with %s", (_, rejection) => {
+        it.each(cases)("fails the delivery of the %s", async (kind, payload) => {
+          vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(rejection);
+          const response = await appClient.index.$post({
+            header: { "md-webhook-signature": createSignature(payload) },
+            json: payload as never,
+          });
+
+          expect(response.status).toBe(500);
+          expect(sendPushNotificationMock).not.toHaveBeenCalled();
+          expect(captureEvent).not.toHaveBeenCalled();
+          expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+            kind === "order"
+              ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
+              : [],
+          );
+        });
+      });
+
+      it.each(cases)("rethrows a non-error rejection of the %s conversion", async (kind, payload) => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue("manteca down");
+
+        await expect(
+          appClient.index.$post({
+            header: { "md-webhook-signature": createSignature(payload) },
+            json: payload as never,
+          }),
+        ).rejects.toBe("manteca down");
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+          kind === "order"
+            ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
+            : [],
+        );
+      });
     });
 
     it("captures deposit notification errors", async () => {
