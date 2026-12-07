@@ -595,8 +595,15 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 type: "user-operation-v060",
               };
             }
-            const { cost, shortfall } = await prepare(targetChain, calls, capabilities?.spend);
-            return { chainId: numberToHex(targetChainId), cost, shortfall, type: "user-operation-v060" };
+            const { cost, payers, shortfall } = await prepare(targetChain, calls, capabilities?.spend);
+            const [payer] = payers;
+            return {
+              chainId: numberToHex(targetChainId),
+              cost,
+              shortfall,
+              sponsored: !!payer?.policyId && !payer.token,
+              type: "user-operation-v060",
+            };
           }
           case "wallet_getCallsStatus": {
             if (!Array.isArray(params) || params.length !== 1 || typeof params[0] !== "string") throw new Error("bad");
@@ -764,7 +771,12 @@ function webauthn({
 export async function estimateCalls(config: Config, chainId: number, calls: readonly Call[], spend?: Spend) {
   const client = await getConnectorClient(config);
   return client.request<{
-    ReturnType: { cost: bigint; owner?: boolean; shortfall?: { amount: bigint; native: boolean; token: Token } };
+    ReturnType: {
+      cost: bigint;
+      owner?: boolean;
+      shortfall?: { amount: bigint; native: boolean; token: Token };
+      sponsored?: boolean;
+    };
   }>({
     method: "wallet_prepareCalls",
     params: [

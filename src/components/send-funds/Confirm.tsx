@@ -526,8 +526,9 @@ export default function Confirm() {
   });
 
   const nativeToken = payNetwork?.nativeToken;
-  const networkCost = sponsored ? 0n : nativeToken ? transferEstimate?.cost : undefined;
-  const networkFeeUSD = sponsored
+  const free = sponsored || (!isTransferEstimateStale && !!transferEstimate?.sponsored);
+  const networkCost = free ? 0n : nativeToken ? transferEstimate?.cost : undefined;
+  const networkFeeUSD = free
     ? 0
     : networkCost !== undefined && nativeToken
       ? Number(formatUnits(networkCost, nativeToken.decimals)) * Number(nativeToken.priceUSD)
@@ -1043,7 +1044,7 @@ export default function Confirm() {
                         <Text subHeadline primary>
                           {t("Paid by your wallet")}
                         </Text>
-                      ) : sponsored ? (
+                      ) : free ? (
                         <Text subHeadline color="uiSuccessSecondary">
                           {t("Free")}
                         </Text>
@@ -1479,7 +1480,7 @@ export default function Confirm() {
             fee={
               ownerSent
                 ? t("Paid by your wallet")
-                : sponsored
+                : free
                   ? undefined
                   : networkFeeUSD === undefined || ownerPays
                     ? "—"
