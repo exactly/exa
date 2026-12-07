@@ -14,6 +14,7 @@ import {
   SubjectAlternativeNameExtension,
   X509CertificateGenerator,
 } from "@peculiar/x509";
+import { captureException } from "@sentry/node";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -33,11 +34,26 @@ import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
-import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
+import {
+  createTestClient,
+  getAddress,
+  http,
+  keccak256,
+  padHex,
+  parseAbi,
+  parseUnits,
+  publicActions,
+  slice,
+  toBytes,
+  walletActions,
+  type Address,
+  type Hash,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
+import chain, { usdcAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
 import { chains } from "./anvil";
@@ -1114,10 +1130,20 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
+  const conversions = new Map<string, Promise<Hash>>();
+  const synthetics = new Map<string, InferOutput<typeof original.RampSyntheticResponse>>();
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
+      getRampSynthetic: vi
+        .fn()
+        .mockImplementation((syntheticId: string) =>
+          Promise.resolve(synthetics.get(syntheticId) ?? original.default(...parameters).getRampSynthetic(syntheticId)),
+        ),
+      getOwner: vi
+        .fn()
+        .mockImplementation((address: string) => Promise.resolve(getAddress(`0x${address.slice(0, 40)}`))),
       getProvider: vi.fn().mockImplementation((account: string) =>
         Promise.resolve(
           users.has(account)
@@ -1146,6 +1172,77 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         .mockImplementation((account: string) =>
           Promise.resolve(users.has(account) ? { exchange: "ARGENTINA", status: "ACTIVE" } : null),
         ),
+      rampOn: vi
+        .fn()
+        .mockImplementation(async (account: Address, _: string, id: string, currency: string, amount: string) => {
+          const client = createTestClient({ chain, mode: "anvil", transport: http() })
+            .extend(publicActions)
+            .extend(walletActions);
+          const usdc = (Number(amount) / 1450).toFixed(6);
+          const hash =
+            conversions.get(id) ??
+            client
+              .getAddresses()
+              .then(([minter]) => {
+                if (!minter) throw new Error("no anvil account");
+                return client.writeContract({
+                  account: minter,
+                  address: usdcAddress,
+                  abi: parseAbi(["function mint(address to, uint256 value)"]),
+                  functionName: "mint",
+                  args: [account, parseUnits(usdc, 6)],
+                });
+              })
+              .catch((error: unknown) => {
+                conversions.delete(id);
+                throw error;
+              });
+          conversions.set(id, hash);
+          await client.waitForTransactionReceipt({ hash: await hash });
+          const synthetic = {
+            id: `synthetic-${id}`,
+            numberId: "1",
+            externalId: `${original.transfer}${id}`,
+            status: "COMPLETED",
+            type: "RAMP_OPERATION",
+          } as const;
+          if (!synthetics.has(synthetic.id)) {
+            const userExternalId = account.replace("0x", "");
+            synthetics.set(synthetic.id, {
+              id: synthetic.id,
+              userExternalId,
+              userNumberId: "1",
+              details: { assetAmountOperated: usdc, againstAmountOperated: amount },
+              stages: { "1": { stageType: "ORDER", against: currency } },
+            });
+            const body = JSON.stringify({
+              event: "SYNTHETIC_STATUS_UPDATE",
+              data: { ...synthetic, userExternalId },
+            });
+            import("../index")
+              .then(({ default: app }) =>
+                app.request("/hooks/manteca", {
+                  method: "POST",
+                  headers: {
+                    "content-type": "application/json",
+                    "md-webhook-signature": crypto
+                      .createHmac("sha256", env.MANTECA_WEBHOOKS_KEY ?? "manteca")
+                      .update(body)
+                      .digest("hex"),
+                  },
+                  body,
+                }),
+              )
+              .then(async (response) => {
+                const result = await response.text();
+                if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") {
+                  throw new Error(result);
+                }
+              })
+              .catch((error: unknown) => captureException(error, { level: "error" }));
+          }
+          return synthetic;
+        }),
       onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
         if (!sandbox && !inquiries.has(key)) {
