@@ -606,6 +606,18 @@ export default function hook({
               },
             },
             async () => {
+              const legacy =
+                (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+                isAddressEqual(market, marketWETHAddress);
+              if (legacy && !(await legacyWithdrawPrimary())) {
+                skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+                return;
+              }
+              if (legacy && (await redis.zscore("proposals", message)) === null) {
+                // cspell:ignore zscore
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
+                return;
+              }
               const receipt = await (proposalType === ProposalType.None
                 ? skipNonce()
                 : wallet.exaSend(
@@ -654,7 +666,7 @@ export default function hook({
 
               parent.setStatus({ code: SPAN_STATUS_OK });
               if (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) {
-                if (market.toLowerCase() === marketWETHAddress.toLowerCase()) {
+                if (legacy) {
                   await skipNonce().catch((nonceError: unknown) => {
                     captureException(nonceError, {
                       level: "error",
@@ -713,7 +725,17 @@ export default function hook({
                     ),
                 ).catch((error: unknown) => captureException(error));
               }
-              return redis.zrem("proposals", message);
+              if (!legacy) return redis.zrem("proposals", message);
+              const score = Number(unlock + nonce);
+              const copies = await redis.zrange("proposals", score, score, "BYSCORE");
+              return redis.zrem(
+                "proposals",
+                message,
+                ...copies.filter((copy) => {
+                  const queued = v.parse(Proposal, deserialize(copy));
+                  return copy !== message && isAddressEqual(queued.account, account) && queued.nonce === nonce;
+                }),
+              );
             },
           ).catch(async (error: unknown) => {
             switch (revertReason(error)) {

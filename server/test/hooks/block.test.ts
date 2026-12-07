@@ -16,7 +16,7 @@ import {
   startSpan,
   withScope,
 } from "@sentry/node";
-import { deserialize } from "@wagmi/core";
+import { deserialize, serialize } from "@wagmi/core";
 import { Queue, QueueEvents, type Job } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
@@ -799,6 +799,71 @@ describe("proposal", () => {
         }),
       ).resolves.toBe(withdraw.args.nonce + 1n);
     });
+    it("skips the withdraw when the legacy withdraw primary changes before it executes", async () => {
+      const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      const key = `legacy-withdraw:${chain.id}`;
+      await redis.set(key, bob.account.address);
+      onTestFinished(async () => {
+        await redis.del(key);
+      });
+      let reads = 0;
+      const changed = Promise.withResolvers<boolean>();
+      const get: (key: string) => Promise<null | string> = redis.get.bind(redis);
+      const getSpy = vi
+        .spyOn<{ get: (key: string) => Promise<null | string> }, "get">(Redis.prototype, "get")
+        .mockImplementation(async (read) => {
+          if (read !== key) return get(read);
+          reads += 1;
+          if (reads === 1) return get(read);
+          setImmediate(() => changed.resolve(true));
+          return padHex("0x1", { size: 20 });
+        });
+      const exaSend = vi.spyOn(keeper, "exaSend");
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+
+      const response = await post([
+        { topics: withdraw.topics, data: withdraw.data, account: { address: withdraw.address } },
+      ]);
+      await changed.promise;
+
+      expect(response.status).toBe(200);
+      expect(reads).toBe(2);
+      expect(
+        exaSend.mock.calls.filter(([, call]) => isAddressEqual(call.address, withdraw.args.account)),
+      ).toStrictEqual([]);
+      const messages = await redis.zrange("proposals", 0, -1);
+      const queued = messages
+        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint }>(message))
+        .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce);
+      expect(queued).toHaveLength(1);
+      expect(startSpan).toHaveBeenCalledWith(
+        {
+          name: "skip legacy withdraw",
+          op: "queue.process",
+          attributes: {
+            account: withdraw.args.account,
+            "legacy_withdraw.skipped": true,
+            "messaging.destination.name": "proposals",
+            "messaging.message.id": queued[0]?.id,
+          },
+        },
+        expect.any(Function),
+      );
+
+      getSpy.mockRestore();
+      const removals = waitForProposalRemovals([{ account: withdraw.args.account, nonce: withdraw.args.nonce }]);
+      await createBlockHook(defaults).ready;
+      await removals;
+
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce + 1n);
+    });
     it("leaves the withdraw to the legacy withdraw primary until it takes over", async () => {
       const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       await redis.set(`legacy-withdraw:${chain.id}`, padHex("0x1", { size: 20 }));
@@ -853,14 +918,31 @@ describe("proposal", () => {
         expect.any(Function),
       );
 
+      const original = messages.find((message) => deserialize<{ id: string }>(message).id === queued[0]?.id);
+      if (!original) throw new Error("missing queued withdraw");
+      await redis.zadd(
+        "proposals",
+        Number(withdraw.args.unlock + withdraw.args.nonce),
+        serialize({ ...deserialize<Record<string, unknown>>(original), sentryTrace: "copy" }),
+      );
+      const scored = vi.spyOn(Redis.prototype, "zscore"); // cspell:ignore zscore
       const unchecked = bob.account.address.replace(/[a-f]/, (letter) => letter.toUpperCase());
       expect(isAddress(unchecked)).toBe(false);
       await redis.set(`legacy-withdraw:${chain.id}`, unchecked);
       const removals = waitForProposalRemovals([{ account: withdraw.args.account, nonce: withdraw.args.nonce }]);
       await createBlockHook(defaults).ready;
-      await Promise.all([bumped.promise, removals]);
+      const [, removed] = await Promise.all([bumped.promise, removals]);
+      await vi.waitUntil(() => scored.mock.calls.length === 2, 26_666);
+      await new Promise((resolve) => setImmediate(resolve));
 
+      expect(removed).toStrictEqual([2]);
       expect(sent).toStrictEqual(["executeProposal", "setProposalNonce"]);
+      const remaining = await redis.zrange("proposals", 0, -1);
+      expect(
+        remaining
+          .map((message) => deserialize<{ account: Address; nonce: bigint }>(message))
+          .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce),
+      ).toStrictEqual([]);
       await expect(
         publicClient.readContract({
           address: proposalManagerAddress,
@@ -934,6 +1016,23 @@ describe("proposal", () => {
     });
 
     afterEach(() => vi.useRealTimers());
+
+    it("executes while another executor is the legacy withdraw primary", async () => {
+      const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      await redis.set(`legacy-withdraw:${chain.id}`, padHex("0x1", { size: 20 }));
+      onTestFinished(async () => {
+        await redis.del(`legacy-withdraw:${chain.id}`);
+      });
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
+      const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
+
+      const [, [receipt], removed] = await Promise.all([postProposal(redeem), executions, removals]);
+
+      expect(receipt?.status).toBe("success");
+      expect(removed).toStrictEqual([1]);
+    });
 
     it("notifies redeemed assets", async () => {
       const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
