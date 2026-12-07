@@ -2,7 +2,7 @@ import "../mocks/sentry";
 import "../mocks/wallet";
 
 import { KeyManagementServiceClient } from "@google-cloud/kms";
-import { captureException, continueTrace, startSpan, withScope } from "@sentry/node";
+import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents, type Job, type JobsOptions } from "bullmq";
 import { eq, inArray } from "drizzle-orm";
 import { parse } from "valibot";
@@ -16,6 +16,7 @@ import {
   http,
   HttpRequestError,
   InternalRpcError,
+  isAddressEqual,
   keccak256,
   multicall3Abi,
   padHex,
@@ -47,9 +48,11 @@ import { bullmq } from "../../utils/redis";
 import wallet, { signer } from "../../utils/wallet";
 import createAllow from "../../workers/allow/queue";
 import allowWorker from "../../workers/allow/worker";
+import { name as poke } from "../../workers/poke/job";
 import { finished, tip } from "../redis";
 
 import type { Job as Allow, Batch } from "../../workers/allow/job";
+import type * as Poke from "../../workers/poke/queue";
 import type createPoke from "../../workers/poke/queue";
 import type * as sentry from "@sentry/node";
 
@@ -72,16 +75,38 @@ const account = parse(Address, padHex("0xb0b", { size: 20 }));
 const salt = parse(Address, padHex("0x0", { size: 20 }));
 const request = { account, chainId: chain.id, factory, publicKey: "0x1234" as const, salt, source: null };
 const allow = createAllow(bullmq);
+const createWallet = vi.mocked(wallet).getMockImplementation();
+if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
   backfillPoke: vi.fn<ReturnType<typeof createPoke>["backfill"]>(),
   closePoke: vi.fn<ReturnType<typeof createPoke>["close"]>(),
-  createPoke: vi.fn<typeof createPoke>(),
   enqueuePoke: vi.fn<ReturnType<typeof createPoke>["enqueue"]>(),
   promotePoke: vi.fn<ReturnType<typeof createPoke>["promote"]>(),
+  publishPoke: vi.fn<ReturnType<typeof createPoke>["enqueue"]>(),
   readyPoke: vi.fn<ReturnType<typeof createPoke>["ready"]>(),
 }));
 
-vi.mock("../../workers/poke/queue", () => ({ default: mocks.createPoke }));
+vi.mock("../../workers/poke/queue", async (importOriginal) => {
+  const { default: create } = await importOriginal<typeof Poke>();
+  return {
+    default: (connection: Parameters<typeof create>[0]) => {
+      const real = create(connection);
+      mocks.backfillPoke.mockImplementation(real.backfill.bind(real));
+      mocks.closePoke.mockImplementation(real.close);
+      mocks.enqueuePoke.mockImplementation(real.enqueue.bind(real));
+      mocks.promotePoke.mockImplementation(real.promote);
+      mocks.publishPoke.mockImplementation(real.enqueue.bind(real));
+      mocks.readyPoke.mockImplementation(real.ready);
+      return {
+        backfill: mocks.backfillPoke,
+        close: mocks.closePoke,
+        enqueue: mocks.enqueuePoke,
+        promote: mocks.promotePoke,
+        ready: mocks.readyPoke,
+      };
+    },
+  };
+});
 
 const queue = new Queue<Allow | Batch, void, "allow">("allow", { connection: bullmq });
 const events = new QueueEvents("allow", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
@@ -89,41 +114,90 @@ let worker: Awaited<ReturnType<typeof allowWorker>>;
 
 async function jobFinished(current: Address, options?: JobsOptions, data?: Partial<Allow>) {
   const result = finished(events, current);
+  const trace = data?.sentryTrace ?? startSpan({ name: "test" }, (span) => spanToTraceHeader(span));
+  traces.add(trace.split("-")[0] ?? "");
   const job = await queue.add(
     "allow",
-    { ...request, account: current, ...data },
+    { ...request, account: current, sentryTrace: trace, ...data },
     { attempts: 1, jobId: current, removeOnComplete: true, removeOnFail: true, ...options },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() =>
+      captures().some(([, context]) => (context as undefined | { extra?: { id?: string } })?.extra?.id === current),
+    );
     throw error;
   });
   return job;
 }
 
 async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.id, options?: JobsOptions) {
-  const result = finished(events, [chainId, keccak256(concatHex(accounts))].join("-"));
+  const id = [chainId, keccak256(concatHex(accounts))].join("-");
+  const result = finished(events, id);
   if (options) {
     const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
-    vi.spyOn(Queue.prototype, "addBulk").mockImplementationOnce(function (this: Queue, jobs) {
+    vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
       return addBulk.call(
         this,
-        jobs.map((job) => ({ ...job, opts: { ...job.opts, ...options } })),
+        jobs.map((job) => (job.opts?.jobId === id ? { ...job, opts: { ...job.opts, ...options } } : job)),
       );
     });
   }
-  await allow.backfill(
-    chainId,
-    accounts.map((current) => ({ ...request, account: current })),
-  );
+  await startSpan({ name: "test" }, (span) => {
+    traces.add(span.spanContext().traceId);
+    return allow.backfill(
+      chainId,
+      accounts.map((current) => ({ ...request, account: current })),
+    );
+  });
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() =>
+      captures().some(([, context]) => (context as undefined | { extra?: { id?: string } })?.extra?.id === id),
+    );
     throw error;
   });
 }
 
 function random() {
-  return parse(Address, privateKeyToAddress(generatePrivateKey()));
+  const current = parse(Address, privateKeyToAddress(generatePrivateKey()));
+  own.add(current);
+  return current;
+}
+
+const own = new Set<string>([account]);
+const traces = new Set<string>();
+let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
+let wallets: { parameters: Parameters<typeof wallet>; trace?: string }[] = [];
+
+function scoped<T>(entries: { trace?: string }[], pick: (entry: never) => T) {
+  return entries.filter(({ trace }) => !trace || traces.has(trace)).map((entry) => pick(entry as never));
+}
+
+function captures() {
+  return scoped(recorded, ({ parameters }: (typeof recorded)[number]) => parameters);
+}
+
+function walletCalls() {
+  return scoped(wallets, ({ parameters }: (typeof wallets)[number]) => parameters);
+}
+
+function pokes() {
+  return mocks.enqueuePoke.mock.calls.filter(([data]) => own.has(data.account));
+}
+
+function backfills() {
+  return mocks.backfillPoke.mock.calls.flatMap(([jobs]) => jobs.filter((job) => own.has(job.account)));
+}
+
+function users(setUser: ReturnType<typeof vi.fn>) {
+  return setUser.mock.calls.filter(([user]) => own.has((user as { id: Address }).id));
+}
+
+async function activeTrace() {
+  const { getActiveSpan, spanToJSON } = await vi.importActual<typeof sentry>("@sentry/node");
+  return () => {
+    const span = getActiveSpan();
+    return span && spanToJSON(span).trace_id;
+  };
 }
 
 function allowlist(current: Address) {
@@ -138,7 +212,23 @@ async function allowed(fromBlock: bigint) {
     args: { allower: allower.address },
     fromBlock,
   });
-  return logs.map(({ args }) => args.account);
+  return logs.map(({ args }) => args.account).filter((current) => current && own.has(current));
+}
+
+async function sent(fromBlock: bigint) {
+  const latest = await anvil2Client.getBlockNumber({ cacheTime: 0 });
+  const blocks = await Promise.all(
+    Array.from({ length: Number(latest - fromBlock + 1n) }, (_, index) =>
+      anvil2Client.getBlock({ blockNumber: fromBlock + BigInt(index), includeTransactions: true }),
+    ),
+  );
+  return blocks.flatMap(({ transactions }) => transactions.filter(({ from }) => isAddressEqual(from, allower.address)));
+}
+
+function reset() {
+  traces.clear();
+  recorded = [];
+  wallets = [];
 }
 
 async function allowOnChain(current: Address) {
@@ -165,23 +255,25 @@ async function setRole(functionName: "grantRole" | "revokeRole") {
   });
 }
 
-function spyWallet(...spies: ((client: ReturnType<typeof wallet>) => unknown)[]) {
+async function spyWallet(...spies: ((client: ReturnType<typeof wallet>) => unknown)[]) {
   const create = vi.mocked(wallet).getMockImplementation();
   if (!create) throw new Error("missing wallet");
-  for (const spy of spies) {
-    vi.mocked(wallet).mockImplementationOnce((...parameters) => {
-      const client = create(...parameters);
-      spy(client);
-      return client;
-    });
-  }
+  const trace = await activeTrace();
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    const client = create(...parameters);
+    const current = trace();
+    if (!current || traces.has(current)) spies.shift()?.(client);
+    return client;
+  });
 }
 
 function spyBackfill() {
   const settled: Promise<void>[] = [];
   const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
   const spy = vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
-    settled.push(...jobs.map(({ opts }) => finished(events, String(opts?.jobId))));
+    const batches = jobs.filter(({ name }) => name === "allow");
+    for (const { data } of batches as { data: Batch }[]) traces.add(data.sentryTrace?.split("-")[0] ?? "");
+    settled.push(...batches.map(({ opts }) => finished(events, String(opts?.jobId))));
     return addBulk.call(this, jobs);
   });
   return Object.assign(spy, { settled: () => Promise.all(settled) });
@@ -204,7 +296,9 @@ function spyCalls() {
 }
 
 function backfilled(addBulk: MockInstance<Queue["addBulk"]>) {
-  return addBulk.mock.calls.flatMap(([jobs]) => jobs as { data: Batch; opts: JobsOptions }[]);
+  return addBulk.mock.calls.flatMap(([jobs]) =>
+    jobs.filter(({ name }) => name === "allow").map((job) => job as { data: Batch; opts: JobsOptions }),
+  );
 }
 
 async function spyScopeSetUser() {
@@ -229,20 +323,21 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
-  mocks.backfillPoke.mockReset().mockResolvedValue();
-  mocks.closePoke.mockReset().mockResolvedValue();
-  mocks.createPoke.mockReset().mockReturnValue({
-    backfill: mocks.backfillPoke,
-    close: mocks.closePoke,
-    enqueue: mocks.enqueuePoke,
-    promote: mocks.promotePoke,
-    ready: mocks.readyPoke,
+  mocks.backfillPoke.mockClear();
+  mocks.closePoke.mockClear();
+  mocks.enqueuePoke.mockClear();
+  mocks.promotePoke.mockClear();
+  reset();
+  const trace = await activeTrace();
+  const { captureException: capture } = await vi.importActual<typeof sentry>("@sentry/node");
+  vi.mocked(captureException).mockImplementation((...parameters) => {
+    recorded.push({ parameters, trace: trace() });
+    return capture(...parameters);
   });
-  mocks.enqueuePoke.mockReset().mockResolvedValue();
-  mocks.promotePoke.mockReset().mockResolvedValue();
-  await queue.drain(true);
-  await queue.clean(0, 1000, "completed");
-  await queue.clean(0, 1000, "failed");
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    wallets.push({ parameters, trace: trace() });
+    return createWallet(...parameters);
+  });
 });
 
 describe("allow queue", () => {
@@ -270,7 +365,7 @@ describe("allow queue", () => {
       { name: "allow", op: "queue.publish", attributes: { "messaging.destination.name": "allow" } },
       expect.any(Function),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
     await job.remove();
   });
 
@@ -315,7 +410,7 @@ describe("allow queue", () => {
       },
       expect.any(Function),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("propagates queue failures", async () => {
@@ -324,7 +419,7 @@ describe("allow queue", () => {
 
     await expect(allow.enqueue(request)).rejects.toThrow(error);
 
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 });
 
@@ -342,6 +437,7 @@ describe("allow backfill", () => {
     const owner = toHex(hexToBytes(privateKeyToAddress(generatePrivateKey())));
     const derived = deriveAddress(from, { x: padHex(owner), y: zeroHash });
     owners.set(derived, owner);
+    own.add(derived);
     return derived;
   }
 
@@ -404,7 +500,7 @@ describe("allow backfill", () => {
     );
     expect(batched.filter(({ account: current }) => [done, partner, pending].includes(current))).toStrictEqual([]);
     expect(batched.find(({ account: current }) => current === orphan)).toBeUndefined();
-    expect(mocks.backfillPoke.mock.calls.flatMap(([poked]) => poked)).toStrictEqual(
+    expect(backfills()).toStrictEqual(
       expect.arrayContaining(
         (
           [
@@ -422,8 +518,8 @@ describe("allow backfill", () => {
         })),
       ),
     );
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pokes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("publishes nothing for accounts already allowed", async () => {
@@ -437,7 +533,7 @@ describe("allow backfill", () => {
         .flatMap(({ data }) => data.accounts)
         .filter(({ account: current }) => accounts.includes(current)),
     ).toStrictEqual([]);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips chains where the allower has no funds", async () => {
@@ -451,12 +547,17 @@ describe("allow backfill", () => {
       await anvil2Client.setBalance({ address: allower.address, value: 10n ** 24n });
     }
 
-    expect(addBulk).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("allower not ready"), {
-      level: "warning",
-      tags: { queue: "allow", chainId: moonbeamDev.id },
-      extra: { role: true, balance: 0n },
-    });
+    expect(backfilled(addBulk)).toStrictEqual([]);
+    expect(captures()).toStrictEqual([
+      [
+        new Error("allower not ready"),
+        {
+          level: "warning",
+          tags: { queue: "allow", chainId: moonbeamDev.id },
+          extra: { role: true, balance: 0n },
+        },
+      ],
+    ]);
   });
 
   it("skips chains where the allower has no role", async () => {
@@ -470,18 +571,23 @@ describe("allow backfill", () => {
       await setRole("grantRole");
     }
 
-    expect(addBulk).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("allower not ready"), {
-      level: "warning",
-      tags: { queue: "allow", chainId: moonbeamDev.id },
-      extra: { role: false, balance: await anvil2Client.getBalance({ address: allower.address }) },
-    });
+    expect(backfilled(addBulk)).toStrictEqual([]);
+    expect(captures()).toStrictEqual([
+      [
+        new Error("allower not ready"),
+        {
+          level: "warning",
+          tags: { queue: "allow", chainId: moonbeamDev.id },
+          extra: { role: false, balance: await anvil2Client.getBalance({ address: allower.address }) },
+        },
+      ],
+    ]);
   });
 
   it("captures chain failures without stopping other chains", async () => {
     const unavailable = new HttpRequestError({ url: "https://rpc.test" });
     let reads: MockInstance | undefined;
-    spyWallet(
+    await spyWallet(
       (client) => vi.spyOn(client, "readContract").mockRejectedValue(unavailable),
       (client) => (reads = vi.spyOn(client, "readContract")),
     );
@@ -489,13 +595,18 @@ describe("allow backfill", () => {
     worker = allowWorker({ allower, bullmq, database });
     await worker.ready;
 
-    expect(wallet).toHaveBeenCalledWith(allower, anvil);
-    expect(wallet).toHaveBeenCalledWith(allower, anvil2);
+    expect(walletCalls()).toContainEqual([allower, anvil]);
+    expect(walletCalls()).toContainEqual([allower, anvil2]);
     expect(reads).toHaveBeenCalledWith(expect.objectContaining({ functionName: "hasRole" }));
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(unavailable, {
-      level: "error",
-      tags: { queue: "allow", chainId: chain.id },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        unavailable,
+        {
+          level: "error",
+          tags: { queue: "allow", chainId: chain.id },
+        },
+      ],
+    ]);
   });
 
   it("skips credentials whose account is not an address", async () => {
@@ -519,8 +630,8 @@ describe("allow backfill", () => {
     await worker.ready;
 
     expect(select).toHaveBeenCalled();
-    expect(addBulk).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(backfilled(addBulk)).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures database failures without failing", async () => {
@@ -532,8 +643,8 @@ describe("allow backfill", () => {
     worker = allowWorker({ allower, bullmq, database });
     await worker.ready;
 
-    expect(wallet).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { queue: "allow" } });
+    expect(walletCalls()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([[error, { level: "error", tags: { queue: "allow" } }]]);
   });
 });
 
@@ -551,6 +662,13 @@ describe("allow backfill at scale", () => {
 
   afterEach(async () => {
     await worker.close();
+    const backlog = new Queue(poke, { connection: bullmq });
+    await Promise.all(
+      backfills()
+        .filter((job) => inserted.includes(job.account))
+        .map((job) => backlog.remove([job.chainId, job.account, ...(job.assets ?? [])].join("-"))),
+    );
+    await backlog.close();
   });
 
   it("checks candidates through multicall3", async () => {
@@ -580,12 +698,13 @@ describe("allow backfill at scale", () => {
     await expect(Promise.all(accounts.map((current) => allowlist(current)))).resolves.toStrictEqual(
       accounts.map(() => allower.address),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   async function scale() {
     const owners = Array.from({ length: 1001 }, () => toHex(hexToBytes(privateKeyToAddress(generatePrivateKey()))));
     const accounts = owners.map((owner) => deriveAddress(factory, { x: padHex(owner), y: zeroHash }));
+    for (const current of accounts) own.add(current);
     await database.insert(credentials).values(
       accounts.map((current, index) => ({
         id: `allow-scale-${current}`,
@@ -611,6 +730,7 @@ describe("allow worker", () => {
     await addBulk.settled();
     addBulk.mockRestore();
     vi.clearAllMocks();
+    reset();
   });
 
   afterEach(async () => {
@@ -620,9 +740,9 @@ describe("allow worker", () => {
   it("skips chains without a firewall", async () => {
     await jobFinished(account);
 
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil);
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(walletCalls()).toStrictEqual([[allower, anvil]]);
+    expect(pokes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("allows and pokes other chains", async () => {
@@ -631,16 +751,21 @@ describe("allow worker", () => {
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
     await expect(allowlist(current)).resolves.toBe(allower.address);
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil2);
-    expect(mocks.enqueuePoke).toHaveBeenCalledExactlyOnceWith({
-      ...request,
-      account: current,
-      chainId: moonbeamDev.id,
-      origin: "allow",
-    });
-    expect(mocks.promotePoke).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ account: current, chainId: moonbeamDev.id }),
-    );
+    expect(walletCalls()).toStrictEqual([[allower, anvil2]]);
+    expect(pokes()).toStrictEqual([
+      [
+        {
+          assets: undefined,
+          ...request,
+          account: current,
+          chainId: moonbeamDev.id,
+          origin: "allow",
+        },
+      ],
+    ]);
+    expect(mocks.promotePoke.mock.calls.filter(([data]) => own.has(data.account))).toStrictEqual([
+      [expect.objectContaining({ account: current, chainId: moonbeamDev.id })],
+    ]);
     expect(startSpan).toHaveBeenCalledWith(
       {
         forceTransaction: true,
@@ -658,7 +783,21 @@ describe("allow worker", () => {
       expect.objectContaining({ name: "allow", op: "queue.process" }),
       expect.any(Function),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("promotes the queued backfill poke of a single allow", async () => {
+    const current = random();
+    const backlog = new Queue(poke, { connection: bullmq });
+    await batchFinished([current]);
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    const job = await backlog.getJob(`${moonbeamDev.id}-${current}`);
+    await backlog.close();
+    expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
+    expect(job?.priority ?? 0).toBe(0);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("pokes accounts already allowed", async () => {
@@ -667,13 +806,18 @@ describe("allow worker", () => {
 
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
-    expect(mocks.enqueuePoke).toHaveBeenCalledExactlyOnceWith({
-      ...request,
-      account: current,
-      chainId: moonbeamDev.id,
-      origin: "allow",
-    });
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pokes()).toStrictEqual([
+      [
+        {
+          assets: undefined,
+          ...request,
+          account: current,
+          chainId: moonbeamDev.id,
+          origin: "allow",
+        },
+      ],
+    ]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("allows batches through the delegated allower", async () => {
@@ -686,11 +830,11 @@ describe("allow worker", () => {
 
     await expect(anvil2Client.getDelegation({ address: allower.address })).resolves.toBe(simple7702AccountAddress);
     await expect(allowed(fromBlock)).resolves.toStrictEqual([current, other]);
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil2);
-    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith(
+    expect(walletCalls()).toStrictEqual([[allower, anvil2]]);
+    expect(backfills()).toStrictEqual(
       [current, done, other].map((poked) => ({ ...request, account: poked, chainId: moonbeamDev.id, origin: "allow" })),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("keeps an existing allower delegation", async () => {
@@ -699,16 +843,14 @@ describe("allow worker", () => {
       address: allower.address,
       bytecode: concatHex(["0xef0100", simple7702AccountAddress]),
     });
-    const nonce = await anvil2Client.getTransactionCount({ address: allower.address });
+    const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
 
     await batchFinished([current]);
 
-    await expect(anvil2Client.getTransactionCount({ address: allower.address })).resolves.toBe(nonce + 1);
-    await expect(allowlist(current)).resolves.toBe(allower.address);
-    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith([
-      { ...request, account: current, chainId: moonbeamDev.id, origin: "allow" },
-    ]);
-    expect(captureException).not.toHaveBeenCalled();
+    await expect(sent(fromBlock).then((txs) => txs.map(({ type }) => type))).resolves.not.toContain("eip7702");
+    await expect(allowed(fromBlock)).resolves.toStrictEqual([current]);
+    expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("retries batches when the allower delegation is skipped", async () => {
@@ -723,34 +865,41 @@ describe("allow worker", () => {
 
     await expect(anvil2Client.getDelegation({ address: allower.address })).resolves.toBeUndefined();
     await expect(allowlist(current)).resolves.toBe(zeroAddress);
-    expect(mocks.backfillPoke).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("allower not delegated"), {
-      extra: { account: undefined, attempts: 1, id: [moonbeamDev.id, keccak256(current)].join("-") },
-      level: "error",
-      tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
-    });
+    expect(backfills()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([
+      [
+        new Error("allower not delegated"),
+        {
+          extra: { account: undefined, attempts: 1, id: [moonbeamDev.id, keccak256(current)].join("-") },
+          level: "error",
+          tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
+        },
+      ],
+    ]);
   });
 
   it("skips batches already allowed", async () => {
     const current = random();
     await allowOnChain(current);
-    const nonce = await anvil2Client.getTransactionCount({ address: allower.address });
+    const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
 
     await batchFinished([current]);
 
-    await expect(anvil2Client.getTransactionCount({ address: allower.address })).resolves.toBe(nonce);
-    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith([
-      { ...request, account: current, chainId: moonbeamDev.id, origin: "allow" },
-    ]);
-    expect(captureException).not.toHaveBeenCalled();
+    await expect(
+      sent(fromBlock).then((txs) =>
+        txs.filter(({ input, type }) => type === "eip7702" || input.includes(current.slice(2).toLowerCase())),
+      ),
+    ).resolves.toStrictEqual([]);
+    expect(backfills()).toStrictEqual([{ ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips batches on chains without a firewall", async () => {
     await batchFinished([random()], chain.id);
 
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil);
-    expect(mocks.backfillPoke).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(walletCalls()).toStrictEqual([[allower, anvil]]);
+    expect(backfills()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures batch failures without a user", async () => {
@@ -767,17 +916,17 @@ describe("allow worker", () => {
     }
 
     await expect(allowlist(current)).resolves.toBe(zeroAddress);
-    expect(mocks.backfillPoke).not.toHaveBeenCalled();
-    expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledTimes(3);
-    expect(captureException).toHaveBeenCalledWith(
+    expect(backfills()).toStrictEqual([]);
+    expect(users(setUser)).toStrictEqual([]);
+    expect(captures()).toHaveLength(3);
+    expect(captures()).toContainEqual([
       expect.objectContaining({ shortMessage: expect.any(String) as string }),
       {
         extra: { account: undefined, attempts: 2, id: [moonbeamDev.id, keccak256(current)].join("-") },
         level: "error",
         tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
       },
-    );
+    ]);
   });
 
   it("fails on unsupported chains", async () => {
@@ -785,20 +934,28 @@ describe("allow worker", () => {
 
     await expect(jobFinished(account, undefined, { chainId: 0 })).rejects.toThrow("unsupported chain 0");
 
-    expect(wallet).not.toHaveBeenCalled();
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unsupported chain 0"), {
-      extra: { account, attempts: 1, id: account },
-      level: "error",
-      tags: { queue: "allow", job: "allow", chainId: 0 },
-    });
+    expect(walletCalls()).toStrictEqual([]);
+    expect(pokes()).toStrictEqual([]);
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        new Error("unsupported chain 0"),
+        {
+          extra: { account, attempts: 1, id: account },
+          level: "error",
+          tags: { queue: "allow", job: "allow", chainId: 0 },
+        },
+      ],
+    ]);
   });
 
   it("queues the poke only after allow settles", async () => {
     const current = random();
     const poked = Promise.withResolvers<string>();
-    mocks.enqueuePoke.mockImplementationOnce(() => allowlist(current).then(poked.resolve));
+    mocks.enqueuePoke.mockImplementation(async (data) => {
+      if (data.account === current) poked.resolve(await allowlist(current));
+      await mocks.publishPoke(data);
+    });
 
     await jobFinished(current, undefined, { chainId: moonbeamDev.id });
 
@@ -806,13 +963,15 @@ describe("allow worker", () => {
   });
 
   it("closes the poke queue after active jobs settle", async () => {
+    const current = random();
     const deferred = Promise.withResolvers<null>();
-    mocks.enqueuePoke.mockImplementationOnce(async () => {
-      await deferred.promise;
+    mocks.enqueuePoke.mockImplementation(async (data) => {
+      if (data.account === current) await deferred.promise;
+      await mocks.publishPoke(data);
     });
 
-    const processing = jobFinished(random(), undefined, { chainId: moonbeamDev.id });
-    await vi.waitUntil(() => mocks.enqueuePoke.mock.calls.length === 1, { timeout: 20_000 });
+    const processing = jobFinished(current, undefined, { chainId: moonbeamDev.id });
+    await vi.waitUntil(() => pokes().length === 1, { timeout: 20_000 });
     const closeWorker = vi.spyOn(worker.queue, "close");
     const closing = worker.close();
     expect(worker.close()).toBe(closing);
@@ -829,13 +988,17 @@ describe("allow worker", () => {
   it("retries poke publication without allowing twice", async () => {
     const current = random();
     const fromBlock = (await anvil2Client.getBlockNumber({ cacheTime: 0 })) + 1n;
-    mocks.enqueuePoke.mockRejectedValueOnce(new Error("poke unavailable"));
+    mocks.enqueuePoke.mockImplementation((data) =>
+      data.account === current && pokes().length === 1
+        ? Promise.reject(new Error("poke unavailable"))
+        : mocks.publishPoke(data),
+    );
 
     await jobFinished(current, { attempts: 2, backoff: { type: "fixed", delay: 1 } }, { chainId: moonbeamDev.id });
 
     await expect(allowed(fromBlock)).resolves.toStrictEqual([current]);
-    expect(mocks.enqueuePoke).toHaveBeenCalledTimes(2);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pokes()).toHaveLength(2);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures terminal failures", async () => {
@@ -855,25 +1018,24 @@ describe("allow worker", () => {
       await setRole("grantRole");
     }
 
-    await expect(queue.getFailedCount()).resolves.toBe(1);
     await expect(queue.getJobState(current)).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob(current);
     if (!job) throw new Error("job not found");
     expect(job.id).toBe(current);
     expect(job.failedReason).toContain("is missing role");
     expect(job.attemptsMade).toBe(2);
     expect(job.stacktrace).toHaveLength(2);
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
-    expect(setUser).toHaveBeenCalledWith({ id: current });
-    expect(captureException).toHaveBeenCalledTimes(3);
-    expect(captureException).toHaveBeenCalledWith(
+    expect(pokes()).toStrictEqual([]);
+    expect(users(setUser)).toContainEqual([{ id: current }]);
+    expect(captures()).toHaveLength(3);
+    expect(captures()).toContainEqual([
       expect.objectContaining({ shortMessage: expect.any(String) as string }),
       {
         extra: { account: current, attempts: 2, id: current },
         level: "error",
         tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
       },
-    );
+    ]);
     await job.remove();
   });
 
@@ -899,17 +1061,22 @@ describe("allow worker", () => {
     ],
   ])("fails when the firewall lookup throws %s errors", async (_, error) => {
     const setUser = await spyScopeSetUser();
-    spyWallet((client) => vi.spyOn(client, "readContract").mockRejectedValue(error));
+    await spyWallet((client) => vi.spyOn(client, "readContract").mockRejectedValue(error));
 
     await expect(jobFinished(account, undefined, { chainId: moonbeamDev.id })).rejects.toThrow(error.message);
 
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: error.message }), {
-      extra: { account, attempts: 1, id: account },
-      level: "error",
-      tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
-    });
+    expect(pokes()).toStrictEqual([]);
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: error.message }),
+        {
+          extra: { account, attempts: 1, id: account },
+          level: "error",
+          tags: { queue: "allow", job: "allow", chainId: moonbeamDev.id },
+        },
+      ],
+    ]);
   });
 
   it("continues sentry traces", async () => {
@@ -920,28 +1087,38 @@ describe("allow worker", () => {
 
   it("captures worker errors", () => {
     const error = new Error("worker error");
+    const before = recorded.length;
 
     worker.queue.emit("error", error);
 
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { queue: "allow" } });
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "allow" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
     const setUser = await spyScopeSetUser();
+    const [before, set] = [recorded.length, setUser.mock.calls.length];
 
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account: undefined, attempts: undefined, id: undefined },
-      level: "error",
-      tags: { queue: "allow", job: undefined, chainId: undefined },
-    });
+    expect(setUser.mock.calls.slice(set)).toStrictEqual([]);
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [
+        error,
+        {
+          extra: { account: undefined, attempts: undefined, id: undefined },
+          level: "error",
+          tags: { queue: "allow", job: undefined, chainId: undefined },
+        },
+      ],
+    ]);
   });
 
   it("skips intermediate failed events with default attempts", () => {
     const error = new Error("failed event error");
+    const before = recorded.length;
 
     worker.queue.emit(
       "failed",
@@ -950,6 +1127,6 @@ describe("allow worker", () => {
       "active",
     );
 
-    expect(captureException).not.toHaveBeenCalled();
+    expect(recorded.slice(before)).toStrictEqual([]);
   });
 });

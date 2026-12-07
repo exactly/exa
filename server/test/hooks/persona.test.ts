@@ -23,18 +23,15 @@ import createPersonaHook from "../../hooks/persona";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona, * as Persona from "../../utils/persona";
+import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
+import createAllow from "../../workers/allow/queue";
 
-import type createAllow from "../../workers/allow/queue";
 import type * as C from "@exactly/common/generated/chain";
 
-const allow = {
-  backfill: vi.fn<ReturnType<typeof createAllow>["backfill"]>(),
-  close: vi.fn<ReturnType<typeof createAllow>["close"]>(),
-  ready: vi.fn<ReturnType<typeof createAllow>["ready"]>(),
-  enqueue: vi.fn<ReturnType<typeof createAllow>["enqueue"]>(),
-};
+const queue = createAllow(redis);
+const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const paxConfig = { associateKey: "pax", key: "pax", url: "https://pax.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
@@ -67,9 +64,10 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
 
 beforeEach(() => {
   mocks.isBase.mockReset().mockImplementation((base) => base);
-  allow.close.mockReset().mockResolvedValue();
-  allow.enqueue.mockReset().mockResolvedValue();
+  allow.enqueue.mockReset();
 });
+
+afterAll(() => allow.close());
 describe("with reference", () => {
   const referenceId = "hook-persona";
   const owner = privateKeyToAddress(padHex("0x123"));
