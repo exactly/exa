@@ -6,6 +6,7 @@ import type { Job as BullJob } from "bullmq";
 
 export const name = "pay";
 export const attempts = 7 * 24 * 6;
+export const checkDelay = 15 * 60;
 
 export type Job = {
   account: Address;

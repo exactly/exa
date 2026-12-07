@@ -1,12 +1,13 @@
 import { captureException, getActiveSpan, getRootSpan, logger, setUser } from "@sentry/core";
 import { getCountryCode } from "@vvo/tzdb";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 import { resolver, validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
   boolean,
+  decimal,
   is,
   literal,
   nonEmpty,
@@ -33,7 +34,7 @@ import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { canRetry } from "./kyc";
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import clientIP from "../utils/clientIP";
 import { BusinessApplicationError } from "../utils/panda";
 import { sendPayRoot } from "../utils/payTrace";
@@ -69,7 +70,7 @@ import {
 import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
-import { inWindow, refunding } from "../workers/pay/job";
+import { checkDelay, inWindow, refunding } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -690,6 +691,8 @@ Send the \`amount\` in the currency of the destination when the destination has 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
+
+A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a payment of the account that is still pending returns \`409\` with \`payment pending\` and the \`userOpHash\` of that payment. A payment counts once the server records it as accepted for execution, after its user operation is mined and its withdraw checked, so a user operation still in the bundler or mined but not yet accepted does not count, and neither does a payment the server refused, or one whose record failed to save until a redelivery saves it. A payment is pending until its synthetic completes or is cancelled, its refund is executed or cancelled, or manteca rejects its execution or a delivery finds its lock expired without a synthetic, and no overlapping delivery executes it. A later delivery never retries a rejected payment, and holds one whose rejection it can't read. Only the payments of the last ~20 minutes count. When the payments can't be read, it returns \`555\` with \`unexpected error\` instead of a lock.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -732,6 +735,10 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                 ),
               },
             },
+          },
+          409: {
+            description: "Payment pending",
+            content: { "application/json": { schema: resolver(PayPending, { errorMode: "ignore" }) } },
           },
           503: {
             description: "Minimum order unavailable",
@@ -798,11 +805,25 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           return locked;
         }
         try {
-          const [locked] = await Promise.allSettled([
+          const settled = await Promise.allSettled([
             lockWith(document),
             manteca.getMinimum(),
             manteca.getSettlements(),
+            database
+              .select({ id: transactions.id, payload: transactions.payload })
+              .from(transactions)
+              .where(
+                and(
+                  eq(transactions.credentialId, credentialId),
+                  sql`${transactions.payload}->>'type' = 'pay'`,
+                  sql`(${transactions.payload}->'bodies'->0->>'createdAt')::timestamptz > ${new Date(Date.now() - (checkDelay + 300) * 1000).toISOString()}::timestamptz`, // cspell:ignore timestamptz
+                  sql`NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${transactions.payload}->'bodies') AS body WHERE body->>'status' IN ('COMPLETED', 'CANCELLED') OR body->>'refund' IN ('EXECUTED', 'CANCELLED') OR (body ? 'rejected' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${transactions.payload}->'bodies') AS executed WHERE executed ? 'synthetic' OR executed ? 'status')))`,
+                ),
+              )
+              .orderBy(desc(sql`${transactions.payload}->'bodies'->0->>'createdAt'`)),
           ]);
+          const [locked] = settled;
+          const read = settled[3];
           if (locked.status === "rejected") throw locked.reason;
           let lock = locked.value;
           const asset = lock.paymentAsset;
@@ -825,7 +846,33 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
+          if (read.status === "rejected") throw read.reason;
+          const payments = read.value;
           const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
+          const pending = payments.find(({ id, payload }) => {
+            const parsed = safeParse(PayBodies, payload);
+            if (!parsed.success) {
+              captureException(new ValiError(parsed.issues), { level: "error", contexts: { pay: { id } } });
+              return false;
+            }
+            return parsed.output.bodies.some(
+              (body) =>
+                body.paymentRecipientLegalId !== undefined &&
+                body.paymentRecipientLegalId === lock.paymentRecipientLegalId &&
+                (body.paymentRecipientName === undefined ||
+                  lock.paymentRecipientName === undefined ||
+                  body.paymentRecipientName === lock.paymentRecipientName) &&
+                body.paymentAsset === asset &&
+                body.paymentAssetAmount !== undefined &&
+                parseUnits(body.paymentAssetAmount, 8) === parseUnits(lock.paymentAssetAmount, 8),
+            );
+          });
+          if (pending) {
+            return c.json(
+              { code: "payment pending", userOpHash: parse(Hash, pending.id) } satisfies InferOutput<typeof PayPending>,
+              409,
+            );
+          }
           if (!min) return c.json({ code: "no quote" }, 503);
           if (parseUnits(lock.paymentAgainstAmount, 8) < parseUnits(min, 8)) {
             return c.json({ code: "invalid order size" }, 400);
@@ -1115,6 +1162,19 @@ const PayLock = object({
   asset: picklist(payCurrencies),
   assetAmount: string(),
 });
+
+const PayBodies = object({
+  bodies: array(
+    object({
+      paymentRecipientName: optional(string()),
+      paymentRecipientLegalId: optional(string()),
+      paymentAsset: optional(string()),
+      paymentAssetAmount: optional(pipe(string(), decimal())),
+    }),
+  ),
+});
+
+const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
 const Payment = union([
   object({ id: string(), status: picklist(syntheticStatuses) }),
