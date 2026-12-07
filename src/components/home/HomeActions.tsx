@@ -6,7 +6,7 @@ import { useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { XStack } from "tamagui";
 
-import { useBytecode, useReadContract } from "wagmi";
+import { useReadContract } from "wagmi";
 import { readContractQueryOptions } from "wagmi/query";
 
 import chain from "@exactly/common/generated/chain";
@@ -24,23 +24,22 @@ import { useProposalManagerQuery } from "../../utils/useProposalManager";
 import exa from "../../utils/wagmi/exa";
 import Button from "../shared/StyledButton";
 
-export default function HomeActions() {
+export default function HomeActions({ funded }: { funded: boolean }) {
   const router = useRouter();
   const { address: account } = useAccount();
-  const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
   const { t } = useTranslation();
   const actions = useMemo(
     () => [
       { key: "deposit", title: t("Deposit"), Icon: ArrowDownToLine },
       { key: "send", title: t("Send", { context: "home" }), Icon: ArrowUpRight },
-      ...(bytecode
+      ...(funded
         ? [
             { key: "swap" as const, title: t("Swap", { context: "home" }), Icon: Repeat },
             { key: "borrow" as const, title: t("Borrow", { context: "home" }), Icon: HandCoins },
           ]
         : []),
     ],
-    [bytecode, t],
+    [funded, t],
   );
   const [column, setColumn] = useState(0);
   const [labels, setLabels] = useState<Record<string, number>>({});
@@ -120,10 +119,10 @@ export default function HomeActions() {
           </Button.Label>
         ))}
       {actions.map(({ key, title, Icon }) => {
-        const disabled = key !== "deposit" && !bytecode;
+        const disabled = key !== "deposit" && !funded;
         const loading =
           key === "send" &&
-          !!bytecode &&
+          funded &&
           (proposalManager === undefined ? !managerFailed || retrying : proposalManager === null && isPending);
         const handlePress = disabled
           ? undefined
