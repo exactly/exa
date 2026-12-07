@@ -273,6 +273,7 @@ describe("address activity", () => {
     const bsc = activityChain("BNB_MAINNET");
     if (!bsc) throw new Error("missing BNB_MAINNET");
     const sendPushNotification = sendPushNotificationMock;
+    mockLifiTokens({ [bsc.id]: [{ address: zeroAddress, priceUSD: "600" }] });
 
     const response = await appClient.index.$post({
       ...activityPayload,
@@ -295,8 +296,33 @@ describe("address activity", () => {
       },
     });
 
-    await vi.waitUntil(() => sendPushNotification.mock.calls.length > 0, 5000);
+    await vi.waitUntil(() => sendPushNotification.mock.calls.length > 0 && sardineCustomer.mock.calls.length > 0, 5000);
 
+    const { fromAddress, hash } = activityPayload.json.event.activity[0];
+    const from = getAddress(fromAddress);
+    const deposit = v5(`https://exact.ly/sardine/deposit/${bsc.id}/${hash}/call_0/${account}`, v5.URL);
+    expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+      flow: { id: deposit, name: "deposit", type: "transaction" },
+      sessionKey: deposit,
+      checkpoints: ["aml_crypto"],
+      customer: { id: account },
+      transaction: {
+        id: `${bsc.id}/${hash}/call_0/${account}`,
+        createdAtMillis: undefined,
+        actionType: "deposit",
+        amount: 2 * 600,
+        currencyCode: "USD",
+        itemCategory: "BNB",
+        paymentMethod: {
+          type: "crypto",
+          crypto: { assetSymbol: "BNB", network: "binance_smart_chain", address: account, transactionHash: hash },
+        },
+      },
+      counterparty: {
+        id: from,
+        paymentMethod: { type: "crypto", crypto: { network: "binance_smart_chain", address: from } },
+      },
+    });
     expect(poke.enqueue).toHaveBeenCalledExactlyOnceWith({
       account,
       assets: ["0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"],
