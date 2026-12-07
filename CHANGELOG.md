@@ -1,5 +1,16 @@
 # @exactly/mobile
 
+## 1.2.73
+
+### Patch Changes
+
+- [#2308](https://github.com/exactly/exa/pull/2308) [`9b30d16`](https://github.com/exactly/exa/commit/9b30d16a5c3133c4e004217298140682ebf1ab0f) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 use production intercom workspace on base
+
+- [#2305](https://github.com/exactly/exa/pull/2305) [`9158518`](https://github.com/exactly/exa/commit/9158518a233670977973411b7b27e4d587ec1029) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep tab bar inset while hidden
+
+- Updated dependencies [[`33656c8`](https://github.com/exactly/exa/commit/33656c8d79bf39554c96dedf5a28f6adbd08a5b4)]:
+  - @exactly/server@0.11.1
+
 ## 1.2.72
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @exactly/server
 
+## 0.11.1
+
+### Patch Changes
+
+- [#2183](https://github.com/exactly/exa/pull/2183) [`33656c8`](https://github.com/exactly/exa/commit/33656c8d79bf39554c96dedf5a28f6adbd08a5b4) Thanks [@pikonha](https://github.com/pikonha)! - 📈 tag refund alerts with their state
+
 ## 0.11.0
 
 ### Minor Changes
