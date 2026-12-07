@@ -3499,15 +3499,17 @@ describe("pay", () => {
         "rejected",
         { ...lock, sender: { ...lock.sender, legalId: "99999999" } },
         { cause: "payer", persona: "act_pay" },
+        undefined,
       ],
-      ["an expired lock", "expired", null, { cause: "expired" }],
+      ["an expired lock", "expired", null, { cause: "expired" }, "expired"],
       [
         "an amount short of the lock",
         "short",
         { ...lock, paymentAgainstAmount: "3" },
         { cause: "amount", assets: "2449218", lock: "3" },
+        undefined,
       ],
-    ] as const)("keeps only the withdraws of a payment with %s", async (_, id, paymentLock, rejection) => {
+    ] as const)("records no acceptance for a payment with %s", async (_, id, paymentLock, rejection, rejected) => {
       const { receipt, operation, withdraw, withdraws } = await payOnchain(`block-pay-${id}`, code);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(paymentLock);
@@ -3540,8 +3542,14 @@ describe("pay", () => {
         id: operation.args.userOpHash,
         cardId: null,
         credentialId: `block-pay-${id}`,
-        hashes: [receipt.transactionHash],
-        payload: { type: "pay", bodies: [born(receipt, withdraws)] },
+        hashes: rejected ? [receipt.transactionHash, zeroHash] : [receipt.transactionHash],
+        payload: {
+          type: "pay",
+          bodies: [
+            born(receipt, withdraws),
+            ...(rejected ? [{ rejected, createdAt: new Date(timestamp * 1000).toISOString() }] : []),
+          ],
+        },
       });
       await expect(list(`block-pay-${id}`)).resolves.toStrictEqual([payItem(operation.args.userOpHash, before)]);
     });
@@ -3620,6 +3628,49 @@ describe("pay", () => {
       await expect(list("block-pay-lost")).resolves.toStrictEqual([
         payItem(operation.args.userOpHash, before, merchant),
       ]);
+    });
+
+    it("ends an accepted payment when the redelivery finds its lock expired without a synthetic", async () => {
+      const { receipt, operation, withdraw, withdraws } = await payOnchain("block-pay-unexecuted", code);
+      const error = new ServiceError("Manteca", 503, "unavailable");
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock).mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
+
+      const failed = await deliver(receipt, withdraw);
+      const redelivered = await deliver(receipt, withdraw);
+
+      expect(failed.status).toBe(500);
+      expect(redelivered.status).toBe(200);
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+        level: "info",
+        fingerprint: ["pay-not-executed", "automatic"],
+        tags: { cause: "expired", refund: "automatic", userOpHash: operation.args.userOpHash },
+        contexts: {
+          payment: {
+            cause: "expired",
+            account: operation.args.sender,
+            amount: "2449218",
+            code,
+            refund: "automatic",
+            userOpHash: operation.args.userOpHash,
+          },
+        },
+      });
+      const createdAt = new Date(timestamp * 1000).toISOString();
+      await expect(read(operation.args.userOpHash)).resolves.toStrictEqual({
+        id: operation.args.userOpHash,
+        cardId: null,
+        credentialId: "block-pay-unexecuted",
+        hashes: [receipt.transactionHash, zeroHash, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: [born(receipt, withdraws), { ...projection, createdAt }, { rejected: "expired", createdAt }],
+        },
+      });
     });
 
     it.each(["another", "the same"] as const)(
@@ -3709,7 +3760,7 @@ describe("pay", () => {
       const error = new Error("database down");
       const rejected = () => Promise.reject(error);
       vi.spyOn(database, method).mockReturnValueOnce({
-        values: () => ({ onConflictDoUpdate: rejected }),
+        values: () => ({ onConflictDoUpdate: () => ({ returning: rejected }) }),
         set: () => ({ where: rejected }),
       } as never);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
@@ -3748,6 +3799,97 @@ describe("pay", () => {
       expect(captureException).toHaveBeenCalledOnce();
     });
 
+    it("pays a fresh payment without reading its rejection", async () => {
+      const { receipt, operation, withdraw } = await payOnchain("block-pay-fresh-rejected-read", code);
+      const select = vi.spyOn(database, "select");
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, paymentAsset: "BRL" });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
+
+      const response = await deliver(receipt, withdraw);
+
+      expect(response.status).toBe(200);
+      expect(select).not.toHaveBeenCalled();
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["with automatic refund", "ARS", new ServiceError("Manteca", 500, "internal")],
+      [
+        "without automatic refund",
+        "BRL",
+        new ServiceError(
+          "Manteca",
+          400,
+          JSON.stringify({ internalStatus: "INSUFFICIENT_CREDIT", message: "no credit" }),
+        ),
+      ],
+    ] as const)("holds a redelivered payment %s when its rejection read fails", async (_, asset, first) => {
+      const { receipt, operation, withdraw } = await payOnchain(`block-pay-held-${asset}`, code);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ [asset]: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, paymentAsset: asset });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi
+        .spyOn(manteca, "executePayment")
+        .mockRejectedValueOnce(first)
+        .mockResolvedValue(synthetic);
+      await deliver(receipt, withdraw);
+      vi.mocked(captureException).mockClear();
+      vi.mocked(core.captureException).mockClear();
+      const error = new Error("database down");
+      vi.spyOn(database, "select").mockReturnValueOnce({
+        from: () => ({ where: () => Promise.reject(error) }),
+      } as never);
+
+      const redelivered = await deliver(receipt, withdraw);
+
+      expect(redelivered.status).toBe(500);
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        tags: { userOpHash: operation.args.userOpHash },
+        level: "error",
+        contexts: { payment: { account: operation.args.sender, userOpHash: operation.args.userOpHash, code } },
+      });
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps a rejected payment without automatic refund unexecuted when its redelivery insert fails", async () => {
+      const { receipt, operation, withdraw } = await payOnchain("block-pay-rejected-insert", code);
+      vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, paymentAsset: "BRL" });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi
+        .spyOn(manteca, "executePayment")
+        .mockRejectedValueOnce(
+          new ServiceError(
+            "Manteca",
+            400,
+            JSON.stringify({ internalStatus: "INSUFFICIENT_CREDIT", message: "no credit" }),
+          ),
+        )
+        .mockResolvedValue(synthetic);
+      await deliver(receipt, withdraw);
+      vi.mocked(captureException).mockClear();
+      vi.mocked(core.captureException).mockClear();
+      const error = new Error("database down");
+      vi.spyOn(database, "insert").mockReturnValueOnce({
+        values: () => ({ onConflictDoUpdate: () => ({ returning: () => Promise.reject(error) }) }),
+      } as never);
+
+      const redelivered = await deliver(receipt, withdraw);
+
+      expect(redelivered.status).toBe(500);
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        tags: { userOpHash: operation.args.userOpHash },
+        level: "error",
+        contexts: { payment: { account: operation.args.sender, userOpHash: operation.args.userOpHash, code } },
+      });
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
     it.each(["insert", "update"] as const)(
       "pays a payment without automatic refund when its transaction %s fails",
       async (method) => {
@@ -3755,7 +3897,7 @@ describe("pay", () => {
         const error = new Error("database down");
         const rejected = () => Promise.reject(error);
         vi.spyOn(database, method).mockReturnValueOnce({
-          values: () => ({ onConflictDoUpdate: rejected }),
+          values: () => ({ onConflictDoUpdate: () => ({ returning: rejected }) }),
           set: () => ({ where: rejected }),
         } as never);
         vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
@@ -4133,12 +4275,14 @@ describe("pay", () => {
     );
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+    const select = vi.spyOn(database, "select");
     const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
     expect(getPaymentLock).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
     expectNotExecuted(spans(), "unlocked", { "pay.code": undefined, "pay.userOpHash": unlocked });
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(
@@ -4500,6 +4644,7 @@ describe("pay", () => {
         payment: { account: payer, userOpHash, amount: "2449218", code, cause: "expired", refund: "automatic" },
       },
     });
+    await database.delete(transactions).where(eq(transactions.id, userOpHash));
   });
 
   it("reports a payment with an unknown lock code", async () => {
@@ -4769,7 +4914,7 @@ describe("pay", () => {
         }),
       ).pay.$post(
         { json: { pay: "qr3" } },
-        { headers: { "test-credential-id": "block-pay", "time-zone": "America/Argentina/Buenos_Aires" } },
+        { headers: { "test-credential-id": "block-pay-trace-flow", "time-zone": "America/Argentina/Buenos_Aires" } },
       );
       const executed = await appClient.index.$post(
         withLogs([
@@ -5142,6 +5287,13 @@ describe("pay", () => {
             payment: { account: payer, userOpHash: opHash, amount: "2449218", code: recorded, status: error.status },
           },
         });
+        await expect(read(opHash)).resolves.toMatchObject({
+          payload: {
+            bodies: expect.arrayContaining([
+              { rejected: rejection ?? String(error.status), createdAt: expect.any(String) as unknown },
+            ]) as unknown,
+          },
+        });
 
         vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
         await run();
@@ -5150,6 +5302,44 @@ describe("pay", () => {
         expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
       },
     );
+
+    it("keeps a payment manteca rejected unexecuted on redelivery and refunds it", async () => {
+      const expireAt = new Date((timestamp + 300) * 1000).toISOString();
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, expireAt });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      const executePayment = vi
+        .spyOn(manteca, "executePayment")
+        .mockRejectedValueOnce(
+          new ServiceError(
+            "Manteca",
+            400,
+            JSON.stringify({ internalStatus: "INSUFFICIENT_CREDIT", message: "no credit" }),
+          ),
+        )
+        .mockResolvedValue({ ...synthetic, externalId: opHash });
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+
+      const first = await appClient.index.$post(withLogs([payment]));
+      const redelivered = await appClient.index.$post(withLogs([payment]));
+
+      expect([first.status, redelivered.status]).toStrictEqual([200, 200]);
+      expect(executePayment).toHaveBeenCalledExactlyOnceWith(recorded, opHash);
+      expect(core.captureException).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+      const row = await read(opHash);
+      expect(row?.payload).toMatchObject({
+        bodies: expect.arrayContaining([
+          { rejected: "INSUFFICIENT_CREDIT", createdAt: expect.any(String) as unknown },
+        ]) as unknown,
+      });
+      expect(JSON.stringify(row?.payload)).not.toContain('"synthetic"');
+
+      vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
+      await run();
+
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+    });
 
     it("fails the check when the existing refund is cancelled", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
