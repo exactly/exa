@@ -19,9 +19,11 @@ import {
   formatUnits,
   getAddress,
   isAddress,
+  isHex,
   maxUint256,
   MethodNotFoundRpcError,
   parseAbi,
+  stringToHex,
   UnsupportedProviderMethodError,
   zeroAddress,
 } from "viem";
@@ -44,7 +46,7 @@ import { OctagonX } from "../../generated/icons/OctagonX";
 import { Repeat } from "../../generated/icons/Repeat";
 import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
-import { callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
+import { callsResult, callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
 import {
   balancesOptions,
   bridgeSlippage,
@@ -69,6 +71,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import { fail, track } from "../../utils/useBridges";
 import useDeployments from "../../utils/useDeployments";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
@@ -708,7 +711,11 @@ export default function Bridge() {
         sourceAmount: BigInt(route.estimate.fromAmount),
       });
     },
-    mutationFn: async ({ at, route: from }) => {
+    mutationFn: async (variables, { client }) => {
+      const { at, route: from } = variables;
+      const submission = client
+        .getMutationCache()
+        .find({ predicate: ({ state }) => state.variables === variables })?.mutationId;
       if (!senderAddress || !source || !account) throw new Error("missing bridge context");
       if (isTransfer) throw new Error("invalid bridge context");
       const spender = from.estimate.approvalAddress;
@@ -761,8 +768,23 @@ export default function Bridge() {
               },
             })
           : await sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls });
-        const status = await callsStatus(senderConfig, sent.id);
-        if (status === "failure") throw new Error("failed to submit bridge transaction");
+        const tracked = destinationToken && {
+          amount: from.toAmount,
+          duration: from.estimate.executionDuration,
+          fromChain: source.chain,
+          toChain: destinationChainId,
+          tool: from.tool,
+          toToken: destinationToken,
+          wallet: !isExaSender,
+        };
+        const bundle = isHex(sent.id) ? sent.id : stringToHex(sent.id);
+        if (tracked) track(account, { ...tracked, bundle: sent.id, id: bundle }, { submission });
+        const { status, hash } = await callsResult(senderConfig, sent.id);
+        if (status === "failure") {
+          fail(account, bundle);
+          throw new Error("failed to submit bridge transaction");
+        }
+        if (hash && tracked) track(account, { ...tracked, id: hash }, { replaces: bundle, submission });
         setBridgeStatus(t("Bridge transaction submitted"));
       } finally {
         const keep = !isExaSender && expired && mountedRef.current;

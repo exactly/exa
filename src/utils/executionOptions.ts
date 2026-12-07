@@ -14,6 +14,7 @@ export default function executionOptions(
   proposalManager?: Address,
   nonce?: bigint,
   since?: bigint,
+  exhausted: false | number = false,
 ) {
   return queryOptions({
     queryKey: ["proposal", "execution", chainId, account, proposalManager, String(nonce), String(since)],
@@ -33,6 +34,6 @@ export default function executionOptions(
           }
         : skipToken,
     refetchInterval: ({ state }) =>
-      state.data || state.dataUpdateCount + state.errorUpdateCount >= 240 ? false : 5000,
+      state.data ? false : state.dataUpdateCount + state.errorUpdateCount >= 240 ? exhausted : 5000,
   });
 }
