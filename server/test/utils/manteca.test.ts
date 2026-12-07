@@ -434,6 +434,75 @@ describe("manteca utils", () => {
 
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("invalid order size");
     });
+
+    it("throws blocked uif when fund origin is needed", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(
+          mockFetchError(400, JSON.stringify({ internalStatus: "BLOCKED_UIF", message: "Needs fund origin." })),
+        );
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("blocked uif");
+    });
+
+    it("throws user needs extra doc when an extra document is needed", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(
+          mockFetchError(
+            409,
+            JSON.stringify({ internalStatus: "USER_NEEDS_EXTRA_DOC", message: "User needs extra doc." }),
+          ),
+        );
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("user needs extra doc");
+    });
+
+    it.each([
+      ["BLOCKED_UIF", "blocked uif"],
+      ["USER_NEEDS_EXTRA_DOC", "user needs extra doc"],
+    ])("throws %s before the minimum size fallback", async (internalStatus, code) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(mockFetchError(400, JSON.stringify({ internalStatus, message: "MIN_SIZE" })));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow(code);
+    });
+
+    it.each([
+      ["a server error", 500, { internalStatus: "BLOCKED_UIF", message: "Needs fund origin." }],
+      ["another refusal", 400, { internalStatus: "BAD_REQUEST", message: "BLOCKED_UIF" }],
+      ["a blocked uif error without internal status", 400, { error: "BlockedUifError" }],
+      ["a user needs extra doc error without internal status", 400, { error: "UserNeedsExtraDocError" }],
+    ])("rethrows %s that mentions a hold", async (_, status, body) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(mockFetchError(status, JSON.stringify(body)));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toBeInstanceOf(ServiceError);
+    });
+
+    it("rethrows order network errors", async () => {
+      const error = new DOMException("timed out", "TimeoutError");
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockRejectedValueOnce(error);
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toBe(error);
+    });
+
+    it("rethrows other order errors", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(mockFetchError(500, "boom"));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toMatchObject({
+        name: "Manteca500",
+        message: "boom",
+        status: 500,
+        cause: "boom",
+      });
+    });
   });
 
   describe("withdrawBalance", () => {

@@ -150,7 +150,17 @@ export default function manteca(key: string, url: string) {
       against,
       againstAmount: assetBalance,
     }).catch((error: unknown) => {
-      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("MIN_SIZE")) {
+      if (!(error instanceof ServiceError)) throw error;
+      if (error.status < 500) {
+        const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
+        if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") {
+          throw new Error("blocked uif", { cause: error });
+        }
+        if (refusal.success && refusal.output.internalStatus === "USER_NEEDS_EXTRA_DOC") {
+          throw new Error("user needs extra doc", { cause: error });
+        }
+      }
+      if (typeof error.cause === "string" && error.cause.includes("MIN_SIZE")) {
         throw new Error("invalid order size", { cause: error });
       }
       throw error;
