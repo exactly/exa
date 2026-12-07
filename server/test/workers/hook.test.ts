@@ -31,6 +31,7 @@ const hook = createHook(redis);
 const queue = new Queue<Hook, void, "hook">("hook", { connection: bullmq });
 const events = new QueueEvents("hook", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 const webhooks = new Map<string, unknown>();
+const own = new Set<string>();
 const reported: Event[] = [];
 getClient()?.on("beforeSendEvent", (event) => {
   if (event.type === undefined) reported.push(event);
@@ -116,7 +117,6 @@ describe("hook queue", () => {
 
 describe("hook worker", () => {
   beforeAll(async () => {
-    await queue.drain(true);
     await database.transaction(async (tx) => {
       await tx.insert(sources).values([
         {
@@ -195,13 +195,11 @@ describe("hook worker", () => {
     await connection.quit();
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.restoreAllMocks();
     webhooks.clear();
+    own.clear();
     mocks.getWebhook.mockReset().mockImplementation((id) => Promise.resolve(webhooks.get(id)));
-    await queue.drain(true);
-    await queue.clean(0, 1000, "completed");
-    await queue.clean(0, 1000, "failed");
   });
 
   it("delivers transaction created webhooks", async () => {
@@ -227,8 +225,10 @@ describe("hook worker", () => {
     });
     expect(webhookLogger).toHaveBeenCalledExactlyOnceWith("%j", expect.objectContaining({ code: 200, response: "OK" }));
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: parse(Address, padHex("0xfab1", { size: 20 })) });
-    expect(continueTrace).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(continueTrace).mock.calls.filter(([{ baggage, sentryTrace }]) => !baggage && !sentryTrace),
+    ).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("delivers without exchange rate on matching currencies", async () => {
@@ -305,7 +305,7 @@ describe("hook worker", () => {
       body: { id: "tx-wk-company", type: "spend", spend },
     });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: parse(Address, padHex("0xfab1", { size: 20 })) });
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("fans out to routed and fallback urls", async () => {
@@ -388,7 +388,7 @@ describe("hook worker", () => {
       },
     });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: parse(Address, padHex("0xfab1", { size: 20 })) });
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("delivers user updates with credential ids", async () => {
@@ -510,7 +510,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips disputes", async () => {
@@ -525,7 +525,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips companies", async () => {
@@ -540,7 +540,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips card notifications", async () => {
@@ -565,7 +565,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips unknown cards", async () => {
@@ -576,7 +576,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips unknown users", async () => {
@@ -587,7 +587,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips sourceless users", async () => {
@@ -598,7 +598,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: parse(Address, padHex("0xfab4", { size: 20 })) });
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("fails without retries on invalid job data", async () => {
@@ -607,14 +607,16 @@ describe("hook worker", () => {
     } as unknown as Hook);
 
     await expect(result).rejects.toBeDefined();
-    expect(mocks.getWebhook).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        name: "UnrecoverableError",
-        cause: expect.objectContaining({ name: "ValiError" }) as unknown,
-      }),
-      expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
-    );
+    expect(mocks.getWebhook).not.toHaveBeenCalledWith("wk-bad-data");
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({
+          name: "UnrecoverableError",
+          cause: expect.objectContaining({ name: "ValiError" }) as unknown,
+        }),
+        expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
+      ],
+    ]);
   });
 
   it("fails without retries on invalid configs", async () => {
@@ -626,13 +628,15 @@ describe("hook worker", () => {
     await expect(result).rejects.toBeDefined();
     expect(mockFetch).not.toHaveBeenCalled();
     expect(setUser).toHaveBeenCalledWith({ id: parse(Address, padHex("0xfab3", { size: 20 })) });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        name: "UnrecoverableError",
-        cause: expect.objectContaining({ name: "ValiError" }) as unknown,
-      }),
-      expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
-    );
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({
+          name: "UnrecoverableError",
+          cause: expect.objectContaining({ name: "ValiError" }) as unknown,
+        }),
+        expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
+      ],
+    ]);
   });
 
   it("fails without retries on invalid webhook bodies", async () => {
@@ -657,13 +661,15 @@ describe("hook worker", () => {
 
     await expect(result).rejects.toBeDefined();
     expect(mockFetch).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        name: "UnrecoverableError",
-        cause: expect.objectContaining({ name: "ValiError" }) as unknown,
-      }),
-      expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
-    );
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({
+          name: "UnrecoverableError",
+          cause: expect.objectContaining({ name: "ValiError" }) as unknown,
+        }),
+        expect.objectContaining({ level: "fatal", fingerprint: ["{{ default }}", "hook.exhausted"] }),
+      ],
+    ]);
   });
 
   it("retries failed deliveries", async () => {
@@ -677,7 +683,7 @@ describe("hook worker", () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(webhookLogger).toHaveBeenCalledWith("%j", expect.objectContaining({ code: 500, response: "oops" }));
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures terminal delivery failures", async () => {
@@ -695,19 +701,24 @@ describe("hook worker", () => {
 
     await expect(result).rejects.toThrow("webhook failed");
     await expect(queue.getJobState("wk-terminal")).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob("wk-terminal");
     if (!job) throw new Error("job not found");
     expect(job.failedReason).toBe("webhook failed");
     expect(webhookLogger).toHaveBeenCalledExactlyOnceWith(
       "%j",
       expect.objectContaining({ code: 500, response: { code: "err" } }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "webhook failed" }), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "hook.exhausted"],
-      tags: { queue: "hook", job: "hook" },
-      extra: { attempts: 1, id: "wk-terminal" },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "webhook failed" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "hook.exhausted"],
+          tags: { queue: "hook", job: "hook" },
+          extra: { attempts: 1, id: "wk-terminal" },
+        },
+      ],
+    ]);
     const event = await vi.waitUntil(() => reported.find(({ extra }) => extra?.id === "wk-terminal"));
     expect(event.user).toStrictEqual({ id: account });
     expect(event.contexts?.trace).toStrictEqual({
@@ -736,7 +747,7 @@ describe("hook worker", () => {
       "https://routed.test/tx",
     ]);
     expect(webhookLogger).toHaveBeenCalledWith("%j", expect.objectContaining({ code: 500, response: "oops" }));
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("logs delivery errors", async () => {
@@ -770,23 +781,32 @@ describe("hook worker", () => {
 
   it("captures worker errors", () => {
     const error = new Error("worker error");
+    const before = vi.mocked(captureException).mock.calls.length;
 
     worker.queue.emit("error", error);
 
-    expect(captureException).toHaveBeenCalledWith(error, { level: "error", tags: { queue: "hook" } });
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "hook" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
+    const before = vi.mocked(captureException).mock.calls.length;
 
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(captureException).toHaveBeenCalledWith(error, {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "hook.exhausted"],
-      tags: { queue: "hook", job: undefined },
-      extra: { attempts: undefined, id: undefined },
-    });
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [
+        error,
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "hook.exhausted"],
+          tags: { queue: "hook", job: undefined },
+          extra: { attempts: undefined, id: undefined },
+        },
+      ],
+    ]);
     const event = await vi.waitUntil(() =>
       reported.find(({ exception }) => exception?.values?.[0]?.value === "failed event error"),
     );
@@ -870,7 +890,16 @@ function user(id: string, pandaId: string) {
   });
 }
 
+function captures() {
+  return vi
+    .mocked(captureException)
+    .mock.calls.filter(([, context]) =>
+      own.has(String((context as undefined | { extra?: { id?: string } })?.extra?.id)),
+    );
+}
+
 async function jobFinished(id: string, options?: JobsOptions, data: Partial<Hook> = {}) {
+  own.add(id);
   const result = finished(events, id);
   await queue.add(
     "hook",
@@ -884,7 +913,7 @@ async function jobFinished(id: string, options?: JobsOptions, data: Partial<Hook
     },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() => captures().length > 0);
     throw error;
   });
 }

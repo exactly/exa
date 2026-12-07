@@ -36,7 +36,7 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { anvil } from "viem/chains";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
@@ -66,22 +66,16 @@ import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import traceClient from "../../utils/traceClient";
 import wallet from "../../utils/wallet";
+import createHookQueue from "../../workers/hook/queue";
+import createRefund from "../../workers/refund/queue";
 import anvilClient from "../anvilClient";
 
-import type createHookQueue from "../../workers/hook/queue";
-import type createRefund from "../../workers/refund/queue";
 import type { drizzle as Drizzle } from "drizzle-orm/node-postgres";
 
-const refund = vi.hoisted(() => ({
-  close: vi.fn<ReturnType<typeof createRefund>["close"]>().mockResolvedValue(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createRefund>["enqueue"]>(),
-}));
-const hookQueue = vi.hoisted(() => ({
-  close: vi.fn<ReturnType<typeof createHookQueue>["close"]>().mockResolvedValue(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createHookQueue>["enqueue"]>().mockResolvedValue(),
-}));
+const refundQueue = createRefund(redis);
+const refund = { ...refundQueue, enqueue: vi.fn(refundQueue.enqueue) };
+const webhookQueue = createHookQueue(redis);
+const hookQueue = { ...webhookQueue, enqueue: vi.fn(webhookQueue.enqueue) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const panda = createPanda(pandaConfig);
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
@@ -1414,6 +1408,7 @@ describe("card operations", () => {
 
       it("clears debit", async () => {
         const cardId = "debits";
+        const id = crypto.randomUUID();
         await database
           .insert(cards)
           .values([{ id: "debits", credentialId: "cred", tenant: "OP", lastFour: "3456", mode: 0 }]);
@@ -1421,6 +1416,7 @@ describe("card operations", () => {
           ...authorization,
           json: {
             ...authorization.json,
+            id,
             action: "created",
             body: {
               ...authorization.json.body,
@@ -1446,7 +1442,7 @@ describe("card operations", () => {
               transactionHash: purchaseReceipt.transactionHash,
             },
           },
-          authorization.json.id,
+          id,
         );
       });
 
@@ -2377,11 +2373,8 @@ describe("card operations", () => {
   });
 
   describe("refund and reversal", () => {
-    beforeEach(() => {
-      refund.enqueue.mockResolvedValue();
-    });
-
     it("enqueues reversals", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2073;
       const id = "reversal-enqueued";
       await database
@@ -2393,6 +2386,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "updated",
           body: {
             ...authorization.json.body,
@@ -2410,7 +2404,7 @@ describe("card operations", () => {
 
       const timestamp =
         Math.floor(new Date(updatedAt).getTime() / 1000) -
-        Number(BigInt(`0x${authorization.json.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n);
+        Number(BigInt(`0x${webhook.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n);
       expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(
         {
           account,
@@ -2418,12 +2412,13 @@ describe("card operations", () => {
           signature: await Panda.signIssuerOp({ account, amount: BigInt(amount) * -10_000n, timestamp }, issuer),
           timestamp,
         },
-        "abcdef-123456",
+        webhook,
       );
       expect(response.status).toBe(200);
     });
 
     it("enqueues refunds", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2000;
       const id = "refund-enqueued";
       const createdAt = new Date().toISOString();
@@ -2432,6 +2427,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2452,7 +2448,7 @@ describe("card operations", () => {
 
       const timestamp =
         Math.floor(new Date(createdAt).getTime() / 1000) -
-        Number(BigInt(`0x${authorization.json.id.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n);
+        Number(BigInt(`0x${webhook.replaceAll(/[^0-9a-f]/g, "")}`) % 3600n);
       expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(
         {
           account,
@@ -2460,12 +2456,13 @@ describe("card operations", () => {
           signature: await Panda.signIssuerOp({ account, amount: BigInt(amount) * -10_000n, timestamp }, issuer),
           timestamp,
         },
-        "abcdef-123456",
+        webhook,
       );
       expect(response.status).toBe(200);
     });
 
     it("verifies panda signatures", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2000;
       const createdAt = new Date().toISOString();
 
@@ -2473,6 +2470,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2496,12 +2494,13 @@ describe("card operations", () => {
         },
       });
 
-      expect(refund.enqueue).toHaveBeenCalledOnce();
+      expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), webhook);
       expect(captureException).not.toHaveBeenCalled();
       expect(response.status).toBe(200);
     });
 
     it("captures invalid panda signatures and enqueues anyway", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2000;
       const createdAt = new Date().toISOString();
 
@@ -2509,6 +2508,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2532,7 +2532,7 @@ describe("card operations", () => {
         },
       });
 
-      expect(refund.enqueue).toHaveBeenCalledOnce();
+      expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), webhook);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ message: "invalid panda signature" }),
         { level: "error" },
@@ -2541,6 +2541,7 @@ describe("card operations", () => {
     });
 
     it("captures panda signatures without timestamp and enqueues anyway", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2000;
       const createdAt = new Date().toISOString();
 
@@ -2548,6 +2549,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2567,7 +2569,7 @@ describe("card operations", () => {
         },
       });
 
-      expect(refund.enqueue).toHaveBeenCalledOnce();
+      expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), webhook);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ message: "timestamp not found" }),
         { level: "error" },
@@ -2576,6 +2578,7 @@ describe("card operations", () => {
     });
 
     it("captures panda signature verification errors and enqueues anyway", async () => {
+      const webhook = crypto.randomUUID();
       const amount = 2000;
       const createdAt = new Date().toISOString();
 
@@ -2583,6 +2586,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2603,12 +2607,13 @@ describe("card operations", () => {
         },
       });
 
-      expect(refund.enqueue).toHaveBeenCalledOnce();
+      expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), webhook);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(Error), { level: "error" });
       expect(response.status).toBe(200);
     });
 
     it("enqueues partial captures", async () => {
+      const webhook = crypto.randomUUID();
       const id = "partial-enqueued";
       const createdAt = new Date().toISOString();
 
@@ -2616,6 +2621,7 @@ describe("card operations", () => {
         ...authorization,
         json: {
           ...authorization.json,
+          id: webhook,
           action: "completed",
           body: {
             ...authorization.json.body,
@@ -2636,7 +2642,7 @@ describe("card operations", () => {
 
       expect(refund.enqueue).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ account, amount: 50_000 }),
-        "abcdef-123456",
+        webhook,
       );
       expect(response.status).toBe(200);
     });
@@ -3474,6 +3480,7 @@ describe("card operations", () => {
       });
 
       it("partial-captures debit", async () => {
+        const webhook = crypto.randomUUID();
         const hold = 80;
         const capture = 40;
         const cardId = "partial-capture-debit";
@@ -3507,6 +3514,7 @@ describe("card operations", () => {
           ...authorization,
           json: {
             ...authorization.json,
+            id: webhook,
             action: "completed",
             body: {
               ...authorization.json.body,
@@ -3528,7 +3536,7 @@ describe("card operations", () => {
         expect(completeResponse.status).toBe(200);
         expect(refund.enqueue).toHaveBeenCalledWith(
           expect.objectContaining({ account, amount: (hold - capture) * 10_000 }),
-          "abcdef-123456",
+          webhook,
         );
 
         const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
@@ -3841,6 +3849,7 @@ describe("card updated", () => {
       ...cardUpdated,
       json: {
         ...cardUpdated.json,
+        id,
         body: { ...cardUpdated.json.body, id, status: "canceled", tokenWallets: ["Apple"], userId: "cred" },
       },
     });
@@ -3855,7 +3864,7 @@ describe("card updated", () => {
       event: "CardDeleted",
       properties: { source: null },
     });
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -3869,6 +3878,7 @@ describe("card updated", () => {
       ...cardUpdated,
       json: {
         ...cardUpdated.json,
+        id,
         body: { ...cardUpdated.json.body, id, status: "canceled", tokenWallets: ["Apple"], userId: "cred" },
       },
     });
@@ -3879,7 +3889,7 @@ describe("card updated", () => {
       database.query.cards.findFirst({ columns: { status: true }, where: eq(cards.id, id) }),
     ).resolves.toStrictEqual({ status: "DELETED" });
     expect(segment.track).not.toHaveBeenCalled();
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -3890,6 +3900,7 @@ describe("card updated", () => {
       ...cardUpdated,
       json: {
         ...cardUpdated.json,
+        id,
         body: { ...cardUpdated.json.body, id, status: "canceled", tokenWallets: ["Apple"], userId: "cred" },
       },
     });
@@ -3898,7 +3909,7 @@ describe("card updated", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     await expect(database.query.cards.findFirst({ where: eq(cards.id, id) })).resolves.toBeUndefined();
     expect(segment.track).not.toHaveBeenCalled();
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -3910,6 +3921,7 @@ describe("card updated", () => {
       ...cardUpdated,
       json: {
         ...cardUpdated.json,
+        id,
         body: { ...cardUpdated.json.body, id, status, tokenWallets: ["Apple"], userId: "cred" },
       },
     });
@@ -3920,7 +3932,7 @@ describe("card updated", () => {
       database.query.cards.findFirst({ columns: { status: true }, where: eq(cards.id, id) }),
     ).resolves.toStrictEqual({ status: "ACTIVE" });
     expect(segment.track).not.toHaveBeenCalled();
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 });
@@ -7485,10 +7497,12 @@ describe("webhooks", () => {
   });
 
   it("enqueues declined transaction webhooks", async () => {
+    const id = crypto.randomUUID();
     const response = await appClient.index.$post({
       ...authorization,
       json: {
         ...authorization.json,
+        id,
         action: "created",
         body: {
           ...authorization.json.body,
@@ -7504,15 +7518,17 @@ describe("webhooks", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, authorization.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
   it("enqueues negative amount transaction webhooks", async () => {
+    const id = crypto.randomUUID();
     const response = await appClient.index.$post({
       ...authorization,
       json: {
         ...authorization.json,
+        id,
         action: "created",
         body: {
           ...authorization.json.body,
@@ -7523,20 +7539,21 @@ describe("webhooks", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, authorization.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
   it("enqueues card updated webhooks", async () => {
+    const id = crypto.randomUUID();
     const response = await appClient.index.$post({
       ...cardUpdated,
-      json: { ...cardUpdated.json, body: { ...cardUpdated.json.body, tokenWallets: ["Apple"], userId: "cred" } },
+      json: { ...cardUpdated.json, id, body: { ...cardUpdated.json.body, tokenWallets: ["Apple"], userId: "cred" } },
     });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, cardUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -7562,15 +7579,16 @@ describe("webhooks", () => {
   });
 
   it("enqueues user updated webhooks", async () => {
+    const id = crypto.randomUUID();
     const response = await appClient.index.$post({
       ...userUpdated,
-      json: { ...userUpdated.json, body: { ...userUpdated.json.body, id: "cred" } },
+      json: { ...userUpdated.json, id, body: { ...userUpdated.json.body, id: "cred" } },
     });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, userUpdated.json.id);
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -8120,6 +8138,8 @@ vi.mock("debug", () => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+afterAll(() => Promise.all([refund.close(), hookQueue.close()]));
 
 function amountHash(amount: bigint) {
   return padHex(toHex(amount), { size: 32 });

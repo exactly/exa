@@ -3,7 +3,7 @@ import "../mocks/sardine";
 import "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureException, continueTrace, setUser, startSpan, withScope } from "@sentry/node";
+import { captureException, continueTrace, setUser, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents } from "bullmq";
 import { eq } from "drizzle-orm";
 import { env } from "node:process";
@@ -53,6 +53,7 @@ import { finished, tip } from "../redis";
 
 import type * as P from "../../utils/panda";
 import type * as W from "../../utils/wallet";
+import type * as H from "../../workers/hook/queue";
 import type createHook from "../../workers/hook/queue";
 import type { Job as Refund } from "../../workers/refund/job";
 import type * as C from "@exactly/common/generated/chain";
@@ -77,11 +78,10 @@ const refund = createRefund(redis);
 const queue = new Queue<Refund, void, "refund">("refund", { connection: bullmq });
 const events = new QueueEvents("refund", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 const webhooks = new Map<string, unknown>();
-const hook = vi.hoisted(() => ({
-  close: vi.fn<ReturnType<typeof createHook>["close"]>().mockResolvedValue(),
-  enqueue: vi.fn<ReturnType<typeof createHook>["enqueue"]>(),
-  ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
-}));
+const own = new Set<string>();
+const traces = new Set<string>();
+let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
+const hook = vi.hoisted(() => ({ enqueue: vi.fn<ReturnType<typeof createHook>["enqueue"]>().mockResolvedValue() }));
 const slot = keccak256(
   encodeAbiParameters(
     [{ type: "address" }, { type: "bytes32" }],
@@ -175,7 +175,6 @@ describe("refund worker", () => {
     const code = await anvilClient.getCode({ address: refunderAddress });
     if (!code) throw new Error("refunder not deployed");
     deployedRefunder = code;
-    await queue.drain(true);
     await Promise.all([
       anvilClient.setBalance({ address: refunder.address, value: 10n ** 24n }),
       anvilClient.setCode({ address: refunder.address, bytecode: "0x" }),
@@ -223,7 +222,7 @@ describe("refund worker", () => {
       anvilClient.setStorageAt({ address: refunderAddress, index: 0, value: padHex("0x0", { size: 32 }) }),
     ]);
     webhooks.clear();
-    mocks.getWebhook.mockReset().mockImplementation((id) => Promise.resolve(webhooks.get(id)));
+    mocks.getWebhook.mockReset().mockImplementation(lookup);
     mocks.getUser.mockReset().mockResolvedValue(user);
     mocks.getContracts.mockReset().mockResolvedValue([
       { chainId: optimismSepolia.id, contractVersion: 2, controllerAddress: account, proxyAddress: collateral },
@@ -236,9 +235,19 @@ describe("refund worker", () => {
       }),
     );
     vi.clearAllMocks();
-    await queue.drain(true);
-    await queue.clean(0, 1000, "completed");
-    await queue.clean(0, 1000, "failed");
+    own.clear();
+    traces.clear();
+    recorded = [];
+    const {
+      captureException: capture,
+      getActiveSpan,
+      spanToJSON,
+    } = await vi.importActual<typeof sentry>("@sentry/node");
+    vi.mocked(captureException).mockImplementation((...parameters) => {
+      const span = getActiveSpan();
+      recorded.push({ parameters, trace: span && spanToJSON(span).trace_id });
+      return capture(...parameters);
+    });
   });
 
   it("delegates the refunder on startup when needed", async () => {
@@ -310,7 +319,7 @@ describe("refund worker", () => {
     await jobFinished("wh-authorized");
     const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, "wh-authorized") });
 
-    expect(mocks.getWebhook).toHaveBeenCalledExactlyOnceWith("wh-authorized");
+    expect(mocks.getWebhook.mock.calls.filter(([id]) => own.has(id))).toStrictEqual([["wh-authorized"]]);
     expect(mocks.getUser).toHaveBeenCalledExactlyOnceWith("user");
     expect(mocks.getWithdrawal).toHaveBeenCalledExactlyOnceWith(1000, refunderAddress, refunder.address);
     expect(mocks.getContracts).toHaveBeenCalledExactlyOnceWith();
@@ -394,8 +403,7 @@ describe("refund worker", () => {
       expect.any(Function),
     );
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(continueTrace).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("appends overlapping attempts once", async () => {
@@ -434,7 +442,7 @@ describe("refund worker", () => {
       [rest.at(-1), attempts[1]?.body],
     ]);
 
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
     expect(sendPushNotification).toHaveBeenCalledTimes(2);
     for (const call of [1, 2]) {
       expect(sendPushNotification).toHaveBeenNthCalledWith(call, {
@@ -502,9 +510,14 @@ describe("refund worker", () => {
 
     await jobFinished("wh-mismatch");
 
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("transaction card mismatch"), {
-      level: "error",
-    });
+    expect(captures()).toStrictEqual([
+      [
+        new Error("transaction card mismatch"),
+        {
+          level: "error",
+        },
+      ],
+    ]);
     expect(failure).toStrictEqual(new Error("transaction card mismatch"));
     await expect(
       database.query.transactions.findFirst({ where: eq(transactions.id, "wh-mismatch") }),
@@ -650,7 +663,7 @@ describe("refund worker", () => {
     );
     expect(sendPushNotification).toHaveBeenCalledOnce();
     expect(track).toHaveBeenCalledOnce();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures notification errors", async () => {
@@ -662,8 +675,8 @@ describe("refund worker", () => {
 
     await jobFinished("wh-push-error", undefined, { amount: 20_000_000 });
 
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error);
+    await vi.waitUntil(() => captures().some(([captured]) => captured === error));
+    expect(captures()).toStrictEqual([[error]]);
     expect(track).toHaveBeenCalledOnce();
     expect(feedback).toHaveBeenCalledOnce();
   });
@@ -676,8 +689,8 @@ describe("refund worker", () => {
 
     await jobFinished("wh-feedback-error", undefined, { amount: 20_000_000 });
 
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    await vi.waitUntil(() => captures().some(([captured]) => captured === error));
+    expect(captures()).toStrictEqual([[error, { level: "error" }]]);
     expect(track).toHaveBeenCalledOnce();
   });
 
@@ -689,8 +702,8 @@ describe("refund worker", () => {
 
     await jobFinished("wh-partial-feedback-error");
 
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    await vi.waitUntil(() => captures().some(([captured]) => captured === error));
+    expect(captures()).toStrictEqual([[error, { level: "error" }]]);
     expect(track).toHaveBeenCalledOnce();
   });
 
@@ -702,16 +715,21 @@ describe("refund worker", () => {
 
     await jobFinished("wh-hook-error");
 
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
+    await vi.waitUntil(() => captures().some(([captured]) => captured === error));
     expect(hook.enqueue).toHaveBeenCalledExactlyOnceWith(
       { account, receipt: expect.anything() as unknown },
       "wh-hook-error",
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      level: "error",
-      tags: { queue: "hook", job: "hook" },
-      extra: { id: "wh-hook-error" },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        {
+          level: "error",
+          tags: { queue: "hook", job: "hook" },
+          extra: { id: "wh-hook-error" },
+        },
+      ],
+    ]);
     expect(sendPushNotification).toHaveBeenCalledOnce();
     expect(track).toHaveBeenCalledOnce();
   });
@@ -723,21 +741,22 @@ describe("refund worker", () => {
 
     await expect(result).rejects.toThrow("card not found");
     await vi.waitUntil(() =>
-      vi
-        .mocked(captureException)
-        .mock.calls.some(([captured]) => captured instanceof Error && captured.message === "card not found"),
+      captures().some(([captured]) => captured instanceof Error && captured.message === "card not found"),
     );
     expect(mocks.getUser).not.toHaveBeenCalled();
     expect(mocks.exaSend).not.toHaveBeenCalled();
     expect(hook.enqueue).not.toHaveBeenCalled();
     expect(sendPushNotification).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ message: "card not found" }), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "card not found", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-no-card", recipient: refunderAddress },
-    });
+    expect(captures()).toContainEqual([
+      expect.objectContaining({ message: "card not found" }),
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+        tags: { queue: "refund", job: "refund", "panda.reason": "card not found", "panda.reasonName": "Error" },
+        extra: { attempts: 1, id: "wh-no-card", recipient: refunderAddress },
+      },
+    ]);
   });
 
   it("fails without retries on amount mismatches", async () => {
@@ -761,17 +780,22 @@ describe("refund worker", () => {
         }) as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "amount mismatch" }), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: {
-        queue: "refund",
-        job: "refund",
-        "panda.reason": "amount mismatch",
-        "panda.reasonName": "UnrecoverableError",
-      },
-      extra: { attempts: 1, id: "wh-mismatch", recipient: refunderAddress },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "amount mismatch" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: {
+            queue: "refund",
+            job: "refund",
+            "panda.reason": "amount mismatch",
+            "panda.reasonName": "UnrecoverableError",
+          },
+          extra: { attempts: 1, id: "wh-mismatch", recipient: refunderAddress },
+        },
+      ],
+    ]);
     expect(scopeSetUser).toHaveBeenCalledExactlyOnceWith({ id: account });
   });
 
@@ -798,20 +822,22 @@ describe("refund worker", () => {
         }) as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "controller not found" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-        tags: {
-          queue: "refund",
-          job: "refund",
-          "panda.reason": "controller not found",
-          "panda.reasonName": "UnrecoverableError",
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "controller not found" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: {
+            queue: "refund",
+            job: "refund",
+            "panda.reason": "controller not found",
+            "panda.reasonName": "UnrecoverableError",
+          },
+          extra: { attempts: 1, id: "wh-no-controller", recipient: refunderAddress },
         },
-        extra: { attempts: 1, id: "wh-no-controller", recipient: refunderAddress },
-      },
-    );
+      ],
+    ]);
   });
 
   it.each([
@@ -843,20 +869,22 @@ describe("refund worker", () => {
         }) as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "withdrawal mismatch" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-        tags: {
-          queue: "refund",
-          job: "refund",
-          "panda.reason": "withdrawal mismatch",
-          "panda.reasonName": "UnrecoverableError",
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "withdrawal mismatch" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: {
+            queue: "refund",
+            job: "refund",
+            "panda.reason": "withdrawal mismatch",
+            "panda.reasonName": "UnrecoverableError",
+          },
+          extra: { attempts: 1, id: `wh-withdrawal-${field}`, recipient: refunderAddress },
         },
-        extra: { attempts: 1, id: `wh-withdrawal-${field}`, recipient: refunderAddress },
-      },
-    );
+      ],
+    ]);
   });
 
   it("fails on inactive users", async () => {
@@ -886,12 +914,15 @@ describe("refund worker", () => {
         } as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ message: "user is not active" }), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "user is not active", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-inactive", recipient: refunderAddress },
-    });
+    expect(captures()).toContainEqual([
+      expect.objectContaining({ message: "user is not active" }),
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+        tags: { queue: "refund", job: "refund", "panda.reason": "user is not active", "panda.reasonName": "Error" },
+        extra: { attempts: 1, id: "wh-inactive", recipient: refunderAddress },
+      },
+    ]);
   });
 
   it("skips side effects on replays", async () => {
@@ -917,7 +948,7 @@ describe("refund worker", () => {
     expect(sendPushNotification).not.toHaveBeenCalled();
     expect(track).not.toHaveBeenCalled();
     expect(feedback).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("fails without retries on expired signatures", async () => {
@@ -953,12 +984,17 @@ describe("refund worker", () => {
         } as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ContractFunctionExecutionError), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "Expired"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "Expired", "panda.reasonName": "Expired" },
-      extra: { attempts: 1, id: "wh-expired", recipient: refunderAddress },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        expect.any(ContractFunctionExecutionError),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "Expired"],
+          tags: { queue: "refund", job: "refund", "panda.reason": "Expired", "panda.reasonName": "Expired" },
+          extra: { attempts: 1, id: "wh-expired", recipient: refunderAddress },
+        },
+      ],
+    ]);
   });
 
   it("retries decoded reverts", async () => {
@@ -986,12 +1022,17 @@ describe("refund worker", () => {
         }) as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ContractFunctionExecutionError), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "MarketFrozen"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "MarketFrozen", "panda.reasonName": "MarketFrozen" },
-      extra: { attempts: 2, id: "wh-frozen", recipient: refunderAddress },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        expect.any(ContractFunctionExecutionError),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "MarketFrozen"],
+          tags: { queue: "refund", job: "refund", "panda.reason": "MarketFrozen", "panda.reasonName": "MarketFrozen" },
+          extra: { attempts: 2, id: "wh-frozen", recipient: refunderAddress },
+        },
+      ],
+    ]);
   });
 
   it("reports panda withdrawal reverts", async () => {
@@ -1006,15 +1047,17 @@ describe("refund worker", () => {
     await expect(result).rejects.toThrow(selector);
     expect(mocks.exaSend).toHaveBeenCalledOnce();
     expect(hook.enqueue).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ functionName: "withdrawAsset" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "refund.exhausted", selector],
-        tags: { queue: "refund", job: "refund", "panda.reason": selector, "panda.reasonName": selector },
-        extra: { attempts: 1, id: "wh-custody", recipient: refunderAddress },
-      },
-    );
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ functionName: "withdrawAsset" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", selector],
+          tags: { queue: "refund", job: "refund", "panda.reason": selector, "panda.reasonName": selector },
+          extra: { attempts: 1, id: "wh-custody", recipient: refunderAddress },
+        },
+      ],
+    ]);
   });
 
   it("retries invalid withdrawal signatures", async () => {
@@ -1034,20 +1077,22 @@ describe("refund worker", () => {
     expect(mocks.exaSend).toHaveBeenCalledTimes(2);
     expect(mocks.getWithdrawal).toHaveBeenCalledTimes(2);
     expect(hook.enqueue).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ functionName: "withdrawAsset" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "refund.exhausted", "InvalidSignature"],
-        tags: {
-          queue: "refund",
-          job: "refund",
-          "panda.reason": "InvalidSignature",
-          "panda.reasonName": "InvalidSignature",
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ functionName: "withdrawAsset" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "InvalidSignature"],
+          tags: {
+            queue: "refund",
+            job: "refund",
+            "panda.reason": "InvalidSignature",
+            "panda.reasonName": "InvalidSignature",
+          },
+          extra: { attempts: 2, id: "wh-invalid", recipient: refunderAddress },
         },
-        extra: { attempts: 2, id: "wh-invalid", recipient: refunderAddress },
-      },
-    );
+      ],
+    ]);
   });
 
   it("fails without retries on admin thresholds", async () => {
@@ -1076,20 +1121,22 @@ describe("refund worker", () => {
         }) as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ functionName: "withdrawAsset" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "refund.exhausted", "UnderAdminThreshold"],
-        tags: {
-          queue: "refund",
-          job: "refund",
-          "panda.reason": "UnderAdminThreshold",
-          "panda.reasonName": "UnderAdminThreshold",
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ functionName: "withdrawAsset" }),
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "UnderAdminThreshold"],
+          tags: {
+            queue: "refund",
+            job: "refund",
+            "panda.reason": "UnderAdminThreshold",
+            "panda.reasonName": "UnderAdminThreshold",
+          },
+          extra: { attempts: 1, id: "wh-threshold", recipient: refunderAddress },
         },
-        extra: { attempts: 1, id: "wh-threshold", recipient: refunderAddress },
-      },
-    );
+      ],
+    ]);
   });
 
   it("skips reverted receipts", async () => {
@@ -1128,12 +1175,17 @@ describe("refund worker", () => {
         } as unknown,
       }),
     );
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "tx reverted", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-reverted", recipient: refunderAddress },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: { queue: "refund", job: "refund", "panda.reason": "tx reverted", "panda.reasonName": "Error" },
+          extra: { attempts: 1, id: "wh-reverted", recipient: refunderAddress },
+        },
+      ],
+    ]);
   });
 
   it("fails when refund amount is not found", async () => {
@@ -1143,12 +1195,20 @@ describe("refund worker", () => {
 
     await expect(result).rejects.toThrow("refund amount not found");
     expect(mocks.exaSend).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ message: "refund amount not found" }), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "refund amount not found", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-missing", recipient: refunderAddress },
-    });
+    expect(captures()).toContainEqual([
+      expect.objectContaining({ message: "refund amount not found" }),
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+        tags: {
+          queue: "refund",
+          job: "refund",
+          "panda.reason": "refund amount not found",
+          "panda.reasonName": "Error",
+        },
+        extra: { attempts: 1, id: "wh-missing", recipient: refunderAddress },
+      },
+    ]);
   });
 
   it("fails when refund amount is not positive", async () => {
@@ -1190,7 +1250,7 @@ describe("refund worker", () => {
     await jobFinished("wh-retry", { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
     expect(mocks.exaSend).toHaveBeenCalledTimes(2);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures terminal failures", async () => {
@@ -1201,32 +1261,36 @@ describe("refund worker", () => {
     const result = jobFinished("wh-terminal", { removeOnFail: false });
 
     await expect(result).rejects.toThrow("refund failed");
-    await expect(queue.getFailedCount()).resolves.toBe(1);
     await expect(queue.getJobState("wh-terminal")).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob("wh-terminal");
     if (!job) throw new Error("job not found");
     expect(job.id).toBe("wh-terminal");
     expect(job.failedReason).toBe("refund failed");
     expect(job.attemptsMade).toBe(1);
     expect(job.stacktrace).toHaveLength(1);
     expect(hook.enqueue).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledWith(error, {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "refund failed", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-terminal", recipient: refunderAddress },
-    });
+    expect(captures()).toContainEqual([
+      error,
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+        tags: { queue: "refund", job: "refund", "panda.reason": "refund failed", "panda.reasonName": "Error" },
+        extra: { attempts: 1, id: "wh-terminal", recipient: refunderAddress },
+      },
+    ]);
     await job.remove();
   });
 
   it("captures panda webhook rejections", async () => {
-    mocks.getWebhook.mockRejectedValueOnce(new ServiceError("Panda", 502, "panda error"));
+    mocks.getWebhook.mockImplementation((id) =>
+      id === "wh-panda-down" ? Promise.reject(new ServiceError("Panda", 502, "panda error")) : lookup(id),
+    );
 
     const result = jobFinished("wh-panda-down");
 
     await expect(result).rejects.toThrow("panda error");
     expect(mocks.exaSend).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledWith(
+    expect(captures()).toContainEqual([
       expect.objectContaining({ name: "Panda502", message: "panda error", status: 502, cause: "panda error" }),
       {
         level: "fatal",
@@ -1234,22 +1298,27 @@ describe("refund worker", () => {
         tags: { queue: "refund", job: "refund", "panda.reason": "panda error", "panda.reasonName": "Panda502" },
         extra: { attempts: 1, id: "wh-panda-down", recipient: refunderAddress },
       },
-    );
+    ]);
   });
 
   it("captures non-error failures", async () => {
-    mocks.getWebhook.mockRejectedValueOnce("panda unavailable");
+    mocks.getWebhook.mockImplementation(
+      (id) => (id === "wh-non-error" ? Promise.reject("panda unavailable") : lookup(id)), // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+    );
 
     const result = jobFinished("wh-non-error");
 
     await expect(result).rejects.toBeDefined();
     expect(mocks.exaSend).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledWith(expect.anything(), {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "panda unavailable", "panda.reasonName": "Error" },
-      extra: { attempts: 1, id: "wh-non-error", recipient: refunderAddress },
-    });
+    expect(captures()).toContainEqual([
+      expect.anything(),
+      {
+        level: "fatal",
+        fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+        tags: { queue: "refund", job: "refund", "panda.reason": "panda unavailable", "panda.reasonName": "Error" },
+        extra: { attempts: 1, id: "wh-non-error", recipient: refunderAddress },
+      },
+    ]);
   });
 
   it("continues sentry traces", async () => {
@@ -1272,24 +1341,33 @@ describe("refund worker", () => {
 
   it("captures worker errors", () => {
     const error = new Error("worker error");
+    const before = recorded.length;
 
     worker.queue.emit("error", error);
 
-    expect(captureException).toHaveBeenCalledWith(error, { level: "error", tags: { queue: "refund" } });
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "refund" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
     const scopeSetUser = await spyScopeSetUser();
+    const before = recorded.length;
 
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(captureException).toHaveBeenCalledWith(error, {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: undefined, "panda.reason": "failed event error", "panda.reasonName": "Error" },
-      extra: { attempts: undefined, id: undefined, recipient: refunderAddress },
-    });
+    expect(recorded.slice(before).map(({ parameters }) => parameters)).toStrictEqual([
+      [
+        error,
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: { queue: "refund", job: undefined, "panda.reason": "failed event error", "panda.reasonName": "Error" },
+          extra: { attempts: undefined, id: undefined, recipient: refunderAddress },
+        },
+      ],
+    ]);
     expect(scopeSetUser).not.toHaveBeenCalled();
   });
 
@@ -1302,12 +1380,17 @@ describe("refund worker", () => {
 
     await expect(result).rejects.toThrow("intermediate failure");
     expect(mocks.exaSend).toHaveBeenCalledTimes(2);
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      level: "fatal",
-      fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
-      tags: { queue: "refund", job: "refund", "panda.reason": "intermediate failure", "panda.reasonName": "Error" },
-      extra: { attempts: 2, id: "wh-intermediate", recipient: refunderAddress },
-    });
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        {
+          level: "fatal",
+          fingerprint: ["{{ default }}", "refund.exhausted", "unknown"],
+          tags: { queue: "refund", job: "refund", "panda.reason": "intermediate failure", "panda.reasonName": "Error" },
+          extra: { attempts: 2, id: "wh-intermediate", recipient: refunderAddress },
+        },
+      ],
+    ]);
   });
 });
 
@@ -1345,13 +1428,22 @@ vi.mock("../../utils/panda", async (importOriginal) => {
   };
 });
 
-vi.mock("../../workers/hook/queue", () => ({
-  default: () => ({
-    close: () => Promise.resolve(hook.close()),
-    ready: () => Promise.resolve(hook.ready()),
-    enqueue: (...args: Parameters<ReturnType<typeof createHook>["enqueue"]>) => Promise.resolve(hook.enqueue(...args)),
-  }),
-}));
+vi.mock("../../workers/hook/queue", async (importOriginal) => {
+  const { default: create } = await importOriginal<typeof H>();
+  return {
+    default: (client: Parameters<typeof create>[0]) => {
+      const real = create(client);
+      return {
+        close: () => real.close(),
+        ready: () => real.ready(),
+        enqueue: async (...parameters: Parameters<typeof real.enqueue>) => {
+          await hook.enqueue(...parameters);
+          return real.enqueue(...parameters);
+        },
+      };
+    },
+  };
+});
 
 vi.mock("../../utils/wallet", async (importOriginal) => {
   const original = await importOriginal<typeof W>();
@@ -1470,26 +1562,43 @@ async function withdrawal(amount: bigint) {
 }
 
 async function jobFinished(id: string, options?: JobsOptions, data?: Partial<Refund>) {
+  own.add(id);
+  const trace =
+    data?.sentryTrace ??
+    (data?.sentryBaggage ? undefined : startSpan({ name: "test" }, (span) => spanToTraceHeader(span)));
+  traces.add(trace?.split("-")[0] ?? "");
   const result = finished(events, id);
   await queue.add(
     "refund",
-    { account, amount: 10_000_000, signature: "0x1234", timestamp: 1_700_000_000, ...data },
+    { account, amount: 10_000_000, signature: "0x1234", timestamp: 1_700_000_000, sentryTrace: trace, ...data },
     { attempts: 1, jobId: id, removeOnComplete: true, removeOnFail: true, ...options },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() =>
+      captures().some(([, context]) => (context as undefined | { extra?: { id?: string } })?.extra?.id === id),
+    );
     throw error;
   });
 }
 
+function captures() {
+  return recorded.filter(({ trace }) => trace && traces.has(trace)).map(({ parameters }) => parameters);
+}
+
+function lookup(id: string) {
+  return Promise.resolve(webhooks.get(id));
+}
+
 async function spyScopeSetUser() {
-  const { withScope: realWithScope } = await vi.importActual<typeof sentry>("@sentry/node");
+  const { getActiveSpan, spanToJSON, withScope: realWithScope } = await vi.importActual<typeof sentry>("@sentry/node");
   const scopeSetUser = vi.fn();
   vi.mocked(withScope).mockImplementation((_scopeOrCallback, _callback?) =>
     realWithScope((scope) => {
       const originalSetUser = scope.setUser.bind(scope);
       scope.setUser = (...args: Parameters<typeof scope.setUser>) => {
-        scopeSetUser(...args);
+        const span = getActiveSpan();
+        const trace = span && spanToJSON(span).trace_id;
+        if (!trace || traces.has(trace)) scopeSetUser(...args);
         return originalSetUser(...args);
       };
       return ((_callback ?? _scopeOrCallback) as NonNullable<typeof _callback>)(scope);
