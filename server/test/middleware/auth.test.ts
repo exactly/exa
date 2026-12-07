@@ -16,7 +16,11 @@ const app = new Hono().get(
     responses: {
       200: {
         description: "Credential",
-        content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
+        content: {
+          "application/json": {
+            schema: resolver(object({ authenticatedAt: string(), credentialId: string(), expires: number() })),
+          },
+        },
       },
     },
   }),
@@ -28,7 +32,11 @@ describe("auth middleware", () => {
     const expires = Date.now() + 60_000;
     const response = await request(`credential.${expires}`);
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: "credential", expires });
+    await expect(response.json()).resolves.toStrictEqual({
+      authenticatedAt: new Date(expires - AUTH_EXPIRY).toISOString(),
+      credentialId: "credential",
+      expires,
+    });
   });
 
   it("rejects expired cookie", async () => {
@@ -38,8 +46,12 @@ describe("auth middleware", () => {
   });
 
   it("accepts expiry issued by a server with a skewed clock", async () => {
-    const response = await request(`credential.${Date.now() + AUTH_EXPIRY + 5000}`);
+    const now = Date.now();
+    const response = await request(`credential.${now + AUTH_EXPIRY + 5000}`);
     expect(response.status).toBe(200);
+    const { authenticatedAt } = (await response.json()) as { authenticatedAt: string };
+    expect(Date.parse(authenticatedAt)).toBeGreaterThanOrEqual(now);
+    expect(Date.parse(authenticatedAt)).toBeLessThanOrEqual(Date.now());
   });
 
   it("rejects expiry beyond session lifetime", async () => {
@@ -71,7 +83,11 @@ describe("auth middleware", () => {
     const expires = Date.now() + 60_000;
     const response = await request(`a.1.${expires}`);
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: "a.1", expires });
+    await expect(response.json()).resolves.toStrictEqual({
+      authenticatedAt: new Date(expires - AUTH_EXPIRY).toISOString(),
+      credentialId: "a.1",
+      expires,
+    });
   });
 
   it("rejects non-numeric expiry", async () => {
