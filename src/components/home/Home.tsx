@@ -109,6 +109,7 @@ export default function Home() {
     chainId: chain.id,
     query: { enabled: !!account },
   });
+  const { deployed } = useDeployments(account);
   const deposits = useDeposits();
   const { portfolio, averageRate, allAssets, totalBalanceUSD, isPending } = usePortfolio({ deposits: deposits.data });
   const remoteChains = useMemo(
@@ -147,7 +148,7 @@ export default function Home() {
     refetch: refetchCard,
   } = useQuery<CardDetails>({
     queryKey: ["card", "details"],
-    enabled: !!account && !!bytecode,
+    enabled: deployed,
   });
   const { current, approved, requirement, refresh: refreshBusiness } = useBusiness();
   useFocusEffect(refreshBusiness);
@@ -228,9 +229,10 @@ export default function Home() {
       queryClient.invalidateQueries({ queryKey: balancesOptions(account).queryKey }),
       business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
       revalidateUnsupported(),
-      refreshNetworks(),
+      queryClient.invalidateQueries({ queryKey: ["deployed", account], predicate: ({ state }) => !!state.error }),
       account ? refetchBytecode() : undefined,
-      account && bytecode ? refetchPendingProposals() : undefined,
+      refreshNetworks(),
+      deployed ? refetchPendingProposals() : undefined,
     ]);
   useTabPress("index", () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -304,7 +306,7 @@ export default function Home() {
                   />
                 </AnimatedView>
               )}
-              {!business && isKYCApproved && !!bytecode && card === null && (
+              {!business && isKYCApproved && deployed && card === null && (
                 <InfoAlert
                   title={t("Your Exa Card is ready. Activate it to make your first purchase.")}
                   actionText={t("Activate Exa Card")}
@@ -324,7 +326,7 @@ export default function Home() {
                 <HomeActions deployed={!!bytecode} funded={funded} />
               </AnimatedView>
             </YStack>
-            {(card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
+            {(card ?? (!business && isKYCFetched && (!isKYCApproved || !deployed))) && (
               <View paddingHorizontal="s4" gap="s5">
                 {card && (
                   <CardStatus
@@ -380,8 +382,8 @@ export default function Home() {
                     }}
                   />
                 )}
-                {!business && isKYCFetched && (!isKYCApproved || !bytecode) && (
-                  <GettingStarted beginKYC={beginKYC} beginning={beginning} isDeployed={!!bytecode} kyc={kycStatus} />
+                {!business && isKYCFetched && (!isKYCApproved || !deployed) && (
+                  <GettingStarted beginKYC={beginKYC} beginning={beginning} isDeployed={deployed} kyc={kycStatus} />
                 )}
               </View>
             )}
