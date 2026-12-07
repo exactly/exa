@@ -31,7 +31,15 @@ env:
 - openLink: ${APP_ID}/e2e/session
 - assertVisible: .*"${output.credential}".*
 - openLink: ${APP_ID}
-- runFlow: ../subflows/swap.yaml
+- runFlow:
+    file: ../subflows/mint.yaml
+    env: { asset: USDC.e, to: "${output.account}", amount: "4", network: Anvil2 }
+- runScript:
+    file: ../dist/awaitDeployment.js
+    env: { account: "${output.account}", network: Anvil2 }
+- assertVisible: USDC.e on Anvil2
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- evalScript: ${output.dismissed = "USDC.e on Anvil2"}
 - tapOn: Swap
 - tapOn: { id: Select token, index: 0 }
 - tapOn: USDC.e
@@ -45,6 +53,8 @@ env:
     env: { network: Anvil2, to: "${output.account}", amount: "4" }
 - assertVisible: completed
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- runScript: { file: ../dist/awaitDeployment.js, env: { account: "${output.account}" } }
+- runFlow: ../subflows/swap.yaml
 - runFlow: ../subflows/assertOnboarding.yaml
 - runFlow:
     file: ../subflows/mint.yaml

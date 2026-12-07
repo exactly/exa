@@ -149,7 +149,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - tapOn: Home
 - runFlow:
-    when: { true: "${!!destination && to === output.account}" }
+    when: { true: "${!!destination && to === output.account && output.dismissed !== asset + ' on ' + destination}" }
     commands:
       - assertVisible: ${asset} on ${destination}
       - runFlow: { file: tapAria.yaml, env: { aria: Close } }
