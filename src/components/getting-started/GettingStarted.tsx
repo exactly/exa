@@ -5,8 +5,6 @@ import { useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack } from "tamagui";
 
-import { useBytecode } from "wagmi";
-
 import chain from "@exactly/common/generated/chain";
 
 import Step from "./Step";
@@ -19,6 +17,7 @@ import { newMessage, presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
+import useDeployments from "../../utils/useDeployments";
 import useKYC from "../../utils/useKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
 import IconButton from "../shared/IconButton";
@@ -30,10 +29,10 @@ import View from "../shared/View";
 export default function GettingStarted() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { address: account } = useAccount();
-  const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
+  const { address } = useAccount();
+  const { deployed } = useDeployments(address);
   const { status: kyc, error, isFetched } = useKYC();
-  const steps = useOnboardingSteps({ kyc, isDeployed: !!bytecode });
+  const steps = useOnboardingSteps({ kyc, isDeployed: deployed });
   const currentStep = steps.find(({ status }) => status === "pending");
   const done = !currentStep && kyc === "approved";
   const header = isFetched && !error ? currentStep : undefined;
