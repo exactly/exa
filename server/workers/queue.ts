@@ -23,6 +23,13 @@ export default function queue<Job extends Trace>(
     close: () => instance.close(),
     ready: (): Promise<unknown> => instance.waitUntilReady(),
     getJob: (id: string) => instance.getJob(id),
+    async promote(jobId: string) {
+      const job = await instance.getJob(jobId);
+      if (!job?.priority) return;
+      await job.changePriority({ priority: 0 }).catch(async (error: unknown) => {
+        if (await instance.getJob(jobId)) throw error;
+      });
+    },
     async enqueue(data: Payload<Job>, jobId: string, schedule?: { delay: number }) {
       await startSpan(
         { name, op: "queue.publish", attributes: { "messaging.destination.name": name } },

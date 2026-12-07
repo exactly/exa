@@ -187,10 +187,8 @@ export default function worker({
               { ...(job.data.chainId !== chain.id && { fees: "auto" as const }) },
             );
           }
-          await Promise.all(
-            job.data.accounts.map((account) =>
-              poke.enqueue({ ...account, chainId: job.data.chainId, origin: "allow" }),
-            ),
+          await poke.backfill(
+            job.data.accounts.map((account) => ({ ...account, chainId: job.data.chainId, origin: "allow" })),
           );
           return;
         }
@@ -221,6 +219,7 @@ export default function worker({
           salt: job.data.salt,
           source: job.data.source,
         });
+        await poke.promote(job.data);
       },
     }),
     () => allow.close(),

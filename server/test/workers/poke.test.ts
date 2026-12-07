@@ -274,12 +274,149 @@ describe("poke queue", () => {
     await Promise.all([current.remove(), mainnet.remove()]);
   });
 
+  it("publishes backfill poke jobs with low priority", async () => {
+    const other = createRequest();
+
+    await expect(poke.backfill([request, { ...other.request, assets: [token] }])).resolves.toBeUndefined();
+
+    const ids = [`${request.chainId}-${account}`, `${request.chainId}-${other.account}-${token}`];
+    const jobs = await Promise.all(
+      ids.map(async (id) => {
+        const job = await queue.getJob(id);
+        if (!job) throw new Error("job not found");
+        return job;
+      }),
+    );
+    expect(jobs.map((job) => job.id)).toStrictEqual(ids);
+    expect(jobs.map((job) => job.data)).toStrictEqual(
+      [request, { ...other.request, assets: [token] }].map((data) => ({
+        ...data,
+        sentryBaggage: expect.any(String) as string,
+        sentryTrace: expect.any(String) as string,
+      })),
+    );
+    expect(jobs.map((job) => job.opts.priority)).toStrictEqual([1, 1]);
+    await expect(Promise.all(jobs.map((job) => job.getState()))).resolves.toStrictEqual(["prioritized", "prioritized"]);
+    expect(captureException).not.toHaveBeenCalled();
+    await Promise.all(jobs.map((job) => job.remove()));
+  });
+
+  it("moves a waiting backfill poke ahead of backfills on promotion", async () => {
+    const [live, sibling] = [createRequest(), createRequest()];
+    const ids = [live, { account, request }, sibling].map((current) => `${current.request.chainId}-${current.account}`);
+    await poke.enqueue(live.request);
+    await poke.backfill([request, sibling.request]);
+    await poke.enqueue(request);
+
+    await expect(poke.promote(request)).resolves.toBeUndefined();
+
+    const jobs = await Promise.all(
+      ids.map(async (id) => {
+        const job = await queue.getJob(id);
+        if (!job) throw new Error("job not found");
+        return job;
+      }),
+    );
+    expect(jobs.map(({ priority }) => priority)).toStrictEqual([0, 0, 1]);
+    await expect(Promise.all(jobs.map((job) => job.getState()))).resolves.toStrictEqual([
+      "waiting",
+      "waiting",
+      "prioritized",
+    ]);
+    const waiting = await queue.getWaiting();
+    expect(waiting.map(({ id }) => id).filter((id) => id !== undefined && ids.includes(id))).toStrictEqual(
+      ids.slice(0, 2),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+    await Promise.all(jobs.map((job) => job.remove()));
+  });
+
+  it("leaves live pokes in place on promotion", async () => {
+    const live = createRequest();
+    const ids = [account, live.account].map((address) => `${request.chainId}-${address}`);
+    await poke.enqueue(request);
+    await poke.enqueue(live.request);
+
+    await expect(poke.promote(request)).resolves.toBeUndefined();
+
+    const waiting = await queue.getWaiting();
+    expect(waiting.map(({ id }) => id).filter((id) => id !== undefined && ids.includes(id))).toStrictEqual(ids);
+    await Promise.all(ids.map((id) => queue.remove(id)));
+  });
+
+  it("promotes only the backfill poke for the same assets", async () => {
+    const ids = [`${request.chainId}-${account}-${token}`, `${request.chainId}-${account}`];
+    await poke.backfill([{ ...request, assets: [token] }, request]);
+
+    await expect(poke.promote({ ...request, assets: [token] })).resolves.toBeUndefined();
+
+    const jobs = await Promise.all(
+      ids.map(async (id) => {
+        const job = await queue.getJob(id);
+        if (!job) throw new Error("job not found");
+        return job;
+      }),
+    );
+    expect(jobs.map(({ priority }) => priority)).toStrictEqual([0, 1]);
+    await expect(Promise.all(jobs.map((job) => job.getState()))).resolves.toStrictEqual(["waiting", "prioritized"]);
+    await Promise.all(jobs.map((job) => job.remove()));
+  });
+
+  it("skips promotion when the backfill poke finishes first", async () => {
+    await poke.backfill([request]);
+    const { changePriority } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    vi.spyOn(QueueJob.prototype, "changePriority").mockImplementationOnce(async function (this: QueueJob, options) {
+      await this.remove();
+      return changePriority.call(this, options);
+    });
+
+    await expect(poke.promote(request)).resolves.toBeUndefined();
+
+    await expect(queue.getJob(`${request.chainId}-${account}`)).resolves.toBeUndefined();
+  });
+
+  it("propagates promotion failures", async () => {
+    const error = new Error("promotion error");
+    await poke.backfill([request]);
+    vi.spyOn(QueueJob.prototype, "changePriority").mockRejectedValueOnce(error);
+
+    await expect(poke.promote(request)).rejects.toThrow(error);
+
+    await queue.remove(`${request.chainId}-${account}`);
+  });
+
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
 
     await expect(poke.enqueue(request)).rejects.toThrow(error);
 
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("pokes live accounts before backfills", async () => {
+    const deposit = parseEther("5");
+    const live = createRequest();
+    const first = `${request.chainId}-${live.account}`;
+    const second = `${request.chainId}-${account}`;
+    const ids = [first, second];
+    await Promise.all([live.account, account].map((address) => anvilClient.setBalance({ address, value: deposit })));
+    const active: string[] = [];
+    const listener = ({ jobId }: { jobId: string }) => {
+      if (ids.includes(jobId)) active.push(jobId);
+    };
+    events.on("active", listener);
+    const poked = Promise.all([finished(events, first), finished(events, second)]);
+    await poke.backfill([request]);
+    await poke.enqueue(live.request);
+
+    const consumer = pokeWorker({ bullmq, onesignal, poker, segment: createSegment("segment") });
+    await poked.finally(() => {
+      events.off("active", listener);
+      return consumer.close();
+    });
+
+    expect(active).toStrictEqual(ids);
     expect(captureException).not.toHaveBeenCalled();
   });
 });

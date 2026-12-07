@@ -46,9 +46,11 @@ import type * as C from "@exactly/common/generated/chain";
 const alchemy = createAlchemy("webhooks");
 const onesignal = createOnesignal("onesignal");
 const poke = {
+  backfill: vi.fn<ReturnType<typeof createPoke>["backfill"]>().mockResolvedValue(),
   close: vi.fn<ReturnType<typeof createPoke>["close"]>().mockResolvedValue(),
   ready: vi.fn<() => Promise<void>>().mockResolvedValue(),
   enqueue: vi.fn<ReturnType<typeof createPoke>["enqueue"]>().mockResolvedValue(),
+  promote: vi.fn<ReturnType<typeof createPoke>["promote"]>().mockResolvedValue(),
 };
 
 const activityHook = createHook();

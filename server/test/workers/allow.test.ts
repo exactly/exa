@@ -73,9 +73,11 @@ const salt = parse(Address, padHex("0x0", { size: 20 }));
 const request = { account, chainId: chain.id, factory, publicKey: "0x1234" as const, salt, source: null };
 const allow = createAllow(bullmq);
 const mocks = vi.hoisted(() => ({
+  backfillPoke: vi.fn<ReturnType<typeof createPoke>["backfill"]>(),
   closePoke: vi.fn<ReturnType<typeof createPoke>["close"]>(),
   createPoke: vi.fn<typeof createPoke>(),
   enqueuePoke: vi.fn<ReturnType<typeof createPoke>["enqueue"]>(),
+  promotePoke: vi.fn<ReturnType<typeof createPoke>["promote"]>(),
   readyPoke: vi.fn<ReturnType<typeof createPoke>["ready"]>(),
 }));
 
@@ -227,11 +229,17 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
+  mocks.backfillPoke.mockReset().mockResolvedValue();
   mocks.closePoke.mockReset().mockResolvedValue();
-  mocks.createPoke
-    .mockReset()
-    .mockReturnValue({ close: mocks.closePoke, enqueue: mocks.enqueuePoke, ready: mocks.readyPoke });
+  mocks.createPoke.mockReset().mockReturnValue({
+    backfill: mocks.backfillPoke,
+    close: mocks.closePoke,
+    enqueue: mocks.enqueuePoke,
+    promote: mocks.promotePoke,
+    ready: mocks.readyPoke,
+  });
   mocks.enqueuePoke.mockReset().mockResolvedValue();
+  mocks.promotePoke.mockReset().mockResolvedValue();
   await queue.drain(true);
   await queue.clean(0, 1000, "completed");
   await queue.clean(0, 1000, "failed");
@@ -396,20 +404,25 @@ describe("allow backfill", () => {
     );
     expect(batched.filter(({ account: current }) => [done, partner, pending].includes(current))).toStrictEqual([]);
     expect(batched.find(({ account: current }) => current === orphan)).toBeUndefined();
-    for (const [current, source] of [
-      [persona, null],
-      [sourced, "allow-client"],
-    ] as const) {
-      expect(mocks.enqueuePoke).toHaveBeenCalledWith({
-        account: current,
-        chainId: moonbeamDev.id,
-        factory,
-        origin: "allow",
-        publicKey: owners.get(current),
-        salt,
-        source,
-      });
-    }
+    expect(mocks.backfillPoke.mock.calls.flatMap(([poked]) => poked)).toStrictEqual(
+      expect.arrayContaining(
+        (
+          [
+            [persona, null],
+            [sourced, "allow-client"],
+          ] as const
+        ).map(([current, source]) => ({
+          account: current,
+          chainId: moonbeamDev.id,
+          factory,
+          origin: "allow",
+          publicKey: owners.get(current),
+          salt,
+          source,
+        })),
+      ),
+    );
+    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -625,6 +638,9 @@ describe("allow worker", () => {
       chainId: moonbeamDev.id,
       origin: "allow",
     });
+    expect(mocks.promotePoke).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ account: current, chainId: moonbeamDev.id }),
+    );
     expect(startSpan).toHaveBeenCalledWith(
       {
         forceTransaction: true,
@@ -671,8 +687,8 @@ describe("allow worker", () => {
     await expect(anvil2Client.getDelegation({ address: allower.address })).resolves.toBe(simple7702AccountAddress);
     await expect(allowed(fromBlock)).resolves.toStrictEqual([current, other]);
     expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil2);
-    expect(mocks.enqueuePoke.mock.calls).toStrictEqual(
-      [current, done, other].map((poked) => [{ ...request, account: poked, chainId: moonbeamDev.id, origin: "allow" }]),
+    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith(
+      [current, done, other].map((poked) => ({ ...request, account: poked, chainId: moonbeamDev.id, origin: "allow" })),
     );
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -689,12 +705,9 @@ describe("allow worker", () => {
 
     await expect(anvil2Client.getTransactionCount({ address: allower.address })).resolves.toBe(nonce + 1);
     await expect(allowlist(current)).resolves.toBe(allower.address);
-    expect(mocks.enqueuePoke).toHaveBeenCalledExactlyOnceWith({
-      ...request,
-      account: current,
-      chainId: moonbeamDev.id,
-      origin: "allow",
-    });
+    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith([
+      { ...request, account: current, chainId: moonbeamDev.id, origin: "allow" },
+    ]);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -710,7 +723,7 @@ describe("allow worker", () => {
 
     await expect(anvil2Client.getDelegation({ address: allower.address })).resolves.toBeUndefined();
     await expect(allowlist(current)).resolves.toBe(zeroAddress);
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
+    expect(mocks.backfillPoke).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("allower not delegated"), {
       extra: { account: undefined, attempts: 1, id: [moonbeamDev.id, keccak256(current)].join("-") },
       level: "error",
@@ -726,12 +739,9 @@ describe("allow worker", () => {
     await batchFinished([current]);
 
     await expect(anvil2Client.getTransactionCount({ address: allower.address })).resolves.toBe(nonce);
-    expect(mocks.enqueuePoke).toHaveBeenCalledExactlyOnceWith({
-      ...request,
-      account: current,
-      chainId: moonbeamDev.id,
-      origin: "allow",
-    });
+    expect(mocks.backfillPoke).toHaveBeenCalledExactlyOnceWith([
+      { ...request, account: current, chainId: moonbeamDev.id, origin: "allow" },
+    ]);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -739,7 +749,7 @@ describe("allow worker", () => {
     await batchFinished([random()], chain.id);
 
     expect(wallet).toHaveBeenCalledExactlyOnceWith(allower, anvil);
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
+    expect(mocks.backfillPoke).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -757,7 +767,7 @@ describe("allow worker", () => {
     }
 
     await expect(allowlist(current)).resolves.toBe(zeroAddress);
-    expect(mocks.enqueuePoke).not.toHaveBeenCalled();
+    expect(mocks.backfillPoke).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledTimes(3);
     expect(captureException).toHaveBeenCalledWith(
