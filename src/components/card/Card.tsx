@@ -11,9 +11,8 @@ import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui"
 import { startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { CancelledError, useMutation, useQuery } from "@tanstack/react-query";
-import { useBytecode } from "wagmi";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 
 import CardDetails from "./CardDetails";
 import CardDisclaimer from "./CardDisclaimer";
@@ -33,6 +32,7 @@ import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
 import { Hash } from "../../generated/icons/Hash";
 import { Snowflake } from "../../generated/icons/Snowflake";
+import deployedOptions from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
 import { presentArticle } from "../../utils/intercom";
 import { refreshNetworks } from "../../utils/networkOptions";
@@ -53,6 +53,7 @@ import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useBusiness from "../../utils/useBusiness";
 import useCardLimit from "../../utils/useCardLimit";
+import useDeployments from "../../utils/useDeployments";
 import useExaPlugin from "../../utils/useExaPlugin";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
@@ -110,15 +111,7 @@ export default function Card() {
   const { increase, limit, spent, pending, processing, period } = useCardLimit(cardDetails, !!cardDetails);
 
   const { address } = useAccount();
-  const {
-    data: bytecode,
-    isSuccess: isBytecodeFetched,
-    refetch: refetchBytecode,
-  } = useBytecode({
-    address,
-    chainId: chain.id,
-    query: { enabled: !!address },
-  });
+  const { deployed, deployedChains } = useDeployments(address);
   const { approved: isKYCApproved, review: isKYCInReview, isFetched: isKYCFetched } = useKYC();
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
 
@@ -140,7 +133,8 @@ export default function Card() {
       queryClient.invalidateQueries({ queryKey: ["kyc", "cardLimit"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
       business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
-      address ? refetchBytecode() : undefined,
+      queryClient.invalidateQueries({ queryKey: ["deployed", address], predicate: ({ state }) => state.data !== true }),
+      queryClient.invalidateQueries({ queryKey: ["getBytecode"] }),
       address && credential ? refetchPlugin() : undefined,
       refreshNetworks(),
     ]);
@@ -181,22 +175,28 @@ export default function Card() {
         else errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
         return;
       }
-      if (!cardDetails) {
-        const {
-          data: code,
-          isSuccess,
-          error,
-        } = await startSpan({ name: "card.account", op: "card.account", parentSpan: root }, () => refetchBytecode());
-        if (!code) {
+      if (!cardDetails && !deployed) {
+        const checks = [...chains.keys()].map((id) =>
+          queryClient.fetchQuery({ ...deployedOptions(address, id), staleTime: 0 }),
+        );
+        if (
+          !(await startSpan({ name: "card.account", op: "card.account", parentSpan: root }, () =>
+            Promise.any(
+              checks.map((check) =>
+                check.then((isDeployed) => isDeployed || Promise.reject(new Error("not deployed"))),
+              ),
+            ).catch(() => false),
+          ))
+        ) {
+          const failed = await Promise.allSettled(checks).then((results) =>
+            results.find((result) => result.status === "rejected"),
+          );
           root
             ?.setAttribute("card.exit", "no account")
-            .setStatus({ code: 2, message: isSuccess ? "failed_precondition" : "internal_error" })
+            .setStatus({ code: 2, message: failed ? "internal_error" : "failed_precondition" })
             .end();
-          if (isSuccess) {
-            router.push("/(main)/getting-started");
-          } else {
-            errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
-          }
+          if (failed) errorToast(failed.reason, t("An error occurred. Please try again later."), { duration: 1000 });
+          else router.push("/(main)/getting-started");
           return;
         }
       }
@@ -454,7 +454,7 @@ export default function Card() {
                   isKYCFetched &&
                   !isKYCInReview &&
                   !cardDetails &&
-                  ((isBytecodeFetched && !bytecode) || !isKYCApproved) && (
+                  ((!deployed && deployedChains.size === chains.size) || !isKYCApproved) && (
                     <InfoAlert
                       title={t("Your card is awaiting activation. Follow the steps to enable it.")}
                       actionText={t("Get started")}
