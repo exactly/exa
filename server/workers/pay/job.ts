@@ -1,7 +1,7 @@
 import { digits, is, object, pipe, string } from "valibot";
 import { parseUnits } from "viem";
 
-import type { default as createManteca, payCurrencies } from "../../utils/ramps/manteca";
+import type createManteca from "../../utils/ramps/manteca";
 import type { Address } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
 
@@ -13,7 +13,7 @@ export type Job = {
   account: Address;
   amount?: string;
   code: string;
-  currency?: (typeof payCurrencies)[number];
+  currency?: string;
   expireAt?: null | string;
   missing?: boolean;
   refunded?: boolean;
