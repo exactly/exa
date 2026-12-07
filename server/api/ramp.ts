@@ -1,4 +1,4 @@
-import { captureException, getActiveSpan, setUser } from "@sentry/core";
+import { captureException, getActiveSpan, getRootSpan, logger, setUser } from "@sentry/core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
@@ -32,6 +32,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 import { canRetry } from "./kyc";
 import { credentials } from "../database/schema";
 import { BusinessApplicationError } from "../utils/panda";
+import { sendPayRoot } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
   getAllowedMantecaIds,
@@ -698,6 +699,16 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           if (parseUnits(lock.paymentAgainstAmount, 8) < parseUnits(min, 8)) {
             return c.json({ code: Manteca.ErrorCodes.INVALID_ORDER_SIZE }, 400);
           }
+          const attributes = {
+            "pay.code": lock.code,
+            "pay.asset": asset,
+            "pay.amount": lock.paymentAssetAmount,
+            "pay.usdc": lock.paymentAgainstAmount,
+            "pay.expiry": lock.expireAt,
+          };
+          const active = getActiveSpan();
+          sendPayRoot(lock.code, active && getRootSpan(active), attributes);
+          logger.info("pay lock", attributes);
           return c.json(
             {
               code: lock.code,

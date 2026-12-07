@@ -1,4 +1,4 @@
-import { captureException } from "@sentry/core";
+import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import {
   array,
   boolean,
@@ -1127,7 +1127,16 @@ export async function pay(
     userOpHash: Hash;
   },
 ) {
-  if (!success) return { code: ErrorCodes.INVALID_PAYMENT };
+  function outcome(cause: string, code?: string) {
+    const span = getActiveSpan();
+    span?.setAttribute("pay.outcome", cause);
+    span?.setStatus({ code: SPAN_STATUS_ERROR, message: "failed_precondition" });
+    logger.warn("pay not executed", { "pay.code": code, "pay.userOpHash": userOpHash, "pay.outcome": cause });
+  }
+  if (!success) {
+    outcome("reverted");
+    return { code: ErrorCodes.INVALID_PAYMENT };
+  }
   const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }).filter(
     ({ address, args }) =>
       isAddressEqual(address, marketUSDCAddress) &&
@@ -1141,6 +1150,7 @@ export async function pay(
   const tags = { refund: refund ? "automatic" : "manual", userOpHash };
   const code = decodeNonceKey(nonce);
   if (!code) {
+    outcome("unlocked");
     if (paid > 0n) {
       captureException(new Error("usdc sent to settlement without pay lock"), {
         level: "error",
@@ -1168,6 +1178,7 @@ export async function pay(
         },
       });
     }
+    outcome(lock === null ? "expired" : "lock", code);
     return { code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
@@ -1175,6 +1186,7 @@ export async function pay(
     ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
   )?.value;
   if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
+    outcome("payer", code);
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
         level: refund ? "info" : "error",
@@ -1199,6 +1211,7 @@ export async function pay(
     .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
     .reduce((total, { args }) => total + args.assets, 0n);
   if (assets * 100n < parseUnits(lock.paymentAgainstAmount, 8)) {
+    outcome("amount", code);
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
         level: refund ? "info" : "error",
@@ -1233,6 +1246,7 @@ export async function pay(
       throw error;
     }
     const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
+    outcome("rejected", code);
     captureException(error, {
       level: "error",
       tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },

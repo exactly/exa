@@ -1,7 +1,7 @@
-import { captureEvent, captureException, setTag, setUser, withScope } from "@sentry/node";
+import { captureEvent, captureException, logger, setTag, setUser, withScope } from "@sentry/node";
 import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
-import { isAddressEqual, parseEventLogs, parseUnits } from "viem";
+import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
@@ -36,12 +36,19 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       });
     },
     name,
-    async process(job, _, token) {
+    async process(job, span, token) {
       const data = v.safeParse(Check, { ...job.data, userOpHash: job.id });
       if (!data.success) {
         throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(data.issues) });
       }
       const { account, code, expireAt, refunded, timestamp, userOpHash } = data.output;
+      const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
+      span.setAttributes({
+        ...attributes,
+        "pay.refunded": Boolean(refunded),
+        "pay.toppedUp": Boolean(job.data.toppedUp),
+        "pay.synthetic": job.data.synthetic,
+      });
       setUser({ id: account });
       setTag("userOpHash", userOpHash);
       let throttled = false;
@@ -235,6 +242,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             });
           if (withdraw.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
           await job.updateData({ ...job.data, currency, refunded: true });
+          span.setAttributes({ "pay.refund": withdraw.id, "pay.refunded": true });
+          logger.info("pay refund sent", { ...attributes, "pay.refund": withdraw.id, "pay.amount": withdraw.amount });
           captureEvent({
             message: "PayRefund",
             level: "warning",
@@ -264,7 +273,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       async function topUp(value: bigint, asset: (typeof PayCurrency)[number]) {
         if (job.data.toppedUp) return;
         await manteca.topUp(userOpHash, value, asset).then(
-          () => job.updateData({ ...job.data, toppedUp: true }),
+          () => {
+            span.setAttribute("pay.toppedUp", true);
+            logger.info("pay top up sent", { ...attributes, "pay.amount": formatUnits(value, 6) });
+            return job.updateData({ ...job.data, toppedUp: true });
+          },
           async (error: unknown) => {
             await job.updateData({ ...job.data, toppedUp: false });
             if (error instanceof Error && error.message === ErrorCodes.DUPLICATE_REQUEST) {
@@ -295,11 +308,16 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           return true;
         }
         if (current.status === "CANCELLED") return false;
-        if (current.status === "COMPLETED") return true;
+        if (current.status === "COMPLETED") {
+          span.setAttributes({ "pay.synthetic": current.id, "pay.outcome": "completed" });
+          logger.info("pay completed", { ...attributes, "pay.synthetic": current.id });
+          return true;
+        }
         return later("pay synthetic pending");
       }
 
       async function later(reason: string): Promise<never> {
+        span.setAttribute("pay.wait", reason);
         if (expired()) throw new UnrecoverableError(reason);
         await job.moveToDelayed(Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
         throw new DelayedError();

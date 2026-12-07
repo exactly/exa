@@ -4,7 +4,9 @@ import {
   captureException,
   continueTrace,
   getActiveSpan,
+  getRootSpan,
   getTraceData,
+  logger,
   SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
   setExtra,
@@ -63,6 +65,7 @@ import t, { f } from "../i18n";
 import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
+import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
 import { decodeNonceKey, pay, RefundCurrency } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
@@ -359,74 +362,109 @@ export default function hook({
                     sent.some(({ receiver }) => settlements?.[asset]?.includes(receiver)),
                   );
                   const refundable: readonly Address[] = (currency && settlements?.[currency]) ?? [];
-                  let queued = false;
-                  let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
-                  if (args.success && code) {
-                    lock = manteca.getPaymentLock(code);
-                    queued = await checks
-                      .enqueue(
-                        {
-                          account: sender,
-                          ...(await lock.then(
-                            (current) => ({ expireAt: current?.expireAt ?? null }),
-                            () => undefined,
-                          )),
-                          ...(RefundCurrency.some((asset) => settlements?.[asset]) && {
-                            amount: String(
-                              sent
-                                .filter(({ receiver }) => refundable.includes(receiver))
-                                .reduce((total, { assets }) => total + BigInt(assets), 0n),
-                            ),
-                          }),
-                          ...(settlements && {
-                            withdraws: sent.filter(({ receiver }) =>
-                              Object.values(settlements).flat().includes(receiver),
-                            ),
-                          }),
-                          code,
-                          timestamp,
+                  if (!(args.success && code) && !settlements) continue;
+                  const active = getActiveSpan();
+                  const request = active && getRootSpan(active);
+                  await inPayTrace(code, () =>
+                    startSpan(
+                      {
+                        name: "pay execute",
+                        op: "pay.execute",
+                        attributes: {
+                          "pay.code": code,
+                          "pay.userOpHash": args.userOpHash,
+                          "pay.hash": hash,
+                          "pay.block": Number(number),
+                          "pay.latency": Date.now() - timestamp * 1000,
+                          "pay.currency": currency,
+                          "pay.paid": String(
+                            sent
+                              .filter(
+                                ({ receiver }) => settlements && Object.values(settlements).flat().includes(receiver),
+                              )
+                              .reduce((total, { assets }) => total + BigInt(assets), 0n),
+                          ),
                         },
-                        args.userOpHash,
-                        Math.max(0, (timestamp + 900) * 1000 - Date.now()),
-                      )
-                      .then(
-                        () => true,
-                        (error: unknown) => {
-                          failures.push(error);
-                          captureException(error, {
-                            tags: { userOpHash: args.userOpHash },
-                            level: "error",
-                            contexts: { payment: { account: sender, userOpHash: args.userOpHash, code } },
+                        links: linked(request, "request"),
+                      },
+                      async (span) => {
+                        request?.addLink({ context: span.spanContext(), attributes: { "sentry.link.type": "pay" } });
+                        let queued = false;
+                        let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
+                        if (args.success && code) {
+                          lock = manteca.getPaymentLock(code);
+                          queued = await checks
+                            .enqueue(
+                              {
+                                account: sender,
+                                ...(await lock.then(
+                                  (current) => ({ expireAt: current?.expireAt ?? null }),
+                                  () => undefined,
+                                )),
+                                ...(RefundCurrency.some((asset) => settlements?.[asset]) && {
+                                  amount: String(
+                                    sent
+                                      .filter(({ receiver }) => refundable.includes(receiver))
+                                      .reduce((total, { assets }) => total + BigInt(assets), 0n),
+                                  ),
+                                }),
+                                ...(settlements && {
+                                  withdraws: sent.filter(({ receiver }) =>
+                                    Object.values(settlements).flat().includes(receiver),
+                                  ),
+                                }),
+                                code,
+                                timestamp,
+                              },
+                              args.userOpHash,
+                              Math.max(0, (timestamp + 900) * 1000 - Date.now()),
+                            )
+                            .then(
+                              () => true,
+                              (error: unknown) => {
+                                failures.push(error);
+                                captureException(error, {
+                                  tags: { userOpHash: args.userOpHash },
+                                  level: "error",
+                                  contexts: { payment: { account: sender, userOpHash: args.userOpHash, code } },
+                                });
+                                return false;
+                              },
+                            );
+                        }
+                        if (!settlements) return;
+                        const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
+                        span.setAttribute("pay.refund", refund ? "automatic" : "manual");
+                        await Promise.resolve(lock)
+                          .then((current) =>
+                            pay(manteca, persona, credential.id, {
+                              ...args,
+                              lock: current,
+                              sender,
+                              settlements,
+                              logs: events,
+                              refund,
+                            }),
+                          )
+                          .then(async (result) => {
+                            if (!("id" in result)) return;
+                            span.setAttributes({ "pay.outcome": "executed", "pay.synthetic": result.id });
+                            logger.info("pay executed", { "pay.code": code, "pay.userOpHash": args.userOpHash });
+                            const job = await checks.getJob(args.userOpHash);
+                            await job?.updateData({ ...job.data, synthetic: result.id });
+                          })
+                          .catch((error: unknown) => {
+                            span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
+                            failures.push(error);
+                            captureException(error, {
+                              tags: { userOpHash: args.userOpHash },
+                              level: "error",
+                              contexts: { payment: { account: args.sender, userOpHash: args.userOpHash, code } },
+                            });
                           });
-                          return false;
-                        },
-                      );
-                  }
-                  if (!settlements) continue;
-                  await Promise.resolve(lock)
-                    .then((current) =>
-                      pay(manteca, persona, credential.id, {
-                        ...args,
-                        lock: current,
-                        sender,
-                        settlements,
-                        logs: events,
-                        refund: queued && sent.some(({ receiver }) => refundable.includes(receiver)),
-                      }),
-                    )
-                    .then(async (result) => {
-                      if (!("id" in result)) return;
-                      const job = await checks.getJob(args.userOpHash);
-                      await job?.updateData({ ...job.data, synthetic: result.id });
-                    })
-                    .catch((error: unknown) => {
-                      failures.push(error);
-                      captureException(error, {
-                        tags: { userOpHash: args.userOpHash },
-                        level: "error",
-                        contexts: { payment: { account: args.sender, userOpHash: args.userOpHash, code } },
-                      });
-                    });
+                      },
+                    ),
+                  );
                 }
               }
               if (!settlements) return;

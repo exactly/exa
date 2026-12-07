@@ -1,5 +1,14 @@
 import { vValidator } from "@hono/valibot-validator";
-import { captureEvent, captureException, setUser } from "@sentry/core";
+import {
+  captureEvent,
+  captureException,
+  getActiveSpan,
+  getRootSpan,
+  logger,
+  setHttpStatus,
+  setUser,
+  startInactiveSpan,
+} from "@sentry/core";
 import createDebug from "debug";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -32,6 +41,7 @@ import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
+import { inPayTrace, linked } from "../utils/payTrace";
 import {
   CompanyUser,
   ErrorCodes,
@@ -232,10 +242,71 @@ export default function hook({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
+  const checks = new WeakMap<object, ReturnType<typeof pay.getJob>>();
   const app = new Hono().post(
     "/",
     headerValidator(mantecaWebhookKey),
     vValidator("json", Payload, validatorHook({ code: "bad manteca", status: 200, debug })),
+    async (c, next) => {
+      const payload = c.req.valid("json");
+      const traced =
+        payload.event === "PAYMENT_REFUND"
+          ? { reference: payload.data.paymentExternalId, status: undefined }
+          : payload.event === "WITHDRAW_STATUS_UPDATE" ||
+              payload.event === "SYNTHETIC_STATUS_UPDATE" ||
+              payload.event === "ORDER_STATUS_UPDATE"
+            ? { reference: payload.data.externalId, status: payload.data.status }
+            : undefined;
+      const userOpHash = traced?.reference?.replace(/^(?:refund|topup)-/, "").toLowerCase();
+      if (!userOpHash || !isHash(userOpHash)) return next();
+      const start = Date.now();
+      const check = pay.getJob(userOpHash);
+      checks.set(c, check);
+      const lookup: { done: boolean; job?: Awaited<typeof check> } = { done: false };
+      const read = check.then(
+        (job) => Object.assign(lookup, { done: true, job }),
+        () => Object.assign(lookup, { done: true }),
+      );
+      const active = getActiveSpan();
+      const request = active && getRootSpan(active);
+      await next();
+      const end = Date.now();
+      const status = c.res.status;
+      function send(job: Awaited<typeof check>, linkBack: boolean) {
+        const code = job?.data.code;
+        if (!code) return;
+        const attributes = {
+          "pay.code": code,
+          "pay.userOpHash": userOpHash,
+          "pay.event": payload.event,
+          "pay.status": traced?.status,
+        };
+        inPayTrace(code, () => {
+          const span = startInactiveSpan({
+            name: "pay webhook",
+            op: "pay.webhook",
+            startTime: start,
+            attributes,
+            links: linked(request, "request"),
+          });
+          if (linkBack) request?.addLink({ context: span.spanContext(), attributes: { "sentry.link.type": "pay" } });
+          setHttpStatus(span, status);
+          span.end(end);
+          logger.info("pay webhook", attributes);
+        });
+      }
+      if (!lookup.done) {
+        read
+          .then(() => send(lookup.job, false))
+          .catch((error: unknown) => captureException(error, { level: "warning" }));
+        return;
+      }
+      try {
+        send(lookup.job, true);
+      } catch (error: unknown) {
+        captureException(error, { level: "warning" });
+      }
+    },
     async (c) => {
       const payload = c.req.valid("json");
 
@@ -277,7 +348,7 @@ export default function hook({
             Promise.all([
               within("withdraw", manteca.getRefund(userOpHash)),
               within("synthetic", manteca.getSynthetic(userOpHash)),
-              within("check", pay.getJob(userOpHash)),
+              within("check", Promise.resolve(checks.get(c))),
             ]).then(async ([withdraw, synthetic, check]) => ({
               withdraw,
               synthetic,

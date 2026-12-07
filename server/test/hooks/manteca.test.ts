@@ -4,8 +4,18 @@ import sardineCustomer from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureEvent, captureException, setUser } from "@sentry/core";
+import {
+  captureEvent,
+  captureException,
+  getClient,
+  logger,
+  setUser,
+  spanToJSON,
+  startSpan,
+  type Span,
+} from "@sentry/core";
 import { testClient } from "hono/testing";
+import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
 import { v5 } from "uuid";
 import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
@@ -179,6 +189,277 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+  });
+
+  describe("pay trace", () => {
+    const code = randomUUID();
+    const traceId = code.replaceAll("-", "");
+    const reference = padHex("0x7ace", { size: 32 });
+    const withdraw = {
+      event: "WITHDRAW_STATUS_UPDATE",
+      data: {
+        amount: "1.0",
+        asset: "USDC",
+        creationTime: "2026-11-24T10:04:20.034-03:00",
+        destination: account,
+        externalId: `refund-${reference}`,
+        filledAmount: "1.0",
+        id: "6b058b534f2bf5256e10c47f",
+        legalEntity: "WALLET_ARG",
+        network: "BASE",
+        numberId: "100071577",
+        status: "EXECUTED",
+        updatedAt: "2026-11-24T10:04:36.172-03:00",
+        userExternalId: "Exactly-argentina",
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+      },
+    };
+
+    const refund = {
+      event: "PAYMENT_REFUND",
+      data: {
+        amount: "5000.00",
+        asset: "ARS",
+        partial: false,
+        paymentExternalId: reference,
+        paymentNumberId: "98765",
+        refundReason: "Refund",
+        refundedAt: "2026-02-21T15:35:00.000Z",
+        userId: "64a1b2c3d4e5f6a7b8c9d0e2",
+        userNumberId: "12345",
+      },
+    };
+
+    afterEach(() => pay.getJob(reference).then((job) => job?.remove()));
+
+    it("sends a webhook of a payment in the trace of its lock code", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: reference, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const [request, status] = await startSpan({ name: "manteca request" }, async (span) => {
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(update) },
+          json: update as never,
+        });
+        return [span, response.status] as const;
+      });
+      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook"));
+      off?.();
+
+      expect(status).toBe(200);
+      const webhook = ended.find((span) => spanToJSON(span).description === "pay webhook");
+      expect(webhook && spanToJSON(webhook)).toMatchObject({
+        trace_id: traceId,
+        parent_span_id: traceId.slice(16),
+        op: "pay.webhook",
+        data: expect.objectContaining({
+          "pay.code": code,
+          "pay.userOpHash": reference,
+          "pay.event": "SYNTHETIC_STATUS_UPDATE",
+          "pay.status": "COMPLETED",
+          "http.response.status_code": 200,
+        }) as unknown,
+        links: [
+          {
+            trace_id: request.spanContext().traceId,
+            span_id: request.spanContext().spanId,
+            sampled: true,
+            attributes: { "sentry.link.type": "request" },
+          },
+        ],
+      });
+      expect(logger.info).toHaveBeenCalledWith("pay webhook", {
+        "pay.code": code,
+        "pay.userOpHash": reference,
+        "pay.event": "SYNTHETIC_STATUS_UPDATE",
+        "pay.status": "COMPLETED",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ name: "MethodNotFoundRpcError" }),
+        { level: "warning" },
+      );
+    });
+
+    it("answers a webhook of a payment before a slow check read and sends its span after", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const read = Promise.withResolvers<boolean>();
+      interceptJobRead(reference, (job) => read.promise.then(job));
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const [request, status] = await startSpan({ name: "manteca request" }, async (span) => {
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(withdraw) },
+          json: withdraw as never,
+        });
+        return [span, response.status] as const;
+      });
+      const answered = ended.map((span) => spanToJSON(span).description);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5000);
+      read.resolve(true);
+      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook"));
+      clock.mockRestore();
+      off?.();
+
+      expect(status).toBe(200);
+      expect(answered).not.toContain("pay webhook");
+      const webhook = ended.map((span) => spanToJSON(span)).find(({ description }) => description === "pay webhook");
+      expect(webhook).toMatchObject({
+        trace_id: traceId,
+        parent_span_id: traceId.slice(16),
+        data: expect.objectContaining({ "pay.event": "WITHDRAW_STATUS_UPDATE", "pay.status": "EXECUTED" }) as unknown,
+        links: [
+          {
+            trace_id: request.spanContext().traceId,
+            span_id: request.spanContext().spanId,
+            sampled: true,
+            attributes: { "sentry.link.type": "request" },
+          },
+        ],
+      });
+      expect(webhook?.timestamp).toBeLessThanOrEqual(now / 1000);
+      expect((webhook?.timestamp ?? Infinity) - (webhook?.start_timestamp ?? 0)).toBeLessThan(1);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay webhook", {
+        "pay.code": code,
+        "pay.userOpHash": reference,
+        "pay.event": "WITHDRAW_STATUS_UPDATE",
+        "pay.status": "EXECUTED",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a payment webhook span that fails after the answer", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const read = Promise.withResolvers<boolean>();
+      interceptJobRead(reference, (job) => read.promise.then(job));
+      const error = new Error("log down");
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(withdraw) },
+        json: withdraw as never,
+      });
+      vi.mocked(logger.info).mockImplementationOnce(() => {
+        throw error;
+      });
+      read.resolve(true);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" }));
+      off?.();
+      expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook");
+    });
+
+    it("reports a payment webhook span that fails before the answer", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      const error = new Error("log down");
+      vi.mocked(logger.info).mockImplementationOnce(() => {
+        throw error;
+      });
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(refund) },
+        json: refund as never,
+      });
+      off?.();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [expect.objectContaining({ name: "MethodNotFoundRpcError" }), { level: "warning" }],
+        [error, { level: "warning" }],
+      ]);
+      expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook");
+    });
+
+    it("answers a webhook of a payment whose check read fails outside any payment trace", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      interceptJobRead(reference, () => Promise.reject(new Error("redis down")));
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(withdraw) },
+        json: withdraw as never,
+      });
+      off?.();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("pay webhook");
+      expect(logger.info).not.toHaveBeenCalledWith("pay webhook", expect.anything());
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("handles a webhook of a payment without a check outside any payment trace", async () => {
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(withdraw) },
+        json: withdraw as never,
+      });
+      off?.();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("pay webhook");
+      expect(logger.info).not.toHaveBeenCalledWith("pay webhook", expect.anything());
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reads the check of a payment refund once", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getJob = vi.spyOn(pay, "getJob");
+      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+      const ended: Span[] = [];
+      const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const [request, status] = await startSpan({ name: "manteca request" }, async (span) => {
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(refund) },
+          json: refund as never,
+        });
+        return [span, response.status] as const;
+      });
+      off?.();
+
+      expect(status).toBe(200);
+      expect(getJob).toHaveBeenCalledExactlyOnceWith(reference);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay webhook", {
+        "pay.code": code,
+        "pay.userOpHash": reference,
+        "pay.event": "PAYMENT_REFUND",
+        "pay.status": undefined,
+      });
+      const webhook = ended.find((span) => spanToJSON(span).description === "pay webhook");
+      expect(webhook && spanToJSON(webhook).trace_id).toBe(traceId);
+      expect(spanToJSON(request).links).toStrictEqual([
+        {
+          trace_id: traceId,
+          span_id: webhook?.spanContext().spanId,
+          sampled: true,
+          attributes: { "sentry.link.type": "pay" },
+        },
+      ]);
+    });
   });
 
   it("returns ok for PAYMENT_REFUND", async () => {
@@ -2903,6 +3184,16 @@ const refundedSynthetic = {
   userId: "6adff39f0ee31861fc20cdaf",
   userNumberId: "100114168",
 };
+
+function interceptJobRead(id: string, intercept: (read: () => Promise<Record<string, string>>) => Promise<unknown>) {
+  let pending = true;
+  vi.spyOn(Redis.prototype, "hgetall").mockImplementation(function (this: Redis, key: string) {
+    const read = () => this.call("hgetall", key) as Promise<Record<string, string>>;
+    if (!pending || !key.endsWith(`:${id}`)) return read();
+    pending = false;
+    return intercept(read) as ReturnType<typeof read>;
+  } as Redis["hgetall"]);
+}
 
 function unknownStatus(status: unknown, fingerprint: string) {
   return [

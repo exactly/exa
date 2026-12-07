@@ -6,12 +6,21 @@ import "../mocks/traceClient";
 import "../mocks/wallet";
 
 import * as core from "@sentry/core";
-import { captureEvent, captureException, continueTrace, getActiveSpan, setExtra, withScope } from "@sentry/node";
+import {
+  captureEvent,
+  captureException,
+  continueTrace,
+  getActiveSpan,
+  logger,
+  setExtra,
+  startSpan,
+  withScope,
+} from "@sentry/node";
 import { deserialize } from "@wagmi/core";
 import { Queue, QueueEvents, type Job } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { parse, ValiError } from "valibot";
@@ -96,6 +105,7 @@ import deploy from "@exactly/plugin/deploy.json";
 import ramp from "../../api/ramp";
 import database, { credentials } from "../../database";
 import createBlockHook from "../../hooks/block";
+import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
 import createAlchemy from "../../utils/alchemy";
@@ -108,6 +118,8 @@ import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey, ErrorCodes, RefundCurrency } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
 import revertFingerprint from "../../utils/revertFingerprint";
+import createSardine from "../../utils/sardine";
+import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import wallet from "../../utils/wallet";
 import { attempts, type Job as Check } from "../../workers/pay/job";
@@ -3189,6 +3201,105 @@ describe("pay", () => {
     expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
   });
 
+  it("executes a payment in the trace of its lock code", async () => {
+    const traced = randomUUID();
+    const traceId = traced.replaceAll("-", "");
+    const { receipt, operation, withdraw } = await payOnchain("block-pay-trace", traced);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({ ...lock, code: traced });
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+    const ended: core.Span[] = [];
+    const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+
+    const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+      const response = await appClient.index.$post(
+        withLogs([
+          {
+            topics: withdraw.topics as [Hex, ...Hex[]],
+            data: withdraw.data,
+            account: { address: withdraw.address },
+            transaction: { hash: receipt.transactionHash },
+          },
+        ]),
+      );
+      return [span, response.status] as const;
+    });
+    off?.();
+
+    expect(status).toBe(200);
+    const executed = ended.find((span) => core.spanToJSON(span).description === "pay execute");
+    expect(executed && core.spanToJSON(executed)).toMatchObject({
+      trace_id: traceId,
+      parent_span_id: traceId.slice(16),
+      op: "pay.execute",
+      data: expect.objectContaining({
+        "pay.code": traced,
+        "pay.userOpHash": operation.args.userOpHash,
+        "pay.hash": receipt.transactionHash,
+        "pay.block": expect.any(Number) as number,
+        "pay.latency": expect.any(Number) as number,
+        "pay.currency": "ARS",
+        "pay.paid": "2449218",
+        "pay.refund": "automatic",
+        "pay.outcome": "executed",
+        "pay.synthetic": "synthetic",
+      }) as unknown,
+      links: [
+        {
+          trace_id: request.spanContext().traceId,
+          span_id: request.spanContext().spanId,
+          sampled: true,
+          attributes: { "sentry.link.type": "request" },
+        },
+      ],
+    });
+    expect(core.spanToJSON(request).links).toStrictEqual([
+      {
+        trace_id: traceId,
+        span_id: executed?.spanContext().spanId,
+        sampled: true,
+        attributes: { "sentry.link.type": "pay" },
+      },
+    ]);
+    const job = await checks.getJob(operation.args.userOpHash);
+    expect(job?.data.sentryTrace?.split("-")).toStrictEqual([traceId, expect.any(String), "1"]);
+    expect(job?.data.sentryBaggage).toContain("sentry-sampled=true");
+    expect(logger.info).toHaveBeenCalledWith("pay executed", {
+      "pay.code": traced,
+      "pay.userOpHash": operation.args.userOpHash,
+    });
+    expect(core.logger.warn).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("marks a payment whose lock expired as not executed on its span", async () => {
+    const traced = randomUUID();
+    const { receipt, operation, withdraw } = await payOnchain("block-pay-trace-expired", traced);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
+
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    expect(executePayment).not.toHaveBeenCalled();
+    const ended = spans();
+    expectNotExecuted(ended, "expired", { "pay.code": traced, "pay.userOpHash": operation.args.userOpHash });
+    expect(ended.find(({ op }) => op === "pay.execute")?.trace_id).toBe(traced.replaceAll("-", ""));
+  });
+
   it("executes a payment to a settlement that manteca lists after another one", async () => {
     const { receipt, operation, withdraw } = await payOnchain("block-pay-second-settlement", code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({
@@ -3383,6 +3494,7 @@ describe("pay", () => {
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(paymentLock);
     const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(account);
     const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
@@ -3390,6 +3502,7 @@ describe("pay", () => {
     await expect(response.json()).resolves.toStrictEqual({});
     expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
     expect(executePayment).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), details.cause, { "pay.code": code, "pay.userOpHash": userOpHash });
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
       level: "info",
       fingerprint: ["pay-not-executed", "automatic"],
@@ -3457,12 +3570,14 @@ describe("pay", () => {
     );
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+    const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "unlocked", { "pay.code": undefined, "pay.userOpHash": userOpHash });
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(
       new Error("usdc sent to settlement without pay lock"),
       {
@@ -3532,6 +3647,7 @@ describe("pay", () => {
     );
     const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+    const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
@@ -3539,6 +3655,7 @@ describe("pay", () => {
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "reverted", { "pay.code": undefined, "pay.userOpHash": userOpHash });
     expect(core.captureException).not.toHaveBeenCalled();
   });
 
@@ -3797,11 +3914,13 @@ describe("pay", () => {
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
     vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
     expect(executePayment).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "expired", { "pay.code": code, "pay.userOpHash": userOpHash });
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
       level: "info",
       fingerprint: ["pay-not-executed", "automatic"],
@@ -3823,12 +3942,14 @@ describe("pay", () => {
     mockLock(Response.json({ internalStatus: "PAYMENT_LOCK_NF" }, { status: 404 }));
     const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
 
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
     expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
     expect(executePayment).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "lock", { "pay.code": code, "pay.userOpHash": userOpHash });
     expect(captureException).not.toHaveBeenCalled();
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
       level: "info",
@@ -3942,6 +4063,99 @@ describe("pay", () => {
       mockOperation({ success: true });
     });
 
+    it("traces a payment from its lock through the hook and the check to its webhook in one trace", async () => {
+      const traceId = recorded.replaceAll("-", "");
+      const { account, receipt, operation, withdraw: log } = await payOnchain("block-pay-trace-flow", recorded);
+      opHash = operation.args.userOpHash;
+      mockOperation({
+        success: true,
+        sender: account,
+        logs: [{ address: log.address, topics: log.topics as [Hex, ...Hex[]], data: log.data }],
+      });
+      vi.mocked(publicClient.getTransactionReceipt).mockRestore();
+      vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: recorded });
+      vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: recorded });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "executePayment").mockResolvedValueOnce({ ...synthetic, externalId: opHash });
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, externalId: opHash, status: "COMPLETED" });
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: opHash, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+      const ended: core.Span[] = [];
+      const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      const locked = await testClient(
+        ramp({
+          auth: authenticate(""),
+          bridge: createBridge("bridge", "https://bridge.test"),
+          database,
+          manteca,
+          persona,
+          pay,
+        }),
+      ).pay.$post({ json: { pay: "qr3" } }, { headers: { "test-credential-id": "block-pay" } });
+      const executed = await appClient.index.$post(
+        withLogs([
+          {
+            topics: log.topics as [Hex, ...Hex[]],
+            data: log.data,
+            account: { address: log.address },
+            transaction: { hash: receipt.transactionHash },
+          },
+        ]),
+      );
+      await run();
+      const webhook = await testClient(
+        createMantecaHook({
+          database,
+          manteca,
+          mantecaWebhookKey: "manteca",
+          onesignal: createOnesignal("onesignal"),
+          pay,
+          sardine: createSardine("sardine", "https://sardine.test"),
+          segment: createSegment("segment"),
+        }).app,
+      ).index.$post({
+        header: {
+          "md-webhook-signature": createHmac("sha256", "manteca").update(JSON.stringify(update)).digest("hex"),
+        },
+        json: update as never,
+      });
+      await vi.waitFor(() => expect(ended.map((span) => core.spanToJSON(span).description)).toContain("pay webhook"));
+      off?.();
+
+      expect([locked.status, executed.status, webhook.status]).toStrictEqual([200, 200, 200]);
+      const spans = ended.map((span) => core.spanToJSON(span)).filter(({ trace_id }) => trace_id === traceId);
+      const root = spans.find(({ description }) => description === "pay");
+      const execution = spans.find(({ description }) => description === "pay execute");
+      const publish = spans.find(({ op }) => op === "queue.publish");
+      const check = spans.find(({ description }) => description === "pay worker");
+      expect(root).toMatchObject({ span_id: traceId.slice(16), parent_span_id: undefined, op: "pay" });
+      expect(execution).toMatchObject({ parent_span_id: traceId.slice(16) });
+      expect(publish).toMatchObject({ parent_span_id: execution?.span_id });
+      expect(check).toMatchObject({ parent_span_id: publish?.span_id });
+      expect(spans.find(({ op }) => op === "queue.process")).toMatchObject({
+        parent_span_id: check?.span_id,
+        data: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
+      });
+      expect(spans.find(({ description }) => description === "pay webhook")).toMatchObject({
+        parent_span_id: traceId.slice(16),
+        data: expect.objectContaining({ "pay.event": "SYNTHETIC_STATUS_UPDATE", "pay.status": "COMPLETED" }) as unknown,
+      });
+      const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
+      expect(vi.mocked(logger.info).mock.calls).toStrictEqual([
+        ["pay executed", attributes],
+        ["pay completed", { ...attributes, "pay.synthetic": synthetic.id }],
+      ]);
+      expect(vi.mocked(core.logger.info).mock.calls).toStrictEqual([
+        ["pay lock", expect.objectContaining({ "pay.code": recorded }) as unknown],
+        ["pay webhook", { ...attributes, "pay.event": "SYNTHETIC_STATUS_UPDATE", "pay.status": "COMPLETED" }],
+      ]);
+      expect(core.logger.warn).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["expired", null, "expired"],
       ["unknown", undefined, "lock"],
@@ -4032,6 +4246,52 @@ describe("pay", () => {
       });
     });
 
+    it("records the refund and the top-up of a check on its span and logs", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const ended: core.Span[] = [];
+      const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      await appClient.index.$post(withLogs([payment]));
+      await run();
+      off?.();
+
+      const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
+      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+        ...attributes,
+        "pay.refund": withdraw.id,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+      });
+      expect(vi.mocked(logger.info).mock.calls).toStrictEqual([
+        ["pay refund sent", { ...attributes, "pay.refund": withdraw.id, "pay.amount": withdraw.amount }],
+        ["pay top up sent", { ...attributes, "pay.amount": "2.449218" }],
+      ]);
+    });
+
+    it("records why a check whose top-up failed runs again without logging it as sent", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      vi.spyOn(manteca, "topUp").mockRejectedValue(new Error("top up down"));
+      const ended: core.Span[] = [];
+      const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+
+      await appClient.index.$post(withLogs([payment]));
+      const job = await retry();
+      off?.();
+
+      expect(job?.data.toppedUp).toBe(false);
+      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+        "pay.code": recorded,
+        "pay.refunded": true,
+        "pay.toppedUp": false,
+        "pay.wait": "pay top up not sent",
+      });
+      expect(vi.mocked(logger.info).mock.calls.map(([message]) => message)).toStrictEqual(["pay refund sent"]);
+    });
+
     it("refunds every payment of a lock", async () => {
       vi.spyOn(manteca, "getPaymentLock")
         .mockResolvedValueOnce(lock)
@@ -4100,12 +4360,14 @@ describe("pay", () => {
         const executePayment = vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+        const spans = recordSpans();
 
         const response = await appClient.index.$post(withLogs([payment]));
 
         expect(response.status).toBe(200);
         await expect(checks.getJobState(opHash)).resolves.toBe("delayed");
         expect(executePayment).toHaveBeenCalledExactlyOnceWith(recorded, opHash);
+        expectNotExecuted(spans(), "rejected", { "pay.code": recorded, "pay.userOpHash": opHash });
         expect(captureException).not.toHaveBeenCalled();
         expect(core.captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "error",
@@ -7115,6 +7377,33 @@ function blockPayloadWith(logs: { account: { address: Address }; data: Hex; topi
       },
     },
   };
+}
+
+function recordSpans() {
+  const ended: core.Span[] = [];
+  const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+  return () => {
+    off?.();
+    return ended.map((span) => core.spanToJSON(span));
+  };
+}
+
+function expectNotExecuted(
+  spans: core.SpanJSON[],
+  outcome: string,
+  attributes: { "pay.code": string | undefined; "pay.userOpHash": Hex },
+) {
+  expect(spans.find(({ op }) => op === "pay.execute")).toMatchObject({
+    status: "failed_precondition",
+    data: expect.objectContaining({
+      "pay.userOpHash": attributes["pay.userOpHash"],
+      "pay.outcome": outcome,
+    }) as unknown,
+  });
+  expect(core.logger.warn).toHaveBeenCalledExactlyOnceWith("pay not executed", {
+    ...attributes,
+    "pay.outcome": outcome,
+  });
 }
 
 function spySetAttribute() {

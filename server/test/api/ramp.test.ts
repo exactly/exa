@@ -5,7 +5,16 @@ import "../mocks/manteca";
 import "../mocks/persona";
 import "../mocks/sentry";
 
-import { captureEvent, captureException, getActiveSpan, type Span } from "@sentry/core";
+import {
+  captureEvent,
+  captureException,
+  getActiveSpan,
+  getClient,
+  logger,
+  spanToJSON,
+  startSpan,
+  type Span,
+} from "@sentry/core";
 import { captureException as captureNodeException } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
@@ -2460,6 +2469,58 @@ describe("ramp api", () => {
         });
       });
 
+      it("sends the payment root span with the lock code as its trace", async () => {
+        const ended: Span[] = [];
+        const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const [request, status] = await startSpan({ name: "lock request" }, async (span) => {
+          const response = await appClient.pay.$post(
+            { json: { pay: "qr3" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+          return [span, response.status] as const;
+        });
+        off?.();
+
+        expect(status).toBe(200);
+        const { traceId, spanId } = request.spanContext();
+        expect(ended.map((span) => spanToJSON(span)).find(({ description }) => description === "pay")).toMatchObject({
+          trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
+          span_id: "8003de9a0ec9c77a",
+          parent_span_id: undefined,
+          op: "pay",
+          status: "ok",
+          data: expect.objectContaining({
+            "pay.code": code,
+            "pay.asset": "ARS",
+            "pay.amount": "1706.37",
+            "pay.usdc": "2.44921774",
+            "pay.expiry": lock.expireAt,
+          }) as unknown,
+          links: [{ trace_id: traceId, span_id: spanId, sampled: true, attributes: { "sentry.link.type": "request" } }],
+        });
+        expect(spanToJSON(request).links).toStrictEqual([
+          {
+            trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
+            span_id: "8003de9a0ec9c77a",
+            sampled: true,
+            attributes: { "sentry.link.type": "pay" },
+          },
+        ]);
+        expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay lock", {
+          "pay.code": code,
+          "pay.asset": "ARS",
+          "pay.amount": "1706.37",
+          "pay.usdc": "2.44921774",
+          "pay.expiry": lock.expireAt,
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("locks at the minimum order", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.10000000" });
@@ -2503,6 +2564,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
+        expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
         expect(captureException).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
