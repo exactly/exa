@@ -3,6 +3,7 @@ import "./mocks/alchemy";
 import "./mocks/onesignal";
 import "./mocks/pax";
 import "./mocks/sardine";
+import "./mocks/segment";
 import "./mocks/sentry";
 import "./mocks/wallet";
 
