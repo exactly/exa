@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Redis } from "ioredis";
 import { once } from "node:events";
 import { env } from "node:process";
+import { ValiError } from "valibot";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +135,7 @@ describe("hook bin", () => {
         blockKey: "block-alchemy-block-key",
         database,
         executor: account,
+        legacyWithdraw: "standby",
         manteca,
         onesignal,
         checks: queue,
@@ -352,6 +354,14 @@ describe("hook bin", () => {
     expect(database.$client.end).toHaveBeenCalledOnce();
     expect(segment.close).toHaveBeenCalledOnce();
     expect(mocks.closeSecrets).toHaveBeenCalledOnce();
+  });
+
+  it.each(["", "master"])("fails before constructing the block hook with legacy withdraw %j", async (value) => {
+    vi.stubEnv("LEGACY_WITHDRAW", value);
+
+    await expect(import("../../hooks/bin/block")).rejects.toThrow(ValiError);
+    expect(mocks.supervise).not.toHaveBeenCalled();
+    expect(mocks.hook).not.toHaveBeenCalled();
   });
 
   it.each([

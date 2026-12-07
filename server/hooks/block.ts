@@ -88,6 +88,7 @@ export default function hook({
   chainId = chain.id,
   database,
   executor,
+  legacyWithdraw = "primary",
   manteca,
   onesignal,
   persona,
@@ -100,6 +101,7 @@ export default function hook({
   checks: ReturnType<typeof createPay>;
   database: NodePgDatabase<typeof schema>;
   executor: LocalAccount;
+  legacyWithdraw?: "primary" | "standby";
   manteca: ReturnType<typeof createManteca>;
   onesignal: ReturnType<typeof createOnesignal>;
   persona: ReturnType<typeof createPersona>;
@@ -734,6 +736,13 @@ export default function hook({
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
       .then(() => {
+        if (
+          legacyWithdraw === "standby" &&
+          (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+          isAddressEqual(market, marketWETHAddress)
+        ) {
+          return;
+        }
         const mutex = mutexes.get(account) ?? createMutex(account);
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
@@ -853,14 +862,15 @@ export default function hook({
       });
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
-      .then(() =>
-        continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
+      .then(() => {
+        if (legacyWithdraw === "standby") return;
+        return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
             scope.setUser({ id: account });
             return processWithdraw();
           }),
-        ),
-      )
+        );
+      })
       .catch((error: unknown) => {
         withScope((scope) => {
           scope.setUser({ id: account });

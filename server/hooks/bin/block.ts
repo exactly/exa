@@ -2,6 +2,8 @@ import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Redis } from "ioredis";
+import { env } from "node:process";
+import { parse, picklist } from "valibot";
 
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
@@ -32,9 +34,21 @@ supervise(
       createPersona(key, url),
     ),
     secret("redis-url", secrets).then((url) => new Redis(url)),
-  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis]) => {
+    Promise.resolve(parse(picklist(["primary", "standby"]), env.LEGACY_WITHDRAW)),
+  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis, legacyWithdraw]) => {
     const pay = createPay(redis);
-    const hook = block({ alchemy, blockKey, database, executor, manteca, onesignal, persona, checks: pay, redis });
+    const hook = block({
+      alchemy,
+      blockKey,
+      database,
+      executor,
+      legacyWithdraw,
+      manteca,
+      onesignal,
+      persona,
+      checks: pay,
+      redis,
+    });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
       () => database.$client.end(),

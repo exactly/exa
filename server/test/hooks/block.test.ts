@@ -12,6 +12,7 @@ import { Queue, QueueEvents, type Job } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHash } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { parse, ValiError } from "valibot";
@@ -35,6 +36,7 @@ import {
   hexToBytes,
   http,
   HttpRequestError,
+  isAddressEqual,
   keccak256,
   maxUint256,
   nonceManager,
@@ -720,6 +722,62 @@ describe("proposal", () => {
         26_666,
       );
     });
+    it("leaves the withdraw to the primary until it takes over", async () => {
+      const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      const sent: string[] = [];
+      const bumped = Promise.withResolvers<boolean>();
+      if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+      const exaSend = keeper.exaSend.bind(keeper);
+      vi.spyOn(keeper, "exaSend").mockImplementation(async (span, call, options) => {
+        const own = isAddressEqual(call.address, withdraw.args.account);
+        if (own) sent.push(call.functionName);
+        const receipt = await exaSend(span, call, options);
+        if (own && call.functionName === "setProposalNonce") bumped.resolve(true);
+        return receipt;
+      });
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const add: (key: string, score: number, member: string) => Promise<number> = redis.zadd.bind(redis);
+      const queued = Promise.withResolvers<string>();
+      spyZadd().mockImplementation(async (key, score, member) => {
+        const added = await add(key, score, member);
+        if (key === "proposals" && member.includes(withdraw.args.account)) queued.resolve(member);
+        return added;
+      });
+      const standby = createBlockHook({ ...defaults, legacyWithdraw: "standby" });
+      await standby.ready;
+
+      const response = await testClient(standby.app).index.$post(
+        blockPayloadWith([{ topics: withdraw.topics, data: withdraw.data, account: { address: withdraw.address } }]),
+      );
+      const message = await queued.promise;
+      await setTimeout(1000);
+
+      expect(response.status).toBe(200);
+      expect(sent).toStrictEqual([]);
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce);
+      expect(await redis.zrange("proposals", 0, -1)).toContain(message);
+
+      const removals = waitForProposalRemovals([{ account: withdraw.args.account, nonce: withdraw.args.nonce }]);
+      await createBlockHook(defaults).ready;
+      await Promise.all([bumped.promise, removals]);
+
+      expect(sent).toStrictEqual(["executeProposal", "setProposalNonce"]);
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce + 1n);
+    });
   });
 
   describe("with weth redeem proposal", () => {
@@ -811,6 +869,28 @@ describe("proposal", () => {
           v5.URL,
         ),
       });
+      expect(removed).toStrictEqual([1]);
+    });
+
+    it("executes redeems of other markets on standby", async () => {
+      const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      sendPushNotificationMock.mockResolvedValue({});
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
+      const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
+      const standby = createBlockHook({ ...defaults, legacyWithdraw: "standby" });
+      await standby.ready;
+
+      const [response, [receipt], removed] = await Promise.all([
+        testClient(standby.app).index.$post(
+          blockPayloadWith([{ topics: redeem.topics, data: redeem.data, account: { address: redeem.address } }]),
+        ),
+        executions,
+        removals,
+      ]);
+
+      expect(response.status).toBe(200);
+      expect(receipt?.status).toBe("success");
       expect(removed).toStrictEqual([1]);
     });
 
@@ -2374,6 +2454,28 @@ describe("legacy withdraw", () => {
     await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error), 26_666);
 
     expect(captureException).toHaveBeenCalledWith(error);
+  });
+
+  it("leaves legacy withdrawals to the primary", async () => {
+    const amount = 1_395_000n;
+    const exaSend = vi.spyOn(keeper, "exaSend");
+    const add: (key: string, score: number, member: string) => Promise<number> = redis.zadd.bind(redis);
+    const queued = Promise.withResolvers<string>();
+    spyZadd().mockImplementation(async (key, score, member) => {
+      const added = await add(key, score, member);
+      if (key === "withdraw" && member.includes(withdrawAccount)) queued.resolve(member);
+      return added;
+    });
+    const standby = createBlockHook({ ...defaults, legacyWithdraw: "standby" });
+    await standby.ready;
+
+    const response = await testClient(standby.app).index.$post(legacyPayload(amount));
+    const message = await queued.promise;
+    await setTimeout(1000);
+
+    expect(response.status).toBe(200);
+    expect(exaSend).not.toHaveBeenCalled();
+    expect(await redis.zrange("withdraw", 0, -1)).toContain(message);
   });
 
   it("removes withdraw from queue when keeper returns reverted receipt", async () => {
