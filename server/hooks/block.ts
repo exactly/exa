@@ -32,6 +32,7 @@ import {
   ExecutionRevertedError,
   formatUnits,
   getAbiItem,
+  isAddress,
   isAddressEqual,
   parseEventLogs,
   toEventSelector,
@@ -113,6 +114,11 @@ export default function hook({
     const mutex = new Mutex();
     mutexes.set(address, mutex);
     return mutex;
+  }
+
+  async function legacyWithdrawPrimary() {
+    const primary = await redis.get("legacy-withdraw");
+    return primary === null || (isAddress(primary) && isAddressEqual(primary, executor.address));
   }
 
   const initialized = new Set<string>();
@@ -770,7 +776,14 @@ export default function hook({
       });
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
-      .then(() => {
+      .then(async () => {
+        if (
+          (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+          isAddressEqual(market, marketWETHAddress) &&
+          !(await legacyWithdrawPrimary())
+        ) {
+          return;
+        }
         const mutex = mutexes.get(account) ?? createMutex(account);
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
@@ -890,14 +903,15 @@ export default function hook({
       });
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
-      .then(() =>
-        continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
+      .then(async () => {
+        if (!(await legacyWithdrawPrimary())) return;
+        return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
             scope.setUser({ id: account });
             return processWithdraw();
           }),
-        ),
-      )
+        );
+      })
       .catch((error: unknown) => {
         withScope((scope) => {
           scope.setUser({ id: account });

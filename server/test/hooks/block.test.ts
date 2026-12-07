@@ -44,6 +44,7 @@ import {
   hexToBytes,
   http,
   HttpRequestError,
+  isAddressEqual,
   keccak256,
   maxUint256,
   nonceManager,
@@ -750,6 +751,63 @@ describe("proposal", () => {
           }),
         26_666,
       );
+    });
+    it("leaves the withdraw to the legacy withdraw primary until it takes over", async () => {
+      const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+      await redis.set("legacy-withdraw", padHex("0x1", { size: 20 }));
+      onTestFinished(async () => {
+        await redis.del("legacy-withdraw");
+      });
+      const sent: string[] = [];
+      const bumped = Promise.withResolvers<boolean>();
+      if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+      const exaSend = keeper.exaSend.bind(keeper);
+      vi.spyOn(keeper, "exaSend").mockImplementation(async (span, call, options) => {
+        const own = isAddressEqual(call.address, withdraw.args.account);
+        if (own) sent.push(call.functionName);
+        const receipt = await exaSend(span, call, options);
+        if (own && call.functionName === "setProposalNonce") bumped.resolve(true);
+        return receipt;
+      });
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      const checked = waitForLegacyWithdrawPrimary();
+
+      const response = await post([
+        { topics: withdraw.topics, data: withdraw.data, account: { address: withdraw.address } },
+      ]);
+      await checked;
+
+      expect(response.status).toBe(200);
+      expect(sent).toStrictEqual([]);
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce);
+      const queued = await redis.zrange("proposals", 0, -1);
+      expect(
+        queued
+          .map((message) => deserialize<{ account: Address; nonce: bigint }>(message))
+          .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce),
+      ).not.toStrictEqual([]);
+
+      await redis.set("legacy-withdraw", bob.account.address);
+      const removals = waitForProposalRemovals([{ account: withdraw.args.account, nonce: withdraw.args.nonce }]);
+      await createBlockHook(defaults).ready;
+      await Promise.all([bumped.promise, removals]);
+
+      expect(sent).toStrictEqual(["executeProposal", "setProposalNonce"]);
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(withdraw.args.nonce + 1n);
     });
   });
 
@@ -2405,6 +2463,28 @@ describe("legacy withdraw", () => {
     await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error), 26_666);
 
     expect(captureException).toHaveBeenCalledWith(error);
+  });
+
+  it("leaves legacy withdrawals to the legacy withdraw primary", async () => {
+    await redis.set("legacy-withdraw", "none");
+    onTestFinished(async () => {
+      await redis.del("legacy-withdraw");
+    });
+    const amount = 1_395_000n;
+    const exaSend = vi.spyOn(keeper, "exaSend");
+    const checked = waitForLegacyWithdrawPrimary();
+
+    const response = await appClient.index.$post(legacyPayload(amount));
+    await checked;
+
+    expect(response.status).toBe(200);
+    expect(exaSend).not.toHaveBeenCalled();
+    const queued = await redis.zrange("withdraw", 0, -1);
+    expect(
+      queued
+        .map((message) => deserialize<{ account: Address; amount: bigint }>(message))
+        .filter((withdraw) => withdraw.account === withdrawAccount && withdraw.amount === amount),
+    ).not.toStrictEqual([]);
   });
 
   it("removes withdraw from queue when keeper returns reverted receipt", async () => {
@@ -7399,6 +7479,19 @@ async function factoryEmitters() {
     ),
   );
   return { plugins, managers };
+}
+
+function waitForLegacyWithdrawPrimary() {
+  const checked = Promise.withResolvers<boolean>();
+  const get: (key: string) => Promise<null | string> = redis.get.bind(redis);
+  vi.spyOn<{ get: (key: string) => Promise<null | string> }, "get">(Redis.prototype, "get").mockImplementation(
+    async (key) => {
+      const value = await get(key);
+      if (key === "legacy-withdraw") checked.resolve(true);
+      return value;
+    },
+  );
+  return checked.promise;
 }
 
 function spyZadd() {
