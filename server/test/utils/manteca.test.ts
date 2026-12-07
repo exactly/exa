@@ -52,6 +52,11 @@ const manteca = {
     ramp.onboarding(account, credentialId, persona),
 };
 
+async function check(instance = createManteca("manteca", "https://manteca.test")) {
+  instance.checkCredit();
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 function mockFetchResponse(body: unknown) {
   return {
     ok: true,
@@ -84,6 +89,92 @@ describe("manteca utils", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  describe("checkCredit", () => {
+    const funded = { WALLET_ARG: "1000", CRYPTO_GLOBAL: "100", CRYPTO_ARG: "40" };
+
+    function mockCredit(bodies: Record<string, Response>) {
+      return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+        const group = new URL(input as string).searchParams.get("group") as keyof typeof funded;
+        return Promise.resolve(bodies[group] ?? mockFetchResponse({ USDT: funded[group] }));
+      });
+    }
+
+    it("reads each entity and stays silent at the minimum", async () => {
+      const fetchSpy = mockCredit({});
+
+      await check();
+
+      expect(fetchSpy.mock.calls.map(([url, init]) => [url, init?.method])).toStrictEqual(
+        ["WALLET_ARG", "CRYPTO_GLOBAL", "CRYPTO_ARG"].map((group) => [
+          `https://manteca.test/crypto/v2/accounting/net-balance?group=${group}`,
+          "GET",
+        ]),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("shares a read and its warning for 60 seconds", async () => {
+      const start = Date.now();
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      const fetchSpy = mockCredit({ CRYPTO_ARG: mockFetchResponse({ USDT: "0" }) });
+      const instance = createManteca("manteca", "https://manteca.test");
+
+      instance.checkCredit();
+      await check(instance);
+      now.mockReturnValue(start + 59_999);
+      await check(instance);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(captureException).toHaveBeenCalledOnce();
+
+      now.mockReturnValue(start + 60_000);
+      await check(instance);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(6);
+      expect(captureException).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["WALLET_ARG", "below the minimum", { USDT: "999.999999000000000000", ARS: "5000.00" }, "999.999999000000000000"],
+      ["CRYPTO_GLOBAL", "below the minimum", { USDT: "99.999999" }, "99.999999"],
+      ["CRYPTO_ARG", "in debt", { USDT: "-7.880000" }, "-7.880000"],
+      ["WALLET_ARG", "without movements", {}, "0"],
+      ["CRYPTO_ARG", "without usdt", { ARS: "4620.00" }, "0"],
+    ])("warns when %s is %s", async (group, _, body, balance) => {
+      mockCredit({ [group]: mockFetchResponse(body) });
+
+      await check();
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay credit low"), {
+        level: "warning",
+        fingerprint: ["pay-credit-low", group],
+        tags: { group },
+        contexts: { credit: { group, balance } },
+      });
+    });
+
+    it.each([
+      ["the request fails", mockFetchError(500, "internal"), expect.any(ServiceError) as unknown],
+      ["the balance is not a string", mockFetchResponse({ USDT: 100 }), expect.any(ValiError) as unknown],
+      [
+        "the balance is malformed",
+        mockFetchResponse({ USDT: "1,000.00" }),
+        expect.objectContaining({ name: "Value.InvalidDecimalNumberError" }) as unknown,
+      ],
+    ])("reports when %s", async (_, body, cause) => {
+      mockCredit({ CRYPTO_GLOBAL: body });
+
+      await check();
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay credit unavailable", { cause }), {
+        level: "error",
+        fingerprint: ["pay-credit-unavailable", "CRYPTO_GLOBAL"],
+        tags: { group: "CRYPTO_GLOBAL" },
+      });
+      expect(vi.mocked(captureException).mock.calls[0]?.[0]).toHaveProperty("cause", cause);
+    });
+  });
 
   describe("getDepositDetails", () => {
     it("returns ARS deposit details for argentina", () => {
