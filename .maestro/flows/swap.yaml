@@ -54,6 +54,10 @@ env:
     env: { network: Anvil2, to: "${output.account}", amount: "4.004" }
 - assertVisible: completed
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
+- runFlow:
+    file: ../subflows/tapWhileAria.yaml
+    env: { aria: Pending operations, tap: Home }
+- extendedWaitUntil: { notVisible: ".+ arrived on Anvil", timeout: 15000 }
 - runScript: { file: ../dist/awaitDeployment.js, env: { account: "${output.account}" } }
 - runFlow: ../subflows/swap.yaml
 - runFlow: ../subflows/assertOnboarding.yaml
