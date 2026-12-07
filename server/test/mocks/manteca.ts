@@ -18,6 +18,7 @@ const mock = vi.hoisted(() => {
       acceptTermsAndConditions: (...parameters: Parameters<Manteca["acceptTermsAndConditions"]>) =>
         current().acceptTermsAndConditions(...parameters),
       balances: (...parameters: Parameters<Manteca["balances"]>) => current().balances(...parameters),
+      checkCredit: (...parameters: Parameters<Manteca["checkCredit"]>) => current().checkCredit(...parameters),
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
         current().convertBalanceToUsdc(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
