@@ -63,13 +63,16 @@ export const transactions = pgTable(
   "transactions",
   {
     id: text("id").primaryKey(),
-    cardId: text("card_id")
-      .references(() => cards.id)
-      .notNull(),
+    cardId: text("card_id").references(() => cards.id),
+    credentialId: text("credential_id").references(() => credentials.id),
     hashes: text("hashes").array().notNull(),
     payload: jsonb("payload").notNull(),
   },
-  ({ cardId }) => [index("transactions_card_id_index").on(cardId)],
+  ({ cardId, credentialId }) => [
+    index("transactions_card_id_index").on(cardId),
+    index("transactions_credential_id_index").on(credentialId),
+    check("transactions_owner_check", sql`${cardId} IS NOT NULL OR ${credentialId} IS NOT NULL`),
+  ],
 );
 
 export const sources = pgTable("sources", {
@@ -80,6 +83,7 @@ export const sources = pgTable("sources", {
 export const credentialsRelations = relations(credentials, ({ many, one }) => ({
   cards: many(cards),
   source: one(sources, { fields: [credentials.source], references: [sources.id] }),
+  transactions: many(transactions),
 }));
 
 export const cardsRelations = relations(cards, ({ many, one }) => ({
@@ -89,6 +93,7 @@ export const cardsRelations = relations(cards, ({ many, one }) => ({
 
 export const transactionsRelations = relations(transactions, ({ one }) => ({
   card: one(cards, { fields: [transactions.cardId], references: [cards.id] }),
+  credential: one(credentials, { fields: [transactions.credentialId], references: [credentials.id] }),
 }));
 
 export const users = pgTable("users", {
