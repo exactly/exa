@@ -134,7 +134,6 @@ export default function hook({
           op: "queue.process",
           attributes: {
             account,
-            "legacy_withdraw.skipped": true,
             "messaging.destination.name": destination,
             "messaging.message.id": id,
           },
@@ -560,6 +559,9 @@ export default function hook({
       timestamp,
       unlock,
     } = proposal;
+    const legacy =
+      (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+      isAddressEqual(market, marketWETHAddress);
     const bodySize = Buffer.byteLength(message);
 
     const processProposal = () =>
@@ -606,18 +608,11 @@ export default function hook({
               },
             },
             async () => {
-              const legacy =
-                (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
-                isAddressEqual(market, marketWETHAddress);
               if (legacy && !(await legacyWithdrawPrimary())) {
                 skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
                 return;
               }
-              if (legacy && (await redis.zscore("proposals", message)) === null) {
-                // cspell:ignore zscore
-                parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
-                return;
-              }
+              if (legacy && (await redis.zscore("proposals", message)) === null) return; // cspell:ignore zscore
               const receipt = await (proposalType === ProposalType.None
                 ? skipNonce()
                 : wallet.exaSend(
@@ -727,14 +722,15 @@ export default function hook({
               }
               if (!legacy) return redis.zrem("proposals", message);
               const score = Number(unlock + nonce);
-              const copies = await redis.zrange("proposals", score, score, "BYSCORE");
               return redis.zrem(
                 "proposals",
                 message,
-                ...copies.filter((copy) => {
-                  const queued = v.parse(Proposal, deserialize(copy));
-                  return copy !== message && isAddressEqual(queued.account, account) && queued.nonce === nonce;
-                }),
+                ...(await redis.zrange("proposals", score, score, "BYSCORE").then((copies) =>
+                  copies.filter((copy) => {
+                    const queued = v.parse(Proposal, deserialize(copy));
+                    return copy !== message && isAddressEqual(queued.account, account) && queued.nonce === nonce;
+                  }),
+                )),
               );
             },
           ).catch(async (error: unknown) => {
@@ -822,11 +818,7 @@ export default function hook({
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
       .then(async () => {
-        if (
-          (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
-          isAddressEqual(market, marketWETHAddress) &&
-          !(await legacyWithdrawPrimary())
-        ) {
+        if (legacy && !(await legacyWithdrawPrimary())) {
           skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
           return;
         }

@@ -774,16 +774,22 @@ describe("proposal", () => {
       await failed.promise;
 
       expect(response.status).toBe(200);
-      expect(captureException).toHaveBeenCalledWith(error, { level: "error", fingerprint: revertFingerprint(error) });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [error, { level: "error", fingerprint: revertFingerprint(error) }],
+      ]);
+      expect(
+        vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw"),
+      ).toStrictEqual([]);
       expect(
         exaSend.mock.calls.filter(([, call]) => isAddressEqual(call.address, withdraw.args.account)),
       ).toStrictEqual([]);
       const queued = await redis.zrange("proposals", 0, -1);
       expect(
         queued
-          .map((message) => deserialize<{ account: Address; nonce: bigint }>(message))
-          .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce),
-      ).toHaveLength(1);
+          .map((message) => deserialize<{ account: Address; nonce: bigint; unlock: bigint }>(message))
+          .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce)
+          .map(({ account, nonce, unlock }) => ({ account, nonce, unlock })),
+      ).toStrictEqual([{ account: withdraw.args.account, nonce: withdraw.args.nonce, unlock: withdraw.args.unlock }]);
 
       getSpy.mockRestore();
       const removals = waitForProposalRemovals([{ account: withdraw.args.account, nonce: withdraw.args.nonce }]);
@@ -833,16 +839,18 @@ describe("proposal", () => {
       ).toStrictEqual([]);
       const messages = await redis.zrange("proposals", 0, -1);
       const queued = messages
-        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint }>(message))
+        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint; unlock: bigint }>(message))
         .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce);
-      expect(queued).toHaveLength(1);
+      expect(queued.map(({ account, nonce, unlock }) => ({ account, nonce, unlock }))).toStrictEqual([
+        { account: withdraw.args.account, nonce: withdraw.args.nonce, unlock: withdraw.args.unlock },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
       expect(startSpan).toHaveBeenCalledWith(
         {
           name: "skip legacy withdraw",
           op: "queue.process",
           attributes: {
             account: withdraw.args.account,
-            "legacy_withdraw.skipped": true,
             "messaging.destination.name": "proposals",
             "messaging.message.id": queued[0]?.id,
           },
@@ -901,16 +909,18 @@ describe("proposal", () => {
       ).resolves.toBe(withdraw.args.nonce);
       const messages = await redis.zrange("proposals", 0, -1);
       const queued = messages
-        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint }>(message))
+        .map((message) => deserialize<{ account: Address; id: string; nonce: bigint; unlock: bigint }>(message))
         .filter(({ account, nonce }) => account === withdraw.args.account && nonce === withdraw.args.nonce);
-      expect(queued).toHaveLength(1);
+      expect(queued.map(({ account, nonce, unlock }) => ({ account, nonce, unlock }))).toStrictEqual([
+        { account: withdraw.args.account, nonce: withdraw.args.nonce, unlock: withdraw.args.unlock },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
       expect(startSpan).toHaveBeenCalledWith(
         {
           name: "skip legacy withdraw",
           op: "queue.process",
           attributes: {
             account: withdraw.args.account,
-            "legacy_withdraw.skipped": true,
             "messaging.destination.name": "proposals",
             "messaging.message.id": queued[0]?.id,
           },
@@ -1023,15 +1033,42 @@ describe("proposal", () => {
       onTestFinished(async () => {
         await redis.del(`legacy-withdraw:${chain.id}`);
       });
-      sendPushNotificationMock.mockResolvedValue({});
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
 
       const [, [receipt], removed] = await Promise.all([postProposal(redeem), executions, removals]);
+      const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] });
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 1, 26_666);
 
       expect(receipt?.status).toBe("success");
       expect(removed).toStrictEqual([1]);
+      expect(
+        vi.mocked(startSpan).mock.calls.filter(([options]) => options.name === "skip legacy withdraw"),
+      ).toStrictEqual([]);
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(
+        publicClient.readContract({
+          address: proposalManagerAddress,
+          abi: proposalManagerAbi,
+          functionName: "nonces",
+          args: [bobAccount],
+        }),
+      ).resolves.toBe(redeem.args.nonce + 1n);
+      expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
+        userId: bobAccount,
+        headings: t("Withdraw completed"),
+        contents: t("{{amount}} {{symbol}} sent to {{recipient}}", {
+          amount: f(formatUnits(withdraw?.args.assets ?? 0n, 6)),
+          symbol: "USDC",
+          recipient: shortenHex(padHex("0x69", { size: 20 })),
+        }),
+        idempotencyKey: v5(
+          `https://exact.ly/proposal/${chain.id}/${proposalManagerAddress}/${redeem.args.account}/${redeem.args.nonce}`,
+          v5.URL,
+        ),
+      });
     });
 
     it("notifies redeemed assets", async () => {
@@ -2643,14 +2680,16 @@ describe("legacy withdraw", () => {
     const queued = messages
       .map((message) => deserialize<{ account: Address; amount: bigint; id: string }>(message))
       .filter((withdraw) => withdraw.account === withdrawAccount && withdraw.amount === amount);
-    expect(queued).toHaveLength(1);
+    expect(queued.map((withdraw) => ({ account: withdraw.account, amount: withdraw.amount }))).toStrictEqual([
+      { account: withdrawAccount, amount },
+    ]);
+    expect(captureException).not.toHaveBeenCalled();
     expect(startSpan).toHaveBeenCalledWith(
       {
         name: "skip legacy withdraw",
         op: "queue.process",
         attributes: {
           account: withdrawAccount,
-          "legacy_withdraw.skipped": true,
           "messaging.destination.name": "withdraw",
           "messaging.message.id": queued[0]?.id,
         },
