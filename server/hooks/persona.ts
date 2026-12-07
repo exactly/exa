@@ -444,19 +444,22 @@ export default function hook({
         );
         const { value: mail } = payload.data.attributes.fields.authUserEmail;
         try {
-          const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(
-            async (users) =>
-              users.find((user) => user.email?.toLowerCase() === mail.toLowerCase()) ??
-              (await panda.createCompanyUser(
-                application.id,
-                {
-                  email: mail,
-                  firstName: payload.data.attributes.fields.authUserName.value,
-                  lastName: payload.data.attributes.fields.authUserLastName.value,
-                },
-                c.req.valid("json").data.id,
-              )),
-          );
+          const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(async (users) => {
+            const user = users.find((companyUser) => companyUser.email?.toLowerCase() === mail.toLowerCase());
+            if (user?.address) return user;
+            const { address } = await panda.getCompany(application.id);
+            if (user) return panda.updateCompanyUser(user.id, address);
+            return panda.createCompanyUser(
+              application.id,
+              {
+                address,
+                email: mail,
+                firstName: payload.data.attributes.fields.authUserName.value,
+                lastName: payload.data.attributes.fields.authUserLastName.value,
+              },
+              c.req.valid("json").data.id,
+            );
+          });
           await issueCard({
             credentialId: referenceId,
             database,

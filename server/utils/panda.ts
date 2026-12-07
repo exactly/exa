@@ -58,6 +58,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     createCompanyUser,
     createUser,
     getApplicationStatus,
+    getCompany,
     getCompanyApplication,
     getCompanyUsers,
     getCard,
@@ -74,6 +75,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
     submitApplication,
     updateApplication,
     updateCard,
+    updateCompanyUser,
     updateUser,
     verify,
     verifyPandaSignature,
@@ -180,6 +182,9 @@ export default function panda({ key, url }: { key: string; url: string }) {
       "POST",
       10_000,
     );
+  }
+  function getCompany(companyId: string) {
+    return request(CompanyResponse, `/issuing/companies/${companyId}`);
   }
   async function getCompanyApplication(externalId: string) {
     const application = await request(
@@ -401,6 +406,16 @@ export default function panda({ key, url }: { key: string; url: string }) {
     status?: "active" | "canceled" | "locked" | "notActivated";
   }) {
     return await request(CardResponse, `/issuing/cards/${card.id}`, {}, card, "PATCH", 10_000);
+  }
+  async function updateCompanyUser(userId: string, address: InferInput<typeof AddressSchema>) {
+    return await request(
+      CompanyUserResponse,
+      `/issuing/users/${userId}`,
+      {},
+      { address: parse(AddressSchema, address) },
+      "PATCH",
+      10_000,
+    );
   }
   async function updateUser(user: {
     address?: {
@@ -1057,6 +1072,14 @@ const CompanyApplicationStatusResponse = object({
   applicationStatus: optional(nullable(picklist(kycStatus))),
   externalId: optional(nullable(string())),
   id: string(),
+});
+
+const CompanyResponse = object({
+  address: object({
+    ...AddressSchema.entries,
+    country: fallback(AddressSchema.entries.country, undefined), // eslint-disable-line unicorn/no-useless-undefined
+    line2: fallback(AddressSchema.entries.line2, undefined), // eslint-disable-line unicorn/no-useless-undefined
+  }),
 });
 
 const CompanyApplicationResponse = object({

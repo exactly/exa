@@ -475,6 +475,68 @@ describe("business application", () => {
       applicationStatus: "notStarted",
     });
   });
+
+  it("reads the company address", async () => {
+    const full = { ...address, line2: "Suite 2", country: "United States" };
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ id: "company-1", name: "Exa", address: full }));
+
+    await expect(panda.getCompany("company-1")).resolves.toStrictEqual({ address: full });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://panda.test/issuing/companies/company-1",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("drops empty optional company address fields before creating a company user", async () => {
+    const user = { email: "authorized@example.com", firstName: "Authorized", lastName: "User" };
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ id: "company-1", address: { ...address, line2: null, country: "" } }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...user,
+          address,
+          id: "0e3c467c-01e3-4fe8-8778-1c88e02fd000",
+          isActive: true,
+          applicationStatus: "approved",
+        }),
+      );
+
+    const { address: companyAddress } = await panda.getCompany("company-1");
+
+    expect(companyAddress).toStrictEqual({ ...address, line2: undefined, country: undefined });
+    await panda.createCompanyUser("company-1", { ...user, address: companyAddress }, "evt-1");
+    expect(JSON.parse(fetchSpy.mock.lastCall?.[1]?.body as string)).toStrictEqual({ ...user, address });
+  });
+
+  it("updates a company user address", async () => {
+    const updated = {
+      address,
+      applicationReason: null,
+      applicationStatus: "notStarted" as const,
+      email: "authorized@example.com",
+      firstName: "Authorized",
+      id: "0e3c467c-01e3-4fe8-8778-1c88e02fd000",
+      isActive: true,
+      lastName: "User",
+    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(updated));
+
+    await expect(panda.updateCompanyUser(updated.id, address)).resolves.toStrictEqual(updated);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://panda.test/issuing/users/${updated.id}`,
+      expect.objectContaining({ method: "PATCH" }),
+    );
+    expect(JSON.parse(fetchSpy.mock.lastCall?.[1]?.body as string)).toStrictEqual({ address });
+  });
+
+  it("rejects a company without an address", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ id: "company-1" }));
+
+    await expect(panda.getCompany("company-1")).rejects.toThrow(ValiError);
+  });
 });
 
 describe("withdrawals", () => {

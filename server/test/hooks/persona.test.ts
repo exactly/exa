@@ -1128,6 +1128,7 @@ describe("business representative", () => {
   const salt = parse(Address, padHex("0x77", { size: 20 }));
   const account = deriveAddress(factory, { salt, x: padHex(owner), y: zeroHash });
   const card = { ...cardUpdateResponse, id: "business-card", userId: "authorized-user", last4: "4321" };
+  const address = { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" };
   const user = {
     id: "authorized-user",
     firstName: "authorized",
@@ -1150,8 +1151,10 @@ describe("business representative", () => {
     vi.spyOn(panda, "createCard");
     vi.spyOn(panda, "createCompanyUser");
     vi.spyOn(panda, "getCards").mockResolvedValue([]);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({ address });
     vi.spyOn(panda, "getCompanyApplication");
     vi.spyOn(panda, "getCompanyUsers");
+    vi.spyOn(panda, "updateCompanyUser").mockImplementation((id) => Promise.resolve({ ...user, id, address }));
   });
 
   afterEach(async () => {
@@ -1186,9 +1189,10 @@ describe("business representative", () => {
     expect(panda.getCompanyUsers).toHaveBeenCalledTimes(2);
     expect(panda.getCompanyUsers).toHaveBeenNthCalledWith(1, "company-id");
     expect(panda.getCompanyUsers).toHaveBeenNthCalledWith(2, "company-id", { email: "authorized@example.com" });
+    expect(panda.getCompany).toHaveBeenCalledExactlyOnceWith("company-id");
     expect(panda.createCompanyUser).toHaveBeenCalledExactlyOnceWith(
       "company-id",
-      { email: "authorized@example.com", firstName: "authorized", lastName: "user" },
+      { address, email: "authorized@example.com", firstName: "authorized", lastName: "user" },
       "evt_representative_123",
     );
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
@@ -1300,6 +1304,8 @@ describe("business representative", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(panda.getCompany).not.toHaveBeenCalled();
+    expect(panda.updateCompanyUser).not.toHaveBeenCalled();
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([
       [
@@ -1338,7 +1344,7 @@ describe("business representative", () => {
     expect(vi.mocked(panda.createCompanyUser).mock.calls).toStrictEqual([
       [
         "company-id",
-        { email: "authorized@example.com", firstName: "محمد", lastName: "المصري" },
+        { address, email: "authorized@example.com", firstName: "محمد", lastName: "المصري" },
         "evt_representative_123",
       ],
     ]);
@@ -1586,7 +1592,7 @@ describe("business representative", () => {
     expect(panda.getCompanyUsers).toHaveBeenCalledExactlyOnceWith("company-id", { email: "authorized@example.com" });
     expect(panda.createCompanyUser).toHaveBeenCalledExactlyOnceWith(
       "company-id",
-      { email: "authorized@example.com", firstName: "authorized", lastName: "user" },
+      { address, email: "authorized@example.com", firstName: "authorized", lastName: "user" },
       "evt_representative_123",
     );
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("authorized-user");
@@ -1735,7 +1741,7 @@ describe("business representative", () => {
     expect(errorConsole).toHaveBeenCalledWith(expect.any(ServiceError));
     expect(panda.createCompanyUser).toHaveBeenCalledExactlyOnceWith(
       "company-id",
-      { email: "authorized@example.com", firstName: "authorized", lastName: "user" },
+      { address, email: "authorized@example.com", firstName: "authorized", lastName: "user" },
       "evt_representative_123",
     );
     expect(panda.createCard).not.toHaveBeenCalled();
@@ -1744,6 +1750,32 @@ describe("business representative", () => {
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
     ).resolves.toStrictEqual({ pandaId: "business-user" });
+    await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
+      [],
+    );
+  });
+
+  it("fails when the company read fails", async () => {
+    const errorConsole = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await database.update(credentials).set({ pandaId: "business-user" }).where(eq(credentials.id, referenceId));
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+    vi.mocked(panda.getCompanyUsers).mockResolvedValueOnce([]);
+    vi.mocked(panda.getCompany).mockRejectedValueOnce(
+      new ServiceError("Panda", 403, '{"message":"Forbidden","error":"ForbiddenError","statusCode":403}'),
+    );
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({ referenceId, status: "approved" }),
+    });
+
+    expect(response.status).toBe(500);
+    expect(errorConsole).toHaveBeenCalledWith(expect.any(ServiceError));
+    expect(panda.getCompany).toHaveBeenCalledExactlyOnceWith("company-id");
+    expect(panda.createCompanyUser).not.toHaveBeenCalled();
+    expect(panda.updateCompanyUser).not.toHaveBeenCalled();
+    expect(panda.createCard).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
     await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
       [],
     );
@@ -1766,6 +1798,8 @@ describe("business representative", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(panda.getCompanyUsers).toHaveBeenCalledExactlyOnceWith("company-id", { email: "authorized@example.com" });
+    expect(panda.getCompany).toHaveBeenCalledExactlyOnceWith("company-id");
+    expect(panda.updateCompanyUser).toHaveBeenCalledExactlyOnceWith("business-user", address);
     expect(panda.createCompanyUser).not.toHaveBeenCalled();
     expect(panda.getCards).toHaveBeenCalledExactlyOnceWith("business-user");
     expect(vi.mocked(panda.createCard).mock.calls).toStrictEqual([

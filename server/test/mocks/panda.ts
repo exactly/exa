@@ -26,6 +26,7 @@ const mock = vi.hoisted(() => {
         current().getApplicationStatus(...parameters),
       getCard: (...parameters: Parameters<Panda["getCard"]>) => current().getCard(...parameters),
       getCards: (...parameters: Parameters<Panda["getCards"]>) => current().getCards(...parameters),
+      getCompany: (...parameters: Parameters<Panda["getCompany"]>) => current().getCompany(...parameters),
       getCompanyApplication: (...parameters: Parameters<Panda["getCompanyApplication"]>) =>
         current().getCompanyApplication(...parameters),
       getCompanyUsers: (...parameters: Parameters<Panda["getCompanyUsers"]>) =>
@@ -45,6 +46,8 @@ const mock = vi.hoisted(() => {
       updateApplication: (...parameters: Parameters<Panda["updateApplication"]>) =>
         current().updateApplication(...parameters),
       updateCard: (...parameters: Parameters<Panda["updateCard"]>) => current().updateCard(...parameters),
+      updateCompanyUser: (...parameters: Parameters<Panda["updateCompanyUser"]>) =>
+        current().updateCompanyUser(...parameters),
       updateUser: (...parameters: Parameters<Panda["updateUser"]>) => current().updateUser(...parameters),
       verify: (...parameters: Parameters<Panda["verify"]>) => current().verify(...parameters),
       verifyPandaSignature: (...parameters: Parameters<Panda["verifyPandaSignature"]>) =>

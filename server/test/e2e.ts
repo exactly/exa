@@ -712,7 +712,13 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
               };
               users.set(user.id, user);
               members.set(id, [
-                { companyId: id, email: initialUser.email, id: user.id, walletAddress: initialUser.walletAddress },
+                {
+                  address: initialUser.address,
+                  companyId: id,
+                  email: initialUser.email,
+                  id: user.id,
+                  walletAddress: initialUser.walletAddress,
+                },
               ]);
               const company: Company = {
                 address,
@@ -731,7 +737,7 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
         createCompanyUser: vi
           .fn()
           .mockImplementation(
-            (companyId: string, { email, firstName, lastName }: Parameters<Panda["createCompanyUser"]>[1]) => {
+            (companyId: string, { address, email, firstName, lastName }: Parameters<Panda["createCompanyUser"]>[1]) => {
               if (members.get(companyId)?.some((member) => member.email === email)) {
                 return Promise.reject(
                   new ServiceError(
@@ -746,8 +752,9 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
                 );
               }
               const id = crypto.randomUUID();
-              members.set(companyId, [...(members.get(companyId) ?? []), { companyId, email, id }]);
+              members.set(companyId, [...(members.get(companyId) ?? []), { address, companyId, email, id }]);
               return Promise.resolve({
+                address,
                 applicationStatus: "approved",
                 companyId,
                 email,
@@ -758,6 +765,18 @@ vi.mock("../utils/panda", async (importOriginal: () => Promise<typeof panda>) =>
               });
             },
           ),
+        getCompany: vi.fn().mockImplementation((companyId: string) => {
+          const company = [...companies.values()].find(({ id }) => id === companyId);
+          return company
+            ? Promise.resolve(company)
+            : Promise.reject(
+                new ServiceError(
+                  "Panda",
+                  404,
+                  JSON.stringify({ statusCode: 404, error: "Not Found", message: "Company not found" }),
+                ),
+              );
+        }),
         getCompanyApplication: vi
           .fn()
           .mockImplementation((externalId: string) => Promise.resolve(companies.get(externalId))),
