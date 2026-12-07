@@ -64,7 +64,7 @@ jobs:
         name: corepack
       - run: pnpm install --frozen-lockfile
         name: install
-      - run: flock /tmp/apt.lock pnpm nx run-many -t test --parallel=$(git diff-tree --quiet "${NX_KEY##*-}" HEAD -- nx.json package.json pnpm-lock.yaml && echo 3 || echo 5)
+      - run: GITHUB_STEP_SUMMARY= flock /tmp/apt.lock pnpm nx test:build @exactly/mobile && pnpm nx run-many -t test --parallel=$(git diff-tree --quiet "${NX_KEY##*-}" HEAD -- nx.json package.json pnpm-lock.yaml && echo 3 || echo 5)
         name: test
         env: { NX_KEY: "${{ steps.nx.outputs.cache-matched-key }}" }
       - uses: actions/cache/save@v6
