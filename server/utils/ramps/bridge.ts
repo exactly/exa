@@ -1123,8 +1123,7 @@ export default function bridge(key: string, url: string) {
 
     const result = safeParse(Persona.BridgeAccount, account);
     if (!result.success && !result.issues.every((issue) => Persona.isMissingOrNull(issue))) {
-      setContext("validation", { ...result, flatten: flatten(result.issues) });
-      throw new ValiError(result.issues);
+      Persona.throwInvalid(result.issues);
     }
     const countryCode = account.attributes["country-code"];
     if (countryCode && !alpha2ToAlpha3(countryCode)) throw new Error(ErrorCodes.NO_COUNTRY_ALPHA3);

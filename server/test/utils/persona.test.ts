@@ -379,6 +379,9 @@ describe("evaluateAccount", () => {
           "basic",
         ),
       ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      expect(
+        vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
+      ).toStrictEqual([["validation", ["flatten"]]]);
     });
   });
 
@@ -708,6 +711,9 @@ describe("evaluateAccount", () => {
           "manteca",
         ),
       ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      expect(
+        vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
+      ).toStrictEqual([["validation", ["flatten"]]]);
     });
 
     it("returns manteca template with id class when user has manteca fields but invalid id document", async () => {
@@ -975,6 +981,30 @@ describe("evaluateAccount", () => {
         ),
       ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
     });
+
+    it("throws when bridge fields are invalid", async () => {
+      await expect(
+        persona.evaluateAccount(
+          {
+            data: [
+              {
+                ...basicAccount.data[0],
+                type: "account" as const,
+                id: "test-account-id",
+                attributes: {
+                  ...basicAccount.data[0]?.attributes,
+                  fields: { ...basicAccount.data[0]?.attributes.fields, bridge_enable: { value: "true" } },
+                },
+              },
+            ],
+          },
+          "bridge",
+        ),
+      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      expect(
+        vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
+      ).toStrictEqual([["validation", ["flatten"]]]);
+    });
   });
 });
 
@@ -1060,6 +1090,48 @@ describe("getUnknownAccount", () => {
     expect(setContext).toHaveBeenCalledExactlyOnceWith("validation", {
       flatten: { nested: { "data.0.id": ["Invalid type: Expected string but received 1"] } },
     });
+  });
+
+  it("throws validation issues without the account", async () => {
+    fetchSpy.mockResolvedValueOnce(Response.json({ data: [{ id: 20_123_456_789, type: "account", attributes: {} }] }));
+
+    const error = await persona.getUnknownAccount("ref_123").catch((error_: unknown) => error_);
+
+    expect(error).toBeInstanceOf(ValiError);
+    expect(error).toHaveProperty("issues", [
+      {
+        kind: "schema",
+        type: "string",
+        input: undefined,
+        expected: "string",
+        received: "20123456789",
+        message: "Invalid type: Expected string but received 20123456789",
+        path: [
+          { type: "object", origin: "value", key: "data" },
+          { type: "array", origin: "value", key: 0 },
+          { type: "object", origin: "value", key: "id" },
+        ],
+      },
+    ]);
+  });
+
+  it("throws root validation issues without the response", async () => {
+    fetchSpy.mockResolvedValueOnce(Response.json("20123456789"));
+
+    const error = await persona.getUnknownAccount("ref_123").catch((error_: unknown) => error_);
+
+    expect(error).toBeInstanceOf(ValiError);
+    expect(error).toHaveProperty("issues", [
+      {
+        kind: "schema",
+        type: "object",
+        input: undefined,
+        expected: "Object",
+        received: '"20123456789"',
+        message: 'Invalid type: Expected Object but received "20123456789"',
+        path: undefined,
+      },
+    ]);
   });
 
   it("parses accounts with null fields", async () => {

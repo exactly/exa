@@ -2780,17 +2780,30 @@ describe("bridge utils", () => {
       });
 
       it("throws when enabled account is invalid", async () => {
-        const account = {
-          ...enabledPersonaAccount,
-          attributes: { ...enabledPersonaAccount.attributes, "name-first": 3 },
-        };
-        vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({ data: [account] });
+        vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({
+          data: [{ ...enabledPersonaAccount, attributes: { ...enabledPersonaAccount.attributes, "name-first": 3 } }],
+        });
 
-        await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          ValiError,
-        );
+        const error = await bridge
+          .getProvider({ accountType: "consumer", credentialId: "cred-1" })
+          .catch((error_: unknown) => error_);
+
+        expect(error).toBeInstanceOf(ValiError);
+        expect((error as ValiError<typeof Persona.BridgeAccount>).issues).toStrictEqual([
+          {
+            kind: "schema",
+            type: "string",
+            input: undefined,
+            expected: "string",
+            received: "3",
+            message: "Invalid type: Expected string but received 3",
+            path: [
+              { type: "object", origin: "value", key: "attributes" },
+              { type: "object", origin: "value", key: "name-first" },
+            ],
+          },
+        ]);
         expect(setContext).toHaveBeenCalledExactlyOnceWith("validation", {
-          ...safeParse(Persona.BridgeAccount, account),
           flatten: { nested: { "attributes.name-first": ["Invalid type: Expected string but received 3"] } },
         });
       });

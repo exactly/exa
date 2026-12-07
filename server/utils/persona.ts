@@ -27,6 +27,7 @@ import {
   type BaseIssue,
   type BaseSchema,
   type InferOutput,
+  type IssuePathItem,
 } from "valibot";
 import { baseSepolia, optimismSepolia } from "viem/chains";
 
@@ -173,7 +174,7 @@ export default function persona(key: string, url: string) {
           const notMissingFieldsIssues = result.issues.filter((issue) => !isMissingOrNull(issue));
           if (notMissingFieldsIssues.length === 0) return PANDA_TEMPLATE;
 
-          setContext("validation", { ...result, flatten: flatten(result.issues) });
+          setContext("validation", { flatten: flatten(result.issues) });
           throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
         }
         if (!result.output.data[0]) return PANDA_TEMPLATE;
@@ -186,7 +187,7 @@ export default function persona(key: string, url: string) {
 
         const basicAccount = safeParse(accountScopeSchemas.basic, unknownAccount);
         if (!basicAccount.success) {
-          setContext("validation", { ...basicAccount, flatten: flatten(basicAccount.issues) });
+          setContext("validation", { flatten: flatten(basicAccount.issues) });
           throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
         }
 
@@ -205,7 +206,7 @@ export default function persona(key: string, url: string) {
           if (notMissingFieldsIssues.length === 0) {
             return hasValidDocument ? MANTECA_TEMPLATE_EXTRA_FIELDS : MANTECA_TEMPLATE_WITH_ID_CLASS;
           }
-          setContext("validation", { ...result, flatten: flatten(result.issues) });
+          setContext("validation", { flatten: flatten(result.issues) });
           throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
         }
         if (!hasValidDocument) return MANTECA_TEMPLATE_WITH_ID_CLASS;
@@ -218,7 +219,7 @@ export default function persona(key: string, url: string) {
 
         const bridgeAccount = safeParse(accountScopeSchemas.bridge, unknownAccount);
         if (!bridgeAccount.success) {
-          setContext("validation", { ...bridgeAccount, flatten: flatten(bridgeAccount.issues) });
+          setContext("validation", { flatten: flatten(bridgeAccount.issues) });
           throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
         }
 
@@ -385,10 +386,7 @@ export default function persona(key: string, url: string) {
     });
     if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
     const result = safeParse(schema, await response.json());
-    if (!result.success) {
-      setContext("validation", { flatten: flatten(result.issues) });
-      throw new ValiError(result.issues);
-    }
+    if (!result.success) throwInvalid(result.issues);
     return result.output;
   }
   function resumeInquiry(inquiryId: string) {
@@ -681,9 +679,24 @@ export function syncing(inquiry: undefined | { attributes: { "decisioned-at"?: n
 }
 
 export function isMissingOrNull<TInput>(issue: BaseIssue<TInput>): boolean {
-  if (issue.kind === "schema" && (issue.received === "null" || issue.input === undefined)) return true;
+  if (issue.kind === "schema" && (issue.received === "null" || issue.received === "undefined")) return true;
   if (issue.kind === "validation" && issue.type === "min_length" && issue.received === "0") return true;
   return issue.issues?.every((subIssue) => isMissingOrNull(subIssue)) ?? false;
+}
+
+export function throwInvalid(issues: [BaseIssue<unknown>, ...BaseIssue<unknown>[]]): never {
+  setContext("validation", { flatten: flatten(issues) });
+  throw new ValiError(
+    issues.map(({ kind, type, expected, received, message, path }) => ({
+      kind,
+      type,
+      input: undefined,
+      expected,
+      received,
+      message,
+      path: path?.map(({ type: item, origin, key }) => ({ type: item, origin, key }) as IssuePathItem),
+    })) as [BaseIssue<unknown>, ...BaseIssue<unknown>[]],
+  );
 }
 
 export const MantecaCountryCode = ["AR", "CL", "BR", "CO", "PA", "CR", "GT", "MX", "PH", "BO"] as const;
