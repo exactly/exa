@@ -3,11 +3,9 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
-  encodeAbiParameters,
   erc20Abi,
   ethAddress,
   keccak256,
-  pad,
   toBytes,
   toHex,
   zeroAddress,
@@ -61,39 +59,11 @@ export function activity(asset: Address, toAddress: Address, value: number, hash
 }
 
 export function block(
-  account: Address,
-  proposals: {
-    amount: bigint;
-    data: Hex;
-    market: Address;
-    nonce: bigint;
-    proposalType: number;
-    unlock: bigint;
-  }[],
-  proposalManager: Address,
+  logs: { account: { address: Address }; data: Hex; topics: readonly Hex[]; transaction?: { hash: Hash } }[],
 ) {
   const payload = JSON.stringify({
     type: "GRAPHQL",
-    event: {
-      data: {
-        block: {
-          timestamp: Math.floor(Date.now() / 1000),
-          logs: proposals.map(({ nonce, market, proposalType, amount, data, unlock }) => ({
-            topics: [
-              "0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7", // Proposed
-              pad(account),
-              pad(toHex(nonce)),
-              pad(market),
-            ],
-            data: encodeAbiParameters(
-              [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
-              [proposalType, amount, data, unlock],
-            ),
-            account: { address: proposalManager },
-          })),
-        },
-      },
-    },
+    event: { data: { block: { timestamp: Math.floor(Date.now() / 1000), logs } } },
   });
   const { ok, status, body } = http.post("http://localhost:3000/hooks/block", {
     headers: {
