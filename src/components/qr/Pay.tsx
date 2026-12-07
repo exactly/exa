@@ -8,6 +8,7 @@ import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-
 import { getTokens, XStack, YStack } from "tamagui";
 
 import { getEntryPoint } from "@aa-sdk/core";
+import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { useQuery } from "@tanstack/react-query";
 import { waitForCallsStatus } from "@wagmi/core/actions";
 import {
@@ -44,9 +45,10 @@ import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
 import { present } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
+import { startPaySpan } from "../../utils/payTrace";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
-import reportError from "../../utils/reportError";
+import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
@@ -102,6 +104,14 @@ export default function Pay() {
     }, [marketsQueryKey]),
   );
   useEffect(() => () => returnAfterFunding(), []);
+  useEffect(
+    () => () => {
+      cancel(code, "LEFT");
+      screens.get(code)?.end();
+      screens.delete(code);
+    },
+    [code],
+  );
   const { mutateAsync: mutateSendCalls } = useSendCalls();
   const payment = useSingleMutation({
     mutationFn: async (target: Lock): Promise<void> => {
@@ -109,6 +119,17 @@ export default function Pay() {
       const { nonceKey, receiver } = target;
       const sender = account;
       setSubmission(undefined);
+      cancel(code, "REPLACED");
+      const view = screen(code);
+      const root = startPaySpan(nonceKey, {
+        name: "payment",
+        op: "pay.payment",
+        attributes: { "pay.nonce": nonceKey, "pay.resumed": false, "pay.open": submitted !== undefined },
+        links: [{ context: view.spanContext(), attributes: { "sentry.link.type": "screen" } }],
+      });
+      view.addLink({ context: root.spanContext(), attributes: { "sentry.link.type": "payment" } });
+      const trace: Trace = { code, root: view, span: root };
+      traces.set(nonceKey, trace);
       const preparedKey = prepareKeyOf(target);
       const state = queryClient.getQueryState<Prepared>(preparedKey);
       const prepared =
@@ -128,10 +149,39 @@ export default function Pay() {
       )
         throw new UnconfirmedError("payment already sent");
       const deadline = Date.parse(target.expireAt) - 30_000;
-      const { id, capabilities } = await mutateSendCalls({
-        chainId: chain.id,
-        calls: [withdraw(owed(target), receiver, sender)],
-        capabilities: { nonceKey, deadline, ...(prepared && { operation: prepared.operation }) },
+      const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
+        const started = Date.now();
+        const signs: [number, number][] = [];
+        try {
+          return await mutateSendCalls({
+            chainId: chain.id,
+            calls: [withdraw(owed(target), receiver, sender)],
+            capabilities: {
+              nonceKey,
+              deadline,
+              signed: (start: number, end: number) => signs.push([start, end]),
+              ...(prepared && { operation: prepared.operation }),
+            },
+          });
+        } finally {
+          const first = signs[0];
+          const last = signs.at(-1);
+          if (first && last) {
+            for (const [step, start, end] of [
+              ["build", started, first[0]],
+              ...signs.map(([signing, signed]) => ["sign", signing, signed] as const),
+              ["submit", last[1], Date.now()],
+            ] as const) {
+              startInactiveSpan({
+                name: `pay ${step}`,
+                op: `pay.${step}`,
+                parentSpan: span,
+                startTime: start,
+                attributes: { "pay.nonce": nonceKey },
+              }).end(end);
+            }
+          }
+        }
       }).catch(async (error: unknown) => {
         if (
           (error instanceof BaseError &&
@@ -144,15 +194,27 @@ export default function Pay() {
       });
       if (!isHex(id)) throw new Error("bad calls id");
       const hash = sliceHex(id, 0, 32);
+      trace.hash = hash;
       setSubmission({
         at: Date.now(),
         hash,
         validUntil: typeof capabilities?.validUntil === "number" ? capabilities.validUntil * 1000 : undefined,
       });
-      const { status } = await waitForCallsStatus(exa, { id }).catch((error: unknown) => {
+      const { status } = await traced(
+        "receipt",
+        { nonce: nonceKey, parent: root, tag: (receipt) => ({ "pay.receipt": receipt.status }) },
+        () => waitForCallsStatus(exa, { id }),
+      ).catch((error: unknown) => {
         reportError(error);
         return { status: "pending" };
       });
+      if (status === "success" && traces.get(nonceKey) === trace)
+        trace.settle = startInactiveSpan({
+          name: "pay settle",
+          op: "pay.settle",
+          parentSpan: root,
+          attributes: { "pay.nonce": nonceKey },
+        });
       if (status === "failure") throw new Error("payment failed");
       if (status === "success") setSubmission((current) => current && { ...current, landed: true });
     },
@@ -160,7 +222,11 @@ export default function Pay() {
       queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
       queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
     },
-    onError(error) {
+    onError(error, target) {
+      if (target.code) {
+        const cancelled = classifyError(error instanceof UnsentError ? error.cause : error).authKnown;
+        finish(target.nonceKey, cancelled ? "CANCELLED" : "FAILED", cancelled ? "cancelled" : "internal_error");
+      }
       queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
       const unsent = error instanceof UnsentError;
       if (error instanceof ExpiredError || reportError(unsent ? error.cause : error).authKnown) payment.reset();
@@ -179,7 +245,8 @@ export default function Pay() {
     refetch: refresh,
   } = useQuery({
     queryKey: ["ramp", "pay", "lock", code, submitted],
-    queryFn: () => lockPayment(code, submitted),
+    queryFn: () =>
+      traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, submitted, span)),
     enabled: !!code,
     staleTime: Infinity,
     gcTime: 0,
@@ -250,10 +317,12 @@ export default function Pay() {
   }
   async function prepare(): Promise<Prepared> {
     if (!valid || !assets || !account) throw new Error("payment not ready");
-    const [paid, operation] = await Promise.all([
-      sent(account, locked.nonceKey).catch(() => undefined),
-      prepareCalls(exa, chain.id, [withdraw(assets, locked.receiver, account)], locked.nonceKey),
-    ]);
+    const [paid, operation] = await traced("prepare", { nonce: locked.nonceKey }, () =>
+      Promise.all([
+        sent(account, locked.nonceKey).catch(() => undefined),
+        prepareCalls(exa, chain.id, [withdraw(assets, locked.receiver, account)], locked.nonceKey),
+      ]),
+    );
     return { paid, operation };
   }
   useQuery({
@@ -299,8 +368,12 @@ export default function Pay() {
     !tracked?.landed && tracked?.validUntil !== undefined && at > tracked.validUntil + 60_000;
   const hash = tracked?.hash;
   const { data: synthetic, dataUpdatedAt } = useQuery({
-    queryKey: ["ramp", "pay", "payment", hash],
-    queryFn: () => (hash ? getPayment(hash) : null),
+    queryKey: ["ramp", "pay", "payment", account, code, hash],
+    queryFn: () => {
+      if (!hash) return null;
+      const trace = [...traces.values()].find((candidate) => candidate.hash === hash);
+      return getPayment(hash, trace?.settle ?? trace?.span);
+    },
     enabled: !!hash,
     refetchInterval: ({ state }) => {
       if (
@@ -314,6 +387,16 @@ export default function Pay() {
       return elapsed < 60_000 ? 2000 : elapsed < CONFIRM_TIMEOUT && state.data?.status !== "REFUNDING" ? 5000 : 30_000;
     },
   });
+  const settled =
+    tracked &&
+    synthetic &&
+    (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed(dataUpdatedAt)))
+      ? synthetic.status
+      : undefined;
+  const sentKey = payment.variables?.code ? payment.variables.nonceKey : undefined;
+  useEffect(() => {
+    if (settled && sentKey) finish(sentKey, settled);
+  }, [settled, sentKey]);
 
   const active = tracked ? synthetic : undefined;
   const completed = active?.status === "COMPLETED";
@@ -812,7 +895,8 @@ export default function Pay() {
                 queryClient
                   .fetchQuery({
                     queryKey: ["ramp", "pay", "lock", code, value],
-                    queryFn: () => lockPayment(code, value),
+                    queryFn: () =>
+                      traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, value, span)),
                     retry: false,
                   })
                   .then((target) => {
@@ -866,6 +950,58 @@ async function sent(sender: Address, nonceKey: Hex) {
   return (
     (await publicClient.readContract({ address, abi, functionName: "getNonce", args: [sender, key] })) !== key << 64n
   );
+}
+
+type Trace = { code: string; hash?: Hex; root: Span; settle?: Span; span: Span };
+const screens = new Map<string, Span>();
+const traces = new Map<Hex, Trace>();
+
+function screen(code: string) {
+  let span = screens.get(code);
+  if (!span) {
+    span = startInactiveSpan({ name: "pay", op: "pay", forceTransaction: true });
+    screens.set(code, span);
+  }
+  return span;
+}
+
+function cancel(code: string, status: string, error?: string) {
+  for (const [nonceKey, trace] of traces) if (trace.code === code) finish(nonceKey, status, error);
+}
+
+function finish(nonceKey: Hex, status: string, error?: string) {
+  const trace = traces.get(nonceKey);
+  if (!trace) return;
+  traces.delete(nonceKey);
+  for (const span of [trace.settle, trace.span, error ? undefined : trace.root]) {
+    span?.setAttribute("pay.status", status);
+    if (error) span?.setStatus({ code: 2, message: error });
+    span?.end();
+  }
+  if (!error && screens.get(trace.code) === trace.root) screens.delete(trace.code);
+}
+
+function nonceTag(lock: Lock) {
+  return { "pay.nonce": lock.code ? lock.nonceKey : undefined };
+}
+
+async function traced<T>(
+  step: string,
+  { nonce, parent, tag }: { nonce?: Hex; parent?: Span; tag?: (result: T) => Record<string, string | undefined> },
+  run: (span: Span) => Promise<T>,
+) {
+  const options = { name: `pay ${step}`, op: `pay.${step}`, attributes: { "pay.nonce": nonce } };
+  const span = parent || !nonce ? startInactiveSpan({ ...options, parentSpan: parent }) : startPaySpan(nonce, options);
+  try {
+    const result = await run(span);
+    if (tag) span.setAttributes(tag(result));
+    return result;
+  } catch (error) {
+    span.setStatus({ code: 2, message: "internal_error" });
+    throw error;
+  } finally {
+    span.end();
+  }
 }
 
 function withdraw(assets: bigint, receiver: Address, owner: Address) {
