@@ -14,6 +14,7 @@ import {
   SubjectAlternativeNameExtension,
   X509CertificateGenerator,
 } from "@peculiar/x509";
+import { captureException, suppressTracing } from "@sentry/core";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -33,13 +34,14 @@ import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
-import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
+import { formatUnits, getAddress, keccak256, padHex, parseUnits, slice, toBytes, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
 import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
+import parsePay from "@exactly/common/pay";
 
 import { chains } from "./anvil";
 import lifi from "./lifi";
@@ -1159,10 +1161,62 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
+  const prices = { ARS: { buyRate: "1450", sellRate: "1400" }, BRL: { buyRate: "5.6", sellRate: "5.4" } };
+  const payees = {
+    ARS: { type: "QR3", user: "Exactly-argentina", settlement: getAddress(padHex("0xa125", { size: 20 })) },
+    BRL: { type: "PIX", user: "Exactly-brazil", settlement: getAddress(padHex("0x5e7", { size: 20 })) },
+  } as const;
+  const locks = new Map<string, InferOutput<typeof original.PaymentLockResponse>>();
+  const synthetics = new Map<string, InferOutput<typeof original.SyntheticResponse>>();
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
+      executePayment: vi.fn().mockImplementation((code: string, externalId: string) => {
+        const found = synthetics.get(externalId);
+        if (found) return Promise.resolve(found);
+        const lock = locks.get(code);
+        if (!lock) return Promise.reject(new ServiceError("Manteca", 400, "lock not found"));
+        const synthetic = {
+          id: crypto.randomBytes(12).toString("hex"),
+          numberId: String(synthetics.size + 70_000),
+          externalId,
+          status: "STARTING" as const,
+          type: `${lock.type}_PAYMENT`,
+        };
+        synthetics.set(externalId, synthetic);
+        const completed = { ...synthetic, status: "COMPLETED" as const };
+        const body = JSON.stringify({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...completed, userExternalId: null } });
+        suppressTracing(() =>
+          fetch("http://localhost:3000/hooks/manteca", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "md-webhook-signature": crypto
+                .createHmac("sha256", env.MANTECA_WEBHOOKS_KEY ?? "")
+                .update(body)
+                .digest("hex"),
+            },
+            body,
+          }),
+        )
+          .then(async (response) => {
+            if (!response.ok) throw new Error(await response.text());
+            synthetics.set(externalId, completed);
+          })
+          .catch((error: unknown) => captureException(error, { level: "error" }));
+        return Promise.resolve(synthetic);
+      }),
+      getMinimum: vi.fn().mockResolvedValue("1"),
+      getPaymentDestination: vi
+        .fn()
+        .mockImplementation((destination: string) =>
+          Promise.resolve({ paymentAsset: parsePay(destination)?.currency === "BRL" ? "BRL" : "ARS" }),
+        ),
+      getPaymentLock: vi.fn().mockImplementation((code: string) => {
+        const lock = locks.get(code);
+        return Promise.resolve(lock && (Date.parse(lock.expireAt) > Date.now() ? lock : null));
+      }),
       getProvider: vi.fn().mockImplementation((account: string) =>
         Promise.resolve(
           users.has(account)
@@ -1183,14 +1237,66 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         .fn()
         .mockImplementation((coinPair: string) =>
           Promise.resolve(
-            coinPair === "USDC_USD" ? { buyRate: "1.08", sellRate: "1.0" } : { buyRate: "1450", sellRate: "1400" },
+            coinPair === "USDC_USD"
+              ? { buyRate: "1.08", sellRate: "1.0" }
+              : coinPair === "USDC_BRL"
+                ? prices.BRL
+                : prices.ARS,
           ),
         ),
+      getSettlement: vi
+        .fn()
+        .mockImplementation((asset: keyof typeof payees) => Promise.resolve(payees[asset].settlement)),
+      getSettlements: vi
+        .fn()
+        .mockResolvedValue(
+          Object.fromEntries(
+            Object.entries(payees).map(([asset, { settlement }]) => [original.entityOf(asset), [settlement]]),
+          ),
+        ),
+      getSynthetic: vi
+        .fn()
+        .mockImplementation((externalId: string) => Promise.resolve(synthetics.get(externalId) ?? null)),
       getUser: vi
         .fn()
         .mockImplementation((account: string) =>
           Promise.resolve(users.has(account) ? { exchange: "ARGENTINA", status: "ACTIVE" } : null),
         ),
+      lockPayment: vi
+        .fn()
+        .mockImplementation(({ amount, paymentDestination, sender }: InferInput<typeof original.PaymentLock>) => {
+          const qr = parsePay(paymentDestination);
+          const asset = qr?.currency === "BRL" ? "BRL" : "ARS";
+          const assetAmount = qr?.amount ?? amount;
+          const price = prices[asset].sellRate;
+          const now = Date.now();
+          const lock = {
+            type: payees[asset].type,
+            companyId: "68a6270d62a6d9f582f40c00",
+            userId: payees[asset].user,
+            userNumberId: "100114168",
+            userExternalId: payees[asset].user,
+            paymentRecipientName: qr?.merchant,
+            paymentAssetAmount: assetAmount ?? "0",
+            paymentAsset: asset,
+            paymentPrice: price,
+            paymentAgainstAmount: "0",
+            expireAt: new Date(now + 5 * 60_000).toISOString(),
+            creationTime: new Date(now).toISOString(),
+          };
+          if (!assetAmount) return Promise.resolve(lock);
+          const assets = parseUnits(assetAmount, 18);
+          const rate = parseUnits(price, 18);
+          const code = crypto.randomUUID();
+          const locked = {
+            ...lock,
+            code,
+            sender: { legalId: sender.legalId, legalIdNationality: sender.legalIdNationality },
+            paymentAgainstAmount: formatUnits((assets * 10n ** 8n + rate - 1n) / rate, 8),
+          };
+          locks.set(code, locked);
+          return Promise.resolve(locked);
+        }),
       onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
         if (!sandbox && !inquiries.has(key)) {
@@ -1213,7 +1319,28 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
 
 async function mockAccount(referenceId: string) {
   return (await approved(referenceId))
-    ? { id: `act_${referenceId}`, type: "account" as const, attributes: { "country-code": "AR", fields: {} } }
+    ? {
+        id: `act_${referenceId}`,
+        type: "account" as const,
+        attributes: {
+          "country-code": "AR",
+          fields: {
+            name: { value: { first: { value: "Test" }, middle: { value: null }, last: { value: "Approved" } } },
+            documents: {
+              value: [
+                {
+                  value: {
+                    id_class: { value: "id" },
+                    id_number: { value: "30123456" },
+                    id_issuing_country: { value: "AR" },
+                    id_document_id: { value: "doc_mock" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      }
     : undefined;
 }
 
