@@ -37,6 +37,7 @@ env:
 - runScript:
     file: ../dist/awaitDeployment.js
     env: { account: "${output.account}", network: Anvil2 }
+- assertTrue: '${JSON.parse(http.post("http://localhost:8545", { headers: { "content-type": "application/json" }, body: JSON.stringify({ method: "eth_getCode", params: [output.account, "latest"], jsonrpc: "2.0", id: 0 }) }).body).result === "0x"}'
 - assertVisible: USDC.e on Anvil2
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - evalScript: ${output.dismissed = "USDC.e on Anvil2"}
