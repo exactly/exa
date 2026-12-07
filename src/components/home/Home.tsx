@@ -69,6 +69,7 @@ import LatestActivity from "../shared/LatestActivity";
 import LiquidationAlert from "../shared/LiquidationAlert";
 import PluginUpgrade from "../shared/PluginUpgrade";
 import ProfileHeader from "../shared/ProfileHeader";
+import ProposalBanner from "../shared/ProposalBanner";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
 import Spotlight from "../shared/Spotlight";
@@ -247,6 +248,7 @@ export default function Home() {
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
       <View fullScreen backgroundColor="backgroundMild">
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
+        <ProposalBanner />
         <ScrollView
           ref={scrollRef}
           backgroundColor="transparent"
