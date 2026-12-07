@@ -117,8 +117,31 @@ export default function hook({
   }
 
   async function legacyWithdrawPrimary() {
-    const primary = await redis.get("legacy-withdraw");
-    return primary === null || (isAddress(primary) && isAddressEqual(primary, executor.address));
+    const primary = await redis.get(`legacy-withdraw:${chain.id}`);
+    return primary === null || (isAddress(primary, { strict: false }) && isAddressEqual(primary, executor.address));
+  }
+  function skipLegacyWithdraw(
+    destination: string,
+    account: Address,
+    id: string,
+    sentryTrace?: string,
+    baggage?: string,
+  ) {
+    continueTrace({ sentryTrace, baggage }, () =>
+      startSpan(
+        {
+          name: "skip legacy withdraw",
+          op: "queue.process",
+          attributes: {
+            account,
+            "legacy_withdraw.skipped": true,
+            "messaging.destination.name": destination,
+            "messaging.message.id": id,
+          },
+        },
+        () => undefined,
+      ),
+    );
   }
 
   const initialized = new Set<string>();
@@ -782,6 +805,7 @@ export default function hook({
           isAddressEqual(market, marketWETHAddress) &&
           !(await legacyWithdrawPrimary())
         ) {
+          skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
           return;
         }
         const mutex = mutexes.get(account) ?? createMutex(account);
@@ -904,7 +928,10 @@ export default function hook({
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
       .then(async () => {
-        if (!(await legacyWithdrawPrimary())) return;
+        if (!(await legacyWithdrawPrimary())) {
+          skipLegacyWithdraw("withdraw", account, id, sentryTrace, sentryBaggage);
+          return;
+        }
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
             scope.setUser({ id: account });
