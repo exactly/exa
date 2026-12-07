@@ -28,6 +28,7 @@ const mock = vi.hoisted(() => {
         current().getDepositDetails(...parameters),
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
       getMinimum: (...parameters: Parameters<Manteca["getMinimum"]>) => current().getMinimum(...parameters),
+      getOwner: (...parameters: Parameters<Manteca["getOwner"]>) => current().getOwner(...parameters),
       getPayCountries: (...parameters: Parameters<Manteca["getPayCountries"]>) =>
         current().getPayCountries(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
@@ -40,11 +41,13 @@ const mock = vi.hoisted(() => {
       getSettlements: (...parameters: Parameters<Manteca["getSettlements"]>) => current().getSettlements(...parameters),
       getSynthetic: (...parameters: Parameters<Manteca["getSynthetic"]>) => current().getSynthetic(...parameters),
       getTopUp: (...parameters: Parameters<Manteca["getTopUp"]>) => current().getTopUp(...parameters),
+      getTransfer: (...parameters: Parameters<Manteca["getTransfer"]>) => current().getTransfer(...parameters),
       getUser: (...parameters: Parameters<Manteca["getUser"]>) => current().getUser(...parameters),
       initiateOnboarding: (...parameters: Parameters<Manteca["initiateOnboarding"]>) =>
         current().initiateOnboarding(...parameters),
       lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
       onboarding: (...parameters: Parameters<Manteca["onboarding"]>) => current().onboarding(...parameters),
+      rampOn: (...parameters: Parameters<Manteca["rampOn"]>) => current().rampOn(...parameters),
       refundPayment: (...parameters: Parameters<Manteca["refundPayment"]>) => current().refundPayment(...parameters),
       topUp: (...parameters: Parameters<Manteca["topUp"]>) => current().topUp(...parameters),
       uploadIdentityFile: (...parameters: Parameters<Manteca["uploadIdentityFile"]>) =>
