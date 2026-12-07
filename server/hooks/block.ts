@@ -1,3 +1,4 @@
+// cspell:ignore zscore
 import { vValidator } from "@hono/valibot-validator";
 import { SPAN_STATUS_ERROR, SPAN_STATUS_OK } from "@sentry/core";
 import {
@@ -612,7 +613,10 @@ export default function hook({
                 skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
                 return;
               }
-              if (legacy && (await redis.zscore("proposals", message)) === null) return; // cspell:ignore zscore
+              if (legacy && (await redis.zscore("proposals", message)) === null) {
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
+                return;
+              }
               const receipt = await (proposalType === ProposalType.None
                 ? skipNonce()
                 : wallet.exaSend(
