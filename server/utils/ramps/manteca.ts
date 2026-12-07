@@ -1,5 +1,6 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
+import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
@@ -32,6 +33,7 @@ import {
   parseUnits,
   stringToHex,
   withRetry,
+  zeroHash,
   type Log,
 } from "viem";
 import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
@@ -40,6 +42,7 @@ import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, type Hash } from "@exactly/common/validation";
 
+import { transactions } from "../../database/schema";
 import { mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
@@ -1174,7 +1177,9 @@ export async function pay(
     logs,
     refund,
     settlements,
+    accept,
   }: {
+    accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: InferOutput<typeof PaymentLockResponse> | null | undefined;
     logs: Log[];
     nonce: bigint;
@@ -1294,6 +1299,7 @@ export async function pay(
     }
     return { code: "invalid payment" };
   }
+  await accept(lock);
   return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
     if (
       !(error instanceof ServiceError) ||
@@ -1316,6 +1322,13 @@ export async function pay(
     });
     return { code: "invalid payment" };
   });
+}
+
+export function extend(body: object) {
+  return {
+    hashes: sql`${transactions.hashes} || ARRAY[${zeroHash}]::text[]`,
+    payload: sql`jsonb_set(${transactions.payload}, '{bodies}', COALESCE(${transactions.payload}->'bodies', '[]'::jsonb) || ${JSON.stringify([{ ...body, createdAt: new Date().toISOString() }])}::jsonb)`,
+  };
 }
 
 export async function findOperation(hash: string | undefined) {
