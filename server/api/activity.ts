@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq } from "drizzle-orm";
+import { and, arrayOverlaps, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { validator as vValidator } from "hono-openapi/valibot";
@@ -10,6 +10,7 @@ import {
   array,
   bigint,
   boolean,
+  decimal,
   digits,
   flatten,
   intersect,
@@ -69,6 +70,7 @@ import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
+import { syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
@@ -77,7 +79,7 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ActivityTypes = picklist(["card", "received", "repay", "sent"]);
+const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent"]);
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors].map((a) => a.toLowerCase() as Hex));
 
@@ -100,7 +102,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       const { include, maturity } = c.req.valid("query");
       if (maturity !== undefined && maturity > 864e10) return c.json({ code: "invalid maturity" }, 400);
       function ignore(type: InferInput<typeof ActivityTypes>) {
-        return include && (Array.isArray(include) ? !include.includes(type) : include !== type);
+        if (include === undefined) return type === "pay";
+        return Array.isArray(include) ? !include.includes(type) : include !== type;
       }
 
       const { credentialId } = c.req.valid("cookie");
@@ -114,6 +117,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             with: { transactions: { columns: { hashes: true, payload: true } } },
             limit: ignore("card") || maturity !== undefined ? 0 : undefined,
           },
+          transactions: {
+            columns: { id: true, hashes: true, payload: true },
+            where: sql`${transactions.payload}->>'type' = 'pay'`,
+            limit: ignore("pay") && ignore("sent") ? 0 : undefined,
+          },
         },
       });
       if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
@@ -124,7 +132,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         publicClient
           .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
           .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
-        !ignore("repay") || !ignore("sent") || !ignore("received")
+        !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received")
           ? publicClient
               .getContractEvents({
                 abi: upgradeableModularAccountAbi,
@@ -196,7 +204,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                   } satisfies InferInput<typeof RepayActivity>),
                 ),
             ),
-        ignore("sent")
+        ignore("sent") && ignore("pay")
           ? []
           : publicClient.getBlockNumber({ cacheTime: 0 }).then((toBlock) =>
               Promise.all([
@@ -397,6 +405,32 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         ].map((blockNumber) => publicClient.getBlock({ blockNumber })),
       );
       const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
+      const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
+      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
+        funding: WithdrawActivity[];
+        hash: string;
+        id: string;
+      })[] = [];
+      for (const { id, hashes, payload } of credential.transactions) {
+        const pay = safeParse(PayActivity, payload);
+        if (!pay.success) {
+          captureException(new Error("bad pay transaction"), {
+            level: "error",
+            contexts: { pay: { id, ...flatten(pay.issues) } },
+          });
+          continue;
+        }
+        const { ids, ...details } = pay.output;
+        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) continue;
+        const funding = ids.flatMap((sent) => {
+          const send = sends.get(sent);
+          return send && hashes.includes(send.transactionHash) ? [send] : [];
+        });
+        const [hash] = hashes;
+        if (ignore("pay") || !hash) continue;
+        for (const send of funding) sends.delete(send.id);
+        pays.push({ ...details, id, hash, funding });
+      }
       const purchases =
         !ignore("card") && borrows && maturity !== undefined
           ? await (() => {
@@ -587,7 +621,31 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             });
           }),
         ),
-        ...[...deposits, ...repays, ...withdraws].map(({ blockNumber, ...event }) => {
+        ...pays.map(({ createdAt, funding, hash, id, ...pay }) => {
+          const operations = funding.map(({ blockNumber, receiver: _, type: __, ...send }) => {
+            const timestamp = timestamps.get(blockNumber);
+            return {
+              ...send,
+              mode: 0 as const,
+              timestamp: timestamp === undefined ? undefined : new Date(Number(timestamp) * 1000).toISOString(),
+            };
+          });
+          const timestamp = operations.find((operation) => operation.timestamp !== undefined)?.timestamp ?? createdAt;
+          if (timestamp === undefined) {
+            captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
+            return;
+          }
+          return {
+            ...pay,
+            type: "pay" as const,
+            id,
+            timestamp,
+            transactionHash: hash,
+            usdAmount: operations.reduce((sum, { usdAmount }) => sum + usdAmount, 0),
+            operations,
+          };
+        }),
+        ...[...deposits, ...repays, ...(ignore("sent") ? [] : sends.values())].map(({ blockNumber, ...event }) => {
           const timestamp = timestamps.get(blockNumber);
           if (timestamp) return { ...event, timestamp: new Date(Number(timestamp) * 1000).toISOString() };
           captureException(new Error("block not found"), {
@@ -1049,6 +1107,37 @@ export const WithdrawActivity = pipe(
     receiver: activity.args.receiver,
     type: "sent" as const,
   })),
+);
+
+const PayActivity = pipe(
+  object({
+    type: literal("pay"),
+    bodies: array(
+      object({
+        createdAt: optional(pipe(string(), isoTimestamp())),
+        paymentAsset: optional(string()),
+        paymentAssetAmount: optional(pipe(string(), decimal())),
+        paymentPrice: optional(pipe(string(), decimal())),
+        paymentRecipientName: optional(string()),
+        refund: optional(picklist(withdrawStatuses)),
+        status: optional(picklist(syntheticStatuses)),
+        withdraws: optional(array(object({ id: string() }))),
+      }),
+    ),
+  }),
+  transform(({ bodies }) => {
+    const latest = bodies.reduce<(typeof bodies)[number]>((merged, body) => ({ ...merged, ...body }), {});
+    return {
+      ids: bodies.flatMap(({ withdraws }) => withdraws?.map(({ id }) => id) ?? []),
+      createdAt: bodies[0]?.createdAt,
+      merchant: latest.paymentRecipientName === undefined ? undefined : { name: latest.paymentRecipientName },
+      amount: latest.paymentAssetAmount === undefined ? undefined : Number(latest.paymentAssetAmount),
+      currency: latest.paymentAsset,
+      rate: latest.paymentPrice === undefined ? undefined : Number(latest.paymentPrice),
+      status: latest.status,
+      refund: latest.refund,
+    };
+  }),
 );
 
 function forbid<T extends object>(value: T) {

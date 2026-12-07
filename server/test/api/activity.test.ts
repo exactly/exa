@@ -34,7 +34,7 @@ import {
 import { entryPoint06Abi, entryPoint06Address, getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil } from "viem/chains";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
@@ -2802,6 +2802,136 @@ describe.concurrent("authenticated", () => {
         })),
       );
       expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("pay", { concurrent: false }, () => {
+    type Item = { id: string; timestamp: string; transactionHash: string; type: string; usdAmount: number };
+    async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
+      const response = await appClient.index.$get(
+        { query: { include } },
+        { headers: { "test-credential-id": credentialId } },
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as Item[];
+    }
+    async function payer(id: string, bodies: (sends: Item[]) => object[]) {
+      const sends = await list("bob", ["sent"]);
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, `${id}-payment`));
+      });
+      await database.insert(transactions).values({
+        id: `${id}-payment`,
+        credentialId: "bob",
+        hashes: sends.map(({ transactionHash }) => transactionHash),
+        payload: { type: "pay", bodies: bodies(sends) },
+      });
+      return sends;
+    }
+    function funding({ type: _, receiver: __, ...send }: Item & { receiver?: string }) {
+      return { ...send, mode: 0 };
+    }
+    function scoped(items: Item[], sends: Item[]) {
+      return items.filter(({ id, type }) => type === "pay" || sends.some((send) => send.id === id));
+    }
+    const createdAt = "2026-11-01T12:00:00.000Z";
+    const accepted = {
+      paymentRecipientName: "Ricardo Fort",
+      paymentAssetAmount: "1706.37",
+      paymentAsset: "ARS",
+      paymentPrice: "696.7",
+      createdAt,
+    };
+
+    it("returns one pay row per payment and keeps its funding out of sent", async () => {
+      const [usdc, ...rest] = await payer("bob-pay-once", (sends) => [
+        { withdraws: sends.slice(0, 1).map(({ id }) => ({ id, assets: "1" })), createdAt },
+        accepted,
+        { status: "COMPLETED", createdAt },
+      ]);
+      if (!usdc) throw new Error("missing send");
+
+      const items = await list("bob");
+
+      expect(items.filter(({ type }) => type === "pay")).toStrictEqual([
+        {
+          type: "pay",
+          id: "bob-pay-once-payment",
+          timestamp: usdc.timestamp,
+          transactionHash: usdc.transactionHash,
+          merchant: { name: "Ricardo Fort" },
+          amount: 1706.37,
+          currency: "ARS",
+          rate: 696.7,
+          status: "COMPLETED",
+          usdAmount: usdc.usdAmount,
+          operations: [funding(usdc)],
+        },
+      ]);
+      expect(scoped(items, rest).filter(({ type }) => type === "sent")).toStrictEqual(rest);
+      expect(scoped(await list("bob", ["sent"]), [usdc, ...rest])).toStrictEqual([usdc, ...rest]);
+      await expect(list("bob", ["pay"])).resolves.toStrictEqual(items.filter(({ type }) => type === "pay"));
+    });
+
+    it("keeps the funding of a payment as sent without pay in include", async () => {
+      const sends = await payer("bob-pay-legacy", (all) => [
+        { withdraws: all.slice(0, 1).map(({ id }) => ({ id, assets: "1" })), createdAt },
+        accepted,
+      ]);
+
+      const response = await appClient.index.$get({}, { headers: { "test-credential-id": "bob" } });
+
+      expect(response.status).toBe(200);
+      const items = (await response.json()) as Item[];
+      expect(scoped(items, sends)).toStrictEqual(sends);
+      expect(scoped(await list("bob", ["sent"]), sends)).toStrictEqual(sends);
+    });
+
+    it("returns a payment split across withdraws as one pay row", async () => {
+      const sends = await payer("bob-pay-split", (all) => [
+        { withdraws: all.map(({ id }) => ({ id, assets: "1" })), createdAt },
+        accepted,
+      ]);
+
+      const items = await list("bob");
+
+      expect(sends.length).toBeGreaterThan(1);
+      expect(scoped(items, sends)).toStrictEqual([
+        expect.objectContaining({
+          type: "pay",
+          id: "bob-pay-split-payment",
+          usdAmount: sends.reduce((sum, { usdAmount }) => sum + usdAmount, 0),
+          operations: sends.map((send) => funding(send)),
+        }),
+      ]);
+    });
+
+    it("returns a pay row whose withdraw is missing", async () => {
+      const sends = await payer("bob-pay-missing", () => [
+        { withdraws: [{ id: `${chain.id}:1:0:0`, assets: "1" }], createdAt },
+        accepted,
+      ]);
+
+      const items = await list("bob");
+
+      expect(scoped(items, sends)).toStrictEqual(
+        expect.arrayContaining([
+          {
+            type: "pay",
+            id: "bob-pay-missing-payment",
+            timestamp: createdAt,
+            transactionHash: sends[0]?.transactionHash,
+            merchant: { name: "Ricardo Fort" },
+            amount: 1706.37,
+            currency: "ARS",
+            rate: 696.7,
+            usdAmount: 0,
+            operations: [],
+          },
+          ...sends,
+        ]),
+      );
+      expect(scoped(items, sends)).toHaveLength(sends.length + 1);
     });
   });
 

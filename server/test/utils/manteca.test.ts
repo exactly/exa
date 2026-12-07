@@ -39,6 +39,7 @@ vi.mock("@sentry/core", { spy: true });
 
 vi.mock("@exactly/common/generated/chain", () => ({
   default: chainMock,
+  isBase: false,
 }));
 
 vi.mock("../../utils/publicClient", () => ({ default: {} }));

@@ -16,7 +16,7 @@ import {
 import { deserialize, serialize } from "@wagmi/core";
 import { Mutex } from "async-mutex";
 import createDebug from "debug";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
@@ -34,6 +34,7 @@ import {
   getAbiItem,
   isAddressEqual,
   parseEventLogs,
+  parseUnits,
   toEventSelector,
   type LocalAccount,
 } from "viem";
@@ -60,14 +61,14 @@ import revertReason from "@exactly/common/revertReason";
 import shortenHex from "@exactly/common/shortenHex";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, pay, refundCurrencies } from "../utils/ramps/manteca";
+import { decodeNonceKey, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -349,15 +350,14 @@ export default function hook({
                     failures.push(failure);
                     captureException(failure, { level: "error" });
                   }
-                  const sent = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: events })
-                    .filter(
-                      ({ address, args: { owner } }) =>
-                        isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, sender),
-                    )
-                    .map(({ args: { receiver, assets } }) => ({
-                      receiver: v.parse(Address, receiver),
-                      assets: String(assets),
-                    }));
+                  const outgoing = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: events }).filter(
+                    ({ address, args: { owner } }) =>
+                      isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, sender),
+                  );
+                  const sent = outgoing.map(({ args: { receiver, assets } }) => ({
+                    receiver: v.parse(Address, receiver),
+                    assets: String(assets),
+                  }));
                   const currency = refundCurrencies.find((asset) =>
                     sent.some(({ receiver }) => settlements?.[asset]?.includes(receiver)),
                   );
@@ -435,7 +435,78 @@ export default function hook({
                         if (!settlements) return;
                         const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
                         span.setAttribute("pay.refund", refund ? "automatic" : "manual");
-                        await Promise.resolve(lock)
+                        function report(error: unknown) {
+                          failures.push(error);
+                          captureException(error, {
+                            tags: { userOpHash: args.userOpHash },
+                            level: "error",
+                            contexts: { payment: { account: args.sender, userOpHash: args.userOpHash, code } },
+                          });
+                        }
+                        const withdrawn = outgoing.filter(({ args: { receiver } }) =>
+                          Object.values(settlements)
+                            .flat()
+                            .some((settlement) => isAddressEqual(settlement, receiver)),
+                        );
+                        const included = withdrawn.map((withdraw) => ({
+                          id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
+                          assets: String(withdraw.args.assets),
+                        }));
+                        function write(pending: PromiseLike<unknown>) {
+                          return Promise.resolve(pending).catch(async (error: unknown) => {
+                            if (
+                              refund &&
+                              (await manteca.getMinimum().then(
+                                (min) =>
+                                  min === undefined ||
+                                  sent
+                                    .filter(({ receiver }) => refundable.includes(receiver))
+                                    .reduce((total, { assets }) => total + BigInt(assets), 0n) >= parseUnits(min, 6),
+                                () => true,
+                              ))
+                            ) {
+                              throw error;
+                            }
+                            report(error);
+                          });
+                        }
+                        function record(body: object) {
+                          return database
+                            .update(transactions)
+                            .set(extend(body))
+                            .where(
+                              and(
+                                eq(transactions.id, args.userOpHash),
+                                sql`NOT ${transactions.payload}->'bodies' @> ${JSON.stringify([body])}::jsonb`,
+                              ),
+                            );
+                        }
+                        await Promise.resolve(
+                          code &&
+                            withdrawn.length > 0 &&
+                            write(
+                              database
+                                .insert(transactions)
+                                .values({
+                                  id: args.userOpHash,
+                                  credentialId: credential.id,
+                                  hashes: [hash],
+                                  payload: {
+                                    type: "pay",
+                                    bodies: [{ withdraws: included, createdAt: new Date().toISOString() }],
+                                  },
+                                })
+                                .onConflictDoUpdate({
+                                  target: transactions.id,
+                                  set: {
+                                    hashes: sql`ARRAY[${hash}]::text[] || ${transactions.hashes}[2:]`,
+                                    payload: sql`jsonb_set(${transactions.payload}, '{bodies,0,withdraws}', ${JSON.stringify(included)}::jsonb)`,
+                                  },
+                                  setWhere: sql`${transactions.hashes}[1] IS DISTINCT FROM ${hash} OR ${transactions.payload}->'bodies'->0->'withdraws' IS DISTINCT FROM ${JSON.stringify(included)}::jsonb`,
+                                }),
+                            ),
+                        )
+                          .then(() => lock)
                           .then((current) =>
                             pay(manteca, persona, credential.id, {
                               ...args,
@@ -444,6 +515,17 @@ export default function hook({
                               settlements,
                               logs: events,
                               refund,
+                              accept: (accepted) =>
+                                write(
+                                  record({
+                                    paymentRecipientName: accepted.paymentRecipientName,
+                                    paymentRecipientLegalId: accepted.paymentRecipientLegalId,
+                                    paymentAssetAmount: accepted.paymentAssetAmount,
+                                    paymentAsset: accepted.paymentAsset,
+                                    paymentAgainstAmount: accepted.paymentAgainstAmount,
+                                    paymentPrice: accepted.paymentPrice,
+                                  }),
+                                ),
                             }),
                           )
                           .then(async (result) => {
@@ -452,15 +534,11 @@ export default function hook({
                             logger.info("pay executed", { "pay.code": code, "pay.userOpHash": args.userOpHash });
                             const job = await checks.getJob(args.userOpHash);
                             await job?.updateData({ ...job.data, synthetic: result.id });
+                            await record({ synthetic: result.id }).catch(report);
                           })
                           .catch((error: unknown) => {
                             span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
-                            failures.push(error);
-                            captureException(error, {
-                              tags: { userOpHash: args.userOpHash },
-                              level: "error",
-                              contexts: { payment: { account: args.sender, userOpHash: args.userOpHash, code } },
-                            });
+                            report(error);
                           });
                       },
                     ),
