@@ -3139,6 +3139,7 @@ describe("pay", () => {
   const stranger = getAddress(padHex("0x57a", { size: 20 }));
   const payment = withdrawLog({ receiver: settlement, owner: payer, hash });
   const timestamp = 1_796_126_400;
+  let sampled = 0;
 
   beforeAll(async () => {
     await database.insert(credentials).values({
@@ -3154,6 +3155,7 @@ describe("pay", () => {
   beforeEach(() => {
     vi.setSystemTime(timestamp * 1000);
     enqueue = vi.spyOn(pay, "enqueue");
+    vi.spyOn(manteca, "checkCredit").mockReturnValue();
   });
 
   afterEach(() => vi.useRealTimers());
@@ -3200,6 +3202,7 @@ describe("pay", () => {
       900_000,
     );
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(manteca.checkCredit).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
     expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
@@ -4667,6 +4670,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(500);
+    expect(manteca.checkCredit).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
       tags: { userOpHash },
@@ -4674,6 +4678,11 @@ describe("pay", () => {
       contexts: { payment: { account: payer, userOpHash, code } },
     });
   });
+
+  function resample() {
+    sampled += 3600;
+    vi.setSystemTime((timestamp + sampled) * 1000);
+  }
 
   function mockLock(response: Response) {
     const { fetch } = globalThis;
@@ -4873,6 +4882,7 @@ describe("pay", () => {
         { method: "eth_getUserOperationReceipt", params: [opHash] },
         { dedupe: true },
       );
+      expect(manteca.checkCredit).toHaveBeenCalledExactlyOnceWith();
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -4957,6 +4967,95 @@ describe("pay", () => {
         "pay.wait": "pay top up not sent",
       });
       expect(vi.mocked(logger.info).mock.calls.map(([message]) => message)).toStrictEqual(["pay refund sent"]);
+    });
+
+    it("reads the credit on a payment check at most once a minute", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
+
+      await appClient.index.$post(withLogs([payment]));
+      expect(manteca.checkCredit).not.toHaveBeenCalled();
+      resample();
+      vi.mocked(manteca.checkCredit).mockRestore();
+      const reads = mockCredit(() => Promise.resolve(Response.json({ USDT: "1000000" })));
+      await retry();
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+      await retry();
+
+      expect(reads).toHaveBeenCalledTimes(3);
+      await retry(opHash, Date.now() + 60_000);
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(6));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "fail",
+        () => Promise.resolve(new Response("internal", { status: 500 })),
+        ["WALLET_ARG", "CRYPTO_GLOBAL", "CRYPTO_ARG"],
+      ],
+      ["hang", () => new Promise<Response>(() => undefined), []],
+    ])("checks a payment when the credit reads %s", async (_, read, unavailable) => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
+      await appClient.index.$post(withLogs([payment]));
+      resample();
+      vi.mocked(manteca.checkCredit).mockRestore();
+      const reads = mockCredit(read);
+      getSynthetic.mockClear();
+
+      await retry();
+
+      expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(opHash);
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() =>
+        expect(
+          vi
+            .mocked(core.captureException)
+            .mock.calls.filter(([error]) => error instanceof Error && error.message === "pay credit unavailable")
+            .map(([, hint]) => hint),
+        ).toStrictEqual(
+          unavailable.map((group) => ({
+            level: "error",
+            fingerprint: ["pay-credit-unavailable", group],
+            tags: { group },
+          })),
+        ),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["low", () => Response.json({ USDT: "0" })],
+      ["unavailable", () => new Response("internal", { status: 500 })],
+    ])("keeps the check scope out of the pay credit %s events", async (name, answer) => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
+      await appClient.index.$post(withLogs([payment]));
+      resample();
+      vi.mocked(manteca.checkCredit).mockRestore();
+      const answered = Promise.withResolvers<null>();
+      const reads = mockCredit(() => answered.promise.then(answer));
+      const scopes: unknown[] = [];
+      onTestFinished(() => {
+        vi.mocked(core.captureException).mockReset();
+      });
+      vi.mocked(core.captureException).mockImplementation(() => {
+        const { user, tags, contexts } = core.getIsolationScope().getScopeData();
+        scopes.push({ user, tags, contexts });
+        return "";
+      });
+
+      await retry();
+      answered.resolve(null);
+
+      await vi.waitFor(() => expect(scopes).toHaveLength(3));
+      expect(reads).toHaveBeenCalledTimes(3);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(scopes).toStrictEqual(Array.from({ length: 3 }, () => ({ user: {}, tags: {}, contexts: {} })));
+      expect(vi.mocked(core.captureException).mock.calls.map(([error]) => (error as Error).message)).toStrictEqual(
+        Array.from({ length: 3 }, () => `pay credit ${name}`),
+      );
     });
 
     it("refunds every payment of a lock", async () => {
@@ -8156,4 +8255,13 @@ function spySetAttribute() {
 
 function capturedFor(account: Address) {
   return vi.mocked(captureException).mock.calls.filter((call) => inspect(call, { depth: Infinity }).includes(account));
+}
+
+function mockCredit(respond: () => Promise<Response>) {
+  const { fetch } = globalThis;
+  const reads = vi.fn<() => Promise<Response>>(respond);
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+    typeof input === "string" && input.includes("/accounting/net-balance") ? reads() : fetch(input, init),
+  );
+  return reads;
 }
