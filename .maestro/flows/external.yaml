@@ -42,6 +42,10 @@ env:
       asset: USDT
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - tapOn: Home
+- evalScript: ${output.introSheet = true}
+- runFlow:
+    file: ../subflows/send.yaml
+    env: { asset: USDC, destination: Solana, to: 1nc1nerator11111111111111111111111111111111, amount: "5", pay: USDC } # cspell:ignore nerator
 - runFlow: ../subflows/verifyIdentity.yaml
 - extendedWaitUntil: { visible: "^[\\d.,]+% APR$", timeout: 30000 }
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Borrow, center: true } }

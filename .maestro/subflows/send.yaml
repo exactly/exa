@@ -1,6 +1,7 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
 - assertTrue: ${asset && to && amount && (amount === "max" || !Number.isNaN(Number(amount)))}
+- evalScript: ${output.evm = to.startsWith("0x") && to.length === 42}
 - runFlow: ../subflows/readPortfolio.yaml
 - evalScript: ${output.portfolioBefore = output.portfolio}
 - runFlow: { file: scrollTo.yaml, env: { element: Send, center: true } }
@@ -15,7 +16,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - evalScript: ${output.introSheet = true, output.advanced = !!pay}
 - assertVisible: Send to
 - runFlow:
-    when: { true: "${!!pay && !output.advanced}" }
+    when: { true: "${!!pay && !output.advanced && output.evm}" }
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: Send settings } }
       - tapOn: Advanced mode
@@ -51,6 +52,12 @@ appId: ${APP_ID ?? "app.exactly"}
     when: { true: "${!!pay}" }
     commands:
       - inputText: ${to}
+      - runFlow:
+          when: { true: "${!output.evm && !output.advanced}" }
+          commands:
+            - assertVisible: This is a ${destination} address.*
+            - tapOn: Turn it on
+            - evalScript: ${output.advanced = true}
       - hideKeyboard
       - tapOn: Continue
 - assertVisible: Select asset to send
@@ -59,8 +66,9 @@ appId: ${APP_ID ?? "app.exactly"}
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: Select network } }
       - tapOn: { text: "${network}", below: All networks }
-- tapOn: Search assets
-- inputText: ${asset}
+- runFlow:
+    when: { true: "${output.evm}" }
+    commands: [{ tapOn: Search assets }, { inputText: "${asset}" }]
 - runFlow:
     when: { true: "${!pay}" }
     commands:
@@ -100,7 +108,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - assertNotVisible: Search assets
 - tapOn: Review
 - runFlow:
-    when: { true: "${!!pay && pay !== asset && !output.swapSheet}" }
+    when: { true: "${!!pay && (pay !== asset || !!destination) && !output.swapSheet}" }
     commands:
       - assertVisible: "${destination ? 'Swap across networks' : 'Swap assets'}"
       - tapOn: Continue
@@ -109,7 +117,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Review and send
 - runFlow:
     when: { true: "${!!destination}" }
-    commands: [{ runFlow: { file: scrollTo.yaml, env: { element: "~2 min" } } }]
+    commands: [{ runFlow: { file: scrollTo.yaml, env: { element: "~\\d+ min" } } }]
 - runFlow:
     when: { true: "${maestro.platform != 'web'}" }
     commands: [{ longPressOn: { text: "Hold to send ${asset}", enabled: true } }]
@@ -144,7 +152,7 @@ appId: ${APP_ID ?? "app.exactly"}
     commands:
       - runScript:
           file: ../dist/bridge.js
-          env: { destination: "${destination}", to: "${to}", amount: "${amount}" }
+          env: { account: "${output.account}", destination: "${destination}", to: "${to}", amount: "${amount}" }
       - assertVisible: Funds delivered on ${destination}
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
 - tapOn: Home
