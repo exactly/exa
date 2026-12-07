@@ -1,4 +1,4 @@
-import React, { use, useCallback, useRef, useState } from "react";
+import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { View as RNView } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
@@ -12,7 +12,7 @@ import { TimeToFullDisplay } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
-import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 import { borrowLimit, healthFactor, WAD, withdrawLimit } from "@exactly/lib";
 
@@ -31,7 +31,7 @@ import SpendingLimitSheet from "./SpendingLimitSheet";
 import StocksIntroSheet from "./StocksIntroSheet";
 import VisaSignatureBanner from "./VisaSignatureBanner";
 import VisaSignatureModal from "./VisaSignatureSheet";
-import { revalidateUnsupported } from "../../utils/deployedOptions";
+import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOptions";
 import errorToast from "../../utils/errorToast";
 import { balancesOptions, restrictedCountries } from "../../utils/lifi";
 import { refreshNetworks } from "../../utils/networkOptions";
@@ -45,6 +45,7 @@ import useBusiness from "../../utils/useBusiness";
 import useCardInstallments from "../../utils/useCardInstallments";
 import useCardLimit from "../../utils/useCardLimit";
 import useDebts from "../../utils/useDebts";
+import useDeployments from "../../utils/useDeployments";
 import useDeposits from "../../utils/useDeposits";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
@@ -115,6 +116,21 @@ export default function Home() {
   });
   const deposits = useDeposits();
   const { portfolio, averageRate, allAssets, totalBalanceUSD, isPending } = usePortfolio({ deposits: deposits.data });
+  const remoteChains = useMemo(
+    () => [
+      ...new Set(
+        allAssets.flatMap(({ type, chainId }) =>
+          type === "external" && chainId !== chain.id && alchemyChains.get(chainId)?.smartAccount ? [chainId] : [],
+        ),
+      ),
+    ],
+    [allAssets],
+  );
+  const { deployedChains, deployableChains } = useDeployments(account, remoteChains);
+  const funded = allAssets.some(
+    ({ type, chainId, usdValue }) =>
+      usdValue > 0 && (type === "protocol" || deployableChains.has(chainId) || !isUnsupported(chainId, deployedChains)),
+  );
 
   const { data: activity } = useQuery<ActivityItem[]>({ queryKey: ["activity"] });
   const {
@@ -311,7 +327,7 @@ export default function Home() {
                   pending={isPending || deposits.isPending}
                   totalBalanceUSD={totalBalanceUSD}
                 />
-                <HomeActions deployed={!!bytecode} funded={allAssets.length > 0} />
+                <HomeActions deployed={!!bytecode} funded={funded} />
               </AnimatedView>
             </YStack>
             {(card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
