@@ -69,7 +69,7 @@ env:
 - tapOn: Swap USDC for WETH
 - runFlow: ../subflows/sign.yaml
 - tapOn: View pending request
-- assertVisible: Pending requests
+- assertVisible: Pending operations
 - assertVisible: Swapping
 - back
 - tapOn: Swap
@@ -83,7 +83,7 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow:
     file: ../subflows/tapWhileAria.yaml
-    env: { aria: Pending proposals, tap: Home }
+    env: { aria: Pending operations, tap: Home }
 - runFlow: ../subflows/readPortfolio.yaml
 - assertTrue: ${output.portfolioBefore - output.portfolio > 0 && output.portfolioBefore - output.portfolio < 1}
 - runFlow: ../subflows/bridge.yaml

@@ -175,6 +175,7 @@ export function persist() {
 }
 
 queryClient.setQueryDefaults(["banner"], { gcTime: Infinity, queryFn: skipToken });
+queryClient.setQueryDefaults(["bridges"], { gcTime: Infinity, staleTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["credential"], {
   retry: false,
   staleTime: Infinity,
