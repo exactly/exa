@@ -5,7 +5,7 @@ import { Agent, createServer, request } from "node:http";
 import { env, stderr, stdout } from "node:process";
 import { text } from "node:stream/consumers";
 import { Instance } from "prool";
-import { array, is, literal, object, optional, parse, string, tuple } from "valibot";
+import { array, is, literal, number, object, optional, parse, string, tuple } from "valibot";
 import {
   concat,
   createTestClient,
@@ -480,19 +480,32 @@ async function alchemy(chain: (typeof chains)[number]) {
       .then(async (body) => {
         const message = JSON.parse(body) as unknown;
         if (
-          is(array(object({ method: optional(string()) })), message) &&
-          message.some(({ method }) => /UserOperation|EntryPoints|^pm_|^rundler_/.test(method ?? ""))
+          is(array(object({ id: optional(number()), method: optional(string()) })), message) &&
+          message.some(
+            ({ method }) => method !== undefined && /^(?:alchemy_|pm_|rundler_)|UserOperation|EntryPoints/.test(method),
+          )
         ) {
-          const responses = await Promise.all(
-            message.map((single) =>
+          const results = await Promise.all(
+            message.map((call) =>
               fetch(`http://localhost:${port}`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(single),
-              }).then((response) => response.json()),
+                body: JSON.stringify(call),
+              }).then(async (response) => {
+                const result = await response.text();
+                try {
+                  return JSON.parse(result) as unknown;
+                } catch {
+                  return {
+                    jsonrpc: "2.0",
+                    id: call.id,
+                    error: { code: -32_603, message: `${response.status} ${result}` },
+                  };
+                }
+              }),
             ),
           );
-          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(responses));
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(results));
           return;
         }
         const { id, method, params } = message as {
