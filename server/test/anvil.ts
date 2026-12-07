@@ -494,28 +494,39 @@ function alchemy(chain: (typeof chains)[number]) {
     }
     text(incoming)
       .then(async (body) => {
-        const message = JSON.parse(body) as unknown;
+        const calls = JSON.parse(body) as
+          | { id?: number; method?: string; params?: [unknown] }
+          | { id?: number; method?: string; params?: [unknown] }[];
         if (
-          Array.isArray(message) &&
-          (message as { method?: string }[]).some(({ method }) => /UserOperation|EntryPoints/.test(method ?? ""))
+          Array.isArray(calls) &&
+          calls.some(
+            ({ method }) => method !== undefined && /^(?:alchemy_|pm_|rundler_)|UserOperation|EntryPoints/.test(method),
+          )
         ) {
-          const responses = await Promise.all(
-            message.map((single) =>
+          const results = await Promise.all(
+            calls.map((call) =>
               fetch(`http://localhost:${port}`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(single),
-              }).then((response) => response.json()),
+                body: JSON.stringify(call),
+              }).then(async (response) => {
+                const result = await response.text();
+                try {
+                  return JSON.parse(result) as unknown;
+                } catch {
+                  return {
+                    jsonrpc: "2.0",
+                    id: call.id,
+                    error: { code: -32_603, message: `${response.status} ${result}` },
+                  };
+                }
+              }),
             ),
           );
-          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(responses));
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(results));
           return;
         }
-        const { id, method, params } = message as {
-          id?: number;
-          method?: string;
-          params?: [unknown];
-        };
+        const { id, method, params } = Array.isArray(calls) ? {} : calls;
         if (method === "alchemy_getTokenBalances" && chain.id !== anvil.id) {
           outgoing
             .writeHead(400, { "content-type": "application/json" })
