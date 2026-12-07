@@ -24,7 +24,8 @@ import { useProposalManagerQuery } from "../../utils/useProposalManager";
 import exa from "../../utils/wagmi/exa";
 import Button from "../shared/StyledButton";
 
-export default function HomeActions({ funded }: { funded: boolean }) {
+export default function HomeActions({ deployed, funded }: { deployed: boolean; funded: boolean }) {
+  const unlocked = deployed || funded;
   const router = useRouter();
   const { address: account } = useAccount();
   const { t } = useTranslation();
@@ -32,14 +33,10 @@ export default function HomeActions({ funded }: { funded: boolean }) {
     () => [
       { key: "deposit", title: t("Deposit"), Icon: ArrowDownToLine },
       { key: "send", title: t("Send", { context: "home" }), Icon: ArrowUpRight },
-      ...(funded
-        ? [
-            { key: "swap" as const, title: t("Swap", { context: "home" }), Icon: Repeat },
-            { key: "borrow" as const, title: t("Borrow", { context: "home" }), Icon: HandCoins },
-          ]
-        : []),
+      ...(unlocked ? [{ key: "swap" as const, title: t("Swap", { context: "home" }), Icon: Repeat }] : []),
+      ...(deployed ? [{ key: "borrow" as const, title: t("Borrow", { context: "home" }), Icon: HandCoins }] : []),
     ],
-    [funded, t],
+    [deployed, unlocked, t],
   );
   const [column, setColumn] = useState(0);
   const [labels, setLabels] = useState<Record<string, number>>({});
@@ -119,10 +116,10 @@ export default function HomeActions({ funded }: { funded: boolean }) {
           </Button.Label>
         ))}
       {actions.map(({ key, title, Icon }) => {
-        const disabled = key !== "deposit" && !funded;
+        const disabled = key !== "deposit" && !unlocked;
         const loading =
           key === "send" &&
-          funded &&
+          unlocked &&
           (proposalManager === undefined ? !managerFailed || retrying : proposalManager === null && isPending);
         const handlePress = disabled
           ? undefined

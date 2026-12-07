@@ -311,7 +311,7 @@ export default function Home() {
                   pending={isPending || deposits.isPending}
                   totalBalanceUSD={totalBalanceUSD}
                 />
-                <HomeActions funded={!!bytecode || allAssets.length > 0} />
+                <HomeActions deployed={!!bytecode} funded={allAssets.length > 0} />
               </AnimatedView>
             </YStack>
             {(card ?? (!business && isKYCFetched && (!isKYCApproved || !bytecode))) && (
