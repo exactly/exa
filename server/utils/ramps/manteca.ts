@@ -112,11 +112,13 @@ export default function manteca(key: string, url: string) {
       against,
       againstAmount: assetBalance,
     }).catch((error: unknown) => {
-      if (
-        error instanceof ServiceError &&
-        typeof error.cause === "string" &&
-        error.cause.includes(MantecaApiErrorCodes.INVALID_ORDER_SIZE)
-      ) {
+      if (!(error instanceof ServiceError)) throw error;
+      if (error.status < 500) {
+        if (error.name === "MantecaBlockedUif") throw new Error(ErrorCodes.BLOCKED_UIF, { cause: error });
+        if (error.name === "MantecaUserNeedsExtraDoc")
+          throw new Error(ErrorCodes.USER_NEEDS_EXTRA_DOC, { cause: error });
+      }
+      if (typeof error.cause === "string" && error.cause.includes(MantecaApiErrorCodes.INVALID_ORDER_SIZE)) {
         throw new Error(ErrorCodes.INVALID_ORDER_SIZE, { cause: error });
       }
       throw error;
@@ -1498,6 +1500,8 @@ export const ErrorCodes = {
   NOT_SUPPORTED_CURRENCY: "not supported currency",
   PAYER_REJECTED: "payer rejected",
   MANTECA_USER_INACTIVE: "manteca user inactive",
+  BLOCKED_UIF: "blocked uif",
+  USER_NEEDS_EXTRA_DOC: "user needs extra doc",
   DUPLICATE_REQUEST: "duplicate request",
   EXPIRED_LOCK: "expired lock",
   INVALID_AMOUNT: "invalid amount",
