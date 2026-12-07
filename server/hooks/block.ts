@@ -73,6 +73,7 @@ import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
+import { checkDelay } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
@@ -420,7 +421,7 @@ export default function hook({
                                 timestamp,
                               },
                               args.userOpHash,
-                              Math.max(0, (timestamp + 900) * 1000 - Date.now()),
+                              Math.max(0, (timestamp + checkDelay) * 1000 - Date.now()),
                             )
                             .then(
                               () => true,
@@ -458,7 +459,7 @@ export default function hook({
                           id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${withdraw.logIndex}`,
                           assets: String(withdraw.args.assets),
                         }));
-                        function write(pending: PromiseLike<unknown>) {
+                        function write<T>(pending: PromiseLike<T>) {
                           return Promise.resolve(pending).catch((error: unknown) => {
                             if (refund) throw error;
                             report(error);
@@ -475,9 +476,9 @@ export default function hook({
                               ),
                             );
                         }
+                        const recorded = !!code && withdrawn.length > 0;
                         await Promise.resolve(
-                          code &&
-                            withdrawn.length > 0 &&
+                          recorded &&
                             write(
                               database
                                 .insert(transactions)
@@ -497,13 +498,26 @@ export default function hook({
                                     payload: sql`jsonb_set(${transactions.payload}, '{bodies,0,withdraws}', ${JSON.stringify(included)}::jsonb)`,
                                   },
                                   setWhere: sql`${transactions.hashes}[1] IS DISTINCT FROM ${hash} OR ${transactions.payload}->'bodies'->0->'withdraws' IS DISTINCT FROM ${JSON.stringify(included)}::jsonb`,
-                                }),
+                                })
+                                .returning({ fresh: sql<boolean>`xmax = 0` }),
                             ),
                         )
-                          .then(() =>
+                          .then((stored) =>
+                            !recorded || (Array.isArray(stored) && stored[0]?.fresh)
+                              ? false
+                              : database
+                                  .select({
+                                    rejected: sql<boolean>`jsonb_path_exists(${transactions.payload}, '$.bodies[*].rejected')`,
+                                  })
+                                  .from(transactions)
+                                  .where(eq(transactions.id, args.userOpHash))
+                                  .then((rows) => rows.some(({ rejected }) => rejected)),
+                          )
+                          .then((rejected) =>
                             pay(manteca, account, {
                               ...args,
                               lock,
+                              rejected,
                               sender,
                               settlements,
                               logs: events,
@@ -519,6 +533,7 @@ export default function hook({
                                     paymentPrice: accepted.paymentPrice,
                                   }),
                                 ),
+                              reject: (rejection) => record({ rejected: rejection }),
                             }),
                           )
                           .then(async (result) => {
