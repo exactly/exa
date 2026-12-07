@@ -126,10 +126,13 @@ export default function Home() {
     ],
     [allAssets],
   );
-  const { deployedChains, deployableChains } = useDeployments(account, remoteChains);
+  const { deployedChains, pendingChains, deployableChains } = useDeployments(account, remoteChains);
   const funded = allAssets.some(
     ({ type, chainId, usdValue }) =>
-      usdValue > 0 && (type === "protocol" || deployableChains.has(chainId) || !isUnsupported(chainId, deployedChains)),
+      usdValue > 0 &&
+      (type === "protocol" ||
+        deployableChains.has(chainId) ||
+        (!pendingChains.has(chainId) && !isUnsupported(chainId, deployedChains))),
   );
 
   const { data: activity } = useQuery<ActivityItem[]>({ queryKey: ["activity"] });
