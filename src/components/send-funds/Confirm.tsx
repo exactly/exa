@@ -14,12 +14,12 @@ import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import { getTransactionReceipt, readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
 import {
-  encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
   erc4626Abi,
   formatUnits,
   getAddress,
+  isAddressEqual,
   maxUint256,
   parseAbi,
   parseEventLogs,
@@ -44,6 +44,7 @@ import { OctagonX } from "../../generated/icons/OctagonX";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
 import { estimateCalls } from "../../utils/accountClient";
+import decodeProposal from "../../utils/decodeProposal";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import estimate from "../../utils/estimate";
 import executionOptions from "../../utils/executionOptions";
@@ -65,6 +66,7 @@ import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import { bundleId, dismiss, track } from "../../utils/useBridges";
 import useDestinations from "../../utils/useDestinations";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
@@ -127,6 +129,7 @@ export default function Confirm() {
   const { data: balances } = useQuery(balancesOptions(address));
   const payNetworkOptions = networkOptions(address, payChain);
   const { data: payMarkets } = useQuery({ ...payNetworkOptions, select: ({ markets }) => markets });
+  const { data: manager } = useQuery({ ...payNetworkOptions, select: ({ proposalManager }) => proposalManager });
   const market = payMarkets?.find((candidate) => candidate.market === pay);
   const [paid, setPaid] = useState<NonNullable<typeof balances>[number][number]>();
   const external =
@@ -568,12 +571,30 @@ export default function Confirm() {
       if (routed) {
         if (!route || !payUnderlying) throw new Error("no route ready");
         setConfirmed(route);
+        const callbacks = {
+          onFailure: (bundle: string) => dismiss(address, bundleId(bundle)),
+          onSent: (bundle: string) => {
+            if (!address || !destination) return;
+            track(address, {
+              amount: route.toAmount,
+              bundle,
+              duration: arrival,
+              fromChain: payChain,
+              id: bundleId(bundle),
+              manager,
+              receiver: receiverHex && isAddressEqual(receiverHex, address) ? undefined : (receiverHex ?? receiver),
+              toChain: destinationChain,
+              tool: route.tool,
+              toToken: destination,
+            });
+          },
+        };
         if (bridgePropose) {
           const { address: to, abi, functionName, args } = bridgePropose;
-          return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }]);
+          return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], callbacks);
         }
         const { data: allowed = 0n } = isNativeTransfer ? { data: maxUint256 } : await refetchAllowance();
-        return sendCalls(routeCalls(route, allowed));
+        return sendCalls(routeCalls(route, allowed), callbacks);
       }
       if (proposeSimulation) {
         const { address: to, abi, functionName, args } = proposeSimulation;
@@ -645,14 +666,10 @@ export default function Confirm() {
   ]);
 
   const hash = receipt?.transactionHash;
-  const proposal = useMemo(() => {
-    if (!receipt) return;
-    const [topic] = encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed" });
-    const log = receipt.logs.find(({ topics }) => topics[0] === topic);
-    return log?.topics[2]
-      ? { proposalManager: log.address, nonce: BigInt(log.topics[2]), since: receipt.blockNumber }
-      : undefined;
-  }, [receipt]);
+  const proposal = useMemo(
+    () => receipt && address && decodeProposal(receipt, address, manager),
+    [receipt, address, manager],
+  );
   const { data: execution } = useQuery(
     executionOptions(payChain, address, proposal?.proposalManager, proposal?.nonce, proposal?.since),
   );

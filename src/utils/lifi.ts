@@ -237,6 +237,7 @@ export function statusOptions(
   bridge: string | undefined,
   fromChain: number = chain.id,
   duration = 0,
+  exhausted: false | number = false,
 ) {
   return queryOptions({
     queryKey: ["lifi", "status", txHash, toChain, bridge, fromChain],
@@ -250,11 +251,11 @@ export function statusOptions(
           }
         : skipToken,
     refetchInterval: ({ state }) =>
-      state.data?.status === "DONE" ||
-      state.data?.status === "FAILED" ||
-      state.dataUpdateCount + state.errorUpdateCount >= Math.max(120, Math.ceil((duration * 3) / 10))
+      state.data?.status === "DONE" || state.data?.status === "FAILED"
         ? false
-        : 10_000,
+        : state.dataUpdateCount + state.errorUpdateCount >= Math.max(120, Math.ceil((duration * 3) / 10))
+          ? exhausted
+          : 10_000,
   });
 }
 

@@ -20,16 +20,23 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
   if (submitted && submitted !== bundle) setBundle(submitted);
   const status = useQuery(statusOptions(bundle));
   const { mutateAsync } = useSendCalls();
-  async function sendCalls(calls: readonly { data?: Hex; to: Address; value?: bigint }[]) {
+  async function sendCalls(
+    calls: readonly { data?: Hex; to: Address; value?: bigint }[],
+    { onFailure, onSent }: { onFailure?: (id: string) => void; onSent?: (id: string) => void } = {},
+  ) {
     let id = queryClient.getQueryData<null | string>(queryKey);
     if (!id) {
       setBundle(null);
       ({ id } = await mutateAsync({ chainId, calls, capabilities: spend && { spend } }));
       setBundle(id);
       queryClient.setQueryData(queryKey, id);
+      onSent?.(id);
     }
     const result = await queryClient.fetchQuery(statusOptions(id));
-    if (result.status !== "success") throw new Error("failed to send");
+    if (result.status !== "success") {
+      onFailure?.(id);
+      throw new Error("failed to send");
+    }
     return result.receipts?.[0];
   }
   const ownerSent = bundle ? chainId !== chain.id && !bundle.endsWith(UO_MAGIC_ID.slice(2)) : undefined;
