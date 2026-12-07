@@ -31,6 +31,7 @@ import {
 import { standardExecutor } from "@account-kit/smart-contracts/dist/esm/src/msca/account/standardExecutor"; // cspell:ignore msca
 import { ECDSASigValue } from "@peculiar/asn1-ecc";
 import { AsnParser } from "@peculiar/asn1-schema";
+import { timestampInSeconds } from "@sentry/core";
 import { setUser } from "@sentry/react-native";
 import {
   base64URLStringToBuffer,
@@ -460,6 +461,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 nonceKey?: unknown;
                 operation?: unknown;
                 retry?: () => void;
+                signed?: (start: number, end: number) => void;
                 spend?: Spend;
               };
               chainId?: Hex;
@@ -578,7 +580,9 @@ export default async function createAccountClient({ credentialId, factory, x, y,
             }
             async function submit(uoStruct: UserOperationStruct, until: number) {
               if (Date.now() >= until) throw new Error("deadline exceeded");
+              const start = timestampInSeconds();
               const signed = await client.signUserOperation({ uoStruct });
+              capabilities?.signed?.(start, timestampInSeconds());
               if (Date.now() >= until) throw new Error("deadline exceeded");
               return { signed, hash: await client.sendRawUserOperation(signed, account.getEntryPoint().address) };
             }
