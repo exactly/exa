@@ -359,6 +359,7 @@ describe("refund worker", () => {
     expect(transaction).toStrictEqual({
       id: "wh-authorized",
       cardId: "refund-card",
+      credentialId: null,
       hashes: [expect.stringMatching(/^0x[0-9a-f]{64}$/) as string],
       payload: { type: "panda", bodies: [{ ...requestBody, createdAt: "2026-01-01T00:00:01.000Z" }] },
     });
@@ -487,6 +488,7 @@ describe("refund worker", () => {
     expect(transaction).toStrictEqual({
       id: "wh-overlap",
       cardId: "refund-card",
+      credentialId: null,
       hashes: transaction?.hashes,
       payload: { type: "panda", bodies: transaction?.hashes.map((hash) => bodies.get(hash)) },
     });
@@ -524,6 +526,7 @@ describe("refund worker", () => {
     ).resolves.toStrictEqual({
       id: "wh-mismatch",
       cardId: "other-refund-card",
+      credentialId: null,
       hashes: [zeroHash],
       payload: { bodies: [], type: "panda" },
     });
@@ -565,6 +568,7 @@ describe("refund worker", () => {
     ).resolves.toStrictEqual({
       id: "wh-reversed",
       cardId: "refund-card",
+      credentialId: null,
       hashes: [zeroHash, expect.stringMatching(/^0x[0-9a-f]{64}$/) as string],
       payload: { type: "panda", bodies: [{ ...requestBody, createdAt: "2026-01-01T00:00:00.000Z" }] },
     });
