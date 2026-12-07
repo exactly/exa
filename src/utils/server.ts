@@ -21,6 +21,7 @@ import { Credential } from "@exactly/common/validation";
 import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
+import { traceRequest } from "./payTrace";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
@@ -28,6 +29,7 @@ import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
 import type { Hex } from "@exactly/common/validation";
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
+import type { Span } from "@sentry/react-native";
 import type { InferOutput } from "valibot";
 
 let issued: undefined | { at: number; expires: number };
@@ -643,9 +645,11 @@ export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp
   return response.json();
 }
 
-export async function lockPayment(pay: string, amount?: string) {
+export async function lockPayment(pay: string, amount?: string, parent?: Span) {
   await auth();
-  const response = await api.ramp.pay.$post({ json: { pay, amount } });
+  const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, "http.client", (headers) =>
+    api.ramp.pay.$post({ json: { pay, amount } }, { headers }),
+  );
   if (response.status === 200) return response.json();
   if (response.status === 206) return { ...(await response.json()), code: undefined };
   const body = await response.json();
@@ -679,9 +683,15 @@ export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayA
   };
 }
 
-export async function getPayment(userOpHash: Hex) {
+export async function getPayment(userOpHash: Hex, parent?: Span) {
   await auth();
-  const response = await api.ramp.pay[":userOpHash"].$get({ param: { userOpHash } });
+  const route = api.ramp.pay[":userOpHash"];
+  const response = await traceRequest(
+    parent,
+    `GET ${route.$url({ param: { userOpHash } }).href}`,
+    "http.client",
+    (headers) => route.$get({ param: { userOpHash } }, { headers }),
+  );
   if (response.status === 404) {
     const { code } = await response.json();
     return code === "payment not found" ? { status: "NOT_FOUND" as const } : null;
