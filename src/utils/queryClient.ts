@@ -26,6 +26,7 @@ import { isAvailable as isOwnerAvailable } from "./wagmi/owner";
 import release from "../generated/release";
 
 import type { Activity } from "./server";
+import type { Move } from "./useMove";
 import type { PersistedClient } from "@tanstack/query-persist-client-core";
 
 const INVALIDATE_ON_UPGRADE = new Set([
@@ -344,6 +345,12 @@ queryClient.setQueryDefaults<string[]>(["settings", "arrivals"], {
   staleTime: Infinity,
   gcTime: Infinity,
   queryFn: ({ queryKey }) => queryClient.getQueryData<string[]>(queryKey) ?? [],
+});
+queryClient.setQueryDefaults<Move | null>(["settings", "move"], {
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: ({ queryKey }) => queryClient.getQueryData<Move | null>(queryKey) ?? null,
 });
 queryClient.setQueryDefaults(["settings", "bridge-needed-shown"], {
   initialData: false,

@@ -285,5 +285,15 @@
   "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Intentalo de nuevo.",
   "card locked. contact support.": "tarjeta bloqueada. contactá a soporte.",
   "too many transactions. try again later.": "demasiadas transacciones. intentalo de nuevo más tarde.",
-  "transaction timed out. try again.": "se agotó el tiempo de la transacción. intentalo de nuevo."
+  "transaction timed out. try again.": "se agotó el tiempo de la transacción. intentalo de nuevo.",
+  "Your funds did not move. Try again.": "Tus fondos no se movieron. Intentalo de nuevo.",
+  "We can’t move this amount right now. Try again later.": "No podemos mover este monto ahora. Intentalo más tarde.",
+  "We can’t move your funds right now. Try again later.": "No podemos mover tus fondos ahora. Intentalo más tarde.",
+  "Use your {{symbol}} on {{network}} with your Exa Card": "Usá tus {{symbol}} en {{network}} con tu Exa Card",
+  "You move": "Movés",
+  "The move did not finish. Your funds are safe. Try again.": "El movimiento no terminó. Tus fondos están seguros. Intentalo de nuevo.",
+  "Contact support and we will help you.": "Contactá a soporte y te ayudamos.",
+  "Your move did not finish. Contact support and we will help you.": "Tu movimiento no terminó. Contactá a soporte y te ayudamos.",
+  "You have a pending request. Wait for it to be processed before you move your funds.": "Tenés una solicitud pendiente. Esperá a que se procese antes de mover tus fondos.",
+  "Your move is taking longer than usual. Contact support and we will help you.": "Tu movimiento está tardando más de lo normal. Contactá a soporte y te ayudamos."
 }

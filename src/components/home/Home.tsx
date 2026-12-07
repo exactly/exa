@@ -1,15 +1,16 @@
-import React, { use, useCallback, useRef, useState } from "react";
+import React, { use, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { View as RNView } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, YStack } from "tamagui";
 
 import { TimeToFullDisplay } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { formatUnits } from "viem";
 import { useBytecode } from "wagmi";
 
 import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
@@ -24,6 +25,7 @@ import GettingStarted from "./GettingStarted";
 import HomeActions from "./HomeActions";
 import HomeDisclaimer from "./HomeDisclaimer";
 import InstallmentsSheet from "./InstallmentsSheet";
+import MoveSheet from "./MoveSheet";
 import PayModeSheet from "./PayModeSheet";
 import PortfolioSummary from "./PortfolioSummary";
 import PromoSheet from "./PromoSheet";
@@ -49,6 +51,7 @@ import useDeposits from "../../utils/useDeposits";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
+import useMove, { moveKey } from "../../utils/useMove";
 import usePendingOperations from "../../utils/usePendingOperations";
 import usePortfolio from "../../utils/usePortfolio";
 import useTabPress from "../../utils/useTabPress";
@@ -82,7 +85,10 @@ const HEALTH_FACTOR_THRESHOLD = (WAD * 11n) / 10n;
 export default function Home() {
   const business = useIsBusiness();
   const router = useRouter();
-  const { t } = useTranslation();
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
   const [creditLimitSheetOpen, setCreditLimitSheetOpen] = useState(false);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
   const [payModeSheetOpen, setPayModeSheetOpen] = useState(false);
@@ -92,6 +98,8 @@ export default function Home() {
   const [visaSignatureModalOpen, setVisaSignatureModalOpen] = useState(false);
   const [manualRepaymentSheetOpen, setManualRepaymentSheetOpen] = useState(false);
   const [rolloverIntro, setRolloverIntro] = useState<{ chainId: number; maturity: string }>();
+
+  const { move: moveParameter } = useLocalSearchParams();
   const pendingModeRef = useRef(0);
   const pendingSheetOpenRef = useRef(false);
 
@@ -113,6 +121,29 @@ export default function Home() {
     chainId: chain.id,
     query: { enabled: !!account },
   });
+  const { arrived, deployed, move, received, refunded, source: moveSource } = useMove({ track: true });
+  useEffect(() => {
+    if (!account || !move) return;
+    const key = moveKey(account);
+
+    const finished = !!deployed || (refunded && !moveSource);
+    if ((arrived || deployed) && !refunded && received && !move.notified) {
+      toast.success(
+        t("{{amount}} {{symbol}} arrived on {{chain}}", {
+          amount: Number(formatUnits(received.amount, received.decimals)).toLocaleString(language, {
+            maximumFractionDigits: 2,
+          }),
+          symbol: received.symbol,
+          chain: chain.name,
+        }),
+      );
+      if (!finished) queryClient.setQueryData(key, { ...move, notified: true });
+    }
+    if (!finished) return;
+    queryClient.setQueryData(key, null);
+    if (deployed && !bytecode) refetchBytecode().catch(reportError);
+  }, [account, arrived, bytecode, deployed, language, move, moveSource, received, refetchBytecode, refunded, t]);
+
   const deposits = useDeposits();
   const { portfolio, averageRate, allAssets, totalBalanceUSD, isPending } = usePortfolio({ deposits: deposits.data });
 
@@ -422,6 +453,12 @@ export default function Home() {
             open={promoSheetOpen}
             onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
             onActionPress={openInstallments}
+          />
+          <MoveSheet
+            open={moveParameter === "true"}
+            onClose={() => {
+              router.setParams({ move: undefined });
+            }}
           />
           <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !stocksIntroOpen} />
           <StocksIntroSheet

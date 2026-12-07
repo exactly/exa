@@ -13,13 +13,16 @@ import Step from "./Step";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { CreditCard } from "../../generated/icons/CreditCard";
+import { Headset } from "../../generated/icons/Headset";
 import { IdCard } from "../../generated/icons/IdCard";
+import { RefreshCw } from "../../generated/icons/RefreshCw";
 import errorToast from "../../utils/errorToast";
 import { newMessage, presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useKYC from "../../utils/useKYC";
+import useMove, { contactSupport, moveTitle } from "../../utils/useMove";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -170,7 +173,12 @@ function CurrentStep({ id, approved }: { approved: boolean; id: "add-funds" | "c
   const { t } = useTranslation();
   const router = useRouter();
   const beginKYC = useBeginKYC();
+  const { address: account } = useAccount();
   const addFunds = id === "add-funds";
+  const { move, network, status, symbol } = useMove();
+  const moving = addFunds && approved ? status : undefined;
+  const busy = moving === "moving" || moving === "setup";
+  const stuck = moving === "late" || moving === "failed";
   return (
     <YStack gap="s6" borderBottomWidth={1} borderBottomColor="borderBrandSoft" padding="s4">
       <YStack gap="s4">
@@ -182,56 +190,99 @@ function CurrentStep({ id, approved }: { approved: boolean; id: "add-funds" | "c
           )}
         </XStack>
         <Text emphasized title3 color="uiBrandSecondary">
-          {addFunds
-            ? approved
-              ? t("Add funds to activate your Exa Card")
-              : t("Add funds on {{chain}}", { chain: chain.name })
-            : t("Verify your identity")}
+          {moving
+            ? moveTitle(t, moving, symbol, network)
+            : addFunds
+              ? approved
+                ? t("Add funds to activate your Exa Card")
+                : t("Add funds on {{chain}}", { chain: chain.name })
+              : t("Verify your identity")}
         </Text>
       </YStack>
       <YStack>
         <Text subHeadline color="uiNeutralSecondary">
-          {addFunds
-            ? approved
-              ? t(
-                  "Bank transfers arrive as USDC automatically. Digital assets need to be sent on {{chain}}. Deposits on other networks won’t count until they’re bridged.",
-                  { chain: chain.name },
-                )
-              : t(
-                  "Your Exa Card only works with funds on this network. Deposits on other networks won’t count until they’re bridged.",
-                )
-            : t(
-                "Verifying your identity grants you access to our onchain Exa Card, enabling you to easily spend your digital assets. You must be 18 or older to get the card.",
-              )}
+          {moving === "idle"
+            ? t(
+                "Your Exa Card spends funds on {{chain}}. We move them there and set up your account on {{chain}} automatically.",
+                { chain: chain.name },
+              )
+            : busy
+              ? t("Your card will be ready in a few minutes.")
+              : moving === "refunded"
+                ? t("The move did not finish. Your funds are safe. Try again.")
+                : stuck
+                  ? t("Contact support and we will help you.")
+                  : addFunds
+                    ? approved
+                      ? t(
+                          "Bank transfers arrive as USDC automatically. Digital assets need to be sent on {{chain}}. Deposits on other networks won’t count until they’re bridged.",
+                          { chain: chain.name },
+                        )
+                      : t(
+                          "Your Exa Card only works with funds on this network. Deposits on other networks won’t count until they’re bridged.",
+                        )
+                    : t(
+                        "Verifying your identity grants you access to our onchain Exa Card, enabling you to easily spend your digital assets. You must be 18 or older to get the card.",
+                      )}
         </Text>
       </YStack>
-      <YStack>
-        <Button
-          primary
-          marginTop="s4"
-          marginBottom="s5"
-          loading={beginKYC.isPending}
-          disabled={beginKYC.isPending}
-          onPress={() => {
-            if (addFunds) {
-              router.push("/add-funds");
-              return;
-            }
-            beginKYC.mutate(undefined, {
-              onSuccess(result) {
-                if (result.status === "complete") router.dismissTo("/(main)/(home)");
-              },
-              onError(error) {
-                errorToast(error, t("Error verifying identity"), { duration: 1000 });
-                reportError(error);
-              },
-            });
-          }}
-        >
-          <Button.Text>{addFunds ? t("Add funds") : t("Begin verifying")}</Button.Text>
-          <Button.Icon>{addFunds ? <ArrowDownToLine /> : <IdCard />}</Button.Icon>
-        </Button>
-      </YStack>
+      {!busy && (
+        <YStack>
+          <Button
+            primary
+            marginTop="s4"
+            marginBottom="s5"
+            loading={beginKYC.isPending}
+            disabled={beginKYC.isPending}
+            onPress={() => {
+              if (moving === "idle" || moving === "refunded") {
+                router.dismissTo({ pathname: "/(main)/(home)", params: { move: "true" } });
+                return;
+              }
+              if (stuck && account && move) {
+                contactSupport(t, account, move);
+                return;
+              }
+              if (addFunds) {
+                router.push("/add-funds");
+                return;
+              }
+              beginKYC.mutate(undefined, {
+                onSuccess(result) {
+                  if (result.status === "complete") router.dismissTo("/(main)/(home)");
+                },
+                onError(error) {
+                  errorToast(error, t("Error verifying identity"), { duration: 1000 });
+                  reportError(error);
+                },
+              });
+            }}
+          >
+            <Button.Text>
+              {moving === "idle"
+                ? t("Move to {{chain}}", { chain: chain.name })
+                : moving === "refunded"
+                  ? t("Try again")
+                  : stuck
+                    ? t("Contact support")
+                    : addFunds
+                      ? t("Add funds")
+                      : t("Begin verifying")}
+            </Button.Text>
+            <Button.Icon>
+              {moving === "refunded" ? (
+                <RefreshCw />
+              ) : stuck ? (
+                <Headset />
+              ) : addFunds ? (
+                <ArrowDownToLine />
+              ) : (
+                <IdCard />
+              )}
+            </Button.Icon>
+          </Button>
+        </YStack>
+      )}
     </YStack>
   );
 }

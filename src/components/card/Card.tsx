@@ -11,7 +11,7 @@ import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui"
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { alchemyChains } from "@exactly/common/generated/chain";
 
 import CardDetails from "./CardDetails";
 import CardDisclaimer from "./CardDisclaimer";
@@ -54,6 +54,7 @@ import useCardLimit from "../../utils/useCardLimit";
 import useExaPlugin from "../../utils/useExaPlugin";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
+import useMove, { contactSupport } from "../../utils/useMove";
 import useTabPress from "../../utils/useTabPress";
 import Banner from "../business/Banner";
 import TabBarContext from "../context/TabBarContext";
@@ -118,6 +119,7 @@ export default function Card() {
   });
   const { approved: isKYCApproved, review: isKYCInReview, isFetched: isKYCFetched } = useKYC();
   const { refetch: refetchPlugin } = useExaPlugin(chain.id);
+  const { move, source, status: moveStatus } = useMove();
 
   const { card: step, approved: companyApproved, locked, profile, requirement } = useBusiness();
   const application = locked ? profile : step;
@@ -382,9 +384,50 @@ export default function Card() {
                   !cardDetails &&
                   ((isBytecodeFetched && !bytecode) || !isKYCApproved) && (
                     <InfoAlert
-                      title={t("Your card is awaiting activation. Follow the steps to enable it.")}
-                      actionText={t("Get started")}
+                      title={
+                        moveStatus === "idle" && source
+                          ? t("Your Exa Card spends funds on {{chain}}. Your {{symbol}} is on {{network}}.", {
+                              chain: chain.name,
+                              symbol: source.symbol,
+                              network: alchemyChains.get(source.chainId)?.name,
+                            })
+                          : moveStatus === "moving" && move
+                            ? t("Your {{symbol}} is on its way to {{chain}}. Your card will be ready soon.", {
+                                symbol: move.symbol,
+                                chain: chain.name,
+                              })
+                            : moveStatus === "setup"
+                              ? t("Setting up your account on {{chain}}. Your card will be ready in a few minutes.", {
+                                  chain: chain.name,
+                                })
+                              : moveStatus === "refunded"
+                                ? t("The move did not finish. Your funds are safe. Try again.")
+                                : moveStatus === "late"
+                                  ? t("Your move is taking longer than usual. Contact support and we will help you.")
+                                  : moveStatus === "failed"
+                                    ? t("Your move did not finish. Contact support and we will help you.")
+                                    : t("Your card is awaiting activation. Follow the steps to enable it.")
+                      }
+                      actionText={
+                        moveStatus === "idle"
+                          ? t("Move to {{chain}}", { chain: chain.name })
+                          : moveStatus === "refunded"
+                            ? t("Try again")
+                            : moveStatus === "late" || moveStatus === "failed"
+                              ? t("Contact support")
+                              : moveStatus
+                                ? undefined
+                                : t("Get started")
+                      }
                       onPress={() => {
+                        if ((moveStatus === "late" || moveStatus === "failed") && address && move) {
+                          contactSupport(t, address, move);
+                          return;
+                        }
+                        if (moveStatus === "idle" || moveStatus === "refunded") {
+                          router.push({ pathname: "/(main)/(home)", params: { move: "true" } });
+                          return;
+                        }
                         router.push("/(main)/getting-started");
                       }}
                     />

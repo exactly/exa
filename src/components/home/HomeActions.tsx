@@ -6,6 +6,7 @@ import { useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { XStack } from "tamagui";
 
+import { useQuery } from "@tanstack/react-query";
 import { useBytecode, useReadContract } from "wagmi";
 import { readContractQueryOptions } from "wagmi/query";
 
@@ -16,10 +17,12 @@ import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpRight } from "../../generated/icons/ArrowUpRight";
 import { HandCoins } from "../../generated/icons/HandCoins";
 import { Repeat } from "../../generated/icons/Repeat";
+import deployedOptions from "../../utils/deployedOptions";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useExaPlugin from "../../utils/useExaPlugin";
+import useMove from "../../utils/useMove";
 import { useProposalManagerQuery } from "../../utils/useProposalManager";
 import exa from "../../utils/wagmi/exa";
 import Button from "../shared/StyledButton";
@@ -29,18 +32,17 @@ export default function HomeActions() {
   const { address: account } = useAccount();
   const { data: bytecode } = useBytecode({ address: account, chainId: chain.id, query: { enabled: !!account } });
   const { t } = useTranslation();
+  const { source } = useMove();
+  const { data: elsewhere } = useQuery(deployedOptions(bytecode ? undefined : account, source?.chainId));
+  const remote = !bytecode && !!elsewhere;
   const actions = useMemo(
     () => [
       { key: "deposit", title: t("Deposit"), Icon: ArrowDownToLine },
       { key: "send", title: t("Send", { context: "home" }), Icon: ArrowUpRight },
-      ...(bytecode
-        ? [
-            { key: "swap" as const, title: t("Swap", { context: "home" }), Icon: Repeat },
-            { key: "borrow" as const, title: t("Borrow", { context: "home" }), Icon: HandCoins },
-          ]
-        : []),
+      ...(bytecode || remote ? [{ key: "swap" as const, title: t("Swap", { context: "home" }), Icon: Repeat }] : []),
+      ...(bytecode ? [{ key: "borrow" as const, title: t("Borrow", { context: "home" }), Icon: HandCoins }] : []),
     ],
-    [bytecode, t],
+    [bytecode, remote, t],
   );
   const [column, setColumn] = useState(0);
   const [labels, setLabels] = useState<Record<string, number>>({});
@@ -120,7 +122,7 @@ export default function HomeActions() {
           </Button.Label>
         ))}
       {actions.map(({ key, title, Icon }) => {
-        const disabled = key !== "deposit" && !bytecode;
+        const disabled = key !== "deposit" && !bytecode && !remote;
         const loading =
           key === "send" &&
           !!bytecode &&
@@ -133,6 +135,10 @@ export default function HomeActions() {
                   router.push("/add-funds");
                   break;
                 case "send":
+                  if (remote) {
+                    router.push("/send-funds");
+                    break;
+                  }
                   handleSend().catch(reportError);
                   break;
                 case "swap":
