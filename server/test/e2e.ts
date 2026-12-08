@@ -465,7 +465,8 @@ describe("e2e", () => {
             if (!link || String(link.token) !== token) return c.html(html`<p>Link already used</p>`, 410);
             const query = new URLSearchParams({ customer, token, redirect });
             return c.html(
-              html`<p>Bridge verification ${token}</p>
+              html`<meta name="viewport" content="width=device-width" />
+                <p>Bridge verification ${token}</p>
                 <a href="/e2e/kyc/save?${query}">Save and exit</a>
                 <a href="/e2e/kyc/submit?${query}">Submit</a>`,
             );
@@ -482,7 +483,10 @@ describe("e2e", () => {
             });
             return done
               ? c.html(html`<meta http-equiv="refresh" content="0;url=${redirect}" />`)
-              : c.html(html`<p>Progress saved</p>`);
+              : c.html(
+                  html`<meta name="viewport" content="width=device-width" />
+                    <p>Progress saved</p>`,
+                );
           });
           app.post("/e2e/app", (c) => {
             generated = true;
