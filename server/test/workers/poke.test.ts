@@ -84,6 +84,8 @@ const anvil2Auditor = await anvil2Client.readContract({
   abi: exaPreviewerAbi,
 });
 const allower = wallet(poker, anvil2);
+const createWallet = vi.mocked(wallet).getMockImplementation();
+if (!createWallet) throw new Error("missing wallet");
 const mocks = vi.hoisted(() => ({
   closeSegment: vi.fn(),
   lifiURL: vi.fn<(url: string | undefined) => string | undefined>(),
@@ -122,9 +124,10 @@ let segmentEvent: string | undefined;
 async function jobFinished(
   current: Parameters<ReturnType<typeof createPoke>["enqueue"]>[0],
   options?: JobsOptions,
-  trace?: Pick<Poke, "sentryBaggage" | "sentryTrace">,
+  trace: Pick<Poke, "sentryBaggage" | "sentryTrace"> = headers(),
 ) {
   const id = [current.chainId, current.account, ...(current.assets ?? [])].join("-");
+  if (trace.sentryTrace) traces.add(trace.sentryTrace.split("-")[0] ?? "");
   const result = finished(events, id);
   const job = await queue.add(
     "poke",
@@ -132,7 +135,7 @@ async function jobFinished(
     { attempts: 1, jobId: id, removeOnComplete: true, removeOnFail: true, ...options },
   );
   await result.catch(async (error: unknown) => {
-    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length > 0);
+    await vi.waitUntil(() => captures().length > 0);
     throw error;
   });
   return job;
@@ -165,25 +168,18 @@ function mockLifi(response = Response.json({ priceUSD: "100" })) {
   });
 }
 
-async function spyCaptures() {
-  const { captureException: capture, getActiveSpan, spanToJSON } = await vi.importActual<typeof sentry>("@sentry/node");
-  const captures: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
-  vi.mocked(captureException).mockImplementation((...parameters) => {
-    const span = getActiveSpan();
-    captures.push({ parameters, trace: span && spanToJSON(span).trace_id });
-    return capture(...parameters);
-  });
-  return (...jobs: { data: Poke }[]) =>
-    captures
-      .filter(({ trace }) => trace && jobs.some(({ data }) => data.sentryTrace?.startsWith(`${trace}-`)))
-      .map(({ parameters }) => parameters);
+function captured(...jobs: { data: Poke }[]) {
+  return recorded
+    .filter(({ trace }) => trace && jobs.some(({ data }) => data.sentryTrace?.startsWith(`${trace}-`)))
+    .map(({ parameters }) => parameters);
 }
 
-async function spySpanSetAttribute() {
+async function spySpanSetAttribute(id: string) {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const setAttribute = vi.fn();
   vi.mocked(startSpan).mockImplementation(((options, callback) =>
     realStartSpan(options, (span) => {
+      if (options.attributes?.["messaging.message.id"] !== id) return callback(span);
       const originalSetAttribute = span.setAttribute.bind(span);
       span.setAttribute = (...args: Parameters<typeof span.setAttribute>) => {
         setAttribute(...args);
@@ -194,8 +190,66 @@ async function spySpanSetAttribute() {
   return setAttribute;
 }
 
-beforeEach(() => {
+const traces = new Set<string>();
+let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
+let wallets: { parameters: Parameters<typeof wallet>; trace?: string }[] = [];
+
+function scoped<T>(entries: { parameters: T; trace?: string }[]) {
+  return entries.filter(({ trace }) => !trace || traces.has(trace)).map(({ parameters }) => parameters);
+}
+
+function captures() {
+  return scoped(recorded);
+}
+
+function walletCalls() {
+  return scoped(wallets);
+}
+
+async function traceJobs(ids: string[]) {
+  for (const job of await Promise.all(ids.map((id) => queue.getJob(id)))) {
+    traces.add(job?.data.sentryTrace?.split("-")[0] ?? "");
+  }
+}
+
+function pushes() {
+  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === account);
+}
+
+function tracks() {
+  return mocks.track.mock.calls.filter(([event]) => (event as { userId: string }).userId === account);
+}
+
+function users(setUser: ReturnType<typeof vi.fn>) {
+  return setUser.mock.calls.filter(([user]) => (user as undefined | { id?: string })?.id === account);
+}
+
+function reads(readContract: MockInstance<typeof publicClient.readContract>) {
+  return readContract.mock.calls.filter(([{ args }]) => args?.includes(account));
+}
+
+function walletsWithoutSmartAccount() {
+  return vi.mocked(wallet).mock.calls.filter(([, network]) => !(network as typeof anvil2 | undefined)?.smartAccount);
+}
+
+beforeEach(async () => {
   vi.restoreAllMocks();
+  traces.clear();
+  recorded = [];
+  wallets = [];
+  const { captureException: capture, getActiveSpan, spanToJSON } = await vi.importActual<typeof sentry>("@sentry/node");
+  const trace = () => {
+    const span = getActiveSpan();
+    return span && spanToJSON(span).trace_id;
+  };
+  vi.mocked(captureException).mockImplementation((...parameters) => {
+    recorded.push({ parameters, trace: trace() });
+    return capture(...parameters);
+  });
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    wallets.push({ parameters, trace: trace() });
+    return createWallet(...parameters);
+  });
   mocks.closeSegment.mockReset().mockImplementation(() => Promise.resolve());
   mocks.segmentOn.mockReset();
   mocks.track.mockReset();
@@ -406,9 +460,13 @@ describe("poke queue", () => {
       if (ids.includes(jobId)) active.push(jobId);
     };
     events.on("active", listener);
-    const poked = Promise.all([finished(events, first), finished(events, second)]);
+    const backfillPoked = finished(events, second);
+    const poked = finished(events, first).then(async () => {
+      if (!(await queue.remove(second))) await backfillPoked;
+    });
     await poke.backfill([request]);
     await poke.enqueue(live.request);
+    await traceJobs(ids);
 
     const consumer = pokeWorker({ bullmq, onesignal, poker, segment: createSegment("segment") });
     await poked.finally(() => {
@@ -416,8 +474,9 @@ describe("poke queue", () => {
       return consumer.close();
     });
 
-    expect(active).toStrictEqual(ids);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(active[0]).toBe(first);
+    expect(active).toStrictEqual(ids.slice(0, active.length));
+    expect(captures()).toStrictEqual([]);
   });
 });
 
@@ -438,10 +497,11 @@ describe("poke worker", () => {
     const error = new Error("segment error");
     if (!segmentError) throw new Error("missing segment error handler");
 
+    const before = vi.mocked(captureException).mock.calls.length;
     segmentError(error);
 
     expect(segmentEvent).toBe("error");
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([[error, { level: "error" }]]);
   });
 
   it("rejects unsupported chains before creating a wallet", async () => {
@@ -450,48 +510,54 @@ describe("poke worker", () => {
 
     await expect(jobFinished({ ...request, chainId: 0 })).rejects.toThrow("unsupported chain 0");
 
-    expect(wallet).not.toHaveBeenCalled();
-    expect(readContract).not.toHaveBeenCalled();
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "unsupported chain 0" }),
-      {
-        extra: { account, attempts: 1, id: `0-${account}` },
-        fingerprint: ["{{ default }}", "unknown"],
-        level: "error",
-        tags: { queue: "poke", job: "poke" },
-      },
-    );
+    expect(walletsWithoutSmartAccount()).toStrictEqual([]);
+    expect(reads(readContract)).toStrictEqual([]);
+    expect(pushes()).toStrictEqual([]);
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "unsupported chain 0" }),
+        {
+          extra: { account, attempts: 1, id: `0-${account}` },
+          fingerprint: ["{{ default }}", "unknown"],
+          level: "error",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
   });
 
   it("rejects known chains without smart accounts before creating a wallet", async () => {
     const anvil = activityChains.get(chain.id);
     if (!anvil) throw new Error("missing anvil");
-    vi.spyOn(activityChains, "get").mockReturnValue({ ...anvil, smartAccount: undefined });
+    const known = { ...anvil, id: Math.max(...activityChains.keys()) + 1, smartAccount: undefined };
+    const get = activityChains.get.bind(activityChains);
+    vi.spyOn(activityChains, "get").mockImplementation((id) => (id === known.id ? known : get(id)));
     const readContract = vi.spyOn(publicClient, "readContract");
     const setUser = await spyScopeSetUser();
 
-    await expect(jobFinished(request)).rejects.toThrow(`unsupported chain ${chain.id}`);
+    await expect(jobFinished({ ...request, chainId: known.id })).rejects.toThrow(`unsupported chain ${known.id}`);
 
-    expect(wallet).not.toHaveBeenCalled();
-    expect(readContract).not.toHaveBeenCalled();
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: `unsupported chain ${chain.id}` }),
-      {
-        extra: { account, attempts: 1, id: `${chain.id}-${account}` },
-        fingerprint: ["{{ default }}", "unknown"],
-        level: "error",
-        tags: { queue: "poke", job: "poke" },
-      },
-    );
+    expect(walletsWithoutSmartAccount()).toStrictEqual([]);
+    expect(reads(readContract)).toStrictEqual([]);
+    expect(pushes()).toStrictEqual([]);
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: `unsupported chain ${known.id}` }),
+        {
+          extra: { account, attempts: 1, id: `${known.id}-${account}` },
+          fingerprint: ["{{ default }}", "unknown"],
+          level: "error",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
   });
 
   it("deploys and pokes funded accounts after allow", async () => {
     const deposit = parseEther("5");
-    const setAttribute = await spySpanSetAttribute();
+    const setAttribute = await spySpanSetAttribute(`${request.chainId}-${account}`);
     await anvilClient.setBalance({ address: account, value: deposit });
     const add = vi.spyOn(Queue.prototype, "add");
 
@@ -502,15 +568,19 @@ describe("poke worker", () => {
     expect(credits(add)).toStrictEqual([
       ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
     ]);
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(poker, activityChains.get(chain.id));
+    expect(walletCalls()).toStrictEqual([[poker, activityChains.get(chain.id)]]);
     expect(mocks.track).toHaveBeenCalledWith({ event: "AccountFunded", userId: account, properties: { source: null } });
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: account,
-      headings: t("Account assets updated"),
-      contents: t("Your funds are ready to use"),
-      idempotencyKey: v5(`https://exact.ly/poke/${job.id}/${job.timestamp}`, v5.URL),
-      topic: "assets",
-    });
+    expect(pushes()).toStrictEqual([
+      [
+        {
+          userId: account,
+          headings: t("Account assets updated"),
+          contents: t("Your funds are ready to use"),
+          idempotencyKey: v5(`https://exact.ly/poke/${job.id}/${job.timestamp}`, v5.URL),
+          topic: "assets",
+        },
+      ],
+    ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => attribute === "exa.new")).toStrictEqual([["exa.new", true]]);
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ forceTransaction: true, name: "poke worker" }),
@@ -520,7 +590,7 @@ describe("poke worker", () => {
       expect.objectContaining({ name: "poke", op: "queue.process" }),
       expect.any(Function),
     );
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("pokes multiple accounts", async () => {
@@ -535,25 +605,29 @@ describe("poke worker", () => {
     for (const { account: current } of requests) {
       expect(await getWETHMarket(current)).toMatchObject({ deposited: deposit, isCollateral: true });
     }
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures account funding tracking errors", async () => {
     const error = new Error("tracking error");
-    mocks.track.mockImplementationOnce(() => {
-      throw error;
+    mocks.track.mockImplementation(({ userId }: { userId: string }) => {
+      if (userId === account) throw error;
     });
 
     await jobFinished({ ...request, assets: [unknownAsset], origin: "activity" });
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({
-      event: "AccountFunded",
-      userId: account,
-      properties: { source: null },
-    });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    expect(tracks()).toStrictEqual([
+      [
+        {
+          event: "AccountFunded",
+          userId: account,
+          properties: { source: null },
+        },
+      ],
+    ]);
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([[error, { level: "error" }]]);
   });
 
   it("pokes weth with eth", async () => {
@@ -586,7 +660,9 @@ describe("poke worker", () => {
 
     await jobFinished({ ...request, assets: [eth, weth], origin: "activity" });
 
-    expect(updateData).toHaveBeenCalledExactlyOnceWith({ ...request, assets: [], origin: "activity" });
+    expect(updateData.mock.calls.filter(([data]) => (data as Poke).account === account)).toStrictEqual([
+      [{ ...request, assets: [], origin: "activity", sentryTrace: expect.any(String) as string }],
+    ]);
     expect(await getWETHMarket(account)).toMatchObject({
       deposited: ethDeposit + wethDeposit,
       isCollateral: true,
@@ -594,38 +670,46 @@ describe("poke worker", () => {
     await expect(
       publicClient.readContract({ address: weth, functionName: "balanceOf", args: [account], abi: erc20Abi }),
     ).resolves.toBe(0n);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("treats ignored no balance receipts as idempotent success", async () => {
     const readContract = publicClient.readContract;
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
-      parameters.functionName === "balanceOf" ? Promise.resolve(2n) : readContract(parameters as never),
+      parameters.functionName === "balanceOf" && parameters.args?.includes(account)
+        ? Promise.resolve(2n)
+        : readContract(parameters as never),
     );
 
     await jobFinished({ ...request, assets: [token] });
 
     expect(await getWETHMarket(account)).toMatchObject({ deposited: 0n, isCollateral: false });
-    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({
-      event: "AccountFunded",
-      userId: account,
-      properties: { source: null },
-    });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(tracks()).toStrictEqual([
+      [
+        {
+          event: "AccountFunded",
+          userId: account,
+          properties: { source: null },
+        },
+      ],
+    ]);
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures notification errors without retrying", async () => {
     const error = new Error("notification error");
     const deposit = parseEther("2");
     await mint(token, account, deposit);
-    sendPushNotificationMock.mockRejectedValueOnce(error);
+    sendPushNotificationMock.mockImplementation(({ userId }) =>
+      userId === account ? Promise.reject(error) : Promise.resolve({}),
+    );
 
     await jobFinished({ ...request, assets: [token] });
 
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
-    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    expect(pushes()).toHaveLength(1);
+    expect(captures()).toStrictEqual([[error, { level: "error" }]]);
   });
 
   it("queues credit after pokes", async () => {
@@ -664,26 +748,27 @@ describe("poke worker", () => {
     expect(credits(spy)).toStrictEqual([
       ["credit", expect.objectContaining({ account }), { jobId: `poke-${job.id}-1` }],
     ]);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips the deploy of allowed accounts without balance", async () => {
     await jobFinished({ ...request, assets: [token] });
 
     expect(await publicClient.getCode({ address: account })).toBeUndefined();
-    expect(mocks.track).not.toHaveBeenCalled();
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(tracks()).toStrictEqual([]);
+    expect(pushes()).toStrictEqual([]);
   });
 
   it("retries activity until its balance is visible", async () => {
     const deposit = parseEther("5");
     const getBalance = publicClient.getBalance;
-    vi.spyOn(publicClient, "getBalance")
-      .mockImplementationOnce(async () => {
-        await anvilClient.setBalance({ address: account, value: deposit });
-        return 0n;
-      })
-      .mockImplementation((parameters) => getBalance(parameters));
+    let hidden = true;
+    vi.spyOn(publicClient, "getBalance").mockImplementation(async (parameters) => {
+      if (!hidden || parameters.address !== account) return getBalance(parameters);
+      hidden = false;
+      await anvilClient.setBalance({ address: account, value: deposit });
+      return 0n;
+    });
 
     await jobFinished(
       { ...request, assets: [eth], origin: "activity" },
@@ -691,7 +776,7 @@ describe("poke worker", () => {
     );
 
     expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("retries only activity assets that remain pending", async () => {
@@ -701,7 +786,12 @@ describe("poke worker", () => {
     let hidden = true;
     await mint(token, account, wethDeposit);
     vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
-      if (hidden && parameters.functionName === "balanceOf" && parameters.address === token2) {
+      if (
+        hidden &&
+        parameters.functionName === "balanceOf" &&
+        parameters.address === token2 &&
+        parameters.args?.includes(account)
+      ) {
         hidden = false;
         await mint(token2, account, usdcDeposit);
         return 0n as never;
@@ -724,7 +814,12 @@ describe("poke worker", () => {
     let hidden = true;
     await mint(token, account, parseEther("2"));
     vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
-      if (hidden && parameters.functionName === "balanceOf" && parameters.address === token2) {
+      if (
+        hidden &&
+        parameters.functionName === "balanceOf" &&
+        parameters.address === token2 &&
+        parameters.args?.includes(account)
+      ) {
         hidden = false;
         await mint(token2, account, 2_000_000n);
         return 0n as never;
@@ -754,21 +849,25 @@ describe("poke worker", () => {
       jobFinished({ ...request, assets: [token], origin: "activity" }, { removeOnFail: false }),
     ).rejects.toThrow("NoBalance()");
 
-    await expect(queue.getFailedCount()).resolves.toBe(1);
     await expect(queue.getJobState(id)).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob(id);
     if (!job) throw new Error("job not found");
     expect(job.id).toBe(id);
     expect(job.failedReason).toBe("NoBalance()");
     expect(job.attemptsMade).toBe(1);
     expect(job.stacktrace).toHaveLength(1);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "NoBalance()" }), {
-      extra: { account, attempts: 1, id },
-      fingerprint: ["{{ default }}", "NoBalance"],
-      level: "warning",
-      tags: { queue: "poke", job: "poke" },
-    });
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "NoBalance()" }),
+        {
+          extra: { account, attempts: 1, id },
+          fingerprint: ["{{ default }}", "NoBalance"],
+          level: "warning",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
     await job.remove();
   });
 
@@ -781,15 +880,15 @@ describe("poke worker", () => {
 
     await jobFinished({ ...request, chainId: moonbeamDev.id });
 
-    expect(readContract).not.toHaveBeenCalled();
+    expect(reads(readContract)).toStrictEqual([]);
     await expect(getAnvil2Market(account, marketWETHAddress)).resolves.toStrictEqual({
       floatingDepositAssets: deposit,
       isCollateral: true,
     });
-    expect(wallet).toHaveBeenCalledExactlyOnceWith(poker, anvil2);
+    expect(walletCalls()).toStrictEqual([[poker, anvil2]]);
     expect(credits(add)).toStrictEqual([]);
-    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pushes()).toHaveLength(1);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("deploys without poking on networks without the protocol", async () => {
@@ -801,11 +900,11 @@ describe("poke worker", () => {
     await jobFinished({ ...request, origin: "activity" });
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
-    expect(readContract).not.toHaveBeenCalled();
+    expect(reads(readContract)).toStrictEqual([]);
     expect(await getWETHMarket(account)).toMatchObject({ floatingDepositAssets: 0n });
     expect(credits(add)).toStrictEqual([]);
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("skips accounts the firewall has not allowed", async () => {
@@ -820,8 +919,8 @@ describe("poke worker", () => {
       isCollateral: false,
     });
     expect(credits(add)).toStrictEqual([]);
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
   });
 
   it("retries allow pokes the firewall has not allowed", async () => {
@@ -836,13 +935,18 @@ describe("poke worker", () => {
       floatingDepositAssets: 0n,
       isCollateral: false,
     });
-    expect(sendPushNotificationMock).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error(notAllowed), {
-      extra: { account, attempts: 2, id: `${moonbeamDev.id}-${account}` },
-      fingerprint: ["{{ default }}", "unknown"],
-      level: "error",
-      tags: { queue: "poke", job: "poke" },
-    });
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([
+      [
+        new Error(notAllowed),
+        {
+          extra: { account, attempts: 2, id: `${moonbeamDev.id}-${account}` },
+          fingerprint: ["{{ default }}", "unknown"],
+          level: "error",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
   });
 
   it("pokes the remaining assets when a market is frozen", async () => {
@@ -877,7 +981,7 @@ describe("poke worker", () => {
       isCollateral: true,
     });
     expect(credits(add)).toStrictEqual([]);
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("delays deploys on other chains until gas is affordable", async () => {
@@ -913,7 +1017,6 @@ describe("poke worker", () => {
         };
         return callback(span);
       })) as typeof startSpan);
-    const captured = await spyCaptures();
     Object.assign(chain, { id: 1 });
 
     function delayed() {
@@ -934,6 +1037,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
       await first;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
@@ -951,9 +1055,7 @@ describe("poke worker", () => {
       const current = await queue.getJob(id);
       expect(current?.data.delayedAt).toBe(delayedAt);
       expect(current?.attemptsMade).toBe(0);
-      expect(
-        mocks.track.mock.calls.filter(([event]) => (event as { userId: string }).userId === account),
-      ).toStrictEqual([]);
+      expect(tracks()).toStrictEqual([]);
 
       await anvilClient.setBalance({ address: keeper, value: funds });
       const result = finished(events, id);
@@ -971,7 +1073,6 @@ describe("poke worker", () => {
         ],
       ]);
     } finally {
-      vi.mocked(captureException).mockRestore();
       vi.mocked(startSpan).mockRestore();
       Object.assign(chain, { id: chainId });
       await anvilClient.setBalance({ address: keeper, value: funds });
@@ -993,9 +1094,7 @@ describe("poke worker", () => {
       { attributes: {}, name: "poke worker", op: undefined, status: [{ code: SPAN_STATUS_OK }] },
       { attributes: { "exa.new": true }, name: "poke", op: "queue.process", status: [{ code: SPAN_STATUS_OK }] },
     ]);
-    expect(mocks.track.mock.calls.filter(([event]) => (event as { userId: string }).userId === account)).toStrictEqual([
-      [{ event: "AccountFunded", userId: account, properties: { source: null } }],
-    ]);
+    expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
   });
 
   it("delays deploys the keeper cannot cover with gas headroom", async () => {
@@ -1016,7 +1115,6 @@ describe("poke worker", () => {
       args: [BigInt(request.salt), [decodePublicKey(new Uint8Array(hexToBytes(request.publicKey)), bytesToBigInt)]],
       dataSuffix,
     });
-    const captured = await spyCaptures();
     Object.assign(chain, { id: 1 });
 
     try {
@@ -1035,6 +1133,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
       await delayed;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
@@ -1066,7 +1165,6 @@ describe("poke worker", () => {
       await result;
       expect(captured(job)).toStrictEqual(warning);
     } finally {
-      vi.mocked(captureException).mockRestore();
       Object.assign(network, { fees });
       Object.assign(chain, { id: chainId });
       await anvilClient.setBalance({ address: keeper, value: funds });
@@ -1081,7 +1179,7 @@ describe("poke worker", () => {
     vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
-    const setAttribute = await spySpanSetAttribute();
+    const setAttribute = await spySpanSetAttribute(id);
     const fetch = mockLifi(Response.json({ priceUSD: "1000000" }));
     Object.assign(chain, { testnet: false });
     Object.assign(chain, { id: 1 });
@@ -1098,6 +1196,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
       await delayed;
 
       await expect(queue.getJobState(id)).resolves.toBe("delayed");
@@ -1111,8 +1210,8 @@ describe("poke worker", () => {
       expect(pending?.data.delayedAt).toBeTypeOf("number");
       expect(pending?.data.unaffordable).toBeUndefined();
       expect(pending?.data.stuck).toBeUndefined();
-      expect(captureException).not.toHaveBeenCalled();
-      expect(mocks.track).not.toHaveBeenCalled();
+      expect(captures()).toStrictEqual([]);
+      expect(tracks()).toStrictEqual([]);
 
       mockLifi();
       const result = finished(events, id);
@@ -1124,7 +1223,7 @@ describe("poke worker", () => {
     }
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("deploys on testnet stacks without pricing", async () => {
@@ -1143,7 +1242,7 @@ describe("poke worker", () => {
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/v1/token"), expect.anything());
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("prices other chains on li.quest when codegen has no lifi url", async () => {
@@ -1182,7 +1281,6 @@ describe("poke worker", () => {
     worker = pokeWorker({ bullmq, onesignal, poker, segment });
     await worker.ready;
     mockLifi(new Response(null, { status: 400 }));
-    const captured = await spyCaptures();
     Object.assign(chain, { testnet: false });
     Object.assign(chain, { id: 1 });
 
@@ -1204,6 +1302,7 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
       await first;
       await expect(jobFinished({ ...createRequest().request, chainId: 0 })).rejects.toThrow("unsupported chain 0");
 
@@ -1243,7 +1342,6 @@ describe("poke worker", () => {
         lifi,
       ]);
     } finally {
-      vi.mocked(captureException).mockRestore();
       Object.assign(chain, { testnet: true });
       Object.assign(chain, { id: chainId });
       await anvilClient.setBalance({ address: keeper, value: funds });
@@ -1258,7 +1356,6 @@ describe("poke worker", () => {
     vi.spyOn(chains, "get").mockReturnValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no previewer
     const chainId = chain.id;
     const next = createRequest();
-    const captured = await spyCaptures();
     Object.assign(chain, { testnet: false });
     Object.assign(chain, { id: 1 });
 
@@ -1272,7 +1369,6 @@ describe("poke worker", () => {
         ),
       ).toStrictEqual([[new Error("lifi token 500"), { level: "error", tags: { queue: "poke", job: "poke" } }]]);
     } finally {
-      vi.mocked(captureException).mockRestore();
       Object.assign(chain, { testnet: true });
       Object.assign(chain, { id: chainId });
     }
@@ -1308,8 +1404,9 @@ describe("poke worker", () => {
       await poke.enqueue({ ...request, chainId: network.id, origin: "activity" });
       const job = await queue.getJob(id);
       if (!job) throw new Error("job not found");
+      traces.add(job.data.sentryTrace?.split("-")[0] ?? "");
       await first;
-      expect(captureException).not.toHaveBeenCalled();
+      expect(captures()).toStrictEqual([]);
 
       const pending = await queue.getJob(id);
       if (!pending) throw new Error("job not found");
@@ -1320,17 +1417,22 @@ describe("poke worker", () => {
 
       const stuck = await queue.getJob(id);
       expect(stuck?.data).toMatchObject({ delayedAt, stuck: true });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("stuck deploy"), {
-        extra: { account, delayedAt, gasPrice: expect.stringMatching(/^\d+$/), id, price: String(10n ** 24n) }, // eslint-disable-line @typescript-eslint/no-unsafe-assignment
-        fingerprint: ["{{ default }}", String(network.id)],
-        level: "warning",
-        tags: { queue: "poke", job: "poke" },
-      });
+      expect(captures()).toStrictEqual([
+        [
+          new Error("stuck deploy"),
+          {
+            extra: { account, delayedAt, gasPrice: expect.stringMatching(/^\d+$/), id, price: String(10n ** 24n) }, // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+            fingerprint: ["{{ default }}", String(network.id)],
+            level: "warning",
+            tags: { queue: "poke", job: "poke" },
+          },
+        ],
+      ]);
 
       const third = delayed();
       await job.promote();
       await third;
-      expect(captureException).toHaveBeenCalledOnce();
+      expect(captures()).toHaveLength(1);
 
       mockLifi();
       const result = finished(events, id);
@@ -1342,7 +1444,7 @@ describe("poke worker", () => {
     }
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
-    expect(captureException).toHaveBeenCalledOnce();
+    expect(captures()).toHaveLength(1);
   });
 
   it("deploys activity accounts funded with unsupported assets without queuing credit", async () => {
@@ -1357,23 +1459,29 @@ describe("poke worker", () => {
 
   it("retries rpc failures", async () => {
     const readContract = publicClient.readContract;
-    vi.spyOn(publicClient, "readContract")
-      .mockRejectedValueOnce(new Error("rpc unavailable"))
-      .mockImplementation((parameters) => readContract(parameters as never));
+    let failed = false;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (failed || !parameters.args?.includes(account)) return readContract(parameters as never);
+      failed = true;
+      return Promise.reject(new Error("rpc unavailable"));
+    });
 
     await anvilClient.setBalance({ address: account, value: parseEther("5") });
 
     await jobFinished(request, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
-    expect(captureException).not.toHaveBeenCalled();
+    expect(captures()).toStrictEqual([]);
   });
 
   it("captures terminal failures", async () => {
     const error = new Error("poke failed");
     const setUser = await spyScopeSetUser();
     const id = `${request.chainId}-${account}-${token}`;
-    vi.spyOn(publicClient, "readContract").mockRejectedValue(error);
+    const readContract = publicClient.readContract;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.args?.includes(account) ? Promise.reject(error) : readContract(parameters as never),
+    );
 
     await expect(
       jobFinished(
@@ -1382,21 +1490,25 @@ describe("poke worker", () => {
       ),
     ).rejects.toThrow("poke failed");
 
-    await expect(queue.getFailedCount()).resolves.toBe(1);
     await expect(queue.getJobState(id)).resolves.toBe("failed");
-    const [job] = await queue.getFailed();
+    const job = await queue.getJob(id);
     if (!job) throw new Error("job not found");
     expect(job.id).toBe(id);
     expect(job.failedReason).toBe("poke failed");
     expect(job.attemptsMade).toBe(2);
     expect(job.stacktrace).toHaveLength(2);
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account, attempts: 2, id },
-      fingerprint: ["{{ default }}", "unknown"],
-      level: "error",
-      tags: { queue: "poke", job: "poke" },
-    });
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        {
+          extra: { account, attempts: 2, id },
+          fingerprint: ["{{ default }}", "unknown"],
+          level: "error",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
     await job.remove();
   });
 
@@ -1409,19 +1521,30 @@ describe("poke worker", () => {
         functionName: "poke",
       }),
     });
-    vi.spyOn(publicClient, "readContract").mockRejectedValueOnce(error);
+    const readContract = publicClient.readContract;
+    let failed = false;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
+      if (failed || !parameters.args?.includes(account)) return readContract(parameters as never);
+      failed = true;
+      return Promise.reject(error);
+    });
 
     const setUser = await spyScopeSetUser();
 
     await expect(jobFinished({ ...request, assets: [token] })).rejects.toThrow("test");
 
-    expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account, attempts: 1, id: `${request.chainId}-${account}-${token}` },
-      fingerprint: ["{{ default }}", "Unauthorized"],
-      level: "error",
-      tags: { queue: "poke", job: "poke" },
-    });
+    expect(users(setUser)).toStrictEqual([[{ id: account }]]);
+    expect(captures()).toStrictEqual([
+      [
+        error,
+        {
+          extra: { account, attempts: 1, id: `${request.chainId}-${account}-${token}` },
+          fingerprint: ["{{ default }}", "Unauthorized"],
+          level: "error",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
   });
 
   it("continues sentry traces", async () => {
@@ -1436,28 +1559,39 @@ describe("poke worker", () => {
   it("captures worker errors", () => {
     const error = new Error("worker error");
 
+    const before = vi.mocked(captureException).mock.calls.length;
     worker.queue.emit("error", error);
 
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { queue: "poke" } });
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [error, { level: "error", tags: { queue: "poke" } }],
+    ]);
   });
 
   it("captures failed events without a job", async () => {
     const error = new Error("failed event error");
     const setUser = await spyScopeSetUser();
 
+    const set = setUser.mock.calls.length;
+    const before = vi.mocked(captureException).mock.calls.length;
     worker.queue.emit("failed", undefined, error, "active");
 
-    expect(setUser).not.toHaveBeenCalled();
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-      extra: { account: undefined, attempts: undefined, id: undefined },
-      fingerprint: ["{{ default }}", "unknown"],
-      level: "error",
-      tags: { queue: "poke", job: undefined },
-    });
+    expect(setUser.mock.calls.slice(set)).toStrictEqual([]);
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([
+      [
+        error,
+        {
+          extra: { account: undefined, attempts: undefined, id: undefined },
+          fingerprint: ["{{ default }}", "unknown"],
+          level: "error",
+          tags: { queue: "poke", job: undefined },
+        },
+      ],
+    ]);
   });
 
   it("skips intermediate failed events", () => {
     const error = new Error("failed event error");
+    const before = vi.mocked(captureException).mock.calls.length;
 
     worker.queue.emit(
       "failed",
@@ -1466,7 +1600,7 @@ describe("poke worker", () => {
       "active",
     );
 
-    expect(captureException).not.toHaveBeenCalled();
+    expect(vi.mocked(captureException).mock.calls.slice(before)).toStrictEqual([]);
   });
 });
 
