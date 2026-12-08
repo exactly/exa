@@ -8,6 +8,11 @@ function createMemoryHistory() {
     // Pending callbacks for `history.go(n)`
     // We might modify the callback stored if it was interrupted, so we have a ref to identify it
     const pending = [];
+    const currentId = () => {
+        const entry = window.navigation?.currentEntry;
+        const id = entry?.getState()?.id;
+        return (items.some((item) => item.key === entry?.key && item.id === id) ? id : undefined) ?? window.history.state?.id;
+    };
     const interrupt = () => {
         // If another history operation was performed we need to interrupt existing ones
         // This makes sure that calls such as `history.replace` after `history.go` don't happen
@@ -21,7 +26,7 @@ function createMemoryHistory() {
         get index() {
             // We store an id in the state instead of an index
             // Index could get out of sync with in-memory values if page reloads
-            const id = window.history.state?.id;
+            const id = currentId();
             if (id) {
                 const index = items.findIndex((item) => item.id === id);
                 return index > -1 ? index : 0;
@@ -59,7 +64,7 @@ function createMemoryHistory() {
         },
         replace({ path, state }) {
             interrupt();
-            const id = window.history.state?.id ?? (0, non_secure_1.nanoid)();
+            const id = currentId() ?? (0, non_secure_1.nanoid)();
             // Need to keep the hash part of the path if there was no previous history entry
             // or the previous history entry had the same path
             let pathWithHash = path;
@@ -77,7 +82,14 @@ function createMemoryHistory() {
                         ?.entries()
                         .slice(0, window.navigation.currentEntry.index)
                         .filter((entry) => entry.sameDocument)
-                        .map((entry) => ({ path: entry.url?.slice(location.origin.length), id: entry.getState()?.id, key: entry.key })) ?? []),
+                        .map((entry) => ({ path: entry.url?.slice(location.origin.length), id: entry.getState()?.id, key: entry.key }))
+                        .map(function (record) {
+                            if (record.id !== undefined && this.has(record.id)) {
+                                return { ...record, id: undefined };
+                            }
+                            this.add(record.id);
+                            return record;
+                        }, new Set()) ?? []),
                     { path: pathWithHash, state, id },
                 ];
                 index = items.length - 1;
@@ -120,7 +132,7 @@ function createMemoryHistory() {
                 return;
             }
             const target = items[index];
-            const sourceId = window.history.state?.id;
+            const sourceId = currentId();
             // When we call `history.go`, `popstate` will fire when there's history to go back to
             // So we need to somehow handle following cases:
             // - There's history to go back, `history.go` is called, and `popstate` fires
@@ -133,7 +145,7 @@ function createMemoryHistory() {
                     // - The traversal didn't happen yet, e.g. it took longer than the timeout
                     // - The user navigated in the browser while our traversal was in-flight
                     // So we treat it the same as the operation being interrupted
-                    if (interrupted || (!stayed && window.history.state?.id !== target?.id)) {
+                    if (interrupted || (!stayed && currentId() !== target?.id)) {
                         reject(new Error('History was changed during navigation.'));
                         return;
                     }
@@ -174,11 +186,12 @@ function createMemoryHistory() {
                 // We're using a hacky timeout since there doesn't seem to be way to know for sure
                 const timer = traversal ? undefined : setTimeout(() => settle(false), 1000);
                 const onPopState = () => {
-                    if (traversal && window.navigation.currentEntry?.key === target.key) {
-                        target.id = window.history.state?.id;
+                    const landed = traversal && window.navigation.currentEntry?.key === target.key;
+                    if (landed) {
+                        target.id = currentId();
                     }
-                    const id = window.history.state?.id;
-                    const currentIndex = items.findIndex((item) => item.id === id);
+                    const id = currentId();
+                    const currentIndex = landed ? items.indexOf(target) : items.findIndex((item) => item.id === id);
                     // Fix createMemoryHistory.index variable's value
                     // as it may go out of sync when navigating in the browser.
                     index = Math.max(currentIndex, 0);
@@ -189,7 +202,7 @@ function createMemoryHistory() {
                 window.addEventListener('popstate', onPopState);
                 if (traversal) {
                     traversal.finished.catch(() => undefined);
-                    traversal.committed.catch(() => settle(window.history.state?.id === sourceId));
+                    traversal.committed.catch(() => settle(currentId() === sourceId));
                 }
                 else {
                     window.history.go(n);
@@ -204,7 +217,7 @@ function createMemoryHistory() {
                 // Fix createMemoryHistory.index variable's value
                 // as it may go out of sync when navigating in the browser.
                 index = this.index;
-                if (pending.some((it) => it.id === undefined || it.id === window.history.state?.id)) {
+                if (pending.some((it) => it.id === undefined || it.id === currentId())) {
                     // This was triggered by `history.go(n)`, we shouldn't call the listener
                     return;
                 }
