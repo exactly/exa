@@ -1,0 +1,15 @@
+diff --git a/dist/types/context.d.ts b/dist/types/context.d.ts
+index 163c86b8c9994ab5eb15061d150282604cc7d7cb..5b1447a3823f04f97eec0237147f288ac8cbbdd2 100644
+--- a/dist/types/context.d.ts
++++ b/dist/types/context.d.ts
+@@ -126,8 +126,8 @@ interface TextRespond {
+  * @returns {JSONRespondReturn<T, U>} - The response after rendering the JSON object, typed with the provided object and status code types.
+  */
+ interface JSONRespond {
+-  <T extends JSONValue | {} | InvalidJSONValue, U extends ContentfulStatusCode = ContentfulStatusCode>(object: T, status?: U, headers?: HeaderRecord): JSONRespondReturn<T, U>;
+-  <T extends JSONValue | {} | InvalidJSONValue, U extends ContentfulStatusCode = ContentfulStatusCode>(object: T, init?: ResponseOrInit<U>): JSONRespondReturn<T, U>;
++  <const T extends JSONValue | {} | InvalidJSONValue, U extends ContentfulStatusCode = ContentfulStatusCode>(object: T, status?: U, headers?: HeaderRecord): JSONRespondReturn<T, U>;
++  <const T extends JSONValue | {} | InvalidJSONValue, U extends ContentfulStatusCode = ContentfulStatusCode>(object: T, init?: ResponseOrInit<U>): JSONRespondReturn<T, U>;
+ }
+ /**
+  * @template T - The type of the JSON value or simplified unknown type.
