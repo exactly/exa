@@ -22,7 +22,10 @@ contract LegacyScript is BaseScript {
       ExaAccountFactory factory,
       IPlugin v0Plugin,
       ExaAccountFactory v0Factory,
-      IPlugin mockPlugin
+      IPlugin mockPlugin,
+      ProposalManager proposalManager,
+      IPlugin rotationPlugin,
+      ExaAccountFactory rotationFactory
     )
   {
     address admin = acct("admin");
@@ -63,6 +66,24 @@ contract LegacyScript is BaseScript {
     }
     v0Factory = new ExaAccountFactory(admin, ownerPlugin, v0Plugin, ACCOUNT_IMPL, ENTRYPOINT);
     mockPlugin = new MockPlugin();
+    bytes memory managerCode = bytes.concat(type(ProposalManager).creationCode, broadcastArguments("ProposalManager"));
+    // solhint-disable-next-line no-inline-assembly
+    assembly ("memory-safe") {
+      proposalManager := create(0, add(managerCode, 0x20), mload(managerCode))
+    }
+    rotationPlugin = IPlugin(
+      create3(
+        admin,
+        keccak256(abi.encode("ExaPlugin", "1.0.0", "rotation")),
+        bytes.concat(
+          initCode("@exactly/plugin@1.0.0:contracts/broadcast/ExaPlugin.s.sol/10/run-latest.json", arguments.length),
+          arguments
+        )
+      )
+    );
+    rotationFactory = new ExaAccountFactory(admin, ownerPlugin, rotationPlugin, ACCOUNT_IMPL, ENTRYPOINT);
+    ProposalManager(broadcast("ProposalManager")).grantRole(keccak256("PROPOSER_ROLE"), address(rotationPlugin));
+    proposalManager.grantRole(keccak256("PROPOSER_ROLE"), address(rotationPlugin));
     vm.stopBroadcast();
   }
 }
