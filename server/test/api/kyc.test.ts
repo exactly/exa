@@ -28,7 +28,6 @@ import createAuth from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
 import createPanda, * as Panda from "../../utils/panda";
 import createPersona, * as Persona from "../../utils/persona";
-import { scopeValidationErrors } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import ServiceError from "../../utils/ServiceError";
@@ -1230,9 +1229,7 @@ describe("authenticated", () => {
 
       it("returns not supported when country is not allowed for manteca", async () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(
-          new Error(scopeValidationErrors.NOT_SUPPORTED),
-        );
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(new Error("not supported"));
 
         const response = await appClient.index.$get(
           { query: { scope: "manteca" } },
@@ -1553,9 +1550,7 @@ describe("authenticated", () => {
 
       it("returns not supported when documents only have unsupported id classes", async () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(
-          new Error(scopeValidationErrors.NOT_SUPPORTED),
-        );
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(new Error("not supported"));
 
         const response = await appClient.index.$get(
           { query: { scope: "bridge" } },
@@ -1670,9 +1665,7 @@ describe("authenticated", () => {
       });
 
       it("returns not supported when documents only have unsupported id classes", async () => {
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(
-          new Error(scopeValidationErrors.NOT_SUPPORTED),
-        );
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValueOnce(new Error("not supported"));
 
         const response = await appClient.index.$post(
           { json: { scope: "bridge" } },

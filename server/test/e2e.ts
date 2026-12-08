@@ -1003,7 +1003,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
       }),
       getOfframpDepositDetails: vi.fn().mockImplementation((id: string) => {
         const transfer = transfers.get(id);
-        if (!transfer) return Promise.reject(new Error(original.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND));
+        if (!transfer) return Promise.reject(new Error("transfer not found"));
         return Promise.resolve([
           {
             network: "OPTIMISM",
@@ -1100,7 +1100,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
       }),
       updateExternalAccount: vi.fn().mockImplementation(({ id: customerId }: { id: string }, id: string) => {
         const account = accounts.get(customerId)?.find((external) => external.id === id);
-        if (!account) return Promise.reject(new Error(original.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND));
+        if (!account) return Promise.reject(new Error("external account not found"));
         return Promise.resolve(account);
       }),
     }),
@@ -1153,9 +1153,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             status: "approved",
             templateId: MANTECA_TEMPLATE_WITH_ID_CLASS,
           });
-          return Promise.reject(
-            new Error(original.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } }),
-          );
+          return Promise.reject(new Error("no document", { cause: { country: "AR", idClasses: [] } }));
         }
         users.add(account);
         return Promise.resolve();

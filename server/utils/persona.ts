@@ -8,6 +8,7 @@ import {
   boolean,
   fallback,
   flatten,
+  is,
   literal,
   looseObject,
   minValue,
@@ -36,8 +37,6 @@ import chain from "@exactly/common/generated/chain";
 
 import appOrigin from "./appOrigin";
 import ServiceError from "./ServiceError";
-
-const DevelopmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
 
 export const CARD_LIMIT_CASE_TEMPLATE = "ctmpl_5cCoj56PD6NpsX3H3ZoMynZVfXbF"; // cspell:ignore ctmpl_5cCoj56PD6NpsX3H3ZoMynZVfXbF
 export const CARD_LIMIT_TEMPLATE = "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2"; // cspell:ignore itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2
@@ -175,7 +174,7 @@ export default function persona(key: string, url: string) {
           if (notMissingFieldsIssues.length === 0) return PANDA_TEMPLATE;
 
           setContext("validation", { flatten: flatten(result.issues) });
-          throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+          throw new Error("invalid scope validation");
         }
         if (!result.output.data[0]) return PANDA_TEMPLATE;
         return;
@@ -188,13 +187,13 @@ export default function persona(key: string, url: string) {
         const basicAccount = safeParse(accountScopeSchemas.basic, unknownAccount);
         if (!basicAccount.success) {
           setContext("validation", { flatten: flatten(basicAccount.issues) });
-          throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+          throw new Error("invalid scope validation");
         }
 
         const countryCode = basicAccount.output.data[0]?.attributes["country-code"];
-        if (!countryCode) throw new Error(scopeValidationErrors.INVALID_ACCOUNT);
+        if (!countryCode) throw new Error("invalid account");
         const allowedIds = getAllowedMantecaIds(countryCode);
-        if (!allowedIds) throw new Error(scopeValidationErrors.NOT_SUPPORTED);
+        if (!allowedIds) throw new Error("not supported");
 
         const documents = basicAccount.output.data[0]?.attributes.fields.documents.value ?? [];
         const validDocument = await getValidDocumentForManteca(documents, allowedIds);
@@ -207,7 +206,7 @@ export default function persona(key: string, url: string) {
             return hasValidDocument ? MANTECA_TEMPLATE_EXTRA_FIELDS : MANTECA_TEMPLATE_WITH_ID_CLASS;
           }
           setContext("validation", { flatten: flatten(result.issues) });
-          throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+          throw new Error("invalid scope validation");
         }
         if (!hasValidDocument) return MANTECA_TEMPLATE_WITH_ID_CLASS;
 
@@ -220,11 +219,11 @@ export default function persona(key: string, url: string) {
         const bridgeAccount = safeParse(accountScopeSchemas.bridge, unknownAccount);
         if (!bridgeAccount.success) {
           setContext("validation", { flatten: flatten(bridgeAccount.issues) });
-          throw new Error(scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+          throw new Error("invalid scope validation");
         }
 
         if (!getDocumentForBridge(bridgeAccount.output.data[0]?.attributes.fields.documents.value ?? [])) {
-          throw new Error(scopeValidationErrors.NOT_SUPPORTED);
+          throw new Error("not supported");
         }
 
         return;
@@ -348,7 +347,7 @@ export default function persona(key: string, url: string) {
   }
   async function getValidDocumentForManteca(
     documents: InferOutput<typeof AccountBasicFields>["documents"]["value"],
-    allowedIds: readonly AllowedIdConfig[],
+    allowedIds: readonly MantecaId[],
   ): Promise<InferOutput<typeof IdentityDocument> | undefined> {
     for (const { id: idClass, side } of allowedIds) {
       const classDocuments = documents.filter(({ value: { id_class } }) => id_class.value === idClass);
@@ -701,46 +700,24 @@ export function throwInvalid(issues: [BaseIssue<unknown>, ...BaseIssue<unknown>[
 
 export const MantecaCountryCode = ["AR", "CL", "BR", "CO", "PA", "CR", "GT", "MX", "PH", "BO"] as const;
 
-type IdClass = (typeof IdentificationClasses)[number];
-type Country = (typeof MantecaCountryCode)[number];
-type AllowedIdConfig = { id: IdClass; side: "both" | "front" };
-type Allowed = { allowedIds: readonly AllowedIdConfig[] };
-const allowedMantecaCountries = new Map<Country, Allowed>([
-  [
-    "AR",
-    {
-      allowedIds: [
-        { id: "id", side: "both" },
-        { id: "pp", side: "front" },
-      ],
-    },
+type MantecaId = { id: (typeof IdentificationClasses)[number]; side: "both" | "front" };
+const mantecaIds: Partial<Record<(typeof MantecaCountryCode)[number], readonly MantecaId[]>> = {
+  AR: [
+    { id: "id", side: "both" },
+    { id: "pp", side: "front" },
   ],
-  [
-    "BR",
-    {
-      allowedIds: [
-        { id: "dl", side: "both" },
-        { id: "pp", side: "front" },
-        { id: "id", side: "both" },
-      ],
-    },
+  BR: [
+    { id: "dl", side: "both" },
+    { id: "pp", side: "front" },
+    { id: "id", side: "both" },
   ],
-] satisfies (readonly [Country, Allowed])[]);
+};
 
-function isDevelopment(): boolean {
-  return DevelopmentChainIds.includes(chain.id as (typeof DevelopmentChainIds)[number]);
-}
-
-export function getAllowedMantecaIds(country: string): readonly AllowedIdConfig[] | undefined {
-  if (isDevelopment()) {
-    return (
-      allowedMantecaCountries.get(country as Country)?.allowedIds ??
-      { US: [{ id: "dl", side: "front" }] as const }[country]
-    );
+export function getAllowedMantecaIds(country: string): readonly MantecaId[] | undefined {
+  if (country === "US" && (chain.id === baseSepolia.id || chain.id === optimismSepolia.id)) {
+    return [{ id: "dl", side: "front" }];
   }
-  const result = safeParse(picklist(MantecaCountryCode), country);
-  if (!result.success) return undefined;
-  return allowedMantecaCountries.get(result.output)?.allowedIds;
+  return is(picklist(MantecaCountryCode), country) ? mantecaIds[country] : undefined;
 }
 
 export const BridgeIdentityDocumentType = [
@@ -770,12 +747,6 @@ export const IdClassToBridge: Record<
 export const IssuerIdClassToBridge: Partial<Record<string, Partial<typeof IdClassToBridge>>> = {
   US: { id: "state_or_provincial_id" },
 };
-
-export const scopeValidationErrors = {
-  INVALID_SCOPE_VALIDATION: "invalid scope validation",
-  INVALID_ACCOUNT: "invalid account",
-  NOT_SUPPORTED: "not supported",
-} as const;
 
 function getWebhookSecret() {
   if (!env.PERSONA_WEBHOOK_SECRET) throw new Error("missing persona webhook secret");

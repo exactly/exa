@@ -115,7 +115,7 @@ import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
-import createManteca, { encodeNonceKey, ErrorCodes, RefundCurrency } from "../../utils/ramps/manteca";
+import createManteca, { encodeNonceKey, RefundCurrency } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createSardine from "../../utils/sardine";
@@ -4788,7 +4788,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
 
       await appClient.index.$post(withLogs([payment]));
@@ -4824,7 +4824,7 @@ describe("pay", () => {
         status: "CANCELLED",
       });
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi
         .spyOn(manteca, "refundPayment")
         .mockRejectedValueOnce(noFunds)
@@ -4859,7 +4859,7 @@ describe("pay", () => {
       await retry();
       const third = await retry();
 
-      expect(third?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(third?.failedReason).toBe("no funds");
       expect(third?.finishedOn).toBeUndefined();
       expect(third?.data.reported).toStrictEqual(["pay top up cancelled"]);
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([cancelled]);
@@ -4888,7 +4888,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const getTopUp = vi.spyOn(manteca, "getTopUp").mockResolvedValue(sent);
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
 
       const underfunded = (made: number) => [
@@ -4906,7 +4906,7 @@ describe("pay", () => {
       await retry();
       const third = await retry();
 
-      expect(third?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(third?.failedReason).toBe("no funds");
       expect(third?.finishedOn).toBeUndefined();
       expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
@@ -4923,7 +4923,7 @@ describe("pay", () => {
         .mockResolvedValueOnce({ ...sent, status: "PENDING" })
         .mockResolvedValue({ ...sent, status: "CANCELLED" });
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
       const underfunded = (made: number) => [
         new Error("pay refund principal underfunded", { cause: noFunds }),
@@ -4943,7 +4943,7 @@ describe("pay", () => {
 
       const third = await retry();
 
-      expect(third?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(third?.failedReason).toBe("no funds");
       expect(third?.finishedOn).toBeUndefined();
       expect(third?.data.reported).toStrictEqual(["pay top up cancelled"]);
       expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
@@ -4966,7 +4966,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const getTopUp = vi.spyOn(manteca, "getTopUp").mockResolvedValue(null);
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       vi.spyOn(manteca, "refundPayment")
         .mockRejectedValueOnce(noFunds)
         .mockRejectedValueOnce(noFunds)
@@ -4997,7 +4997,7 @@ describe("pay", () => {
       await retry();
       const third = await retry();
 
-      expect(third?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(third?.failedReason).toBe("no funds");
       expect(third?.finishedOn).toBeUndefined();
       expect(third?.data.reported).toStrictEqual(["pay top up not found"]);
       expect(getTopUp).toHaveBeenCalledTimes(2);
@@ -5042,7 +5042,7 @@ describe("pay", () => {
         .mockRejectedValueOnce(failures[2])
         .mockRejectedValueOnce(failures[3]);
       const topUp = vi.spyOn(manteca, "topUp").mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
       const refund = { account: payer, userOpHash: opHash, amount: "2449218" };
       const underfunded = (made: number) => [
@@ -5066,7 +5066,7 @@ describe("pay", () => {
       await retry();
       const last = await retry();
 
-      expect(last?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(last?.failedReason).toBe("no funds");
       expect(last?.finishedOn).toBeUndefined();
       expect(last?.data.reported).toStrictEqual([
         "pay top up status unavailable: MantecaBadRequest",
@@ -5099,7 +5099,7 @@ describe("pay", () => {
         "no credit",
       );
       const topUp = vi.spyOn(manteca, "topUp").mockRejectedValueOnce(failure).mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi
         .spyOn(manteca, "refundPayment")
         .mockRejectedValueOnce(noFunds)
@@ -5155,7 +5155,7 @@ describe("pay", () => {
         "no credit",
       );
       const topUp = vi.spyOn(manteca, "topUp").mockRejectedValue(failure);
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
       const refund = { account: payer, userOpHash: opHash, amount: "2449218" };
 
@@ -5274,7 +5274,7 @@ describe("pay", () => {
       );
       const topUp = vi
         .spyOn(manteca, "topUp")
-        .mockRejectedValueOnce(new Error(ErrorCodes.DUPLICATE_REQUEST))
+        .mockRejectedValueOnce(new Error("duplicate request"))
         .mockRejectedValueOnce(failure)
         .mockResolvedValue();
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
@@ -5312,7 +5312,7 @@ describe("pay", () => {
     it("checks again soon when the top-up of a refund manteca holds is throttled", async () => {
       const topUp = vi
         .spyOn(manteca, "topUp")
-        .mockRejectedValueOnce(new Error(ErrorCodes.DUPLICATE_REQUEST))
+        .mockRejectedValueOnce(new Error("duplicate request"))
         .mockResolvedValue();
       const refundPayment = vi.spyOn(manteca, "refundPayment");
 
@@ -5342,9 +5342,9 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const topUp = vi
         .spyOn(manteca, "topUp")
-        .mockRejectedValueOnce(new Error(ErrorCodes.DUPLICATE_REQUEST))
+        .mockRejectedValueOnce(new Error("duplicate request"))
         .mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi
         .spyOn(manteca, "refundPayment")
         .mockRejectedValueOnce(noFunds)
@@ -5391,9 +5391,9 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const topUp = vi
         .spyOn(manteca, "topUp")
-        .mockRejectedValueOnce(new Error(ErrorCodes.DUPLICATE_REQUEST))
+        .mockRejectedValueOnce(new Error("duplicate request"))
         .mockResolvedValue();
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const noFunds = new Error("no funds");
       const refundPayment = vi
         .spyOn(manteca, "refundPayment")
         .mockRejectedValueOnce(noFunds)
@@ -5439,8 +5439,8 @@ describe("pay", () => {
     it("stops a check a week after the payment when the top-up after no funds is throttled", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const topUp = vi.spyOn(manteca, "topUp").mockRejectedValue(new Error(ErrorCodes.DUPLICATE_REQUEST));
-      const noFunds = new Error(ErrorCodes.NO_FUNDS);
+      const topUp = vi.spyOn(manteca, "topUp").mockRejectedValue(new Error("duplicate request"));
+      const noFunds = new Error("no funds");
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
 
       const start = Date.parse("2026-12-01T00:00:00Z") / 1000;
@@ -5487,7 +5487,7 @@ describe("pay", () => {
         "no credit",
       );
       const missing = new Error("missing collect address");
-      const unsupported = new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      const unsupported = new Error("not supported chain id");
       const topUp = vi
         .spyOn(manteca, "topUp")
         .mockRejectedValueOnce(forbidden)
@@ -5538,7 +5538,7 @@ describe("pay", () => {
     it("reports every check that finds no funds and checks again", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const noFunds = new Error(ErrorCodes.NO_FUNDS, {
+      const noFunds = new Error("no funds", {
         cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
       });
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockRejectedValue(noFunds);
@@ -5555,14 +5555,14 @@ describe("pay", () => {
       await appClient.index.$post(withLogs([payment]));
       const first = await retry();
 
-      expect(first?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(first?.failedReason).toBe("no funds");
       expect(first?.attemptsMade).toBe(1);
       expect(first?.finishedOn).toBeUndefined();
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1)]);
 
       const second = await retry();
 
-      expect(second?.failedReason).toBe(ErrorCodes.NO_FUNDS);
+      expect(second?.failedReason).toBe("no funds");
       expect(second?.attemptsMade).toBe(2);
       expect(refundPayment.mock.calls).toStrictEqual([
         [opHash, payer, 2_449_218n, "ARS"],
@@ -5573,7 +5573,7 @@ describe("pay", () => {
     });
 
     it("reports the last check that finds no funds as no automatic refund", async () => {
-      const noFunds = new Error(ErrorCodes.NO_FUNDS, {
+      const noFunds = new Error("no funds", {
         cause: new ServiceError("Manteca", 400, "{}", "NoFunds", "Insufficient funds."),
       });
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
@@ -5583,7 +5583,7 @@ describe("pay", () => {
       await appClient.index.$post(withLogs([payment]));
       await bullmq.hset(checks.toKey(opHash), "atm", attempts - 1); // cspell:ignore hset
 
-      await expect(run()).rejects.toThrow(ErrorCodes.NO_FUNDS);
+      await expect(run()).rejects.toThrow("no funds");
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
       await expect(checks.getJobState(opHash)).resolves.toBe("failed");
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([

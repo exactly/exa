@@ -186,20 +186,20 @@ describe("bridge utils", () => {
     ])("throws EMAIL_ALREADY_EXISTS when the %s email is taken", async (_name, create) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(409, "A customer with this email already exists"));
 
-      await expect(create()).rejects.toThrow(bridge.ErrorCodes.EMAIL_ALREADY_EXISTS);
+      await expect(create()).rejects.toThrow("email already exists");
       expect(captureException).toHaveBeenLastCalledWith(
         expect.objectContaining({ message: "A customer with this email already exists" }),
         expect.objectContaining({ level: "error" }),
       );
     });
 
-    it("throws INVALID_ADDRESS when residential_address is invalid", async () => {
+    it("throws invalid address when residential_address is invalid", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchError(400, "invalid_parameters: residential_address is not valid"),
       );
 
       await expect(bridge.createCustomer(createCustomerPayload, "customer-request-1")).rejects.toThrow(
-        bridge.ErrorCodes.INVALID_ADDRESS,
+        "invalid address",
       );
       expect(captureException).toHaveBeenLastCalledWith(
         expect.objectContaining({ message: "invalid_parameters: residential_address is not valid" }),
@@ -401,7 +401,7 @@ describe("bridge utils", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("throws ALREADY_ONBOARDED when the business credential has a customer", async () => {
+    it("throws already onboarded when the business credential has a customer", async () => {
       const createCustomer = vi.spyOn(ramp, "createCustomer");
 
       await expect(
@@ -411,11 +411,11 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: "cust-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.ALREADY_ONBOARDED);
+      ).rejects.toThrow("already onboarded");
       expect(createCustomer).not.toHaveBeenCalled();
     });
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
@@ -426,7 +426,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      ).rejects.toThrow("not supported chain id");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
@@ -546,7 +546,7 @@ describe("bridge utils", () => {
 
         await expect(
           bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-bad" }),
-        ).rejects.toThrow(bridge.ErrorCodes.BAD_BRIDGE_ID);
+        ).rejects.toThrow("bad bridge id");
       });
 
       it("returns NOT_AVAILABLE when customer is offboarded", async () => {
@@ -2775,7 +2775,7 @@ describe("bridge utils", () => {
         vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({ data: [] });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_PERSONA_ACCOUNT,
+          "no persona account",
         );
       });
 
@@ -2875,7 +2875,7 @@ describe("bridge utils", () => {
         });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_SOCIAL_SECURITY_NUMBER,
+          "no social security number",
         );
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -2898,7 +2898,7 @@ describe("bridge utils", () => {
         });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_SOCIAL_SECURITY_NUMBER,
+          "no social security number",
         );
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -2921,7 +2921,7 @@ describe("bridge utils", () => {
         });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_COUNTRY_ALPHA3,
+          "no country alpha3",
         );
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -3122,7 +3122,7 @@ describe("bridge utils", () => {
         });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_COUNTRY_ALPHA3,
+          "no country alpha3",
         );
       });
 
@@ -3141,7 +3141,7 @@ describe("bridge utils", () => {
         });
 
         await expect(bridge.getProvider({ accountType: "consumer", credentialId: "cred-1" })).rejects.toThrow(
-          bridge.ErrorCodes.NO_SOCIAL_SECURITY_NUMBER,
+          "no social security number",
         );
       });
 
@@ -3312,7 +3312,7 @@ describe("bridge utils", () => {
   });
 
   describe("onboarding", () => {
-    it("throws ALREADY_ONBOARDED when customerId exists", async () => {
+    it("throws already onboarded when customerId exists", async () => {
       await expect(
         bridge.onboarding({
           accountType: "consumer",
@@ -3320,10 +3320,10 @@ describe("bridge utils", () => {
           customerId: "cust-1",
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.ALREADY_ONBOARDED);
+      ).rejects.toThrow("already onboarded");
     });
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
       await expect(
@@ -3333,7 +3333,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      ).rejects.toThrow("not supported chain id");
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
         expect.objectContaining({ level: "error" }),
@@ -3354,7 +3354,7 @@ describe("bridge utils", () => {
 
       await expect(
         bridge.onboarding({ accountType, acceptedTermsId: "terms-1", credentialId: "cred-1", customerId: null }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_ACCOUNT_TYPE);
+      ).rejects.toThrow("not supported account type");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(getAccount).not.toHaveBeenCalled();
       expect(getInquiry).not.toHaveBeenCalled();
@@ -3374,10 +3374,10 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_PERSONA_ACCOUNT);
+      ).rejects.toThrow("no persona account");
     });
 
-    it("throws MISSING_FIELDS when account misses fields", async () => {
+    it("throws missing fields when account misses fields", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(Response.json({ data: [incompletePersonaAccount] }))
@@ -3390,7 +3390,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.MISSING_FIELDS);
+      ).rejects.toThrow("missing fields");
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       for (const [url] of fetchSpy.mock.calls) {
         expect(url).toMatch(/\/accounts\?page\[size\]=1&filter\[reference-id\]=cred-1$/);
@@ -3398,7 +3398,7 @@ describe("bridge utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws DENYLISTED_COUNTRY before MISSING_FIELDS", async () => {
+    it("throws denylisted country before missing fields", async () => {
       const account = {
         ...incompletePersonaAccount,
         attributes: { ...incompletePersonaAccount.attributes, "country-code": "ID" },
@@ -3415,12 +3415,12 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.DENYLISTED_COUNTRY);
+      ).rejects.toThrow("denylisted country");
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws NOT_ENABLED before MISSING_FIELDS", async () => {
+    it("throws not enabled before missing fields", async () => {
       const account = {
         ...incompletePersonaAccount,
         attributes: {
@@ -3440,12 +3440,12 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toMatchObject({ message: bridge.ErrorCodes.NOT_ENABLED, cause: bridge.ErrorCodes.MISSING_FIELDS });
+      ).rejects.toMatchObject({ message: "not enabled", cause: "missing fields" });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("throws MISSING_FIELDS when account misses fields and country", async () => {
+    it("throws missing fields when account misses fields and country", async () => {
       const account = {
         ...incompletePersonaAccount,
         attributes: { ...incompletePersonaAccount.attributes, "country-code": null },
@@ -3462,7 +3462,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.MISSING_FIELDS);
+      ).rejects.toThrow("missing fields");
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -3483,7 +3483,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toMatchObject({ message: bridge.ErrorCodes.NOT_ENABLED, cause: bridge.ErrorCodes.MISSING_FIELDS });
+      ).rejects.toMatchObject({ message: "not enabled", cause: "missing fields" });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -3519,10 +3519,10 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_DOCUMENT);
+      ).rejects.toThrow("no document");
     });
 
-    it("throws DENYLISTED_COUNTRY when country is denylisted", async () => {
+    it("throws denylisted country when country is denylisted", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
         ...personaAccount,
         attributes: { ...personaAccount.attributes, "country-code": "ID" },
@@ -3536,7 +3536,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.DENYLISTED_COUNTRY);
+      ).rejects.toThrow("denylisted country");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge denylisted country" }),
@@ -3547,7 +3547,7 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws NOT_ENABLED when bridge_enable is missing", async () => {
+    it("throws not enabled when bridge_enable is missing", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
@@ -3558,7 +3558,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ENABLED);
+      ).rejects.toThrow("not enabled");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not enabled" }),
@@ -3569,7 +3569,7 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws NOT_ENABLED when bridge_enable is false", async () => {
+    it("throws not enabled when bridge_enable is false", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
         ...personaAccount,
         attributes: {
@@ -3586,7 +3586,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ENABLED);
+      ).rejects.toThrow("not enabled");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not enabled" }),
@@ -3597,7 +3597,7 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws NOT_ENABLED when bridge_enable value is null", async () => {
+    it("throws not enabled when bridge_enable value is null", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
         ...personaAccount,
         attributes: {
@@ -3614,7 +3614,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ENABLED);
+      ).rejects.toThrow("not enabled");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not enabled" }),
@@ -3639,10 +3639,10 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_DOCUMENT_FILE);
+      ).rejects.toThrow("no document file");
     });
 
-    it("throws NO_DOCUMENT when only document has unsupported id class", async () => {
+    it("throws no document when only document has unsupported id class", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
         ...enabledPersonaAccount,
         attributes: {
@@ -3661,10 +3661,10 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_DOCUMENT);
+      ).rejects.toThrow("no document");
     });
 
-    it("throws NOT_FOUND_IDENTIFICATION_CLASS when getDocumentForBridge returns not supported class", async () => {
+    it("throws not found identification class when getDocumentForBridge returns not supported class", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
       vi.spyOn(persona, "getDocumentForBridge").mockReturnValueOnce({
         ...identityDocument,
@@ -3680,10 +3680,10 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_FOUND_IDENTIFICATION_CLASS);
+      ).rejects.toThrow("not found identification class");
     });
 
-    it("throws NOT_FOUND_IDENTIFICATION_CLASS when id class is not listed in IdentificationClasses", async () => {
+    it("throws not found identification class when id class is not listed in IdentificationClasses", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
       vi.spyOn(persona, "getDocumentForBridge").mockReturnValueOnce({
         ...identityDocument,
@@ -3699,7 +3699,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_FOUND_IDENTIFICATION_CLASS);
+      ).rejects.toThrow("not found identification class");
     });
 
     it("throws when country alpha3 conversion fails", async () => {
@@ -3717,7 +3717,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_COUNTRY_ALPHA3);
+      ).rejects.toThrow("no country alpha3");
     });
 
     it("throws when US user has no SSN", async () => {
@@ -3739,7 +3739,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_SOCIAL_SECURITY_NUMBER);
+      ).rejects.toThrow("no social security number");
     });
 
     it("includes ssn and subdivision for US country", async () => {
@@ -4167,7 +4167,7 @@ describe("bridge utils", () => {
           customerId: null,
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.EMAIL_ALREADY_EXISTS);
+      ).rejects.toThrow("email already exists");
       expect(fetchSpy).toHaveBeenCalledTimes(3);
     });
 
@@ -4217,24 +4217,20 @@ describe("bridge utils", () => {
   describe("getDepositDetails", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
-      await expect(bridge.getDepositDetails("USD", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
-      );
+      await expect(bridge.getDepositDetails("USD", account, activeCustomer)).rejects.toThrow("not supported chain id");
     });
 
-    it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
+    it("throws not active customer when customer is not active", async () => {
       await expect(
         bridge.getDepositDetails("USD", account, { ...activeCustomer, status: "under_review" }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
+      ).rejects.toThrow("not active customer");
     });
 
-    it("throws NOT_AVAILABLE_CURRENCY when currency is not endorsed", async () => {
-      await expect(bridge.getDepositDetails("EUR", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
-      );
+    it("throws not available currency when currency is not endorsed", async () => {
+      await expect(bridge.getDepositDetails("EUR", account, activeCustomer)).rejects.toThrow("not available currency");
     });
 
     it("returns USD deposit details from existing virtual account", async () => {
@@ -4420,9 +4416,7 @@ describe("bridge utils", () => {
     it("rejects BRL deposit details for a customer holding only pix_offramp", async () => {
       const customer = { ...activeCustomer, endorsements: [endorsement("pix_offramp", "approved")] };
 
-      await expect(bridge.getDepositDetails("BRL", account, customer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
-      );
+      await expect(bridge.getDepositDetails("BRL", account, customer)).rejects.toThrow("not available currency");
     });
 
     it("returns GBP deposit details with Faster Payments info", async () => {
@@ -4453,7 +4447,7 @@ describe("bridge utils", () => {
       );
 
       await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).rejects.toThrow(
-        bridge.ErrorCodes.INVALID_ACCOUNT,
+        "invalid destination account",
       );
     });
   });
@@ -4615,23 +4609,23 @@ describe("bridge utils", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
     const deposit = parse(Address, padHex("0xde9", { size: 20 }));
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
       await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
+        "not supported chain id",
       );
     });
 
-    it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
+    it("throws not active customer when customer is not active", async () => {
       await expect(
         bridge.getCryptoDepositDetails("USDT", "TRON", account, { ...activeCustomer, status: "rejected" }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
+      ).rejects.toThrow("not active customer");
     });
 
-    it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL for invalid combination", async () => {
+    it("throws not supported for invalid combination", async () => {
       await expect(bridge.getCryptoDepositDetails("USDC", "TRON", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL,
+        /^not supported$/,
       );
     });
 
@@ -4785,7 +4779,7 @@ describe("bridge utils", () => {
       );
 
       await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.INVALID_ACCOUNT,
+        "invalid destination account",
       );
     });
 
@@ -4844,18 +4838,18 @@ describe("bridge utils", () => {
       });
     });
 
-    it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL for USDT on BASE", async () => {
+    it("throws not supported for USDT on BASE", async () => {
       await expect(bridge.getCryptoDepositDetails("USDT", "BASE", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL,
+        /^not supported$/,
       );
     });
 
-    it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL for USDC on BASE on base sepolia", async () => {
+    it("throws not supported for USDC on BASE on base sepolia", async () => {
       chainMock.id = baseSepolia.id;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(bridge.getCryptoDepositDetails("USDC", "BASE", account, activeCustomer)).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL,
+        /^not supported$/,
       );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -4941,17 +4935,17 @@ describe("bridge utils", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
     const deposit = parse(Address, padHex("0xde9", { size: 20 }));
 
-    it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
+    it("throws not active customer when customer is not active", async () => {
       await expect(
         bridge.getOfframpDepositDetails("ext-acc-1", account, { ...activeCustomer, status: "under_review" }, "USD"),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
+      ).rejects.toThrow("not active customer");
     });
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
+        "not supported chain id",
       );
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
@@ -4959,19 +4953,19 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws EXTERNAL_ACCOUNT_NOT_FOUND when external account is missing", async () => {
+    it("throws external account not found when external account is missing", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(404, "not_found"));
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-missing", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND,
+        "external account not found",
       );
     });
 
-    it("throws EXTERNAL_ACCOUNT_CURRENCY_MISMATCH when query currency does not match the external account", async () => {
+    it("throws external account currency mismatch when query currency does not match the external account", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")));
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "EUR")).rejects.toThrow(
-        bridge.ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH,
+        "external account currency mismatch",
       );
     });
 
@@ -5150,14 +5144,14 @@ describe("bridge utils", () => {
       ]);
     });
 
-    it("throws OFFRAMP_TRANSFER_NOT_FOUND when no matching static template exists", async () => {
+    it("throws transfer not found when no matching static template exists", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
+        "transfer not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls.every((call) => call[1]?.method !== "POST")).toBe(true);
@@ -5182,7 +5176,7 @@ describe("bridge utils", () => {
         );
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
+        "transfer not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
@@ -5199,7 +5193,7 @@ describe("bridge utils", () => {
         );
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
+        "transfer not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
@@ -5234,11 +5228,11 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws NOT_AVAILABLE_CURRENCY when bridge currency has no payment rail mapping", async () => {
+    it("throws external account not supported when bridge currency has no payment rail mapping", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(externalAccountResponse("usdc")));
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-usdc", account, activeCustomer, "USDC")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY,
+        "external account not supported",
       );
     });
 
@@ -5292,7 +5286,7 @@ describe("bridge utils", () => {
         );
 
       await expect(bridge.getOfframpDepositDetails("ext-acc-1", account, activeCustomer, "USD")).rejects.toThrow(
-        bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND,
+        "transfer not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
@@ -5302,11 +5296,11 @@ describe("bridge utils", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
     const deposit = parse(Address, padHex("0xde9", { size: 20 }));
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
       await expect(bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-1", "USD")).rejects.toThrow(
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
+        "not supported chain id",
       );
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
@@ -5314,10 +5308,10 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws NOT_AVAILABLE_CURRENCY when currency has no payment rail mapping", async () => {
+    it("throws not available currency when currency has no payment rail mapping", async () => {
       await expect(
         bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-usdc", "USDC" as never),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY);
+      ).rejects.toThrow("not available currency");
     });
 
     it.each([
@@ -5445,31 +5439,31 @@ describe("bridge utils", () => {
     const deposit = parse(Address, padHex("0xde9", { size: 20 }));
     const tronAddress = "TXYZdestinationTRONAddress";
 
-    it("throws NOT_ACTIVE_CUSTOMER when customer is not active", async () => {
+    it("throws not active customer when customer is not active", async () => {
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, {
           ...activeCustomer,
           status: "under_review",
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_ACTIVE_CUSTOMER);
+      ).rejects.toThrow("not active customer");
     });
 
-    it("throws NOT_SUPPORTED_CHAIN_ID for unsupported chain", async () => {
+    it("throws not supported chain id for unsupported chain", async () => {
       chainMock.id = 1;
 
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      ).rejects.toThrow("not supported chain id");
       expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: "bridge not supported chain id" }),
         expect.objectContaining({ level: "error" }),
       );
     });
 
-    it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL when currency is not supported on the payment rail", async () => {
+    it("throws not supported when currency is not supported on the payment rail", async () => {
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDC", "TRON", tronAddress, account, activeCustomer),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
+      ).rejects.toThrow(/^not supported$/);
     });
 
     it("creates a transfer to the TRON address and returns the Optimism deposit details", async () => {
@@ -5517,7 +5511,7 @@ describe("bridge utils", () => {
       ).rejects.toThrow("bad address");
     });
 
-    it("throws INVALID_DEPOSIT_ADDRESS when bridge rejects to_address", async () => {
+    it("throws invalid deposit address when bridge rejects to_address", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchError(
           400,
@@ -5527,7 +5521,7 @@ describe("bridge utils", () => {
 
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDT", "TRON", tronAddress, account, activeCustomer),
-      ).rejects.toThrow(bridge.ErrorCodes.INVALID_DEPOSIT_ADDRESS);
+      ).rejects.toThrow("invalid deposit address");
     });
 
     it("rethrows other bridge errors when creating a transfer", async () => {
@@ -5592,13 +5586,13 @@ describe("bridge utils", () => {
       });
     });
 
-    it("throws NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL for USDC on BASE on base sepolia", async () => {
+    it("throws not supported for USDC on BASE on base sepolia", async () => {
       chainMock.id = baseSepolia.id;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(
         bridge.getCryptoOfframpDepositDetails("USDC", "BASE", deposit, account, activeCustomer),
-      ).rejects.toThrow(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
+      ).rejects.toThrow(/^not supported$/);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
@@ -5839,7 +5833,7 @@ describe("bridge utils", () => {
       expect(result.success).toBe(true);
     });
 
-    it("throws NO_ENDORSEMENT when the customer lacks the required endorsement", async () => {
+    it("throws not approved when the customer lacks the required endorsement", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
       await expect(
         bridge.createExternalAccount(activeCustomer, {
@@ -5849,11 +5843,11 @@ describe("bridge utils", () => {
           routingNumber: "121000248",
           address: usdAddress,
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_ENDORSEMENT);
+      ).rejects.toThrow("not approved");
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("throws INVALID_BANK_NAME when bridge cannot determine the bank name", async () => {
+    it("throws invalid bank name when bridge cannot determine the bank name", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchError(
           400,
@@ -5869,10 +5863,10 @@ describe("bridge utils", () => {
           routingNumber: "121000248",
           address: usdAddress,
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.INVALID_BANK_NAME);
+      ).rejects.toThrow("invalid bank name");
     });
 
-    it("throws POSTAL_CODE_REQUIRED when bridge requires the postal code", async () => {
+    it("throws postal code required when bridge requires the postal code", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchError(
           400,
@@ -5888,10 +5882,10 @@ describe("bridge utils", () => {
           routingNumber: "121000248",
           address: usdAddress,
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.POSTAL_CODE_REQUIRED);
+      ).rejects.toThrow("postal code required");
     });
 
-    it("throws EXTERNAL_ACCOUNT_ALREADY_EXISTS when the account is a duplicate", async () => {
+    it("throws external account already exists when the account is a duplicate", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchError(
           400,
@@ -5907,7 +5901,7 @@ describe("bridge utils", () => {
           routingNumber: "121000248",
           address: usdAddress,
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS);
+      ).rejects.toThrow("external account already exists");
     });
 
     it("rethrows other invalid_parameters errors", async () => {
@@ -6185,7 +6179,7 @@ describe("bridge utils", () => {
           accountOwnerName: "Joao Silva",
           account: { pixKey: "12345678901", documentNumber: "12345678901" },
         }),
-      ).rejects.toThrow(bridge.ErrorCodes.NO_ENDORSEMENT);
+      ).rejects.toThrow("not approved");
     });
 
     it("posts a BRL Pix key account", async () => {
@@ -6545,12 +6539,12 @@ describe("bridge utils", () => {
       expect(result.output).toStrictEqual({ currency: "EUR", address });
     });
 
-    it("normalizes bridge 404 into EXTERNAL_ACCOUNT_NOT_FOUND", async () => {
+    it("normalizes bridge 404 into external account not found", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(404, "not_found"));
 
       await expect(
         bridge.updateExternalAccount(activeCustomer, "ext-acc-missing", { currency: "GBP", address }),
-      ).rejects.toThrow(bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND);
+      ).rejects.toThrow("external account not found");
     });
 
     it("propagates non-404 bridge errors", async () => {
@@ -6810,14 +6804,14 @@ describe("bridge utils", () => {
   });
 
   describe("removeExternalAccount", () => {
-    it("throws EXTERNAL_ACCOUNT_NOT_FOUND when external account is missing", async () => {
+    it("throws external account not found when external account is missing", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchError(404, "not_found"))
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
 
       await expect(bridge.removeExternalAccount(activeCustomer, "ext-acc-missing")).rejects.toThrow(
-        bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND,
+        "external account not found",
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
@@ -6903,7 +6897,7 @@ describe("bridge utils", () => {
       expect(deleteCalls[0]?.[0] as string).toContain("/customers/cust-123/external_accounts/ext-acc-1");
     });
 
-    it("throws TRANSFER_IN_USE when matching template is not in awaiting_funds state", async () => {
+    it("throws withdrawal in progress when matching template is not in awaiting_funds state", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
@@ -6919,9 +6913,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.removeExternalAccount(activeCustomer, "ext-acc-1")).rejects.toThrow(
-        bridge.ErrorCodes.TRANSFER_IN_USE,
-      );
+      await expect(bridge.removeExternalAccount(activeCustomer, "ext-acc-1")).rejects.toThrow("withdrawal in progress");
 
       const deleteCalls = fetchSpy.mock.calls.filter(([, init]) => init?.method === "DELETE");
       expect(deleteCalls).toHaveLength(0);
@@ -6997,7 +6989,7 @@ describe("bridge utils", () => {
       expect(urls.some((url) => url.includes("/customers/cust-123/external_accounts/ext-acc-1"))).toBe(true);
     });
 
-    it("throws TRANSFER_IN_USE when any of the matching templates is not awaiting_funds", async () => {
+    it("throws withdrawal in progress when any of the matching templates is not awaiting_funds", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(fetchResponse(externalAccountResponse("usd")))
@@ -7015,9 +7007,7 @@ describe("bridge utils", () => {
           }),
         );
 
-      await expect(bridge.removeExternalAccount(activeCustomer, "ext-acc-1")).rejects.toThrow(
-        bridge.ErrorCodes.TRANSFER_IN_USE,
-      );
+      await expect(bridge.removeExternalAccount(activeCustomer, "ext-acc-1")).rejects.toThrow("withdrawal in progress");
 
       const deleteCalls = fetchSpy.mock.calls.filter(([, init]) => init?.method === "DELETE");
       expect(deleteCalls).toHaveLength(0);

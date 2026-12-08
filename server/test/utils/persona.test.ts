@@ -3,7 +3,7 @@ import "../mocks/sentry";
 import { setContext } from "@sentry/core";
 import { captureException } from "@sentry/node";
 import { array, minLength, number, object, optional, pipe, safeParse, string, union, ValiError } from "valibot";
-import { baseSepolia, optimism } from "viem/chains";
+import { baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import domain from "@exactly/common/domain";
@@ -378,7 +378,7 @@ describe("evaluateAccount", () => {
           { data: [{ id: "acc-123", type: "account", attributes: { "name-first": 3 } }] },
           "basic",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      ).rejects.toThrow("invalid scope validation");
       expect(
         vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
       ).toStrictEqual([["validation", ["flatten"]]]);
@@ -416,7 +416,7 @@ describe("evaluateAccount", () => {
           },
           "manteca",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.NOT_SUPPORTED);
+      ).rejects.toThrow("not supported");
     });
 
     it("throws invalid account when country code is empty string", async () => {
@@ -437,7 +437,7 @@ describe("evaluateAccount", () => {
           },
           "manteca",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_ACCOUNT);
+      ).rejects.toThrow("invalid account");
     });
 
     it("returns panda template when account exists but basic scope is not valid", async () => {
@@ -710,7 +710,7 @@ describe("evaluateAccount", () => {
           },
           "manteca",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      ).rejects.toThrow("invalid scope validation");
       expect(
         vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
       ).toStrictEqual([["validation", ["flatten"]]]);
@@ -854,7 +854,7 @@ describe("evaluateAccount", () => {
           },
           "bridge",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.NOT_SUPPORTED);
+      ).rejects.toThrow("not supported");
     });
 
     it("throws not supported when newest document is unsupported and no supported documents exist", async () => {
@@ -900,7 +900,7 @@ describe("evaluateAccount", () => {
           },
           "bridge",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.NOT_SUPPORTED);
+      ).rejects.toThrow("not supported");
     });
 
     it("returns undefined when supported document exists among unsupported ones", async () => {
@@ -970,7 +970,7 @@ describe("evaluateAccount", () => {
           },
           "bridge",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.NOT_SUPPORTED);
+      ).rejects.toThrow("not supported");
     });
 
     it("throws when account exists but is invalid", async () => {
@@ -979,7 +979,7 @@ describe("evaluateAccount", () => {
           { data: [{ id: "acc-123", type: "account", attributes: { "name-first": 3 } }] },
           "bridge",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      ).rejects.toThrow("invalid scope validation");
     });
 
     it("throws when bridge fields are invalid", async () => {
@@ -1000,7 +1000,7 @@ describe("evaluateAccount", () => {
           },
           "bridge",
         ),
-      ).rejects.toThrow(persona.scopeValidationErrors.INVALID_SCOPE_VALIDATION);
+      ).rejects.toThrow("invalid scope validation");
       expect(
         vi.mocked(setContext).mock.calls.map(([name, context]) => [name, Object.keys(context ?? {})]),
       ).toStrictEqual([["validation", ["flatten"]]]);
@@ -1373,6 +1373,12 @@ describe("getAllowedMantecaIds", () => {
       expect(result).toBeDefined();
       expect(result).toHaveLength(1);
       expect(result?.[0]).toEqual({ id: "dl", side: "front" });
+    });
+
+    it("returns dl fallback for US on optimism sepolia", () => {
+      chainMock.id = optimismSepolia.id;
+
+      expect(getAllowedMantecaIds("US")).toStrictEqual([{ id: "dl", side: "front" }]);
     });
 
     it("returns undefined for unsupported countries", () => {

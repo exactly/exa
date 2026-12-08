@@ -10,7 +10,7 @@ import { Address } from "@exactly/common/validation";
 
 import createPersona from "../../utils/persona";
 import createManteca, * as Manteca from "../../utils/ramps/manteca";
-import { decodeNonceKey, encodeNonceKey, ErrorCodes, RefundCurrency } from "../../utils/ramps/manteca";
+import { decodeNonceKey, encodeNonceKey, RefundCurrency } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -117,7 +117,7 @@ describe("manteca utils", () => {
     });
 
     it("throws for unsupported currency-exchange combination", () => {
-      expect(() => manteca.getDepositDetails("ARS", "BRAZIL")).toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+      expect(() => manteca.getDepositDetails("ARS", "BRAZIL")).toThrow("not supported currency");
     });
   });
 
@@ -293,12 +293,12 @@ describe("manteca utils", () => {
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("asset balance not found");
     });
 
-    it("throws INVALID_ORDER_SIZE on MIN_SIZE error", async () => {
+    it("throws invalid order size on MIN_SIZE error", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1.00" } }))
         .mockResolvedValueOnce(mockFetchError(400, "MIN_SIZE"));
 
-      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow(ErrorCodes.INVALID_ORDER_SIZE);
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("invalid order size");
     });
   });
 
@@ -335,7 +335,7 @@ describe("manteca utils", () => {
         mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }),
       );
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow("not supported chain id");
     });
 
     it("withdraws with OPTIMISM network on development chain", async () => {
@@ -360,7 +360,7 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      await expect(manteca.withdrawBalance("456", "USDC", address)).rejects.toThrow("not supported chain id");
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca not supported chain id"), {
         level: "error",
@@ -656,7 +656,7 @@ describe("manteca utils", () => {
       chainMock.id = id;
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("not supported chain id");
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
@@ -669,14 +669,14 @@ describe("manteca utils", () => {
     it("throws when user is inactive", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockInactiveUser));
 
-      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.MANTECA_USER_INACTIVE);
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("manteca user inactive");
     });
 
     it("throws when no persona account found", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(404, "USER_NF"));
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
-      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(ErrorCodes.NO_PERSONA_ACCOUNT);
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("no persona account");
     });
 
     it("throws when no identity document found", async () => {
@@ -687,7 +687,7 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(
-        new Error(ErrorCodes.NO_DOCUMENT, {
+        new Error("no document", {
           cause: {
             country: mockPersonaAccount.attributes["country-code"],
             idClasses: [mockIdentityDocument.id_class.value],
@@ -727,7 +727,7 @@ describe("manteca utils", () => {
 
         const onboarding = manteca.onboarding(account, credentialId);
 
-        await expect(onboarding).rejects.toThrow(ErrorCodes.INVALID_LEGAL_ID);
+        await expect(onboarding).rejects.toThrow("invalid legal id");
         await expect(onboarding).rejects.toHaveProperty(
           "cause.cause",
           '{"internalStatus":"BAD_REQUEST","message":"Bad request.","errors":["legalId has wrong value ***"]}',
@@ -861,17 +861,14 @@ describe("manteca utils", () => {
 
     it.each([
       [
-        ErrorCodes.INVALID_AMOUNT,
+        "invalid amount",
         {
           internalStatus: "BAD_REQUEST",
           message: "Bad request.",
           errors: ["amount has wrong value 0.00. Value should be valid number string in range (0,9007199254740991]."],
         },
       ],
-      [
-        ErrorCodes.INVALID_PAY,
-        { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" },
-      ],
+      ["invalid pay", { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" }],
     ])("throws %s when manteca rejects the user input", async (code, body) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
 
@@ -911,7 +908,7 @@ describe("manteca utils", () => {
           against: "USDC",
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
-      ).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      ).rejects.toThrow("not supported chain id");
 
       expect(captureException).toHaveBeenCalledWith(new Error("manteca not supported chain id"), {
         level: "error",
@@ -1468,7 +1465,7 @@ describe("manteca utils", () => {
         );
 
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toMatchObject({
-        message: ErrorCodes.NO_FUNDS,
+        message: "no funds",
         cause: { name: "MantecaNoFunds", message: "Insufficient funds.", status: 400 },
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
@@ -1500,7 +1497,7 @@ describe("manteca utils", () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).rejects.toThrow(
-        ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
+        "not supported chain id",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -1538,7 +1535,7 @@ describe("manteca utils", () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).rejects.toThrow(
-        ErrorCodes.NOT_SUPPORTED_CURRENCY,
+        "not supported currency",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -1607,7 +1604,7 @@ describe("manteca utils", () => {
 
       await expect(
         createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n, "ARS"),
-      ).rejects.toThrow(new Error(ErrorCodes.DUPLICATE_REQUEST));
+      ).rejects.toThrow(new Error("duplicate request"));
       expectWithdraw(fetchSpy);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -1740,7 +1737,7 @@ describe("manteca utils", () => {
 
       await expect(
         createManteca("manteca", "https://manteca.test").topUp(userOpHash, 2_449_218n, "ARS"),
-      ).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      ).rejects.toThrow("not supported chain id");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -1902,7 +1899,7 @@ describe("manteca utils", () => {
       });
       await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       await expect(settlements.getSettlement("BRL")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
-      await expect(settlements.getSettlement("USD")).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+      await expect(settlements.getSettlement("USD")).rejects.toThrow("not supported currency");
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
     });
@@ -1931,7 +1928,7 @@ describe("manteca utils", () => {
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
         BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
-      await expect(settlements.getSettlement("ARS")).rejects.toThrow(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+      await expect(settlements.getSettlement("ARS")).rejects.toThrow("not supported currency");
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });

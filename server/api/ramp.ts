@@ -60,25 +60,6 @@ import type createManteca from "../utils/ramps/manteca";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
-const ErrorCodes = {
-  EXTERNAL_ACCOUNT_ALREADY_EXISTS: "external account already exists",
-  EXTERNAL_ACCOUNT_CURRENCY_MISMATCH: "external account currency mismatch",
-  EXTERNAL_ACCOUNT_NOT_FOUND: "external account not found",
-  EXTERNAL_ACCOUNT_NOT_SUPPORTED: "external account not supported",
-  INVALID_BANK_NAME: "invalid bank name",
-  INVALID_DEPOSIT_ADDRESS: "invalid deposit address",
-  NO_CREDENTIAL: "no credential",
-  NO_QUOTE: "no quote",
-  NOT_APPROVED: "not approved",
-  NOT_STARTED: "not started",
-  NOT_SUPPORTED: "not supported",
-  PAYMENT_NOT_EXECUTED: "payment not executed",
-  PAYMENT_NOT_FOUND: "payment not found",
-  POSTAL_CODE_REQUIRED: "postal code required",
-  TRANSFER_NOT_FOUND: "transfer not found",
-  WITHDRAWAL_IN_PROGRESS: "withdrawal in progress",
-};
-
 export default function route({
   auth,
   bridge,
@@ -111,7 +92,7 @@ export default function route({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true, salt: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
@@ -165,7 +146,11 @@ export default function route({
             direction: optional(literal("onramp")),
             provider: literal("manteca"),
           }),
-          object({ currency: picklist(Manteca.PayCurrency), direction: literal("pay"), provider: literal("manteca") }),
+          object({
+            currency: picklist(Manteca.PayCurrency),
+            direction: literal("pay"),
+            provider: literal("manteca"),
+          }),
           object({
             currency: picklist(Bridge.FiatCurrency),
             direction: optional(literal("onramp")),
@@ -228,7 +213,7 @@ export default function route({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
@@ -239,12 +224,12 @@ export default function route({
                 manteca.getQuote(`USDC_${query.currency}`),
                 manteca.getMinimum(),
               ]);
-              if (!quote) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
+              if (!quote) return c.json({ code: "no quote" }, 503);
               return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
             }
             const mantecaUser = await manteca.getUser(account);
-            if (!mantecaUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-            if (mantecaUser.status !== "ACTIVE") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            if (!mantecaUser) return c.json({ code: "not started" }, 400);
+            if (mantecaUser.status !== "ACTIVE") return c.json({ code: "not approved" }, 400);
             try {
               const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = manteca.getDepositDetails(
                 query.currency,
@@ -259,20 +244,17 @@ export default function route({
               );
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
-              if (error instanceof Error && Object.values(Manteca.ErrorCodes).includes(error.message)) {
-                switch (error.message) {
-                  case Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY:
-                    return c.json({ code: error.message }, 400);
-                }
+              if (error instanceof Error && error.message === "not supported currency") {
+                return c.json({ code: error.message }, 400);
               }
               throw error;
             }
           }
           case "bridge": {
-            if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+            if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
             const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-            if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-            if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+            if (!bridgeUser) return c.json({ code: "not started" }, 400);
+            if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
             const quote = (await bridge.getQuote("USD", query.currency)) satisfies QuoteResponse;
 
             if (query.direction === "offramp") {
@@ -293,12 +275,12 @@ export default function route({
                     200,
                   );
                 } catch (error) {
-                  if (error instanceof Error && error.message === Bridge.ErrorCodes.INVALID_DEPOSIT_ADDRESS) {
-                    return c.json({ code: ErrorCodes.INVALID_DEPOSIT_ADDRESS }, 400);
-                  }
-                  if (error instanceof Error && error.message === Bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL) {
-                    return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
-                  }
+                  if (
+                    error instanceof Error &&
+                    !(error instanceof ServiceError) &&
+                    is(picklist(["invalid deposit address", "not supported"]), error.message)
+                  )
+                    return c.json({ code: error.message }, 400);
                   throw error;
                 }
               }
@@ -316,21 +298,20 @@ export default function route({
                   200,
                 );
               } catch (error) {
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND) {
-                  return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND }, 400);
-                }
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.NOT_AVAILABLE_CURRENCY) {
-                  return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_SUPPORTED }, 400);
-                }
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH) {
-                  return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH }, 400);
-                }
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND) {
-                  return c.json({ code: ErrorCodes.TRANSFER_NOT_FOUND }, 400);
-                }
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.TRANSFER_IN_USE) {
-                  return c.json({ code: ErrorCodes.WITHDRAWAL_IN_PROGRESS }, 400);
-                }
+                if (
+                  error instanceof Error &&
+                  !(error instanceof ServiceError) &&
+                  is(
+                    picklist([
+                      "external account not found",
+                      "external account not supported",
+                      "external account currency mismatch",
+                      "transfer not found",
+                    ]),
+                    error.message,
+                  )
+                )
+                  return c.json({ code: error.message }, 400);
                 throw error;
               }
             }
@@ -350,9 +331,8 @@ export default function route({
                   200,
                 );
               } catch (error) {
-                if (error instanceof Error && error.message === Bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL) {
-                  return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
-                }
+                if (error instanceof Error && !(error instanceof ServiceError) && error.message === "not supported")
+                  return c.json({ code: error.message }, 400);
                 throw error;
               }
             }
@@ -386,23 +366,23 @@ export default function route({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true, salt: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
         switch (onboarding.provider) {
           case "manteca":
-            if (accountType === "business") return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
+            if (accountType === "business") return c.json({ code: "not supported" }, 400);
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
-              if (!(error instanceof Error && error.message === Manteca.ErrorCodes.NO_DOCUMENT)) {
+              if (!(error instanceof Error && error.message === "no document")) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
-              if (error instanceof Error && Object.values(Manteca.ErrorCodes).includes(error.message)) {
+              if (error instanceof Error) {
                 switch (error.message) {
-                  case Manteca.ErrorCodes.NO_DOCUMENT: {
+                  case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = verification?.attributes.fields?.["selected-id-class-1"];
                     const documents = is(object({ country: string(), idClasses: array(string()) }), error.cause)
@@ -434,7 +414,7 @@ export default function route({
                     });
                     return c.json({ code: error.message }, 400);
                   }
-                  case Manteca.ErrorCodes.INVALID_LEGAL_ID: {
+                  case "invalid legal id": {
                     const { inquiryId, sessionToken } = await getOrCreateInquiry(
                       credentialId,
                       MANTECA_TEMPLATE_EXTRA_FIELDS,
@@ -464,37 +444,32 @@ export default function route({
               if (error instanceof BusinessApplicationError) return c.json({ code: error.code }, 400);
               const inquiry =
                 error instanceof Error &&
-                (error.message === Bridge.ErrorCodes.MISSING_FIELDS ||
-                  (error.message === Bridge.ErrorCodes.NOT_ENABLED && error.cause === Bridge.ErrorCodes.MISSING_FIELDS))
+                (error.message === "missing fields" ||
+                  (error.message === "not enabled" && error.cause === "missing fields"))
                   ? await persona
                       .getLatestInquiry(credentialId, PANDA_TEMPLATE)
                       .catch((personaError: unknown): undefined => {
-                        if (error.message !== Bridge.ErrorCodes.NOT_ENABLED) throw personaError;
+                        if (error.message !== "not enabled") throw personaError;
                         captureException(personaError, { level: "error", contexts: { credential } });
                       })
                   : undefined;
               if (syncing(inquiry)) return c.json({ code: "pending" }, 200);
               if (
-                !(
-                  error instanceof Error &&
-                  (error.message === Bridge.ErrorCodes.MISSING_FIELDS ||
-                    error.message === Bridge.ErrorCodes.NO_DOCUMENT)
-                )
+                !(error instanceof Error && (error.message === "missing fields" || error.message === "no document"))
               ) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
-              if (error instanceof ServiceError && error.status === 422)
-                return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
-              if (error instanceof Error && Object.values(Bridge.ErrorCodes).includes(error.message)) {
+              if (error instanceof ServiceError && error.status === 422) return c.json({ code: "not supported" }, 400);
+              if (error instanceof Error) {
                 switch (error.message) {
-                  case Bridge.ErrorCodes.ALREADY_ONBOARDED:
-                  case Bridge.ErrorCodes.DENYLISTED_COUNTRY:
-                  case Bridge.ErrorCodes.EMAIL_ALREADY_EXISTS:
-                  case Bridge.ErrorCodes.NOT_ENABLED:
-                  case Bridge.ErrorCodes.NOT_SUPPORTED_ACCOUNT_TYPE:
-                  case Bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID:
+                  case "already onboarded":
+                  case "denylisted country":
+                  case "email already exists":
+                  case "not enabled":
+                  case "not supported account type":
+                  case "not supported chain id":
                     return c.json({ code: error.message }, 400);
-                  case Bridge.ErrorCodes.INVALID_ADDRESS: {
+                  case "invalid address": {
                     const { inquiryId, sessionToken } = await getOrCreateInquiry(
                       credentialId,
                       ADDRESS_TEMPLATE,
@@ -503,7 +478,7 @@ export default function route({
                     );
                     return c.json({ code: error.message, inquiryId, sessionToken }, 400);
                   }
-                  case Bridge.ErrorCodes.NO_DOCUMENT: {
+                  case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = safeParse(
                       picklist(IdentificationClasses),
@@ -547,7 +522,7 @@ export default function route({
                     );
                     return c.json({ code: error.message, inquiryId, sessionToken }, 400);
                   }
-                  case Bridge.ErrorCodes.MISSING_FIELDS: {
+                  case "missing fields": {
                     if (inquiry?.attributes.status === "completed" || inquiry?.attributes.status === "needs_review") {
                       return c.json({ code: "pending" }, 200);
                     }
@@ -615,14 +590,14 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                   object({
                     code: picklist([
                       "bad pay",
-                      ErrorCodes.NO_CREDENTIAL,
-                      ErrorCodes.NOT_SUPPORTED,
-                      Manteca.ErrorCodes.INVALID_AMOUNT,
-                      Manteca.ErrorCodes.INVALID_ORDER_SIZE,
-                      Manteca.ErrorCodes.INVALID_PAY,
-                      Manteca.ErrorCodes.NO_DOCUMENT,
-                      Manteca.ErrorCodes.NO_PERSONA_ACCOUNT,
-                      Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY,
+                      "no credential",
+                      "not supported",
+                      "invalid amount",
+                      "invalid order size",
+                      "invalid pay",
+                      "no document",
+                      "no persona account",
+                      "not supported currency",
                     ]),
                   }),
                   { errorMode: "ignore" },
@@ -634,7 +609,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             description: "Minimum order unavailable",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal(ErrorCodes.NO_QUOTE) }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("no quote") }), { errorMode: "ignore" }),
               },
             },
           },
@@ -652,9 +627,9 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           where: eq(credentials.id, credentialId),
           columns: { account: true, salt: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
-        if (parse(Address, credential.salt) === business) return c.json({ code: ErrorCodes.NOT_SUPPORTED }, 400);
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
 
         const personaAccount = await persona.getAccount(credentialId, "basic").catch((error: unknown) => {
           if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
@@ -662,11 +637,11 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           }
           throw error;
         });
-        if (!personaAccount) return c.json({ code: Manteca.ErrorCodes.NO_PERSONA_ACCOUNT }, 400);
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
         const document = personaAccount.attributes.fields.documents.value.find(
           ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
         )?.value;
-        if (!document) return c.json({ code: Manteca.ErrorCodes.NO_DOCUMENT }, 400);
+        if (!document) return c.json({ code: "no document" }, 400);
         getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
         try {
           const lock = await manteca.lockPayment({
@@ -690,14 +665,14 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           });
           const asset = lock.paymentAsset;
           if (!is(picklist(Manteca.PayCurrency), asset)) {
-            return c.json({ code: Manteca.ErrorCodes.NOT_SUPPORTED_CURRENCY }, 400);
+            return c.json({ code: "not supported currency" }, 400);
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
           const [min, receiver] = await Promise.all([manteca.getMinimum(), manteca.getSettlement(asset)]);
-          if (!min) return c.json({ code: ErrorCodes.NO_QUOTE }, 503);
+          if (!min) return c.json({ code: "no quote" }, 503);
           if (parseUnits(lock.paymentAgainstAmount, 8) < parseUnits(min, 8)) {
-            return c.json({ code: Manteca.ErrorCodes.INVALID_ORDER_SIZE }, 400);
+            return c.json({ code: "invalid order size" }, 400);
           }
           const attributes = {
             "pay.code": lock.code,
@@ -723,10 +698,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             200,
           );
         } catch (error) {
-          if (
-            error instanceof Error &&
-            (error.message === Manteca.ErrorCodes.INVALID_AMOUNT || error.message === Manteca.ErrorCodes.INVALID_PAY)
-          ) {
+          if (error instanceof Error && (error.message === "invalid amount" || error.message === "invalid pay")) {
             return c.json({ code: error.message }, 400);
           }
           throw error;
@@ -755,7 +727,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["bad request", ErrorCodes.NO_CREDENTIAL]) }), {
+                schema: resolver(object({ code: picklist(["bad request", "no credential"]) }), {
                   errorMode: "ignore",
                 }),
               },
@@ -765,10 +737,9 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             description: "Payment not found or not executed",
             content: {
               "application/json": {
-                schema: resolver(
-                  object({ code: picklist([ErrorCodes.PAYMENT_NOT_EXECUTED, ErrorCodes.PAYMENT_NOT_FOUND]) }),
-                  { errorMode: "ignore" },
-                ),
+                schema: resolver(object({ code: picklist(["payment not executed", "payment not found"]) }), {
+                  errorMode: "ignore",
+                }),
               },
             },
           },
@@ -782,16 +753,16 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           where: eq(credentials.id, credentialId),
           columns: { account: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
         const operation = await findOperation(userOpHash);
         if (!operation || !isAddressEqual(operation.sender, account)) {
-          return c.json({ code: ErrorCodes.PAYMENT_NOT_FOUND }, 404);
+          return c.json({ code: "payment not found" }, 404);
         }
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
-        if (!code) return c.json({ code: ErrorCodes.PAYMENT_NOT_FOUND }, 404);
+        if (!code) return c.json({ code: "payment not found" }, 404);
         if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
         const lock = await manteca.getPaymentLock(code);
         const synthetic = await manteca.getSynthetic(userOpHash);
@@ -808,7 +779,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             return (await publicClient
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then(({ timestamp }) => inWindow(Date.now(), Number(timestamp))))
-              ? c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404)
+              ? c.json({ code: "payment not executed" }, 404)
               : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
           }
           const automatic = await refunding(check, manteca);
@@ -820,7 +791,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             200,
           );
         }
-        return c.json({ code: ErrorCodes.PAYMENT_NOT_EXECUTED }, 404);
+        return c.json({ code: "payment not executed" }, 404);
       },
     )
     .post("/external-account", auth, vValidator("json", Bridge.ExternalAccountInput, validatorHook()), async (c) => {
@@ -829,13 +800,13 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         where: eq(credentials.id, credentialId),
         columns: { account: true, bridgeId: true },
       });
-      if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-      if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+      if (!credential) return c.json({ code: "no credential" }, 400);
+      if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
       setUser({ id: parse(Address, credential.account) });
 
       const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-      if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-      if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+      if (!bridgeUser) return c.json({ code: "not started" }, 400);
+      if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
 
       const payload = c.req.valid("json");
       try {
@@ -850,18 +821,15 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         );
         return c.json(externalAccount, 200);
       } catch (error) {
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.NO_ENDORSEMENT) {
-          return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.INVALID_BANK_NAME) {
-          return c.json({ code: ErrorCodes.INVALID_BANK_NAME }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.POSTAL_CODE_REQUIRED) {
-          return c.json({ code: ErrorCodes.POSTAL_CODE_REQUIRED }, 400);
-        }
-        if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS) {
-          return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS }, 400);
-        }
+        if (
+          error instanceof Error &&
+          !(error instanceof ServiceError) &&
+          is(
+            picklist(["not approved", "invalid bank name", "postal code required", "external account already exists"]),
+            error.message,
+          )
+        )
+          return c.json({ code: error.message }, 400);
         throw error;
       }
     })
@@ -871,13 +839,13 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         where: eq(credentials.id, credentialId),
         columns: { account: true, bridgeId: true },
       });
-      if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-      if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+      if (!credential) return c.json({ code: "no credential" }, 400);
+      if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
       setUser({ id: parse(Address, credential.account) });
 
       const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-      if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-      if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+      if (!bridgeUser) return c.json({ code: "not started" }, 400);
+      if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
 
       return c.json(await bridge.listExternalAccounts(credential.bridgeId), 200);
     })
@@ -892,22 +860,21 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-        if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
         setUser({ id: parse(Address, credential.account) });
 
         const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-        if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-        if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+        if (!bridgeUser) return c.json({ code: "not started" }, 400);
+        if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
         try {
           return c.json(
             await bridge.updateExternalAccount(bridgeUser, c.req.valid("param").id, c.req.valid("json")),
             200,
           );
         } catch (error) {
-          if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND) {
-            return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND }, 400);
-          }
+          if (error instanceof Error && error.message === "external account not found")
+            return c.json({ code: error.message }, 400);
           throw error;
         }
       },
@@ -922,23 +889,23 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true },
         });
-        if (!credential) return c.json({ code: ErrorCodes.NO_CREDENTIAL }, 400);
-        if (!credential.bridgeId) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
         setUser({ id: parse(Address, credential.account) });
 
         const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-        if (!bridgeUser) return c.json({ code: ErrorCodes.NOT_STARTED }, 400);
-        if (bridgeUser.status !== "active") return c.json({ code: ErrorCodes.NOT_APPROVED }, 400);
+        if (!bridgeUser) return c.json({ code: "not started" }, 400);
+        if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
 
         try {
           await bridge.removeExternalAccount(bridgeUser, c.req.valid("param").id);
         } catch (error) {
-          if (error instanceof Error && error.message === Bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND) {
-            return c.json({ code: ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND }, 400);
-          }
-          if (error instanceof Error && error.message === Bridge.ErrorCodes.TRANSFER_IN_USE) {
-            return c.json({ code: ErrorCodes.WITHDRAWAL_IN_PROGRESS }, 400);
-          }
+          if (
+            error instanceof Error &&
+            !(error instanceof ServiceError) &&
+            is(picklist(["external account not found", "withdrawal in progress"]), error.message)
+          )
+            return c.json({ code: error.message }, 400);
           throw error;
         }
         return c.json({ code: "ok" }, 200);

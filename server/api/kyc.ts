@@ -54,7 +54,6 @@ import {
   CRYPTOMATE_TEMPLATE,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
-  scopeValidationErrors,
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
@@ -92,12 +91,6 @@ const Language = fallback(
   ),
   () => undefined,
 );
-
-const BadRequestCodes = {
-  ALREADY_STARTED: "already started",
-  NOT_STARTED: "not started",
-  BAD_REQUEST: "bad request",
-} as const;
 
 const businessSteps = [
   ["terms", PANDA_BUSINESS_CHECKBOX_TEMPLATE],
@@ -159,7 +152,7 @@ export default function route({
 
         if (scope === "panda-business") {
           const application = await panda.getCompanyApplication(credentialId);
-          if (!application) return c.json({ code: BadRequestCodes.NOT_STARTED }, 400);
+          if (!application) return c.json({ code: "not started" }, 400);
           const status = application.applicationStatus ?? "unknown";
           let code = "processing";
           if (status === "approved") code = "ok";
@@ -258,7 +251,7 @@ export default function route({
             ? await persona.evaluateAccount(unknownAccount, scope)
             : await persona.getPendingInquiryTemplate(credentialId, scope);
         } catch (error: unknown) {
-          if (error instanceof Error && error.message === scopeValidationErrors.NOT_SUPPORTED) {
+          if (error instanceof Error && error.message === "not supported") {
             return c.json({ code: "not supported" }, 400);
           }
           throw error;
@@ -347,7 +340,7 @@ export default function route({
         if (scope === "panda-business") {
           const ip = c.req.valid("header")?.ip;
           if (!ip) {
-            return c.json({ code: BadRequestCodes.BAD_REQUEST, message: ["missing valid client IP address"] }, 400);
+            return c.json({ code: "bad request", message: ["missing valid client IP address"] }, 400);
           }
           try {
             let application = await panda.getCompanyApplication(credentialId);
@@ -521,7 +514,7 @@ export default function route({
             if (error instanceof BusinessApplicationError)
               return c.json({ code: error.code, message: [error.message] }, 400);
             if (error instanceof ServiceError && error.status === 400)
-              return c.json({ code: BadRequestCodes.BAD_REQUEST, message: [error.message] }, 400);
+              return c.json({ code: "bad request", message: [error.message] }, 400);
             throw error;
           }
         }
@@ -567,7 +560,7 @@ export default function route({
         try {
           inquiryTemplateId = await persona.getPendingInquiryTemplate(credentialId, scope);
         } catch (error: unknown) {
-          if (error instanceof Error && error.message === scopeValidationErrors.NOT_SUPPORTED) {
+          if (error instanceof Error && error.message === "not supported") {
             return c.json({ code: "not supported" }, 400);
           }
           throw error;
@@ -743,7 +736,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                   union([
                     object({ code: picklist(["invalid encryption", "no account", "bad chain"]), message: string() }),
                     object({
-                      ...buildBaseResponse(BadRequestCodes.BAD_REQUEST).entries,
+                      ...buildBaseResponse("bad request").entries,
                       message: optional(array(string())),
                     }),
                   ]),
@@ -777,7 +770,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Conflict",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal(BadRequestCodes.ALREADY_STARTED) }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("already started") }), { errorMode: "ignore" }),
               },
             },
           },
@@ -881,7 +874,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           );
         }
 
-        if (credential.pandaId) return c.json({ code: BadRequestCodes.ALREADY_STARTED }, 409);
+        if (credential.pandaId) return c.json({ code: "already started" }, 409);
 
         try {
           const application = await panda.submitApplication(body);
@@ -925,10 +918,10 @@ The admin should add a member using [addMember method](https://www.better-auth.c
               "application/json": {
                 schema: resolver(
                   union([
-                    buildBaseResponse(BadRequestCodes.NOT_STARTED),
+                    buildBaseResponse("not started"),
                     object({
-                      ...buildBaseResponse(BadRequestCodes.BAD_REQUEST).entries,
-                      legacy: optional(pipe(string(), metadata({ examples: [BadRequestCodes.BAD_REQUEST] }))),
+                      ...buildBaseResponse("bad request").entries,
+                      legacy: optional(pipe(string(), metadata({ examples: ["bad request"] }))),
                       message: optional(array(string())),
                     }),
                   ]),
@@ -952,13 +945,13 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {
-          return c.json({ code: BadRequestCodes.NOT_STARTED, legacy: BadRequestCodes.NOT_STARTED }, 400);
+          return c.json({ code: "not started", legacy: "not started" }, 400);
         }
         try {
           await panda.updateApplication(credential.pandaId, payload);
         } catch (error) {
           if (error instanceof ServiceError && error.status === 400) {
-            return c.json({ code: BadRequestCodes.BAD_REQUEST, message: [error.message] }, 400);
+            return c.json({ code: "bad request", message: [error.message] }, 400);
           }
           throw error;
         }
@@ -987,9 +980,9 @@ The admin should add a member using [addMember method](https://www.better-auth.c
               "application/json": {
                 schema: resolver(
                   union([
-                    buildBaseResponse(BadRequestCodes.NOT_STARTED),
+                    buildBaseResponse("not started"),
                     object({
-                      ...buildBaseResponse(BadRequestCodes.BAD_REQUEST).entries,
+                      ...buildBaseResponse("bad request").entries,
                       message: optional(array(string())),
                     }),
                   ]),
@@ -1010,7 +1003,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {
-          return c.json({ code: BadRequestCodes.NOT_STARTED, legacy: BadRequestCodes.NOT_STARTED }, 400);
+          return c.json({ code: "not started", legacy: "not started" }, 400);
         }
         const status = await panda.getApplicationStatus(credential.pandaId);
         return c.json(

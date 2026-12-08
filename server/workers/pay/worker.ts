@@ -7,7 +7,7 @@ import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, inWindow, name, type Job } from "./job";
-import { decodeNonceKey, ErrorCodes, findOperation, PayCurrency, RefundCurrency } from "../../utils/ramps/manteca";
+import { decodeNonceKey, findOperation, PayCurrency, RefundCurrency } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -179,7 +179,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           const withdraw = await manteca
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
-              if (error instanceof Error && error.message === ErrorCodes.NO_FUNDS) {
+              if (error instanceof Error && error.message === "no funds") {
                 if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
                   await manteca.getTopUp(userOpHash).then(
                     async (sent) => {
@@ -253,7 +253,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
                 userOpHash,
                 amount: String(amount),
                 created: withdraw.created,
-                reason: synthetic ? "synthetic cancelled" : ErrorCodes.EXPIRED_LOCK,
+                reason: synthetic ? "synthetic cancelled" : "expired lock",
                 withdraw: withdraw.id,
                 withdrawn: withdraw.amount,
               },
@@ -280,7 +280,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           },
           async (error: unknown) => {
             await job.updateData({ ...job.data, toppedUp: false });
-            if (error instanceof Error && error.message === ErrorCodes.DUPLICATE_REQUEST) {
+            if (error instanceof Error && error.message === "duplicate request") {
               throttled = true;
               return;
             }

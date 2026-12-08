@@ -50,7 +50,6 @@ import t, { f } from "../i18n";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   CompanyUser,
-  ErrorCodes,
   findOperation,
   offramp,
   OrderStatus,
@@ -651,7 +650,7 @@ async function handleDepositDetected(
             .catch((error: unknown) => captureException(error, { level: "error" }));
         })
         .catch((error: unknown) => {
-          if (error instanceof Error && error.message.includes(ErrorCodes.INVALID_ORDER_SIZE)) {
+          if (error instanceof Error && error.message.includes("invalid order size")) {
             // TODO send a push notification to the user
             captureEvent({ message: "MantecaInvalidOrderSize", level: "error", contexts: { data } });
             return;

@@ -100,12 +100,8 @@ export default function manteca(key: string, url: string) {
       against,
       againstAmount: assetBalance,
     }).catch((error: unknown) => {
-      if (
-        error instanceof ServiceError &&
-        typeof error.cause === "string" &&
-        error.cause.includes(MantecaApiErrorCodes.INVALID_ORDER_SIZE)
-      ) {
-        throw new Error(ErrorCodes.INVALID_ORDER_SIZE, { cause: error });
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("MIN_SIZE")) {
+        throw new Error("invalid order size", { cause: error });
       }
       throw error;
     });
@@ -125,8 +121,7 @@ export default function manteca(key: string, url: string) {
       if (
         error instanceof ServiceError &&
         typeof error.cause === "string" &&
-        (error.cause.includes(MantecaApiErrorCodes.SYNTHETIC_EXISTS) ||
-          error.cause.includes(MantecaApiErrorCodes.DUPLICATE_REQUEST))
+        (error.cause.includes("SYNTHETIC_EXISTS") || error.cause.includes("DUPLICATE_REQUEST"))
       ) {
         const synthetic = await getSynthetic(externalId);
         if (synthetic) return synthetic;
@@ -220,11 +215,7 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && error.status === 404) return;
-        if (
-          error instanceof ServiceError &&
-          typeof error.cause === "string" &&
-          error.cause.includes(MantecaApiErrorCodes.EXPIRED_LOCK)
-        ) {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("EXPIRED_LOCK")) {
           return null;
         }
         throw error;
@@ -307,11 +298,7 @@ export default function manteca(key: string, url: string) {
   async function getWithdraw(externalId: string) {
     return await request(WithdrawResponse, `/crypto/v2/withdraws/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (
-          error instanceof ServiceError &&
-          typeof error.cause === "string" &&
-          error.cause.includes(MantecaApiErrorCodes.WITHDRAW_NOT_FOUND)
-        ) {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("WITHDRAW_NF")) {
           return null;
         }
         throw error;
@@ -334,7 +321,7 @@ export default function manteca(key: string, url: string) {
   }
   async function getSettlement(asset: string) {
     const { [asset]: settlements } = await getSettlements();
-    if (!settlements) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+    if (!settlements) throw new Error("not supported currency");
     return settlements[0];
   }
   async function getSettlements() {
@@ -385,11 +372,7 @@ export default function manteca(key: string, url: string) {
   async function getSynthetic(externalId: string) {
     return await request(SyntheticResponse, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (
-          error instanceof ServiceError &&
-          typeof error.cause === "string" &&
-          error.cause.includes(MantecaApiErrorCodes.SYNTHETIC_NOT_FOUND)
-        ) {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
           return null;
         }
         throw error;
@@ -407,11 +390,7 @@ export default function manteca(key: string, url: string) {
     const externalId = account.replace("0x", "");
     return await request(UserResponse, `/crypto/v2/users/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (
-          error instanceof ServiceError &&
-          typeof error.cause === "string" &&
-          error.cause.includes(MantecaApiErrorCodes.USER_NOT_FOUND)
-        ) {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("USER_NF")) {
           return null;
         }
         throw error;
@@ -428,32 +407,30 @@ export default function manteca(key: string, url: string) {
   async function lockPayment(lock: InferInput<typeof PaymentLock>) {
     if (!Supported[chain.id]) {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_AMOUNT))
-            throw new Error(ErrorCodes.INVALID_AMOUNT, { cause: error });
-          if (error.cause.includes(MantecaApiErrorCodes.INVALID_QR))
-            throw new Error(ErrorCodes.INVALID_PAY, { cause: error });
+          if (error.cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          if (error.cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
         }
         throw error;
       },
     );
   }
-  async function onboarding(account: Address, credentialId: string, persona: PersonaService) {
+  async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
     const externalId = account.replace("0x", "");
     if (Supported[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
 
     const mantecaUser = await getUser(account);
     if (mantecaUser?.status === "ACTIVE") return;
-    if (mantecaUser?.status === "INACTIVE") throw new Error(ErrorCodes.MANTECA_USER_INACTIVE);
+    if (mantecaUser?.status === "INACTIVE") throw new Error("manteca user inactive");
     const personaAccount = await persona.getAccount(credentialId, "manteca");
-    if (!personaAccount) throw new Error(ErrorCodes.NO_PERSONA_ACCOUNT);
+    if (!personaAccount) throw new Error("no persona account");
     const countryCode = personaAccount.attributes["country-code"];
 
     const identityDocument = await persona.getDocumentForManteca(
@@ -461,7 +438,7 @@ export default function manteca(key: string, url: string) {
       countryCode,
     );
     if (!identityDocument) {
-      throw new Error(ErrorCodes.NO_DOCUMENT, {
+      throw new Error("no document", {
         cause: {
           country: countryCode,
           idClasses: personaAccount.attributes.fields.documents.value.map(({ value }) => value.id_class.value),
@@ -498,9 +475,9 @@ export default function manteca(key: string, url: string) {
         if (
           error instanceof ServiceError &&
           typeof error.cause === "string" &&
-          error.cause.includes(MantecaApiErrorCodes.INVALID_LEGAL_ID)
+          error.cause.includes("legalId has wrong value")
         ) {
-          throw new Error(ErrorCodes.INVALID_LEGAL_ID, { cause: error });
+          throw new Error("invalid legal id", { cause: error });
         }
         throw error;
       });
@@ -537,10 +514,10 @@ export default function manteca(key: string, url: string) {
     amount: bigint,
     currency: (typeof PayCurrency)[number],
   ) {
-    if (!RefundCurrency.includes(currency)) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+    if (!RefundCurrency.includes(currency)) throw new Error("not supported currency");
     const { user, entity } = Company[currency];
     const network = Supported[chain.id];
-    if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+    if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
     const { [network]: lock } = await request(
       WithdrawLocks,
@@ -561,11 +538,11 @@ export default function manteca(key: string, url: string) {
       destination,
     }).catch(async (error: unknown) => {
       if (error instanceof ServiceError && typeof error.cause === "string") {
-        if (error.cause.includes(MantecaApiErrorCodes.WITHDRAW_EXISTS)) {
+        if (error.cause.includes("WITHDRAW_EXISTS")) {
           const existing = await getRefund(userOpHash);
           if (existing) return { ...existing, created: false };
         }
-        if (error.cause.includes(MantecaApiErrorCodes.NO_FUNDS)) throw new Error(ErrorCodes.NO_FUNDS, { cause: error });
+        if (error.cause.includes("NO_FUNDS")) throw new Error("no funds", { cause: error });
       }
       throw error;
     });
@@ -600,7 +577,7 @@ export default function manteca(key: string, url: string) {
   }
   async function topUp(userOpHash: string, amount: bigint, currency: (typeof PayCurrency)[number]) {
     const network = Supported[chain.id];
-    if (!network) throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+    if (!network) throw new Error("not supported chain id");
     const [address, ...others] = new Set((await getAddresses())("COLLECT", Company[currency].entity));
     if (!address) throw new Error("missing collect address");
     if (others.length > 0) throw new Error("ambiguous collect address");
@@ -621,9 +598,9 @@ export default function manteca(key: string, url: string) {
       10_000,
     ).catch((error: unknown) => {
       if (error instanceof ServiceError && typeof error.cause === "string") {
-        if (error.cause.includes(MantecaApiErrorCodes.WITHDRAW_EXISTS)) return;
-        if (error.cause.includes(MantecaApiErrorCodes.DUPLICATE_REQUEST)) {
-          throw new Error(ErrorCodes.DUPLICATE_REQUEST, { cause: error });
+        if (error.cause.includes("WITHDRAW_EXISTS")) return;
+        if (error.cause.includes("DUPLICATE_REQUEST")) {
+          throw new Error("duplicate request", { cause: error });
         }
       }
       throw error;
@@ -712,7 +689,7 @@ export default function manteca(key: string, url: string) {
 
     if (Supported[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
 
     await withdrawOrder({
@@ -771,12 +748,11 @@ export default function manteca(key: string, url: string) {
           level: "error",
           contexts: { details: { currency, exchange } },
         });
-        throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+        throw new Error("not supported currency");
     }
   }
 }
 
-// #region schemas
 export const Currency = ["ARS", "BRL", "USD"] as const;
 const DevelopmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
 const Network = ["BASE", "OPTIMISM"] as const;
@@ -1100,9 +1076,7 @@ export const UploadIdentityFile = object({
 });
 
 export const UploadIdentityFileResponse = object({ url: string() });
-// #endregion schemas
 
-// #region utils
 export async function pay(
   ramp: ReturnType<typeof manteca>,
   persona: Pick<ReturnType<typeof createPersona>, "getAccount">,
@@ -1135,7 +1109,7 @@ export async function pay(
   }
   if (!success) {
     outcome("reverted");
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: "invalid payment" };
   }
   const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }).filter(
     ({ address, args }) =>
@@ -1158,7 +1132,7 @@ export async function pay(
         contexts,
       });
     }
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: "invalid payment" };
   }
   if (!lock) {
     const synthetic = await ramp.getSynthetic(userOpHash);
@@ -1179,7 +1153,7 @@ export async function pay(
       });
     }
     outcome(lock === null ? "expired" : "lock", code);
-    return { code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT };
+    return { code: lock === null ? "expired lock" : "invalid payment" };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
   const document = personaAccount?.attributes.fields.documents.value.find(
@@ -1203,10 +1177,10 @@ export async function pay(
         },
       });
     }
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: "invalid payment" };
   }
   const { [lock.paymentAsset]: receivers } = settlements;
-  if (!receivers) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
+  if (!receivers) throw new Error("not supported currency");
   const assets = withdraws
     .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
     .reduce((total, { args }) => total + args.assets, 0n);
@@ -1229,7 +1203,7 @@ export async function pay(
         },
       });
     }
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: "invalid payment" };
   }
   return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
     if (
@@ -1240,8 +1214,7 @@ export async function pay(
       error.status === 408 ||
       error.status === 429 ||
       (typeof error.cause === "string" &&
-        (error.cause.includes(MantecaApiErrorCodes.SYNTHETIC_EXISTS) ||
-          error.cause.includes(MantecaApiErrorCodes.DUPLICATE_REQUEST)))
+        (error.cause.includes("SYNTHETIC_EXISTS") || error.cause.includes("DUPLICATE_REQUEST")))
     ) {
       throw error;
     }
@@ -1252,7 +1225,7 @@ export async function pay(
       tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },
       contexts: { payment: { ...contexts.payment, code, status: error.status } },
     });
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: "invalid payment" };
   });
 }
 
@@ -1280,37 +1253,3 @@ function legalId(value: string) {
 }
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });
-// #endregion utils
-
-export const ErrorCodes = {
-  NOT_SUPPORTED_CHAIN_ID: "not supported chain id",
-  NOT_SUPPORTED_CURRENCY: "not supported currency",
-  MANTECA_USER_INACTIVE: "manteca user inactive",
-  DUPLICATE_REQUEST: "duplicate request",
-  EXPIRED_LOCK: "expired lock",
-  INVALID_AMOUNT: "invalid amount",
-  INVALID_LEGAL_ID: "invalid legal id",
-  INVALID_ORDER_SIZE: "invalid order size",
-  INVALID_PAYMENT: "invalid payment",
-  INVALID_PAY: "invalid pay",
-  NO_FUNDS: "no funds",
-  NO_PERSONA_ACCOUNT: "no persona account",
-  NO_DOCUMENT: "no document",
-};
-
-const MantecaApiErrorCodes = {
-  DUPLICATE_REQUEST: "DUPLICATE_REQUEST",
-  EXPIRED_LOCK: "EXPIRED_LOCK",
-  INVALID_AMOUNT: "amount has wrong value",
-  INVALID_LEGAL_ID: "legalId has wrong value",
-  INVALID_ORDER_SIZE: "MIN_SIZE",
-  INVALID_QR: "PAYMENT_DESTINATION",
-  NO_FUNDS: "NO_FUNDS",
-  SYNTHETIC_EXISTS: "SYNTHETIC_EXISTS",
-  SYNTHETIC_NOT_FOUND: "SYNTHETIC_NF",
-  USER_NOT_FOUND: "USER_NF",
-  WITHDRAW_EXISTS: "WITHDRAW_EXISTS",
-  WITHDRAW_NOT_FOUND: "WITHDRAW_NF",
-} as const;
-
-type PersonaService = Pick<ReturnType<typeof createPersona>, "getAccount" | "getDocument" | "getDocumentForManteca">;

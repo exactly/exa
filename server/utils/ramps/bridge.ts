@@ -125,7 +125,7 @@ export default function bridge(key: string, url: string) {
       },
     }).catch((error: unknown) => {
       if (error instanceof ServiceError && typeof error.cause === "string") {
-        if (error.cause.includes(BridgeApiErrorCodes.EMAIL_ALREADY_EXISTS)) {
+        if (error.cause.includes("A customer with this email already exists")) {
           withScope((scope) => {
             scope.addEventProcessor(exceptionType("email already exists"));
             captureException(error, {
@@ -133,12 +133,9 @@ export default function bridge(key: string, url: string) {
               fingerprint: ["{{ default }}", "email already exists"],
             });
           });
-          throw new Error(ErrorCodes.EMAIL_ALREADY_EXISTS, { cause: error });
+          throw new Error("email already exists", { cause: error });
         }
-        if (
-          error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS) &&
-          error.cause.includes("residential_address")
-        ) {
+        if (error.cause.includes("invalid_parameters") && error.cause.includes("residential_address")) {
           withScope((scope) => {
             scope.addEventProcessor(exceptionType("invalid address"));
             captureException(error, {
@@ -146,7 +143,7 @@ export default function bridge(key: string, url: string) {
               fingerprint: ["{{ default }}", "invalid address"],
             });
           });
-          throw new Error(ErrorCodes.INVALID_ADDRESS, { cause: error });
+          throw new Error("invalid address", { cause: error });
         }
       }
       throw error;
@@ -160,7 +157,7 @@ export default function bridge(key: string, url: string) {
       (endorsement) =>
         endorsement.status === "approved" && fiat(endorsement.name, "offramp").includes(externalAccount.currency),
     );
-    if (!approved) throw new Error(ErrorCodes.NO_ENDORSEMENT);
+    if (!approved) throw new Error("not approved");
     return await request(
       BridgeExternalAccount,
       `/customers/${customer.id}/external_accounts`,
@@ -364,13 +361,12 @@ export default function bridge(key: string, url: string) {
     )
       .catch((error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes(BridgeApiErrorCodes.DUPLICATE_EXTERNAL_ACCOUNT)) {
-            throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS, { cause: error });
+          if (error.cause.includes("duplicate_external_account")) {
+            throw new Error("external account already exists", { cause: error });
           }
-          if (error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS)) {
-            if (error.cause.includes("bank_name")) throw new Error(ErrorCodes.INVALID_BANK_NAME, { cause: error });
-            if (error.cause.includes("address.postal_code"))
-              throw new Error(ErrorCodes.POSTAL_CODE_REQUIRED, { cause: error });
+          if (error.cause.includes("invalid_parameters")) {
+            if (error.cause.includes("bank_name")) throw new Error("invalid bank name", { cause: error });
+            if (error.cause.includes("address.postal_code")) throw new Error("postal code required", { cause: error });
           }
         }
         throw error;
@@ -408,10 +404,10 @@ export default function bridge(key: string, url: string) {
     const supportedChain = Supported[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
     const paymentRail = rail ?? PaymentRailByBridgeCurrency[CurrencyToBridge[currency]];
-    if (!paymentRail) throw new Error(ErrorCodes.NOT_AVAILABLE_CURRENCY);
+    if (!paymentRail) throw new Error("not available currency");
     return await createTransfer(
       {
         on_behalf_of: customerId,
@@ -485,13 +481,13 @@ export default function bridge(key: string, url: string) {
     const supportedChainId = Supported[chain.id];
     if (!supportedChainId) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
-    if (customer.status !== "active") throw new Error(ErrorCodes.NOT_ACTIVE_CUSTOMER);
+    if (customer.status !== "active") throw new Error("not active customer");
 
     const paymentRail = NetworkToCryptoPaymentRail[network];
     if (network === nativeNetwork[supportedChainId].network || !CurrencyByPaymentRail[paymentRail].includes(currency)) {
-      throw new Error(ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
+      throw new Error("not supported");
     }
 
     const liquidationAddresses = await getLiquidationAddresses(customer.id);
@@ -527,16 +523,16 @@ export default function bridge(key: string, url: string) {
     customer: InferOutput<typeof CustomerResponse>,
     memo?: string,
   ) {
-    if (customer.status !== "active") throw new Error(ErrorCodes.NOT_ACTIVE_CUSTOMER);
+    if (customer.status !== "active") throw new Error("not active customer");
     const supportedChain = Supported[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
 
     const paymentRail = parse(picklist(["solana", "stellar", "tron", "base"]), NetworkToOfframpRail[network]);
     if (network === nativeNetwork[supportedChain].network || !CurrencyByPaymentRail[paymentRail].includes(currency)) {
-      throw new Error(ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
+      throw new Error("not supported");
     }
 
     const transfer = await createTransfer(
@@ -557,10 +553,10 @@ export default function bridge(key: string, url: string) {
       if (
         error instanceof ServiceError &&
         typeof error.cause === "string" &&
-        error.cause.includes(BridgeApiErrorCodes.INVALID_PARAMETERS) &&
+        error.cause.includes("invalid_parameters") &&
         error.cause.includes("to_address")
       ) {
-        throw new Error(ErrorCodes.INVALID_DEPOSIT_ADDRESS, { cause: error });
+        throw new Error("invalid deposit address", { cause: error });
       }
       throw error;
     });
@@ -578,11 +574,7 @@ export default function bridge(key: string, url: string) {
   async function getCustomer(customerId: string) {
     return await request(CustomerResponse, `/customers/${customerId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (
-          error instanceof ServiceError &&
-          typeof error.cause === "string" &&
-          error.cause.includes(BridgeApiErrorCodes.NOT_FOUND)
-        ) {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
           return;
         }
         throw error;
@@ -597,14 +589,14 @@ export default function bridge(key: string, url: string) {
     const supportedChainId = Supported[chain.id];
     if (!supportedChainId) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
-    if (customer.status !== "active") throw new Error(ErrorCodes.NOT_ACTIVE_CUSTOMER);
+    if (customer.status !== "active") throw new Error("not active customer");
 
     const available = customer.endorsements.some(
       (endorsement) => endorsement.status === "approved" && fiat(endorsement.name, "onramp").includes(currency),
     );
-    if (!available) throw new Error(ErrorCodes.NOT_AVAILABLE_CURRENCY);
+    if (!available) throw new Error("not available currency");
     const virtualAccounts = await getVirtualAccounts(customer.id);
     let virtualAccount = virtualAccounts.find(
       ({ destination, source_deposit_instructions, status }) =>
@@ -635,12 +627,12 @@ export default function bridge(key: string, url: string) {
     evmNetwork?: (typeof EVMNetwork)[number],
   ) {
     if (liquidationAddress.destination_address.toLowerCase() !== account.toLowerCase()) {
-      throw new Error(ErrorCodes.INVALID_ACCOUNT);
+      throw new Error("invalid destination account");
     }
 
     switch (liquidationAddress.chain) {
       case "evm":
-        if (!evmNetwork) throw new Error(ErrorCodes.NOT_AVAILABLE_EVM_NETWORK);
+        if (!evmNetwork) throw new Error("not available evm network");
         return [
           {
             network: evmNetwork,
@@ -671,7 +663,7 @@ export default function bridge(key: string, url: string) {
           },
         ];
       case "stellar":
-        if (!liquidationAddress.blockchain_memo) throw new Error(ErrorCodes.MISSING_STELLAR_MEMO);
+        if (!liquidationAddress.blockchain_memo) throw new Error("missing stellar memo");
         return [
           {
             network: "STELLAR" as const,
@@ -683,12 +675,12 @@ export default function bridge(key: string, url: string) {
           },
         ];
     }
-    throw new Error(ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL);
+    throw new Error("not supported");
   }
   // eslint-disable-next-line unicorn/consistent-function-scoping
   function getDepositDetailsFromVirtualAccount(virtualAccount: InferOutput<typeof VirtualAccount>, account: string) {
     if (virtualAccount.destination.address.toLowerCase() !== account.toLowerCase()) {
-      throw new Error(ErrorCodes.INVALID_ACCOUNT);
+      throw new Error("invalid destination account");
     }
     switch (virtualAccount.source_deposit_instructions.currency) {
       case "usd":
@@ -779,11 +771,7 @@ export default function bridge(key: string, url: string) {
       "GET",
       10_000,
     ).catch((error: unknown) => {
-      if (
-        error instanceof ServiceError &&
-        typeof error.cause === "string" &&
-        error.cause.includes(BridgeApiErrorCodes.NOT_FOUND)
-      ) {
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
         return;
       }
       throw error;
@@ -846,20 +834,20 @@ export default function bridge(key: string, url: string) {
     customer: InferOutput<typeof CustomerResponse>,
     currency: (typeof SupportedCurrency)[number],
   ) {
-    if (customer.status !== "active") throw new Error(ErrorCodes.NOT_ACTIVE_CUSTOMER);
+    if (customer.status !== "active") throw new Error("not active customer");
     const supportedChain = Supported[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
 
     const externalAccount = await getExternalAccount(customer.id, externalAccountId);
-    if (!externalAccount) throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND);
+    if (!externalAccount) throw new Error("external account not found");
     if (externalAccount.currency !== CurrencyToBridge[currency]) {
-      throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_CURRENCY_MISMATCH);
+      throw new Error("external account currency mismatch");
     }
     const paymentRail = PaymentRailByBridgeCurrency[externalAccount.currency];
-    if (!paymentRail) throw new Error(ErrorCodes.NOT_AVAILABLE_CURRENCY);
+    if (!paymentRail) throw new Error("external account not supported");
     const templates = await getStaticTemplates(customer.id);
     const transfer = templates.find(
       ({ destination, source, state }) =>
@@ -868,7 +856,7 @@ export default function bridge(key: string, url: string) {
         source.currency === "usdc" &&
         state !== "canceled",
     );
-    if (!transfer) throw new Error(ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
+    if (!transfer) throw new Error("transfer not found");
 
     return [
       {
@@ -899,7 +887,7 @@ export default function bridge(key: string, url: string) {
       customerId?: null | string;
       redirectURL?: string;
     },
-    persona: PersonaService,
+    persona: ReturnType<typeof createPersona>,
   ) {
     const supportedChain = Supported[chain.id];
     if (!supportedChain) {
@@ -927,7 +915,7 @@ export default function bridge(key: string, url: string) {
 
     if (params.customerId) {
       const bridgeUser = await getCustomer(params.customerId);
-      if (!bridgeUser) throw new Error(ErrorCodes.BAD_BRIDGE_ID);
+      if (!bridgeUser) throw new Error("bad bridge id");
       switch (bridgeUser.status) {
         case "offboarded":
           captureException(new Error("bridge user not available"), { contexts: { bridgeUser }, level: "warning" });
@@ -1109,7 +1097,7 @@ export default function bridge(key: string, url: string) {
     const {
       data: [account],
     } = await persona.getUnknownAccount(params.credentialId);
-    if (!account) throw new Error(ErrorCodes.NO_PERSONA_ACCOUNT);
+    if (!account) throw new Error("no persona account");
     if (account.attributes["country-code"] && Denylist.has(account.attributes["country-code"])) {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
@@ -1126,9 +1114,9 @@ export default function bridge(key: string, url: string) {
       Persona.throwInvalid(result.issues);
     }
     const countryCode = account.attributes["country-code"];
-    if (countryCode && !alpha2ToAlpha3(countryCode)) throw new Error(ErrorCodes.NO_COUNTRY_ALPHA3);
+    if (countryCode && !alpha2ToAlpha3(countryCode)) throw new Error("no country alpha3");
     if (countryCode === "US" && !account.attributes["social-security-number"]) {
-      throw new Error(ErrorCodes.NO_SOCIAL_SECURITY_NUMBER);
+      throw new Error("no social security number");
     }
 
     const endorsements = [
@@ -1377,16 +1365,16 @@ export default function bridge(key: string, url: string) {
       customerId: null | string;
     },
     database: NodePgDatabase<typeof schema>,
-    persona: PersonaService,
+    persona: ReturnType<typeof createPersona>,
   ) {
-    if (params.customerId) throw new Error(ErrorCodes.ALREADY_ONBOARDED);
+    if (params.customerId) throw new Error("already onboarded");
 
     if (!Supported[chain.id]) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
-      throw new Error(ErrorCodes.NOT_SUPPORTED_CHAIN_ID);
+      throw new Error("not supported chain id");
     }
     if (params.accountType !== (Supported[chain.id] === "base" ? "business" : "consumer")) {
-      throw new Error(ErrorCodes.NOT_SUPPORTED_ACCOUNT_TYPE);
+      throw new Error("not supported account type");
     }
 
     switch (params.accountType) {
@@ -1443,15 +1431,15 @@ export default function bridge(key: string, url: string) {
               data: [account],
             } = await persona.getUnknownAccount(params.credentialId);
             const countryCode = account?.attributes["country-code"];
-            if (countryCode && Denylist.has(countryCode)) throw new Error(ErrorCodes.DENYLISTED_COUNTRY);
+            if (countryCode && Denylist.has(countryCode)) throw new Error("denylisted country");
             if (account?.attributes.fields?.bridge_enable?.value !== true) {
-              throw new Error(ErrorCodes.NOT_ENABLED, { cause: ErrorCodes.MISSING_FIELDS });
+              throw new Error("not enabled", { cause: "missing fields" });
             }
-            throw new Error(ErrorCodes.MISSING_FIELDS);
+            throw new Error("missing fields");
           }
           throw error;
         });
-        if (!personaAccount) throw new Error(ErrorCodes.NO_PERSONA_ACCOUNT);
+        if (!personaAccount) throw new Error("no persona account");
 
         const countryCode = personaAccount.attributes["country-code"];
         if (Denylist.has(countryCode)) {
@@ -1459,7 +1447,7 @@ export default function bridge(key: string, url: string) {
             contexts: { bridge: { credentialId: params.credentialId, countryCode } },
             level: "warning",
           });
-          throw new Error(ErrorCodes.DENYLISTED_COUNTRY);
+          throw new Error("denylisted country");
         }
 
         if (personaAccount.attributes.fields.bridge_enable?.value !== true) {
@@ -1467,11 +1455,11 @@ export default function bridge(key: string, url: string) {
             contexts: { bridge: { credentialId: params.credentialId } },
             level: "warning",
           });
-          throw new Error(ErrorCodes.NOT_ENABLED);
+          throw new Error("not enabled");
         }
 
         const validDocument = persona.getDocumentForBridge(personaAccount.attributes.fields.documents.value);
-        if (!validDocument) throw new Error(ErrorCodes.NO_DOCUMENT);
+        if (!validDocument) throw new Error("no document");
 
         const endorsements: (typeof Endorsements)[number][] = ["base", "sepa"];
         if (countryCode === "MX") endorsements.push("spei");
@@ -1480,7 +1468,7 @@ export default function bridge(key: string, url: string) {
 
         const identityDocument = await persona.getDocument(validDocument.id_document_id.value);
         const frontDocumentURL = identityDocument.attributes["front-photo"]?.url;
-        if (!frontDocumentURL) throw new Error(ErrorCodes.NO_DOCUMENT_FILE);
+        if (!frontDocumentURL) throw new Error("no document file");
         const backDocumentURL = identityDocument.attributes["back-photo"]?.url;
         const [frontFileEncoded, backFileEncoded] = await Promise.all([
           fetchAndEncodeFile(
@@ -1499,9 +1487,9 @@ export default function bridge(key: string, url: string) {
           idClass.success &&
           (Persona.IssuerIdClassToBridge[validDocument.id_issuing_country.value]?.[idClass.output] ??
             Persona.IdClassToBridge[idClass.output]);
-        if (!bridgeIdType) throw new Error(ErrorCodes.NOT_FOUND_IDENTIFICATION_CLASS);
+        if (!bridgeIdType) throw new Error("not found identification class");
         const country = alpha2ToAlpha3(countryCode);
-        if (!country) throw new Error(ErrorCodes.NO_COUNTRY_ALPHA3);
+        if (!country) throw new Error("no country alpha3");
         const identifyingInformation: (InferInput<typeof IdentityDocument> | InferInput<typeof TIN>)[] = [
           {
             type: bridgeIdType,
@@ -1513,7 +1501,7 @@ export default function bridge(key: string, url: string) {
         ];
         if (countryCode === "US") {
           const ssn = personaAccount.attributes["social-security-number"];
-          if (!ssn) throw new Error(ErrorCodes.NO_SOCIAL_SECURITY_NUMBER);
+          if (!ssn) throw new Error("no social security number");
           identifyingInformation.push({
             type: "ssn",
             number: ssn,
@@ -1583,11 +1571,11 @@ export default function bridge(key: string, url: string) {
       getExternalAccount(customer.id, externalAccountId),
       getStaticTemplates(customer.id),
     ]);
-    if (!externalAccount) throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND);
+    if (!externalAccount) throw new Error("external account not found");
     const transfers = templates.filter(
       ({ destination, state }) => destination.external_account_id === externalAccountId && state !== "canceled",
     );
-    if (transfers.some(({ state }) => state !== "awaiting_funds")) throw new Error(ErrorCodes.TRANSFER_IN_USE);
+    if (transfers.some(({ state }) => state !== "awaiting_funds")) throw new Error("withdrawal in progress");
     await Promise.all(
       transfers.map(({ id }) => request(unknown(), `/transfers/${id}`, {}, undefined, "DELETE", 10_000)),
     );
@@ -1675,12 +1663,8 @@ export default function bridge(key: string, url: string) {
         ownerName: externalAccount.account_owner_name,
       } satisfies InferOutput<typeof ExternalAccount>;
     } catch (error) {
-      if (
-        error instanceof ServiceError &&
-        typeof error.cause === "string" &&
-        error.cause.includes(BridgeApiErrorCodes.NOT_FOUND)
-      ) {
-        throw new Error(ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND, { cause: error });
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
+        throw new Error("external account not found", { cause: error });
       }
       throw error;
     }
@@ -2692,46 +2676,6 @@ const Transfers = object({ count: number(), data: array(Transfer) });
 
 const StaticTemplates = object({ count: number(), data: array(Transfer) });
 
-export const ErrorCodes = {
-  ALREADY_ONBOARDED: "already onboarded",
-  BAD_BRIDGE_ID: "bad bridge id",
-  DENYLISTED_COUNTRY: "denylisted country",
-  EMAIL_ALREADY_EXISTS: "email already exists",
-  EXTERNAL_ACCOUNT_ALREADY_EXISTS: "external account already exists",
-  EXTERNAL_ACCOUNT_CURRENCY_MISMATCH: "external account currency mismatch",
-  EXTERNAL_ACCOUNT_NOT_FOUND: "external account not found",
-  INVALID_ACCOUNT: "invalid destination account",
-  INVALID_ADDRESS: "invalid address",
-  INVALID_BANK_NAME: "invalid bank name",
-  INVALID_DEPOSIT_ADDRESS: "invalid deposit address",
-  MISSING_FIELDS: "missing fields",
-  MISSING_STELLAR_MEMO: "missing stellar memo",
-  NO_COUNTRY_ALPHA3: "no country alpha3",
-  NO_DOCUMENT: "no document",
-  NO_DOCUMENT_FILE: "no document file",
-  NO_ENDORSEMENT: "no endorsement",
-  NO_PERSONA_ACCOUNT: "no persona account",
-  NO_SOCIAL_SECURITY_NUMBER: "no social security number",
-  NOT_ACTIVE_CUSTOMER: "not active customer",
-  NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL: "not available crypto payment rail",
-  NOT_AVAILABLE_CURRENCY: "not available currency",
-  NOT_AVAILABLE_EVM_NETWORK: "not available evm network",
-  NOT_ENABLED: "not enabled",
-  NOT_FOUND_IDENTIFICATION_CLASS: "not found identification class",
-  NOT_SUPPORTED_ACCOUNT_TYPE: "not supported account type",
-  NOT_SUPPORTED_CHAIN_ID: "not supported chain id",
-  OFFRAMP_TRANSFER_NOT_FOUND: "offramp transfer not found",
-  POSTAL_CODE_REQUIRED: "postal code required",
-  TRANSFER_IN_USE: "transfer in use",
-};
-
-const BridgeApiErrorCodes = {
-  DUPLICATE_EXTERNAL_ACCOUNT: "duplicate_external_account",
-  EMAIL_ALREADY_EXISTS: "A customer with this email already exists",
-  INVALID_PARAMETERS: "invalid_parameters",
-  NOT_FOUND: "not_found",
-} as const;
-
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- ignore empty string */
 export const publicKey =
   {
@@ -2773,8 +2717,3 @@ QXWfFylw6m7eQTvZDQz70pnUEakofRlvKasetbyKmvLzMhuRHeqsxgi8C4ZCx7MP
 dwIDAQAB
 -----END PUBLIC KEY-----`;
 /* eslint-enable @typescript-eslint/prefer-nullish-coalescing */
-
-type PersonaService = Pick<
-  ReturnType<typeof createPersona>,
-  "getAccount" | "getDocument" | "getDocumentForBridge" | "getInquiry" | "getUnknownAccount"
->;

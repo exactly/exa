@@ -830,9 +830,7 @@ describe("ramp api", () => {
 
       it("returns 400 when bridge crypto onramp rail is not available", async () => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-        vi.spyOn(bridge, "getCryptoDepositDetails").mockRejectedValue(
-          new Error(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL),
-        );
+        vi.spyOn(bridge, "getCryptoDepositDetails").mockRejectedValue(new Error("not supported"));
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "USDC", network: "BASE" } },
@@ -841,6 +839,21 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+      });
+
+      it("returns 500 when bridge answers crypto onramp with a known code", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+        vi.spyOn(bridge, "getCryptoDepositDetails").mockRejectedValue(
+          new ServiceError("Bridge", 400, JSON.stringify({ message: "not supported" })),
+        );
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "bridge", currency: "USDC", network: "BASE" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
       });
 
       it("returns 500 when bridge crypto onramp util throws an unexpected error", async () => {
@@ -922,9 +935,7 @@ describe("ramp api", () => {
         it("returns 400 when external account is not found", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
           vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
-          vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(
-            new Error(bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND),
-          );
+          vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(new Error("external account not found"));
 
           const response = await appClient.quote.$get(
             {
@@ -945,9 +956,7 @@ describe("ramp api", () => {
         it("returns 400 when the offramp transfer is not found", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
           vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
-          vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(
-            new Error(bridge.ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND),
-          );
+          vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(new Error("transfer not found"));
 
           const response = await appClient.quote.$get(
             {
@@ -963,6 +972,29 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({ code: "transfer not found" });
+        });
+
+        it("returns 500 when bridge answers with a known offramp code", async () => {
+          vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+          vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+          vi.spyOn(bridge, "getOfframpDepositDetails").mockRejectedValue(
+            new ServiceError("Bridge", 404, JSON.stringify({ message: "transfer not found" })),
+          );
+
+          const response = await appClient.quote.$get(
+            {
+              query: {
+                provider: "bridge",
+                currency: "USD",
+                direction: "offramp",
+                externalAccountId: "ext-acc-1",
+              },
+            },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
+
+          expect(response.status).toBe(500);
+          await expect(response.text()).resolves.toBe("Internal Server Error");
         });
 
         it("returns 500 when bridge util throws an unexpected error", async () => {
@@ -1037,9 +1069,7 @@ describe("ramp api", () => {
 
         it("returns 400 when crypto offramp to_address is invalid", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockRejectedValue(
-            new Error(bridge.ErrorCodes.INVALID_DEPOSIT_ADDRESS),
-          );
+          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockRejectedValue(new Error("invalid deposit address"));
 
           const response = await appClient.quote.$get(
             {
@@ -1060,9 +1090,7 @@ describe("ramp api", () => {
 
         it("returns 400 when crypto offramp rail is not available", async () => {
           vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockRejectedValue(
-            new Error(bridge.ErrorCodes.NOT_AVAILABLE_CRYPTO_PAYMENT_RAIL),
-          );
+          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockRejectedValue(new Error("not supported"));
 
           const response = await appClient.quote.$get(
             {
@@ -1079,6 +1107,29 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        });
+
+        it("returns 500 when bridge answers crypto offramp with a known code", async () => {
+          vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+          vi.spyOn(bridge, "getCryptoOfframpDepositDetails").mockRejectedValue(
+            new ServiceError("Bridge", 400, JSON.stringify({ message: "not supported" })),
+          );
+
+          const response = await appClient.quote.$get(
+            {
+              query: {
+                provider: "bridge",
+                currency: "USDC",
+                direction: "offramp",
+                network: "BASE",
+                address: deposit,
+              },
+            },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
+
+          expect(response.status).toBe(500);
+          await expect(response.text()).resolves.toBe("Internal Server Error");
         });
 
         it("returns 500 when crypto offramp util throws an unexpected error", async () => {
@@ -1140,7 +1191,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 with new inquiry for invalid legal id when no existing inquiry", async () => {
-        const error = new Error(manteca.ErrorCodes.INVALID_LEGAL_ID);
+        const error = new Error("invalid legal id");
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
@@ -1174,7 +1225,7 @@ describe("ramp api", () => {
       });
 
       it("resumes existing inquiry for invalid legal id when inquiry is resumable", async () => {
-        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error(manteca.ErrorCodes.INVALID_LEGAL_ID));
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("invalid legal id"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_existing",
           type: "inquiry" as const,
@@ -1201,7 +1252,7 @@ describe("ramp api", () => {
       });
 
       it("creates new inquiry for invalid legal id when existing inquiry is not resumable", async () => {
-        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error(manteca.ErrorCodes.INVALID_LEGAL_ID));
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("invalid legal id"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_approved",
           type: "inquiry" as const,
@@ -1234,7 +1285,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 for no document error when no id class inquiry exists", async () => {
-        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+        const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "getAccount");
@@ -1266,7 +1317,7 @@ describe("ramp api", () => {
       ] as const)(
         "returns 400 for no document error when id class inquiry is %s decisioned %i ms ago with %s",
         async (status, age, idClass) => {
-          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
           vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_old",
@@ -1301,7 +1352,7 @@ describe("ramp api", () => {
         ["no country", undefined],
         ["unsupported country", { country: "XX", idClasses: ["id"] }],
       ])("returns 400 for no document error with %s", async (_, cause) => {
-        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause });
+        const error = new Error("no document", { cause });
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_doc_new",
@@ -1337,7 +1388,7 @@ describe("ramp api", () => {
       ])(
         "reports document not added when approved manteca document never reached an account with %s",
         async (_, idClasses) => {
-          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses } });
+          const error = new Error("no document", { cause: { country: "AR", idClasses } });
           vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_lost",
@@ -1369,7 +1420,7 @@ describe("ramp api", () => {
       );
 
       it("reports document unusable when approved manteca document reached the account unusable", async () => {
-        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: ["id"] } });
+        const error = new Error("no document", { cause: { country: "AR", idClasses: ["id"] } });
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_doc_unusable",
@@ -1402,7 +1453,7 @@ describe("ramp api", () => {
       it.each(["completed", "needs_review"] as const)(
         "returns pending for no document when id class inquiry is %s",
         async (status) => {
-          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
           vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_done",
@@ -1425,7 +1476,7 @@ describe("ramp api", () => {
       it.each(["completed", "needs_review"] as const)(
         "returns pending for no document when id class inquiry is %s without id class yet",
         async (status) => {
-          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
           vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_unknown",
@@ -1447,7 +1498,7 @@ describe("ramp api", () => {
       it.each(["completed", "needs_review"] as const)(
         "returns 400 for no document when id class inquiry is %s with an unusable id class",
         async (status) => {
-          const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+          const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
           vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_unusable",
@@ -1474,7 +1525,7 @@ describe("ramp api", () => {
       );
 
       it("returns pending for no document while persona adds the approved document", async () => {
-        const error = new Error(manteca.ErrorCodes.NO_DOCUMENT, { cause: { country: "AR", idClasses: [] } });
+        const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_doc_approved",
@@ -1496,6 +1547,41 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
         expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 500 on unknown manteca error", async () => {
+        const error = new Error("unexpected manteca failure");
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
+        const getLatestInquiry = vi.spyOn(persona, "getLatestInquiry");
+        const getInquiry = vi.spyOn(persona, "getInquiry");
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "error",
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+        });
+        expect(getLatestInquiry).not.toHaveBeenCalled();
+        expect(getInquiry).not.toHaveBeenCalled();
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("rethrows a non-error manteca rejection", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue("unexpected manteca failure");
+
+        await expect(
+          appClient.index.$post({ json: { provider: "manteca" } }, { headers: { "test-credential-id": "ramp-test" } }),
+        ).rejects.toBe("unexpected manteca failure");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith("unexpected manteca failure", {
+          level: "error",
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+        });
       });
     });
 
@@ -1587,26 +1673,25 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it.each([
-        bridge.ErrorCodes.EMAIL_ALREADY_EXISTS,
-        bridge.ErrorCodes.NOT_SUPPORTED_ACCOUNT_TYPE,
-        bridge.ErrorCodes.NOT_SUPPORTED_CHAIN_ID,
-      ])("returns 400 for %s", async (code) => {
-        await setBridgeCredential({ bridgeId: null, salt: business });
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(code));
+      it.each(["email already exists", "not supported account type", "not supported chain id"])(
+        "returns 400 for %s",
+        async (code) => {
+          await setBridgeCredential({ bridgeId: null, salt: business });
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(code));
 
-        const response = await appClient.index.$post(
-          { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
-          { headers: { "test-credential-id": "ramp-bridge" } },
-        );
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code });
-        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error(code), {
-          level: "error",
-          contexts: { credential: expect.objectContaining({ bridgeId: null, salt: business }) as unknown },
-        });
-      });
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error(code), {
+            level: "error",
+            contexts: { credential: expect.objectContaining({ bridgeId: null, salt: business }) as unknown },
+          });
+        },
+      );
 
       it("returns 400 when bridge rejects the business payload as unprocessable", async () => {
         await setBridgeCredential({ bridgeId: null, salt: business });
@@ -1639,7 +1724,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when already onboarded", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.ALREADY_ONBOARDED));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("already onboarded"));
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
@@ -1651,7 +1736,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when country is denylisted", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.DENYLISTED_COUNTRY));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("denylisted country"));
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
@@ -1663,7 +1748,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when bridge is not enabled", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NOT_ENABLED));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("not enabled"));
         vi.spyOn(persona, "getLatestInquiry");
 
         const response = await appClient.index.$post(
@@ -1677,7 +1762,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when bridge is not enabled and persona fails", async () => {
-        const notEnabled = new Error(bridge.ErrorCodes.NOT_ENABLED, { cause: bridge.ErrorCodes.MISSING_FIELDS });
+        const notEnabled = new Error("not enabled", { cause: "missing fields" });
         const personaError = new Error("persona unavailable");
         vi.spyOn(bridge, "onboarding").mockRejectedValue(notEnabled);
         vi.spyOn(persona, "getLatestInquiry").mockRejectedValue(personaError);
@@ -1700,7 +1785,7 @@ describe("ramp api", () => {
       });
 
       it("fails when fields are missing and persona fails", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getLatestInquiry").mockRejectedValue(new Error("persona unavailable"));
         vi.spyOn(persona, "createInquiry");
         vi.spyOn(persona, "resumeInquiry");
@@ -1715,8 +1800,28 @@ describe("ramp api", () => {
         expect(persona.resumeInquiry).not.toHaveBeenCalled();
       });
 
+      it("rethrows a non-error bridge rejection", async () => {
+        vi.spyOn(bridge, "onboarding").mockRejectedValue("unexpected bridge failure");
+
+        await expect(
+          appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          ),
+        ).rejects.toBe("unexpected bridge failure");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith("unexpected bridge failure", {
+          level: "error",
+          contexts: {
+            credential: {
+              ...bridgeCredential,
+              account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+            },
+          },
+        });
+      });
+
       it("returns 400 with new inquiry for invalid address when no existing inquiry", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_ADDRESS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
@@ -1746,7 +1851,7 @@ describe("ramp api", () => {
       });
 
       it("resumes existing inquiry for invalid address when inquiry is resumable", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_ADDRESS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_addr_existing",
           type: "inquiry" as const,
@@ -1773,7 +1878,7 @@ describe("ramp api", () => {
       });
 
       it("resumes existing inquiry for invalid address when inquiry is pending", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_ADDRESS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_addr_pending",
           type: "inquiry" as const,
@@ -1800,7 +1905,7 @@ describe("ramp api", () => {
       });
 
       it("resumes existing inquiry for invalid address when inquiry is expired", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_ADDRESS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_addr_expired",
           type: "inquiry" as const,
@@ -1827,7 +1932,7 @@ describe("ramp api", () => {
       });
 
       it("creates new inquiry for invalid address when existing inquiry is not resumable", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_ADDRESS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inq_addr_approved",
           type: "inquiry" as const,
@@ -1859,33 +1964,33 @@ describe("ramp api", () => {
         expect(persona.createInquiry).toHaveBeenCalledTimes(1);
       });
 
-      it.each([
-        new Error(bridge.ErrorCodes.MISSING_FIELDS),
-        new Error(bridge.ErrorCodes.NOT_ENABLED, { cause: bridge.ErrorCodes.MISSING_FIELDS }),
-      ])("returns pending for $message while persona updates the account", async (error) => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(error);
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
-          id: "inq_basic",
-          type: "inquiry" as const,
-          attributes: {
-            status: "approved",
-            "reference-id": "ramp-test",
-            "decisioned-at": new Date(Date.now() - 120_000).toISOString(),
-          },
-        });
-        vi.spyOn(persona, "createInquiry");
+      it.each([new Error("missing fields"), new Error("not enabled", { cause: "missing fields" })])(
+        "returns pending for $message while persona updates the account",
+        async (error) => {
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(error);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_basic",
+            type: "inquiry" as const,
+            attributes: {
+              status: "approved",
+              "reference-id": "ramp-test",
+              "decisioned-at": new Date(Date.now() - 120_000).toISOString(),
+            },
+          });
+          vi.spyOn(persona, "createInquiry");
 
-        const response = await appClient.index.$post(
-          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
-          { headers: { "test-credential-id": "ramp-test" } },
-        );
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
 
-        expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
-        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
-        expect(persona.createInquiry).not.toHaveBeenCalled();
-        expect(captureException).not.toHaveBeenCalled();
-      });
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+          expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
+          expect(persona.createInquiry).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
 
       it.each([
         ["expired", undefined, 120_000],
@@ -1896,7 +2001,7 @@ describe("ramp api", () => {
       ] as const)(
         "returns 400 with an id class inquiry for no document when latest is %s with %s decisioned %i ms ago",
         async (status, idClass, age) => {
-          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_old",
             type: "inquiry" as const,
@@ -1940,7 +2045,7 @@ describe("ramp api", () => {
       it.each(["completed", "needs_review"] as const)(
         "returns pending for no document when id class inquiry is %s",
         async (status) => {
-          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_doc_done",
             type: "inquiry" as const,
@@ -1963,7 +2068,7 @@ describe("ramp api", () => {
       );
 
       it("returns pending for no document while persona adds an approved bridge class", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_doc_approved",
           type: "inquiry" as const,
@@ -1990,7 +2095,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 with new id class inquiry for no document when none exists", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "getFailedInquiries");
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
@@ -2032,7 +2137,7 @@ describe("ramp api", () => {
       });
 
       it("returns failed for no document when id class inquiry is declined", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_doc_declined",
           type: "inquiry" as const,
@@ -2059,7 +2164,7 @@ describe("ramp api", () => {
           type: "inquiry" as const,
           attributes: { status: "failed" as const, "reference-id": "ramp-test" },
         };
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(failed);
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failed]);
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
@@ -2106,7 +2211,7 @@ describe("ramp api", () => {
           type: "inquiry" as const,
           attributes: { status: "failed" as const, "reference-id": "ramp-test" },
         };
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.NO_DOCUMENT));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(failed);
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failed, failed, failed]);
         vi.spyOn(persona, "createInquiry");
@@ -2134,7 +2239,7 @@ describe("ramp api", () => {
       it.each(["approved", "failed"] as const)(
         "returns 400 with new basic inquiry for missing fields when latest is %s",
         async (status) => {
-          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
           vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([]);
           vi.spyOn(persona, "getInquiry");
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
@@ -2174,7 +2279,7 @@ describe("ramp api", () => {
       );
 
       it("returns failed for missing fields when latest basic inquiry is declined", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
           id: "inq_basic_declined",
           type: "inquiry" as const,
@@ -2203,7 +2308,7 @@ describe("ramp api", () => {
           type: "inquiry" as const,
           attributes: { status: "failed" as const, "reference-id": "ramp-test" },
         };
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(failed);
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failed, failed, failed]);
         vi.spyOn(persona, "createInquiry");
@@ -2223,7 +2328,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 with new basic inquiry for missing fields when none exists", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
@@ -2257,7 +2362,7 @@ describe("ramp api", () => {
       it.each(["created", "pending", "expired"] as const)(
         "resumes latest basic inquiry for missing fields when it is %s",
         async (status) => {
-          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_basic_open",
             type: "inquiry" as const,
@@ -2289,7 +2394,7 @@ describe("ramp api", () => {
       it.each(["completed", "needs_review"] as const)(
         "returns pending for missing fields when latest basic inquiry is %s",
         async (status) => {
-          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error(bridge.ErrorCodes.MISSING_FIELDS));
+          vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
           vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
             id: "inq_basic_done",
             type: "inquiry" as const,
@@ -2313,7 +2418,7 @@ describe("ramp api", () => {
 
       it("onboards with the same terms after pending basic inquiry is approved", async () => {
         vi.spyOn(bridge, "onboarding")
-          .mockRejectedValueOnce(new Error(bridge.ErrorCodes.MISSING_FIELDS))
+          .mockRejectedValueOnce(new Error("missing fields"))
           .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
           id: "inq_basic_done",
@@ -3307,7 +3412,7 @@ describe("ramp api", () => {
 
     it("returns 400 when the customer lacks the required endorsement", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error(bridge.ErrorCodes.NO_ENDORSEMENT));
+      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error("not approved"));
 
       const response = await appClient["external-account"].$post(
         { json: input },
@@ -3318,9 +3423,24 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
     });
 
+    it("returns 500 when bridge answers external account creation with a known code", async () => {
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(
+        new ServiceError("Bridge", 400, JSON.stringify({ message: "not approved" })),
+      );
+
+      const response = await appClient["external-account"].$post(
+        { json: input },
+        { headers: { "test-credential-id": "ramp-bridge" } },
+      );
+
+      expect(response.status).toBe(500);
+      await expect(response.text()).resolves.toBe("Internal Server Error");
+    });
+
     it("returns 400 when bridge cannot determine the bank name", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error(bridge.ErrorCodes.INVALID_BANK_NAME));
+      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error("invalid bank name"));
 
       const response = await appClient["external-account"].$post(
         { json: input },
@@ -3333,7 +3453,7 @@ describe("ramp api", () => {
 
     it("returns 400 when bridge requires the postal code", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error(bridge.ErrorCodes.POSTAL_CODE_REQUIRED));
+      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error("postal code required"));
 
       const response = await appClient["external-account"].$post(
         { json: input },
@@ -3346,9 +3466,7 @@ describe("ramp api", () => {
 
     it("returns 400 when the external account already exists", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(
-        new Error(bridge.ErrorCodes.EXTERNAL_ACCOUNT_ALREADY_EXISTS),
-      );
+      vi.spyOn(bridge, "createExternalAccount").mockRejectedValue(new Error("external account already exists"));
 
       const response = await appClient["external-account"].$post(
         { json: input },
@@ -3757,9 +3875,7 @@ describe("ramp api", () => {
 
     it("returns 400 when external account is not found", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "updateExternalAccount").mockRejectedValue(
-        new Error(bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND),
-      );
+      vi.spyOn(bridge, "updateExternalAccount").mockRejectedValue(new Error("external account not found"));
 
       const response = await appClient["external-account"][":id"].$patch(
         { param: { id: "ext-acc-missing" }, json: { currency: "USD", address } },
@@ -3896,9 +4012,7 @@ describe("ramp api", () => {
 
     it("returns 400 when external account is not found", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(
-        new Error(bridge.ErrorCodes.EXTERNAL_ACCOUNT_NOT_FOUND),
-      );
+      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(new Error("external account not found"));
 
       const response = await appClient["external-account"][":id"].$delete(
         { param: { id: "ext-acc-missing" } },
@@ -3911,7 +4025,7 @@ describe("ramp api", () => {
 
     it("returns 400 when a withdrawal is in progress", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
-      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(new Error(bridge.ErrorCodes.TRANSFER_IN_USE));
+      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(new Error("withdrawal in progress"));
 
       const response = await appClient["external-account"][":id"].$delete(
         { param: { id: "ext-acc-1" } },
@@ -3920,6 +4034,21 @@ describe("ramp api", () => {
 
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({ code: "withdrawal in progress" });
+    });
+
+    it("returns 500 when bridge answers external account removal with a known code", async () => {
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(
+        new ServiceError("Bridge", 400, JSON.stringify({ message: "withdrawal in progress" })),
+      );
+
+      const response = await appClient["external-account"][":id"].$delete(
+        { param: { id: "ext-acc-1" } },
+        { headers: { "test-credential-id": "ramp-bridge" } },
+      );
+
+      expect(response.status).toBe(500);
+      await expect(response.text()).resolves.toBe("Internal Server Error");
     });
 
     it("returns 500 when bridge util throws an unexpected error", async () => {
