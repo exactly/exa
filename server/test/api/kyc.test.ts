@@ -2931,23 +2931,28 @@ describe("authenticated", () => {
         expect(response.status).toBe(500);
       });
 
-      it("returns bad kyb when the existing company application is denied", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
-          id: businessId,
-          applicationStatus: "denied",
-          applicationReason: "sanctions",
-        });
-        const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
+      it.each(["denied", "locked", "canceled"] as const)(
+        "returns bad kyb when the existing company application is %s",
+        async (applicationStatus) => {
+          vi.spyOn(panda, "getCompanyApplication").mockResolvedValue({
+            id: businessId,
+            applicationStatus,
+            applicationReason: "sanctions",
+          });
+          const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
+          const getInquiry = vi.spyOn(persona, "getInquiry");
 
-        const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
+          const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
 
-        expect(response.status).toBe(400);
-        expect(createCompanyApplication).not.toHaveBeenCalled();
-        await expect(response.json()).resolves.toStrictEqual({
-          code: "bad kyb",
-          type: "panda",
-        });
-      });
+          expect(response.status).toBe(400);
+          expect(createCompanyApplication).not.toHaveBeenCalled();
+          expect(getInquiry).not.toHaveBeenCalled();
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "bad kyb",
+            type: "panda",
+          });
+        },
+      );
 
       it("prefers an account field over an inquiry field", async () => {
         mockInquiry({ fields: { "company-description": "Inquiry software" } });

@@ -155,11 +155,13 @@ export default function route({
           const application = await panda.getCompanyApplication(credentialId);
           if (!application) return c.json({ code: "not started" }, 400);
           const status = application.applicationStatus ?? "unknown";
-          let code = "processing";
-          if (status === "approved") code = "ok";
-          else if (status === "denied" || status === "locked" || status === "canceled") code = "bad kyb";
+          const code =
+            status === "approved"
+              ? "ok"
+              : status === "denied" || status === "locked" || status === "canceled"
+                ? "bad kyb"
+                : "processing";
           const state = {
-            code,
             completionLink: localize(application.applicationCompletionLink, c.req.valid("header")?.["accept-language"]),
             reason: application.applicationReason ?? "unknown",
             status,
@@ -168,7 +170,8 @@ export default function route({
               c.req.valid("header")?.["accept-language"],
             ),
           };
-          if (state.code !== "ok") return c.json(state, state.code === "bad kyb" ? 400 : 200);
+          if (code === "bad kyb") return c.json({ ...state, code }, 400);
+          if (code === "processing") return c.json({ ...state, code }, 200);
           for (const [step, template] of businessSteps) {
             const inquiry = await persona.getInquiry(credentialId, template);
             if (!inquiry) return c.json({ code: step }, 400);
@@ -189,7 +192,7 @@ export default function route({
                 throw new Error("unknown inquiry status");
             }
           }
-          return c.json(state, 200);
+          return c.json({ ...state, code }, 200);
         }
 
         if (scope === "cardLimit") {
@@ -468,9 +471,24 @@ export default function route({
               });
             }
             const status = application.applicationStatus;
-            let code = "processing";
-            if (status === "approved") code = "ok";
-            else if (status === "denied" || status === "locked" || status === "canceled") code = "bad kyb";
+            const code =
+              status === "approved"
+                ? "ok"
+                : status === "denied" || status === "locked" || status === "canceled"
+                  ? "bad kyb"
+                  : "processing";
+            const state = {
+              completionLink: localize(
+                application.applicationCompletionLink,
+                c.req.valid("header")?.["accept-language"],
+              ),
+              type: "panda" as const,
+              verificationLink: localize(
+                application.applicationExternalVerificationLink,
+                c.req.valid("header")?.["accept-language"],
+              ),
+            };
+            if (code === "bad kyb") return c.json({ ...state, code }, 400);
             if (code === "ok") {
               for (const [, template] of businessSteps) {
                 const inquiry = await persona.getInquiry(credentialId, template);
@@ -496,21 +514,7 @@ export default function route({
                 }
               }
             }
-            return c.json(
-              {
-                code,
-                completionLink: localize(
-                  application.applicationCompletionLink,
-                  c.req.valid("header")?.["accept-language"],
-                ),
-                type: "panda" as const,
-                verificationLink: localize(
-                  application.applicationExternalVerificationLink,
-                  c.req.valid("header")?.["accept-language"],
-                ),
-              },
-              code === "bad kyb" ? 400 : 200,
-            );
+            return c.json({ ...state, code }, 200);
           } catch (error: unknown) {
             if (error instanceof BusinessApplicationError)
               return c.json({ code: error.code, message: [error.message] }, 400);

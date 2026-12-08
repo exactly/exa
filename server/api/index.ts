@@ -32,6 +32,8 @@ import type createCredit from "../workers/credit/queue";
 import type createPay from "../workers/pay/queue";
 import type createSubscribe from "../workers/subscribe/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Env, Schema } from "hono";
+import type { SuccessStatusCode } from "hono/utils/http-status";
 import type { Redis } from "ioredis";
 
 export default function api({
@@ -117,3 +119,23 @@ export default function api({
 }
 
 export type ExaAPI = ReturnType<typeof api>["app"];
+export type ErrorCode = Code<Endpoint<ExaAPI extends Hono<Env, infer S> ? S : never>>;
+
+type Endpoint<S> =
+  S extends Record<infer Path, Schema>
+    ? Path extends string
+      ? string extends Path
+        ? never
+        : S[Path][keyof S[Path]]
+      : never
+    : never;
+type Code<E> = E extends { output: infer Output; status: infer Status }
+  ? Status extends SuccessStatusCode
+    ? never
+    : OutputCode<Output>
+  : never;
+type OutputCode<Output> = Output extends unknown
+  ? "code" extends keyof Output
+    ? Extract<Output["code" & keyof Output], string>
+    : never
+  : never;

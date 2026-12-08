@@ -18,8 +18,10 @@ import chain from "@exactly/common/generated/chain";
 import database, { organizations, sources, users } from "../../database";
 import authSecret from "../../utils/authSecret";
 
-import type { ExaAPI } from "../../api";
+import type { ErrorCode, ExaAPI } from "../../api";
+import type { Env, Schema } from "hono";
 import type { hc, InferResponseType } from "hono/client";
+import type { SuccessStatusCode } from "hono/utils/http-status";
 
 vi.mock("../../utils/wallet", () => ({ default: vi.fn() }));
 vi.mock("node:dns/promises", () => ({
@@ -321,7 +323,35 @@ describe("api", () => {
       Extract<InferResponseType<ReturnType<typeof hc<ExaAPI>>["ramp"]["$post"], 400>, { code: "bad onboarding" }>
     >().not.toBeNever();
   });
+
+  it("narrows every error code", () => {
+    expectTypeOf<WideCodes<ExaAPI extends Hono<Env, infer S> ? S : never>>().toBeNever();
+    expectTypeOf<"bad onboarding">().toExtend<ErrorCode>();
+  });
 });
+
+type WideCodes<S> =
+  S extends Record<infer Path, Schema>
+    ? Path extends string
+      ? string extends Path
+        ? never
+        : { [Method in keyof S[Path] & string]: WideCode<S[Path][Method], `${Method} ${Path}`> }[keyof S[Path] & string]
+      : never
+    : never;
+
+type WideCode<Endpoint, Name extends string> = Endpoint extends { output: infer Output; status: infer Status }
+  ? Status extends SuccessStatusCode
+    ? never
+    : WideOutput<Output, Name>
+  : never;
+
+type WideOutput<Output, Name extends string> = Output extends unknown
+  ? "code" extends keyof Output
+    ? string extends Output["code" & keyof Output]
+      ? Name
+      : never
+    : never
+  : never;
 
 type AnyResponses<Client, Path extends string = ""> = {
   [Key in keyof Client & string]: Key extends `$${string}`
