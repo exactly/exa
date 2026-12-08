@@ -90,6 +90,7 @@ export default function updates(root: string) {
 
   return new Hono()
     .post("/reset", async (c) => {
+      if (published.length === 0) return c.json({ code: "ok" });
       generation += 1;
       published.length = 0;
       for (const map of [exports, bundles, downloads, launches, updateIds]) map.clear();
