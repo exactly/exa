@@ -70,17 +70,21 @@ jobs:
       EXPO_UNSTABLE_TREE_SHAKING: "1"
       GIT_BRANCH: "${{ github.ref_name }}"
       MAESTRO_CLI_NO_ANALYTICS: "true"
+      PORTS: 5554 5556 5558 5560
       REDISMS_SYSTEM_BINARY: /usr/bin/redis-server
+      SHARDS: "4"
     steps:
       - uses: eas/checkout
       - run: flock /tmp/apt.lock sudo sh -c "apt-get update && apt-get install --no-install-recommends --yes redis-server" > apt.log 2>&1 &
         name: redis
-      - name: start emulator # cspell:ignore avdmanager sdkmanager setsid swangle
+      - name: start emulators # cspell:ignore avdmanager sdkmanager setsid swangle
         run: |
           sdkmanager --install "system-images;android-35;google_apis;x86_64" > /dev/null
-          avdmanager -s create avd -n e2e -k "system-images;android-35;google_apis;x86_64" --force
-          printf '%s\n' "hw.ramSize=8192" "vm.heapSize=1024" >> $HOME/.android/avd/e2e.avd/config.ini
-          setsid $ANDROID_HOME/emulator/emulator -avd e2e -no-snapshot -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swangle -memory 8192 -wipe-data > emulator-process.log 2>&1 &
+          for p in $PORTS; do
+            avdmanager -s create avd -n e2e$p -k "system-images;android-35;google_apis;x86_64" --force
+            printf '%s\n' "hw.ramSize=4096" "vm.heapSize=1024" >> $HOME/.android/avd/e2e$p.avd/config.ini
+            setsid $ANDROID_HOME/emulator/emulator -avd e2e$p -port $p -no-snapshot -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swangle -memory 4096 -wipe-data > emulator-process-$p.log 2>&1 &
+          done
       - uses: eas/restore_cache
         if: ${{ github.ref_type != 'tag' }}
         with: { key: "nx-android-e2e-${{ github.sha }}", restore_keys: nx-android-e2e-, path: nx.tar }
@@ -119,8 +123,11 @@ jobs:
           {
             trap 'echo $? > passkeys.status' EXIT
             set -e
-            adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
-            pnpm e2e:android:passkeys
+            for p in $PORTS; do
+              export ANDROID_SERIAL=emulator-$p
+              adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
+              pnpm e2e:android:passkeys
+            done
           } > passkeys.log 2>&1 &
       - uses: eas/save_cache
         if: ${{ steps.maestro.outputs.cache_hit != 'true' }}
@@ -144,10 +151,13 @@ jobs:
         run: |
           until [ -s passkeys.status ]; do sleep 1; done
           [ "$(cat passkeys.status)" = 0 ] || { cat passkeys.log; exit 1; }
-          adb reverse tcp:3000 tcp:3000 && adb reverse tcp:8545 tcp:8545 && adb reverse tcp:8969 tcp:8969 && adb reverse tcp:9944 tcp:9944
-          adb install "${{ steps.repack.outputs.output_path }}"
-          adb shell wm logging enable-text WM_DEBUG_FOCUS_LIGHT || true
-          adb logcat -v time -b default,kernel,events > emulator.log 2>&1 &
+          for p in $PORTS; do
+            export ANDROID_SERIAL=emulator-$p
+            pnpm e2e:android:proxy
+            adb install "${{ steps.repack.outputs.output_path }}"
+            adb shell wm logging enable-text WM_DEBUG_FOCUS_LIGHT || true
+            adb logcat -v time -b default,kernel,events > emulator-$p.log 2>&1 &
+          done
           for i in {1..420}; do
             curl -f http://localhost:3000/api/auth/authentication > /dev/null 2>&1 && break
             [ $i -eq 420 ] && echo "health check timed out" && cat server.log && exit 1
@@ -155,20 +165,20 @@ jobs:
           done
       - name: e2e
         run: | # cspell:ignore dumpsys
-          pnpm e2e:maestro --format junit --output .maestro/junit.xml && exit
-          for s in window input SurfaceFlinger activity; do timeout 20 adb shell dumpsys $s > dumpsys-$s.txt 2>&1 || echo "exit $?" >> dumpsys-$s.txt; done
+          pnpm e2e:maestro && exit
+          for p in $PORTS; do for s in window input SurfaceFlinger activity; do timeout 20 adb -s emulator-$p shell dumpsys $s > dumpsys-$p-$s.txt 2>&1 || echo "exit $?" >> dumpsys-$p-$s.txt; done; done
           exit 1
       - name: exa teardown
         if: always()
         run: | # cspell:ignore pkill
-          adb shell am force-stop app.exactly || true
+          for p in $PORTS; do adb -s emulator-$p shell am force-stop app.exactly || true; done
           curl -X POST http://localhost:3000/e2e/shutdown || true
           for i in {1..60}; do [ -f server/coverage/lcov.info ] && break; sleep 1; done
           for i in {1..60}; do [ -f server/node_modules/@exactly/.postgres/postmaster.pid ] || break; sleep 1; done
           curl -fsSO -Y 1000000 -y 10 --retry 5 --retry-all-errors https://cli.codecov.io/latest/linux/codecov && chmod +x codecov
           pr="${{ github.event.pull_request.number || '' }}"
           ./codecov upload-coverage -Z --disable-search -f server/coverage/lcov.info -f server/coverage/app.lcov -F android -n android --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"} &
-          ./codecov do-upload -Z --report-type test_results --disable-search -f .maestro/junit.xml -F android -n android --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"}
+          ./codecov do-upload -Z --report-type test_results --disable-search -f .maestro/junit/local.xml -f .maestro/junit/updates.xml -F android -n android --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"}
           wait $!
           pkill -f "adb logcat" || true
       - uses: eas/upload_artifact
@@ -182,8 +192,7 @@ jobs:
             server.log
             server/coverage
             server/node_modules/@exactly/.*
-            emulator.log
-            emulator-process.log
+            emulator-*.log
             dumpsys-*.txt
             ${{ env.HOME }}/.maestro/tests
             .maestro/screenshots
@@ -211,7 +220,7 @@ jobs:
     after: [ios_get, ios_build]
     if: ${{ after.ios_get.outputs.build_id || after.ios_build.status == 'success' }}
     environment: development
-    runs_on: macos-medium
+    runs_on: macos-large
     image: latest
     env:
       APP_DOMAIN: exa.localhost
@@ -224,17 +233,9 @@ jobs:
       HTTPS_PORT: "443"
       MAESTRO_CLI_NO_ANALYTICS: "true"
       REDISMS_SYSTEM_BINARY: /opt/homebrew/bin/redis-server
+      SHARDS: "4"
       SHARP_IGNORE_GLOBAL_LIBVIPS: "true" # cspell:ignore libvips
     steps:
-      - id: simulator
-        name: boot simulator # cspell:ignore assetsd assetsubscriptiond bootstatus callservicesd cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities triald udid
-        run: |
-          udid=$(xcrun simctl create e2e "iPhone 17")
-          dir="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
-          mkdir -p -m 700 "$dir"
-          printf '<plist version="1.0"><dict>%s</dict></plist>' "$(printf '<key>com.apple.%s</key><true/>' PosterBoard assetsd assetsubscriptiond cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities.callservicesd triald)" > "$dir/disabled.plist"
-          xcrun simctl boot "$udid"
-          set-output udid "$udid"
       - run: brew install redis
         name: redis
       - uses: eas/checkout
@@ -250,6 +251,17 @@ jobs:
       - run: tar -xPf modules.tar || true
         name: unpack modules
       - uses: eas/install_node_modules
+      - name: boot simulators # cspell:ignore assetsd assetsubscriptiond bootstatus callservicesd cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities triald udid udids
+        run: |
+          for i in 1 2 3 4; do
+            udid=$(xcrun simctl create e2e$i "iPhone 17")
+            dir="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
+            mkdir -p -m 700 "$dir"
+            printf '<plist version="1.0"><dict>%s</dict></plist>' "$(printf '<key>com.apple.%s</key><true/>' PosterBoard assetsd assetsubscriptiond cloudd healthappd healthd intelligencetasksd knowledgeconstructiond mobileassetd modelcatalogd telephonyutilities.callservicesd triald)" > "$dir/disabled.plist"
+            xcrun simctl boot "$udid"
+            udids="$udids $udid"
+          done
+          set-env UDIDS "$udids"
       - if: ${{ github.ref_name == 'main' }}
         name: pack nx
         run: tar -cf nx.tar -C ~ .nx
@@ -303,29 +315,31 @@ jobs:
         with: { platform: ios, source_app_path: "${{ steps.download.outputs.artifact_path }}" }
       - name: prepare device
         run: |
-          xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
-          xcrun simctl spawn booted defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
-          xcrun simctl spawn booted log stream --predicate 'subsystem contains "app.exactly" or process == "Exa"' > simulator.log 2>&1 &
+          for u in $UDIDS; do
+            xcrun simctl bootstatus $u -b
+            xcrun simctl spawn $u defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+            xcrun simctl spawn $u log stream --predicate 'subsystem contains "app.exactly" or process == "Exa"' > simulator-$u.log 2>&1 &
+          done
           for i in {1..420}; do
             curl -f http://localhost:3000/api/auth/authentication > /dev/null 2>&1 && break
             [ $i -eq 420 ] && echo "health check timed out" && cat server.log && exit 1
             sleep 1
           done
           pnpm e2e:ios:passkeys
-          xcrun simctl install booted "${{ steps.repack.outputs.output_path }}"
-      - run: pnpm e2e:maestro --format junit --output .maestro/junit.xml
+          for u in $UDIDS; do xcrun simctl install $u "${{ steps.repack.outputs.output_path }}"; done
+      - run: pnpm e2e:maestro
         name: e2e
       - name: exa teardown
         if: always()
         run: | # cspell:ignore pkill
-          xcrun simctl terminate booted app.exactly || true
+          for u in $UDIDS; do xcrun simctl terminate $u app.exactly || true; done
           curl -X POST http://localhost:3000/e2e/shutdown || true
           for i in {1..60}; do [ -f server/coverage/lcov.info ] && break; sleep 1; done
           for i in {1..60}; do [ -f server/node_modules/@exactly/.postgres/postmaster.pid ] || break; sleep 1; done
           curl -fsSO -Y 1000000 -y 10 --retry 5 --retry-all-errors https://cli.codecov.io/latest/macos/codecov && chmod +x codecov
           pr="${{ github.event.pull_request.number || '' }}"
           ./codecov upload-coverage -Z --disable-search -f server/coverage/lcov.info -f server/coverage/app.lcov -F ios -n ios --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"} &
-          ./codecov do-upload -Z --report-type test_results --disable-search -f .maestro/junit.xml -F ios -n ios --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"}
+          ./codecov do-upload -Z --report-type test_results --disable-search -f .maestro/junit/local.xml -f .maestro/junit/updates.xml -F ios -n ios --build-url ${{ workflow.url }} --git-service github ${pr:+-P "$pr"}
           wait $!
           pkill -f "log stream" || true
       - uses: eas/upload_artifact
@@ -337,7 +351,7 @@ jobs:
             server.log
             server/coverage
             server/node_modules/@exactly/.*
-            simulator.log
+            simulator-*.log
             ${{ env.HOME }}/.maestro/tests
             ${{ env.HOME }}/Library/Logs/DiagnosticReports
             .maestro/screenshots
