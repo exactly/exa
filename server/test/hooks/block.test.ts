@@ -115,7 +115,7 @@ import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
-import createManteca, { encodeNonceKey, RefundCurrency } from "../../utils/ramps/manteca";
+import createManteca, { encodeNonceKey, refundCurrencies } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createSardine from "../../utils/sardine";
@@ -6170,9 +6170,9 @@ describe("pay", () => {
     });
 
     it("refunds only the first mapped currency of a payment to two mapped currencies", async () => {
-      RefundCurrency.push("BRL");
+      refundCurrencies.push("BRL");
       onTestFinished(() => {
-        RefundCurrency.pop();
+        refundCurrencies.pop();
       });
       const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement], BRL: [brazil] });
@@ -6202,9 +6202,9 @@ describe("pay", () => {
     });
 
     it("refunds a payment to a mapped currency other than the argentina settlement", async () => {
-      RefundCurrency.push("BRL");
+      refundCurrencies.push("BRL");
       onTestFinished(() => {
-        RefundCurrency.pop();
+        refundCurrencies.pop();
       });
       const brazil = parse(validation.Address, padHex("0xb7a", { size: 20 }));
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement], BRL: [brazil] });

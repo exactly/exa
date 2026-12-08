@@ -67,7 +67,7 @@ import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, pay, RefundCurrency } from "../utils/ramps/manteca";
+import { decodeNonceKey, pay, refundCurrencies } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -358,7 +358,7 @@ export default function hook({
                       receiver: v.parse(Address, receiver),
                       assets: String(assets),
                     }));
-                  const currency = RefundCurrency.find((asset) =>
+                  const currency = refundCurrencies.find((asset) =>
                     sent.some(({ receiver }) => settlements?.[asset]?.includes(receiver)),
                   );
                   const refundable: readonly Address[] = (currency && settlements?.[currency]) ?? [];
@@ -401,7 +401,7 @@ export default function hook({
                                   (current) => ({ expireAt: current?.expireAt ?? null }),
                                   () => undefined,
                                 )),
-                                ...(RefundCurrency.some((asset) => settlements?.[asset]) && {
+                                ...(refundCurrencies.some((asset) => settlements?.[asset]) && {
                                   amount: String(
                                     sent
                                       .filter(({ receiver }) => refundable.includes(receiver))

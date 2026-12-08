@@ -39,7 +39,7 @@ import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, type Hash } from "@exactly/common/validation";
 
-import { MantecaCountryCode } from "../persona";
+import { mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
@@ -166,20 +166,20 @@ export default function manteca(key: string, url: string) {
       clearTimeout(timeout);
     }
   }
-  function getExchange(countryCode: string): (typeof Exchange)[number] {
+  function getExchange(countryCode: string): (typeof exchanges)[number] {
     if (isDevelopment()) return "ARGENTINA";
-    const result = safeParse(picklist(MantecaCountryCode), countryCode);
+    const result = safeParse(picklist(mantecaCountries), countryCode);
     if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
-    return ExchangeByCountry[result.output];
+    return exchangeByCountry[result.output];
   }
   async function getLimits(userNumberId: string) {
     return await request(LimitsResponse, `/crypto/v2/limits/${userNumberId}`, {}, undefined, "GET", 10_000);
   }
   function getNationality(countryCode: string): string {
     if (isDevelopment()) return "Argentina";
-    const result = safeParse(picklist(MantecaCountryCode), countryCode);
+    const result = safeParse(picklist(mantecaCountries), countryCode);
     if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
-    return Nationality[result.output];
+    return nationalities[result.output];
   }
   async function getMinimum() {
     if (!minimum || Date.now() >= minimum.expiry) {
@@ -223,7 +223,7 @@ export default function manteca(key: string, url: string) {
     );
   }
   async function getProvider(account: Address, countryCode?: string) {
-    if (Supported[chain.id] !== "OPTIMISM") {
+    if (supportedChains[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
@@ -241,7 +241,7 @@ export default function manteca(key: string, url: string) {
       const exchangeLimits = limits?.find((limit) => limit.type === "EXCHANGE");
       return {
         onramp: {
-          currencies: CurrenciesByExchange[exchange],
+          currencies: currenciesByExchange[exchange],
           ...(exchangeLimits
             ? {
                 limits: {
@@ -327,7 +327,7 @@ export default function manteca(key: string, url: string) {
   async function getSettlements() {
     const find = await getAddresses();
     return Object.fromEntries(
-      Object.entries(Company).flatMap(([asset, { entity }]) => {
+      Object.entries(companies).flatMap(([asset, { entity }]) => {
         const [first, ...others] = find("SETTLEMENT", entity);
         return first ? [[asset, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
       }),
@@ -356,7 +356,7 @@ export default function manteca(key: string, url: string) {
     const {
       value: { banking },
     } = await company.response;
-    const network = Supported[chain.id];
+    const network = supportedChains[chain.id];
     return (kind: "COLLECT" | "SETTLEMENT", entity: string) =>
       banking.addresses
         .filter(
@@ -379,12 +379,12 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  function getSupported(countryCode?: string): (typeof MantecaCurrency)[number][] {
+  function getSupported(countryCode?: string): (typeof mantecaCurrencies)[number][] {
     if (!countryCode) return [];
-    if (isDevelopment()) return CurrenciesByExchange.ARGENTINA;
-    const result = safeParse(picklist(MantecaCountryCode), countryCode);
+    if (isDevelopment()) return currenciesByExchange.ARGENTINA;
+    const result = safeParse(picklist(mantecaCountries), countryCode);
     if (!result.success) return [];
-    return CurrenciesByExchange[ExchangeByCountry[result.output]];
+    return currenciesByExchange[exchangeByCountry[result.output]];
   }
   async function getUser(account: Address): Promise<InferInput<typeof UserResponse> | null> {
     const externalId = account.replace("0x", "");
@@ -402,10 +402,10 @@ export default function manteca(key: string, url: string) {
   }
   // eslint-disable-next-line unicorn/consistent-function-scoping
   function isDevelopment(): boolean {
-    return DevelopmentChainIds.includes(chain.id as (typeof DevelopmentChainIds)[number]);
+    return developmentChainIds.includes(chain.id as (typeof developmentChainIds)[number]);
   }
   async function lockPayment(lock: InferInput<typeof PaymentLock>) {
-    if (!Supported[chain.id]) {
+    if (!supportedChains[chain.id]) {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       throw new Error("not supported chain id");
     }
@@ -421,7 +421,7 @@ export default function manteca(key: string, url: string) {
   }
   async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
     const externalId = account.replace("0x", "");
-    if (Supported[chain.id] !== "OPTIMISM") {
+    if (supportedChains[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       throw new Error("not supported chain id");
     }
@@ -512,11 +512,11 @@ export default function manteca(key: string, url: string) {
     userOpHash: string,
     address: Address,
     amount: bigint,
-    currency: (typeof PayCurrency)[number],
+    currency: (typeof payCurrencies)[number],
   ) {
-    if (!RefundCurrency.includes(currency)) throw new Error("not supported currency");
-    const { user, entity } = Company[currency];
-    const network = Supported[chain.id];
+    if (!refundCurrencies.includes(currency)) throw new Error("not supported currency");
+    const { user, entity } = companies[currency];
+    const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
     const { [network]: lock } = await request(
@@ -575,10 +575,10 @@ export default function manteca(key: string, url: string) {
       });
     return { created: true, ...withdraw };
   }
-  async function topUp(userOpHash: string, amount: bigint, currency: (typeof PayCurrency)[number]) {
-    const network = Supported[chain.id];
+  async function topUp(userOpHash: string, amount: bigint, currency: (typeof payCurrencies)[number]) {
+    const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
-    const [address, ...others] = new Set((await getAddresses())("COLLECT", Company[currency].entity));
+    const [address, ...others] = new Set((await getAddresses())("COLLECT", companies[currency].entity));
     if (!address) throw new Error("missing collect address");
     if (others.length > 0) throw new Error("ambiguous collect address");
     await request(
@@ -587,7 +587,7 @@ export default function manteca(key: string, url: string) {
       {},
       {
         externalId: `topup-${userOpHash}`,
-        group: Company[currency].entity,
+        group: companies[currency].entity,
         asset: "USDC",
         amount: formatUnits(amount, 6),
         network,
@@ -687,7 +687,7 @@ export default function manteca(key: string, url: string) {
     const assetBalance = userBalances.balance[asset as keyof typeof userBalances.balance];
     if (!assetBalance) throw new Error("asset balance not found");
 
-    if (Supported[chain.id] !== "OPTIMISM") {
+    if (supportedChains[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       throw new Error("not supported chain id");
     }
@@ -703,7 +703,7 @@ export default function manteca(key: string, url: string) {
     return await request(WithdrawResponse, "/crypto/v2/withdraws", {}, withdraw, "POST", 10_000);
   }
   // eslint-disable-next-line unicorn/consistent-function-scoping
-  function getDepositDetails(currency: (typeof MantecaCurrency)[number], exchange: (typeof Exchange)[number]) {
+  function getDepositDetails(currency: (typeof mantecaCurrencies)[number], exchange: (typeof exchanges)[number]) {
     const network = `${currency}-${exchange}` as const;
     switch (network) {
       case "ARS-ARGENTINA":
@@ -753,18 +753,18 @@ export default function manteca(key: string, url: string) {
   }
 }
 
-export const Currency = ["ARS", "BRL", "USD"] as const;
-const DevelopmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
-const Network = ["BASE", "OPTIMISM"] as const;
+export const currencies = ["ARS", "BRL", "USD"] as const;
+const developmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
+const networks = ["BASE", "OPTIMISM"] as const;
 
-const Supported: Record<number, (typeof Network)[number] | undefined> = {
+const supportedChains: Record<number, (typeof networks)[number] | undefined> = {
   [base.id]: "BASE",
   [baseSepolia.id]: "BASE",
   [optimism.id]: "OPTIMISM",
   [optimismSepolia.id]: "OPTIMISM",
 } as const;
 
-export const WithdrawStatus = ["PENDING", "EXECUTED", "CANCELLED"] as const;
+export const withdrawStatuses = ["PENDING", "EXECUTED", "CANCELLED"] as const;
 export const Withdraw = object({
   externalId: optional(string()),
   userAnyId: string(),
@@ -772,7 +772,7 @@ export const Withdraw = object({
   asset: string(),
   amount: string(),
   withdrawLockCode: optional(string()),
-  destination: object({ address: Address, network: picklist(Network) }),
+  destination: object({ address: Address, network: picklist(networks) }),
 });
 
 const WithdrawLocks = record(string(), object({ code: string(), cost: string() }));
@@ -782,7 +782,7 @@ export const WithdrawResponse = object({
   numberId: string(),
   userExternalId: optional(string()),
   amount: string(),
-  status: picklist(WithdrawStatus),
+  status: picklist(withdrawStatuses),
 });
 
 export const Order = object({
@@ -795,12 +795,12 @@ export const Order = object({
   disallowDebt: boolean(),
 });
 
-export const OrderStatus = ["PENDING", "COMPLETED", "CANCELLED"] as const;
+export const orderStatuses = ["PENDING", "COMPLETED", "CANCELLED"] as const;
 export const OrderResponse = object({
   id: string(),
   numberId: string(),
   userExternalId: optional(string()),
-  status: picklist(OrderStatus),
+  status: picklist(orderStatuses),
 });
 
 export const OnRampSynthetic = object({
@@ -841,9 +841,9 @@ export const PaymentLockResponse = object({
   creationTime: string(),
 });
 
-export const SyntheticStatus = ["STARTING", "ACTIVE", "PAUSED", "WAITING", "COMPLETED", "CANCELLED"] as const;
+export const syntheticStatuses = ["STARTING", "ACTIVE", "PAUSED", "WAITING", "COMPLETED", "CANCELLED"] as const;
 export const SyntheticState = union([
-  picklist(SyntheticStatus),
+  picklist(syntheticStatuses),
   pipe(
     unknown(),
     transform((status) => {
@@ -877,22 +877,22 @@ const CompanyResponse = object({
   }),
 });
 
-export const PayCurrency = ["ARS", "BRL"] as const;
-const Company = {
+export const payCurrencies = ["ARS", "BRL"] as const;
+const companies = {
   ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
   BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
-} as const satisfies Record<(typeof PayCurrency)[number], { entity: string; user: string }>;
-export const CompanyUser = picklist(Object.values(Company).map(({ user }) => user));
-export const RefundCurrency: (typeof PayCurrency)[number][] = ["ARS"];
+} as const satisfies Record<(typeof payCurrencies)[number], { entity: string; user: string }>;
+export const CompanyUser = picklist(Object.values(companies).map(({ user }) => user));
+export const refundCurrencies: (typeof payCurrencies)[number][] = ["ARS"];
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
-export const LimitType = ["EXCHANGE", "REMITTANCE"] as const;
+export const limitTypes = ["EXCHANGE", "REMITTANCE"] as const;
 export const LimitsResponse = array(
   object({
     exchangeCountry: string(),
     asset: string(),
-    type: picklist(LimitType),
+    type: picklist(limitTypes),
     yearlyLimit: string(),
     availableYearlyLimit: string(),
     monthlyLimit: string(),
@@ -952,7 +952,7 @@ export const UserOnboardingTasks = object({
   IDENTITY_VALIDATION: OnboardingTaskInfo,
 });
 
-export const Exchange = [
+export const exchanges = [
   "ARGENTINA",
   "CHILE",
   "BRAZIL",
@@ -965,9 +965,9 @@ export const Exchange = [
   "BOLIVIA",
 ] as const;
 
-type CountryCode = (typeof MantecaCountryCode)[number];
+type CountryCode = (typeof mantecaCountries)[number];
 
-export const ExchangeByCountry: Record<CountryCode, (typeof Exchange)[number]> = {
+export const exchangeByCountry: Record<CountryCode, (typeof exchanges)[number]> = {
   AR: "ARGENTINA",
   CL: "CHILE",
   BR: "BRAZIL",
@@ -981,7 +981,7 @@ export const ExchangeByCountry: Record<CountryCode, (typeof Exchange)[number]> =
 };
 
 // TODO replace with i8n lib
-export const Nationality: Record<CountryCode, string> = {
+export const nationalities: Record<CountryCode, string> = {
   AR: "Argentina",
   CL: "Chile",
   BR: "Brasil",
@@ -994,9 +994,9 @@ export const Nationality: Record<CountryCode, string> = {
   BO: "Bolivia",
 };
 
-export const MantecaCurrency = ["ARS", "USD", "BRL"] as const satisfies readonly (typeof Currency)[number][];
+export const mantecaCurrencies = ["ARS", "USD", "BRL"] as const satisfies readonly (typeof currencies)[number][];
 
-export const CurrenciesByExchange: Record<(typeof Exchange)[number], (typeof MantecaCurrency)[number][]> = {
+export const currenciesByExchange: Record<(typeof exchanges)[number], (typeof mantecaCurrencies)[number][]> = {
   ARGENTINA: ["ARS", "USD"],
   CHILE: [],
   BRAZIL: ["BRL"],
@@ -1017,22 +1017,22 @@ export const NewUserResponse = object({
     sessionId: optional(string()),
     status: picklist(["ONBOARDING", "ACTIVE", "INACTIVE"]),
     type: picklist(["INDIVIDUAL", "BUSINESS"]),
-    exchange: picklist(Exchange),
+    exchange: picklist(exchanges),
     onboarding: UserOnboardingTasks,
     creationTime: string(),
     updatedAt: string(),
   }),
 });
 
-export const UserStatus = ["ONBOARDING", "ACTIVE", "INACTIVE"] as const;
+export const userStatuses = ["ONBOARDING", "ACTIVE", "INACTIVE"] as const;
 export const UserResponse = object({
   id: string(),
   numberId: string(),
   externalId: optional(string()),
   sessionId: optional(string()),
-  status: picklist(UserStatus),
+  status: picklist(userStatuses),
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
-  exchange: picklist(Exchange),
+  exchange: picklist(exchanges),
   onboarding: UserOnboardingTasks,
   creationTime: string(),
   updatedAt: string(),
@@ -1043,7 +1043,7 @@ export const UserOnboarding = object({
   email: string(),
   legalId: string(),
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
-  exchange: picklist(Exchange),
+  exchange: picklist(exchanges),
   personalData: object({
     name: string(),
     surname: string(),

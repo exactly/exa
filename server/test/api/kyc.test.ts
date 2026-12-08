@@ -27,7 +27,18 @@ import authenticate from "../../middleware/auth";
 import createAuth from "../../utils/auth";
 import authSecret from "../../utils/authSecret";
 import createPanda, * as Panda from "../../utils/panda";
-import createPersona, * as Persona from "../../utils/persona";
+import createPersona, {
+  BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+  BUSINESS_TEMPLATE,
+  CARD_LIMIT_TEMPLATE,
+  CRYPTOMATE_TEMPLATE,
+  MANTECA_TEMPLATE_EXTRA_FIELDS,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
+  PANDA_BUSINESS_CHECKBOX_TEMPLATE,
+  PANDA_TEMPLATE,
+  type Inquiry,
+  type UnknownAccountOutput,
+} from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import ServiceError from "../../utils/ServiceError";
@@ -42,12 +53,9 @@ const panda = Object.assign(
   }),
   Panda,
 );
-const persona = Object.assign(
-  createPersona(
-    parse(pipe(string(), nonEmpty()), env.PERSONA_API_KEY),
-    parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
-  ),
-  Persona,
+const persona = createPersona(
+  parse(pipe(string(), nonEmpty()), env.PERSONA_API_KEY),
+  parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
 );
 const app = route({
   auth: authenticate(""),
@@ -192,7 +200,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$get(
@@ -201,7 +209,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -210,7 +218,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -222,12 +230,12 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.PANDA_TEMPLATE, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: PANDA_TEMPLATE, referenceId: "bob" } },
         });
       });
 
@@ -236,7 +244,7 @@ describe("authenticated", () => {
         { name: "sends sentry error when the account is still not updated", age: 600_000, reported: true },
       ])("$name", async ({ age, reported }) => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: {
@@ -258,7 +266,7 @@ describe("authenticated", () => {
             ? [
                 [
                   new Error("inquiry approved but account not updated"),
-                  { level: "error", contexts: { inquiry: { templateId: persona.PANDA_TEMPLATE, referenceId: "bob" } } },
+                  { level: "error", contexts: { inquiry: { templateId: PANDA_TEMPLATE, referenceId: "bob" } } },
                 ],
               ]
             : [],
@@ -269,7 +277,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "created" },
@@ -281,7 +289,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -290,7 +298,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -302,7 +310,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -311,7 +319,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "expired" },
@@ -323,7 +331,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -332,7 +340,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "completed" },
@@ -344,7 +352,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc not approved" });
         expect(response.status).toBe(400);
       });
@@ -353,7 +361,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "needs_review" },
@@ -365,7 +373,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc not approved" });
         expect(response.status).toBe(400);
       });
@@ -374,7 +382,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "failed" },
@@ -389,8 +397,8 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
-        expect(getFailedInquiries).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE, 3);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
+        expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -399,7 +407,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "failed" },
@@ -414,8 +422,8 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
-        expect(getFailedInquiries).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE, 3);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
+        expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
         expect(response.status).toBe(400);
       });
@@ -424,7 +432,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -436,7 +444,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad kyc", legacy: "kyc not approved" });
         expect(response.status).toBe(400);
       });
@@ -481,7 +489,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -500,13 +508,13 @@ describe("authenticated", () => {
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.PANDA_TEMPLATE, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: PANDA_TEMPLATE, referenceId: "bob" } },
         });
       });
 
       it("skips sentry error while persona updates the account", async () => {
         await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved", "decisioned-at": new Date().toISOString() },
@@ -538,7 +546,7 @@ describe("authenticated", () => {
 
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
 
         const response = await appClient.index.$post(
@@ -549,10 +557,10 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
         expect(createInquiry).toHaveBeenCalledWith(
           "bob",
-          persona.PANDA_TEMPLATE,
+          PANDA_TEMPLATE,
           undefined,
           undefined,
-          `bob:${persona.PANDA_TEMPLATE}:initial:0`,
+          `bob:${PANDA_TEMPLATE}:initial:0`,
         );
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
@@ -571,7 +579,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "created" },
@@ -582,7 +590,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
           sessionToken,
@@ -600,7 +608,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -611,7 +619,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
           sessionToken,
@@ -629,7 +637,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "expired" },
@@ -640,7 +648,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
           sessionToken,
@@ -661,7 +669,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({ ...failedInquiry, id: failedId });
         const getFailedInquiries = vi.spyOn(persona, "getFailedInquiries").mockResolvedValueOnce([failedInquiry]);
         const createInquiry = vi
@@ -674,15 +682,15 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
-        expect(getFailedInquiries).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE, 3);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
+        expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
         expect(createInquiry.mock.calls).toStrictEqual([
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:${failedId}:0`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:0`],
         ]);
         await expect(response.json()).resolves.toStrictEqual({ type: "persona", sessionToken, inquiryId: retryId });
         expect(response.status).toBe(200);
-        await expect(redis.get(`kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:${failedId}`)).resolves.toBe(retryId);
-        await expect(redis.ttl(`kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:${failedId}`)).resolves.toBeGreaterThan(60);
+        await expect(redis.get(`kyc:inquiry:bob:${PANDA_TEMPLATE}:${failedId}`)).resolves.toBe(retryId);
+        await expect(redis.ttl(`kyc:inquiry:bob:${PANDA_TEMPLATE}:${failedId}`)).resolves.toBeGreaterThan(60);
       });
 
       it("creates one inquiry when retrying a failed inquiry concurrently", async () => {
@@ -695,7 +703,7 @@ describe("authenticated", () => {
           created = resolve;
         });
 
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.PANDA_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({ ...failedInquiry, id: failedId });
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failedInquiry, failedInquiry]);
         const resumeInquiry = vi
@@ -722,7 +730,7 @@ describe("authenticated", () => {
         );
 
         expect(createInquiry.mock.calls).toStrictEqual([
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:${failedId}:0`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:0`],
         ]);
         expect(responses.filter(({ status }) => status === 409)).toStrictEqual(
           Array.from({ length: attempts - 1 }, () => ({ status: 409, body: { code: "processing" } })),
@@ -750,15 +758,9 @@ describe("authenticated", () => {
       ])("retries with the same attempt after %s", async (_, error) => {
         const failedId = `failed-${crypto.randomUUID()}`;
         const retryId = `retry-${crypto.randomUUID()}`;
-        const key = `kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:${failedId}`;
-        const attempt = [
-          "bob",
-          persona.PANDA_TEMPLATE,
-          undefined,
-          undefined,
-          `bob:${persona.PANDA_TEMPLATE}:${failedId}:0`,
-        ];
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.PANDA_TEMPLATE);
+        const key = `kyc:inquiry:bob:${PANDA_TEMPLATE}:${failedId}`;
+        const attempt = ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:0`];
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({ ...failedInquiry, id: failedId });
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failedInquiry]);
         const createInquiry = vi
@@ -805,8 +807,8 @@ describe("authenticated", () => {
       it("retries with a new attempt after persona rejects the inquiry creation", async () => {
         const failedId = `failed-${crypto.randomUUID()}`;
         const retryId = `retry-${crypto.randomUUID()}`;
-        const key = `kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:${failedId}`;
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.PANDA_TEMPLATE);
+        const key = `kyc:inquiry:bob:${PANDA_TEMPLATE}:${failedId}`;
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({ ...failedInquiry, id: failedId });
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failedInquiry]);
         const createInquiry = vi
@@ -838,8 +840,8 @@ describe("authenticated", () => {
           inquiryId: retryId,
         });
         expect(createInquiry.mock.calls).toStrictEqual([
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:${failedId}:0`],
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:${failedId}:1`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:0`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:1`],
         ]);
         expect(resumeInquiry).toHaveBeenCalledExactlyOnceWith(retryId);
         expect(captureException).not.toHaveBeenCalled();
@@ -849,9 +851,9 @@ describe("authenticated", () => {
       it("renews the attempt generation when reusing it", async () => {
         const failedId = `failed-${crypto.randomUUID()}`;
         const retryId = `retry-${crypto.randomUUID()}`;
-        const key = `kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:${failedId}`;
+        const key = `kyc:inquiry:bob:${PANDA_TEMPLATE}:${failedId}`;
         await redis.set(`${key}:generation`, "1", "EX", 1);
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.PANDA_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({ ...failedInquiry, id: failedId });
         vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failedInquiry]);
         const createInquiry = vi
@@ -869,7 +871,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(200);
         expect(createInquiry.mock.calls).toStrictEqual([
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:${failedId}:1`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:${failedId}:1`],
         ]);
         await expect(redis.get(`${key}:generation`)).resolves.toBe("1");
         await expect(redis.ttl(`${key}:generation`)).resolves.toBeGreaterThan(60);
@@ -884,7 +886,7 @@ describe("authenticated", () => {
           created = resolve;
         });
 
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.PANDA_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const getFailedInquiries = vi.spyOn(persona, "getFailedInquiries");
         const resumeInquiry = vi
@@ -907,7 +909,7 @@ describe("authenticated", () => {
         );
 
         expect(createInquiry.mock.calls).toStrictEqual([
-          ["bob", persona.PANDA_TEMPLATE, undefined, undefined, `bob:${persona.PANDA_TEMPLATE}:initial:0`],
+          ["bob", PANDA_TEMPLATE, undefined, undefined, `bob:${PANDA_TEMPLATE}:initial:0`],
         ]);
         expect(responses.filter(({ status }) => status === 409)).toStrictEqual(
           Array.from({ length: attempts - 1 }, () => ({ status: 409, body: { code: "processing" } })),
@@ -920,13 +922,13 @@ describe("authenticated", () => {
         ]);
         expect(resumeInquiry).toHaveBeenCalledExactlyOnceWith(createdId);
         expect(getFailedInquiries).not.toHaveBeenCalled();
-        await expect(redis.get(`kyc:inquiry:bob:${persona.PANDA_TEMPLATE}:initial`)).resolves.toBe(createdId);
+        await expect(redis.get(`kyc:inquiry:bob:${PANDA_TEMPLATE}:initial`)).resolves.toBe(createdId);
       });
 
       it("returns failed kyc when inquiry failed three times", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "failed" },
@@ -942,8 +944,8 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
-        expect(getFailedInquiries).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE, 3);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
+        expect(getFailedInquiries).toHaveBeenCalledWith("bob", PANDA_TEMPLATE, 3);
         expect(createInquiry).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
         expect(response.status).toBe(400);
@@ -952,7 +954,7 @@ describe("authenticated", () => {
       it("returns failed kyc when inquiry is declined", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -964,7 +966,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
         expect(response.status).toBe(400);
       });
@@ -972,7 +974,7 @@ describe("authenticated", () => {
       it("returns processing when inquiry is completed", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "completed" },
@@ -984,7 +986,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc failed" });
         expect(response.status).toBe(400);
       });
@@ -992,7 +994,7 @@ describe("authenticated", () => {
       it("returns processing when inquiry needs review", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "needs_review" },
@@ -1003,7 +1005,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "processing", legacy: "kyc failed" });
         expect(response.status).toBe(400);
       });
@@ -1085,7 +1087,7 @@ describe("authenticated", () => {
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
-        if (templateId === persona.CRYPTOMATE_TEMPLATE) {
+        if (templateId === CRYPTOMATE_TEMPLATE) {
           return Promise.resolve({
             ...personaTemplate,
             attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1099,8 +1101,8 @@ describe("authenticated", () => {
         { headers: { "test-credential-id": "bob" } },
       );
 
-      expect(getInquiry).toHaveBeenCalledWith("bob", persona.CRYPTOMATE_TEMPLATE);
-      expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+      expect(getInquiry).toHaveBeenCalledWith("bob", CRYPTOMATE_TEMPLATE);
+      expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
       await expect(response.json()).resolves.toStrictEqual({ code: "legacy kyc", legacy: "legacy kyc" });
       expect(response.status).toBe(200);
     });
@@ -1113,7 +1115,7 @@ describe("authenticated", () => {
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
-        if (templateId === persona.CRYPTOMATE_TEMPLATE) {
+        if (templateId === CRYPTOMATE_TEMPLATE) {
           return Promise.resolve({
             ...personaTemplate,
             attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1126,15 +1128,15 @@ describe("authenticated", () => {
       });
       const getPendingInquiryTemplate = vi
         .spyOn(persona, "getPendingInquiryTemplate")
-        .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+        .mockResolvedValueOnce(PANDA_TEMPLATE);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
         { headers: { "test-credential-id": "bob" } },
       );
 
-      expect(getInquiry).toHaveBeenCalledWith("bob", persona.CRYPTOMATE_TEMPLATE);
-      expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+      expect(getInquiry).toHaveBeenCalledWith("bob", CRYPTOMATE_TEMPLATE);
+      expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
       expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");
       await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
       expect(response.status).toBe(400);
@@ -1148,7 +1150,7 @@ describe("authenticated", () => {
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
-        if (templateId === persona.CRYPTOMATE_TEMPLATE) {
+        if (templateId === CRYPTOMATE_TEMPLATE) {
           return Promise.resolve({
             ...personaTemplate,
             attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -1244,7 +1246,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$get(
@@ -1253,7 +1255,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+        expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_EXTRA_FIELDS);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -1262,7 +1264,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_WITH_ID_CLASS);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$get(
@@ -1271,7 +1273,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+        expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_WITH_ID_CLASS);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -1280,7 +1282,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1296,7 +1298,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.MANTECA_TEMPLATE_EXTRA_FIELDS, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: MANTECA_TEMPLATE_EXTRA_FIELDS, referenceId: "bob" } },
         });
       });
 
@@ -1304,7 +1306,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -1324,7 +1326,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -1374,7 +1376,7 @@ describe("authenticated", () => {
 
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
 
         const response = await appClient.index.$post(
@@ -1385,10 +1387,10 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         expect(createInquiry).toHaveBeenCalledWith(
           "bob",
-          persona.MANTECA_TEMPLATE_EXTRA_FIELDS,
+          MANTECA_TEMPLATE_EXTRA_FIELDS,
           undefined,
           undefined,
-          `bob:${persona.MANTECA_TEMPLATE_EXTRA_FIELDS}:initial:0`,
+          `bob:${MANTECA_TEMPLATE_EXTRA_FIELDS}:initial:0`,
         );
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
@@ -1411,7 +1413,7 @@ describe("authenticated", () => {
 
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_WITH_ID_CLASS);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
 
         const response = await appClient.index.$post(
@@ -1422,10 +1424,10 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
         expect(createInquiry).toHaveBeenCalledWith(
           "bob",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
+          MANTECA_TEMPLATE_WITH_ID_CLASS,
           undefined,
           undefined,
-          `bob:${persona.MANTECA_TEMPLATE_WITH_ID_CLASS}:initial:0`,
+          `bob:${MANTECA_TEMPLATE_WITH_ID_CLASS}:initial:0`,
         );
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
@@ -1444,7 +1446,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -1456,7 +1458,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+        expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_EXTRA_FIELDS);
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
           sessionToken,
@@ -1468,7 +1470,7 @@ describe("authenticated", () => {
       it("returns failed when manteca inquiry is declined", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -1480,7 +1482,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "manteca");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+        expect(getInquiry).toHaveBeenCalledWith("bob", MANTECA_TEMPLATE_EXTRA_FIELDS);
         await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
         expect(response.status).toBe(400);
       });
@@ -1488,7 +1490,7 @@ describe("authenticated", () => {
       it("returns already approved and sends sentry error when manteca inquiry is approved but account not updated", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+          .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1507,7 +1509,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.MANTECA_TEMPLATE_EXTRA_FIELDS, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: MANTECA_TEMPLATE_EXTRA_FIELDS, referenceId: "bob" } },
         });
       });
     });
@@ -1565,7 +1567,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$get(
@@ -1574,7 +1576,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "not started", legacy: "kyc not started" });
         expect(response.status).toBe(400);
       });
@@ -1583,7 +1585,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1599,7 +1601,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(200);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.PANDA_TEMPLATE, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: PANDA_TEMPLATE, referenceId: "bob" } },
         });
       });
 
@@ -1607,7 +1609,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -1627,7 +1629,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -1689,7 +1691,7 @@ describe("authenticated", () => {
 
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
 
         const response = await appClient.index.$post(
@@ -1700,10 +1702,10 @@ describe("authenticated", () => {
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
         expect(createInquiry).toHaveBeenCalledWith(
           "bob",
-          persona.PANDA_TEMPLATE,
+          PANDA_TEMPLATE,
           undefined,
           undefined,
-          `bob:${persona.PANDA_TEMPLATE}:initial:0`,
+          `bob:${PANDA_TEMPLATE}:initial:0`,
         );
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
@@ -1722,7 +1724,7 @@ describe("authenticated", () => {
         });
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "pending" },
@@ -1734,7 +1736,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({
           type: "persona",
           sessionToken,
@@ -1746,7 +1748,7 @@ describe("authenticated", () => {
       it("returns failed when bridge inquiry is declined", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "declined" },
@@ -1758,7 +1760,7 @@ describe("authenticated", () => {
         );
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "bridge");
-        expect(getInquiry).toHaveBeenCalledWith("bob", persona.PANDA_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith("bob", PANDA_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "failed", legacy: "kyc failed" });
         expect(response.status).toBe(400);
       });
@@ -1766,7 +1768,7 @@ describe("authenticated", () => {
       it("returns already approved and sends sentry error when bridge inquiry is approved but account not updated", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(persona.PANDA_TEMPLATE);
+          .mockResolvedValueOnce(PANDA_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValueOnce({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -1785,7 +1787,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(400);
         expect(captureException).toHaveBeenCalledWith(new Error("inquiry approved but account not updated"), {
           level: "error",
-          contexts: { inquiry: { templateId: persona.PANDA_TEMPLATE, referenceId: "bob" } },
+          contexts: { inquiry: { templateId: PANDA_TEMPLATE, referenceId: "bob" } },
         });
       });
     });
@@ -1810,7 +1812,7 @@ describe("authenticated", () => {
       });
 
       it("returns ok with country code header when persona account has card_limit_usd set", async () => {
-        const unknownAccount = { data: [basicAccount] } satisfies Persona.UnknownAccountOutput;
+        const unknownAccount = { data: [basicAccount] } satisfies UnknownAccountOutput;
         vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce(unknownAccount);
         vi.spyOn(persona, "getCardLimitStatus").mockResolvedValueOnce({ status: "resolved" });
 
@@ -1924,7 +1926,7 @@ describe("authenticated", () => {
     });
 
     describe("posting kyc", () => {
-      const unknownAccount = { data: [basicAccount] } satisfies Persona.UnknownAccountOutput;
+      const unknownAccount = { data: [basicAccount] } satisfies UnknownAccountOutput;
 
       beforeEach(() => {
         vi.spyOn(persona, "getUnknownAccount").mockResolvedValue(unknownAccount);
@@ -1971,7 +1973,7 @@ describe("authenticated", () => {
 
         expect(persona.getUnknownAccount).toHaveBeenCalledExactlyOnceWith("bob");
         expect(persona.getCardLimitStatus).toHaveBeenCalledExactlyOnceWith("bob", unknownAccount);
-        expect(persona.createInquiry).toHaveBeenCalledWith("bob", persona.CARD_LIMIT_TEMPLATE, undefined, {
+        expect(persona.createInquiry).toHaveBeenCalledWith("bob", CARD_LIMIT_TEMPLATE, undefined, {
           "name-first": "ALEXANDER J",
           "name-last": "SAMPLE",
         });
@@ -1999,7 +2001,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "bob" } },
         );
 
-        expect(persona.createInquiry).toHaveBeenCalledWith("bob", persona.CARD_LIMIT_TEMPLATE, undefined, undefined);
+        expect(persona.createInquiry).toHaveBeenCalledWith("bob", CARD_LIMIT_TEMPLATE, undefined, undefined);
         await expect(response.json()).resolves.toStrictEqual({
           inquiryId: resumeTemplate.data.id,
           sessionToken,
@@ -2113,7 +2115,7 @@ describe("authenticated", () => {
           { headers: { "test-credential-id": "bob" } },
         );
 
-        expect(persona.createInquiry).toHaveBeenCalledWith("bob", persona.CARD_LIMIT_TEMPLATE, "https://example.com", {
+        expect(persona.createInquiry).toHaveBeenCalledWith("bob", CARD_LIMIT_TEMPLATE, "https://example.com", {
           "name-first": "ALEXANDER J",
           "name-last": "SAMPLE",
         });
@@ -2244,7 +2246,7 @@ describe("authenticated", () => {
     }: {
       fields?: Record<string, unknown>;
       referenceId?: string;
-      status?: v.InferOutput<typeof Persona.Inquiry>["attributes"]["status"];
+      status?: v.InferOutput<typeof Inquiry>["attributes"]["status"];
     } = {}) {
       vi.spyOn(persona, "getInquiry").mockResolvedValue({
         id: "inquiry-id",
@@ -2470,8 +2472,8 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(200);
         expect(getInquiry).toHaveBeenCalledTimes(2);
-        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
-        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         expect(captureException).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({
           code: "ok",
@@ -2491,7 +2493,7 @@ describe("authenticated", () => {
         const response = await getStatus("panda-business");
 
         expect(response.status).toBe(400);
-        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "terms" });
       });
 
@@ -2517,7 +2519,7 @@ describe("authenticated", () => {
         const response = await getStatus("panda-business");
 
         expect(response.status).toBe(400);
-        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         expect(captureException).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({ code });
       });
@@ -2553,7 +2555,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(getInquiry).toHaveBeenCalledTimes(2);
-        expect(getInquiry).toHaveBeenLastCalledWith(businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         await expect(response.json()).resolves.toStrictEqual({ code: "representative" });
       });
 
@@ -2581,7 +2583,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(400);
         expect(getInquiry).toHaveBeenCalledTimes(2);
-        expect(getInquiry).toHaveBeenLastCalledWith(businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         expect(captureException).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({ code });
       });
@@ -2721,8 +2723,8 @@ describe("authenticated", () => {
         expect(getCompanyApplication).toHaveBeenCalledWith(businessId);
         expect(createCompanyApplication).not.toHaveBeenCalled();
         expect(getInquiry).toHaveBeenCalledTimes(2);
-        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
-        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         expect(createInquiry).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({
           code: "ok",
@@ -2743,10 +2745,10 @@ describe("authenticated", () => {
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
 
         expect(response.status).toBe(200);
-        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         expect(createInquiry).toHaveBeenCalledExactlyOnceWith(
           businessId,
-          persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE,
+          PANDA_BUSINESS_CHECKBOX_TEMPLATE,
           undefined, // eslint-disable-line unicorn/no-useless-undefined
         );
         expect(resumeInquiry).toHaveBeenCalledWith(inquiry.data.id);
@@ -2841,11 +2843,11 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(200);
         expect(getInquiry).toHaveBeenCalledTimes(2);
-        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
-        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         expect(createInquiry).toHaveBeenCalledExactlyOnceWith(
           businessId,
-          persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+          BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
           undefined, // eslint-disable-line unicorn/no-useless-undefined
         );
         expect(resumeInquiry).toHaveBeenCalledWith(inquiry.data.id);
@@ -2905,7 +2907,7 @@ describe("authenticated", () => {
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
-        expect(getInquiry).toHaveBeenLastCalledWith(businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         expect(createInquiry).not.toHaveBeenCalled();
         expect(resumeInquiry).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({ code });
@@ -3023,7 +3025,7 @@ describe("authenticated", () => {
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
 
         expect(response.status).toBe(400);
-        expect(getInquiry).toHaveBeenCalledWith(businessId, persona.BUSINESS_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith(businessId, BUSINESS_TEMPLATE);
         expect(createCompanyApplication).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({
           code: "not started",
@@ -3345,7 +3347,7 @@ describe("authenticated", () => {
       it("walks from the business inquiry to the approved company application", async () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValue(persona.BUSINESS_TEMPLATE);
+          .mockResolvedValue(BUSINESS_TEMPLATE);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValue(resumeTemplate);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValue(inquiry);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
@@ -3361,10 +3363,10 @@ describe("authenticated", () => {
         expect(tokens.status).toBe(200);
         expect(createInquiry).toHaveBeenCalledWith(
           businessId,
-          persona.BUSINESS_TEMPLATE,
+          BUSINESS_TEMPLATE,
           undefined,
           undefined,
-          `${businessId}:${persona.BUSINESS_TEMPLATE}:initial:0`,
+          `${businessId}:${BUSINESS_TEMPLATE}:initial:0`,
         );
         await expect(tokens.json()).resolves.toStrictEqual({
           inquiryId: resumeTemplate.data.id,
@@ -3439,13 +3441,13 @@ describe("authenticated", () => {
         getInquiry.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const checkboxNotStarted = await getStatus("panda-business");
         expect(checkboxNotStarted.status).toBe(400);
-        expect(getInquiry).toHaveBeenLastCalledWith(businessId, persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE);
+        expect(getInquiry).toHaveBeenLastCalledWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         await expect(checkboxNotStarted.json()).resolves.toStrictEqual({ code: "terms" });
 
         getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const representativeNotStarted = await getStatus("panda-business");
         expect(representativeNotStarted.status).toBe(400);
-        expect(getInquiry).toHaveBeenLastCalledWith(businessId, persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
+        expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         await expect(representativeNotStarted.json()).resolves.toStrictEqual({ code: "representative" });
 
         getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
@@ -3453,7 +3455,7 @@ describe("authenticated", () => {
         expect(representativeTokens.status).toBe(200);
         expect(createInquiry).toHaveBeenLastCalledWith(
           businessId,
-          persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+          BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
           undefined, // eslint-disable-line unicorn/no-useless-undefined
         );
         await expect(representativeTokens.json()).resolves.toStrictEqual({
@@ -4437,7 +4439,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       });
 
       it("returns not started while the business inquiry is pending", async () => {
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.BUSINESS_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(BUSINESS_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inquiry-id",
           type: "inquiry",
@@ -4457,7 +4459,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       });
 
       it("returns processing while the business inquiry is completed", async () => {
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.BUSINESS_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(BUSINESS_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inquiry-id",
           type: "inquiry",
@@ -4474,7 +4476,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       });
 
       it("keeps a failed business inquiry final", async () => {
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(persona.BUSINESS_TEMPLATE);
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(BUSINESS_TEMPLATE);
         vi.spyOn(persona, "getInquiry").mockResolvedValue({
           id: "inquiry-id",
           type: "inquiry",
@@ -4561,7 +4563,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         await expect(response.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
         expect(response.headers.get("User-Country")).toBe(country);
         expect(getAccount).toHaveBeenCalledWith(businessId, "business");
-        expect(getInquiry).toHaveBeenCalledWith(businessId, persona.BUSINESS_TEMPLATE);
+        expect(getInquiry).toHaveBeenCalledWith(businessId, BUSINESS_TEMPLATE);
         expect(captureException).not.toHaveBeenCalled();
       });
 

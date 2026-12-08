@@ -22,7 +22,13 @@ import database, { cards, credentials } from "../../database";
 import createPersonaHook from "../../hooks/persona";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
-import createPersona, * as Persona from "../../utils/persona";
+import createPersona, {
+  BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
+  BUSINESS_TEMPLATE,
+  CARD_LIMIT_CASE_TEMPLATE,
+  CARD_LIMIT_TEMPLATE,
+  PANDA_BUSINESS_CHECKBOX_TEMPLATE,
+} from "../../utils/persona";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
@@ -36,7 +42,7 @@ const pandaConfig = { key: "panda", url: "https://panda.test" };
 const paxConfig = { associateKey: "pax", key: "pax", url: "https://pax.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
 const panda = createPanda(pandaConfig);
-const persona = Object.assign(createPersona(personaConfig.key, personaConfig.url), Persona);
+const persona = createPersona(personaConfig.key, personaConfig.url);
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
 const personaHook = createPersonaHook({
   allow,
@@ -760,7 +766,7 @@ describe("ignored template", () => {
   it("returns ok for business template", async () => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
-      json: ignoredPayload(persona.BUSINESS_TEMPLATE),
+      json: ignoredPayload(BUSINESS_TEMPLATE),
     });
 
     expect(response.status).toBe(200);
@@ -773,7 +779,7 @@ describe("ignored template", () => {
   it("returns ok for panda business checkbox template", async () => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
-      json: ignoredPayload(persona.PANDA_BUSINESS_CHECKBOX_TEMPLATE),
+      json: ignoredPayload(PANDA_BUSINESS_CHECKBOX_TEMPLATE),
     });
 
     expect(response.status).toBe(200);
@@ -1827,7 +1833,7 @@ describe("ignored card limit inquiry template", () => {
   it("returns ok for card limit inquiry template", async () => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
-      json: ignoredPayload(persona.CARD_LIMIT_TEMPLATE),
+      json: ignoredPayload(CARD_LIMIT_TEMPLATE),
     });
 
     expect(response.status).toBe(200);
@@ -1858,7 +1864,7 @@ function casePayload({
                 cardLimitUsd === undefined ? {} : { cardLimitUsd: { type: "integer" as const, value: cardLimitUsd } },
             },
             relationships: {
-              caseTemplate: { data: { id: persona.CARD_LIMIT_CASE_TEMPLATE } },
+              caseTemplate: { data: { id: CARD_LIMIT_CASE_TEMPLATE } },
               inquiries: { data: [{ type: "inquiry" as const, id: "inq_case_inquiry_123" }] },
             },
           },
@@ -1908,7 +1914,7 @@ function representativePayload({
                   : { weeklyCardLimit: { type: "number", value: weeklyCardLimit } }),
               },
             },
-            relationships: { inquiryTemplate: { data: { id: persona.BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE } } },
+            relationships: { inquiryTemplate: { data: { id: BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE } } },
           },
         },
       },

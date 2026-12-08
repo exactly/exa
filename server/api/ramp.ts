@@ -36,8 +36,8 @@ import { sendPayRoot } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
   getAllowedMantecaIds,
-  IdClassToBridge,
-  IdentificationClasses,
+  idClassToBridge,
+  identificationClasses,
   isMissingOrNull,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
@@ -45,9 +45,21 @@ import {
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
-import * as Bridge from "../utils/ramps/bridge";
-import { decodeNonceKey, encodeNonceKey, findOperation } from "../utils/ramps/manteca";
-import * as Manteca from "../utils/ramps/manteca";
+import {
+  evmNetworks,
+  ExternalAccountId,
+  ExternalAccountInput,
+  fiatCurrencies,
+  UpdateExternalAccountInput,
+} from "../utils/ramps/bridge";
+import {
+  currencies,
+  decodeNonceKey,
+  encodeNonceKey,
+  findOperation,
+  payCurrencies,
+  syntheticStatuses,
+} from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import { inWindow, refunding } from "../workers/pay/job";
@@ -142,24 +154,24 @@ export default function route({
         "query",
         variant("provider", [
           object({
-            currency: picklist(Manteca.Currency),
+            currency: picklist(currencies),
             direction: optional(literal("onramp")),
             provider: literal("manteca"),
           }),
           object({
-            currency: picklist(Manteca.PayCurrency),
+            currency: picklist(payCurrencies),
             direction: literal("pay"),
             provider: literal("manteca"),
           }),
           object({
-            currency: picklist(Bridge.FiatCurrency),
+            currency: picklist(fiatCurrencies),
             direction: optional(literal("onramp")),
             provider: literal("bridge"),
           }),
           object({
-            currency: picklist(Bridge.FiatCurrency),
+            currency: picklist(fiatCurrencies),
             direction: literal("offramp"),
-            externalAccountId: Bridge.ExternalAccountId,
+            externalAccountId: ExternalAccountId,
             provider: literal("bridge"),
           }),
           object({
@@ -200,7 +212,7 @@ export default function route({
           object({
             currency: literal("USDC"),
             direction: optional(literal("onramp")),
-            network: picklist([...Bridge.EVMNetwork, "SOLANA", "STELLAR"]),
+            network: picklist([...evmNetworks, "SOLANA", "STELLAR"]),
             provider: literal("bridge"),
           }),
         ]),
@@ -481,13 +493,13 @@ export default function route({
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = safeParse(
-                      picklist(IdentificationClasses),
+                      picklist(identificationClasses),
                       verification?.attributes.fields?.["selected-id-class-1"],
                     );
                     const documented =
                       verification?.attributes.status === "approved" &&
                       idClass.success &&
-                      !!IdClassToBridge[idClass.output];
+                      !!idClassToBridge[idClass.output];
                     if (
                       verification?.attributes.status === "completed" ||
                       verification?.attributes.status === "needs_review" ||
@@ -576,7 +588,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             description: "Destination without amount",
             content: {
               "application/json": {
-                schema: resolver(object({ recipient: optional(string()), asset: picklist(Manteca.PayCurrency) }), {
+                schema: resolver(object({ recipient: optional(string()), asset: picklist(payCurrencies) }), {
                   errorMode: "ignore",
                 }),
               },
@@ -664,7 +676,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             "pay.expiry": lock.expireAt,
           });
           const asset = lock.paymentAsset;
-          if (!is(picklist(Manteca.PayCurrency), asset)) {
+          if (!is(picklist(payCurrencies), asset)) {
             return c.json({ code: "not supported currency" }, 400);
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
@@ -772,7 +784,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!lock || synthetic) {
           const refund = await manteca.getRefund(userOpHash);
           if (refund) {
-            return c.json({ status: RefundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
+            return c.json({ status: refundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
           }
           const check = await pay.getJob(userOpHash);
           if (!check && !synthetic) {
@@ -794,7 +806,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         return c.json({ code: "payment not executed" }, 404);
       },
     )
-    .post("/external-account", auth, vValidator("json", Bridge.ExternalAccountInput, validatorHook()), async (c) => {
+    .post("/external-account", auth, vValidator("json", ExternalAccountInput, validatorHook()), async (c) => {
       const { credentialId } = c.req.valid("cookie");
       const credential = await database.query.credentials.findFirst({
         where: eq(credentials.id, credentialId),
@@ -852,8 +864,8 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
     .patch(
       "/external-account/:id",
       auth,
-      vValidator("param", object({ id: Bridge.ExternalAccountId }), validatorHook()),
-      vValidator("json", Bridge.UpdateExternalAccountInput, validatorHook()),
+      vValidator("param", object({ id: ExternalAccountId }), validatorHook()),
+      vValidator("json", UpdateExternalAccountInput, validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
@@ -882,7 +894,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
     .delete(
       "/external-account/:id",
       auth,
-      vValidator("param", object({ id: Bridge.ExternalAccountId }), validatorHook()),
+      vValidator("param", object({ id: ExternalAccountId }), validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
@@ -938,16 +950,16 @@ const PayLock = object({
   expireAt: string(),
   recipient: optional(string()),
   receiver: Address,
-  asset: picklist(Manteca.PayCurrency),
+  asset: picklist(payCurrencies),
   assetAmount: string(),
 });
 
 const Payment = union([
-  object({ id: string(), status: picklist(Manteca.SyntheticStatus) }),
+  object({ id: string(), status: picklist(syntheticStatuses) }),
   object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]) }),
 ]);
 
-const RefundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
+const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const RampResponse = object({
@@ -1021,7 +1033,7 @@ const RampResponse = object({
         fee: string(),
         estimatedProcessingTime: string(),
       }),
-      ...Bridge.EVMNetwork.map((network) =>
+      ...evmNetworks.map((network) =>
         object({
           network: literal(network),
           displayName: literal(network),
@@ -1084,7 +1096,7 @@ const ProviderInfo = variant("provider", [
   object({
     provider: literal("manteca"),
     onramp: object({
-      currencies: array(picklist(Manteca.Currency)),
+      currencies: array(picklist(currencies)),
       limits: optional(
         object({
           monthly: object({ available: string(), limit: string(), symbol: string() }),
@@ -1099,7 +1111,7 @@ const ProviderInfo = variant("provider", [
     offramp: object({
       currencies: array(
         union([
-          picklist(Bridge.FiatCurrency),
+          picklist(fiatCurrencies),
           variant("currency", [
             object({ currency: literal("USDT"), network: literal("TRON") }),
             object({ currency: literal("USDC"), network: picklist(["BASE", "SOLANA", "STELLAR"]) }),
@@ -1110,10 +1122,10 @@ const ProviderInfo = variant("provider", [
     onramp: object({
       currencies: array(
         union([
-          picklist(Bridge.FiatCurrency),
+          picklist(fiatCurrencies),
           variant("currency", [
             object({ currency: literal("USDT"), network: literal("TRON") }),
-            object({ currency: literal("USDC"), network: picklist([...Bridge.EVMNetwork, "SOLANA", "STELLAR"]) }),
+            object({ currency: literal("USDC"), network: picklist([...evmNetworks, "SOLANA", "STELLAR"]) }),
           ]),
         ]),
       ),
@@ -1122,10 +1134,10 @@ const ProviderInfo = variant("provider", [
     tosLink: optional(string()),
     kycLink: optional(string()),
     kycCurrencies: optional(
-      object({ onramp: array(picklist(Bridge.FiatCurrency)), offramp: array(picklist(Bridge.FiatCurrency)) }),
+      object({ onramp: array(picklist(fiatCurrencies)), offramp: array(picklist(fiatCurrencies)) }),
     ),
     reviewCurrencies: optional(
-      object({ onramp: array(picklist(Bridge.FiatCurrency)), offramp: array(picklist(Bridge.FiatCurrency)) }),
+      object({ onramp: array(picklist(fiatCurrencies)), offramp: array(picklist(fiatCurrencies)) }),
     ),
     futureRequirement: optional(object({ url: string(), date: string() })),
   }),

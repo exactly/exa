@@ -24,7 +24,7 @@ import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { BridgeCurrency, publicKey } from "../utils/ramps/bridge";
+import { bridgeCurrencies, publicKey } from "../utils/ramps/bridge";
 import { ramp } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
 
@@ -91,7 +91,7 @@ export default function hook({
         object({
           event_type: literal("liquidation_address.drain.updated.status_transitioned"),
           event_object: object({
-            currency: picklist(BridgeCurrency),
+            currency: picklist(bridgeCurrencies),
             customer_id: string(),
             id: string(),
             state: picklist(["funds_received", "funds_scheduled", "payment_submitted", "payment_processed"]),
@@ -106,7 +106,7 @@ export default function hook({
             object({ type: literal("deactivation"), id: string(), customer_id: string() }),
             object({
               amount: string(),
-              currency: picklist(BridgeCurrency),
+              currency: picklist(bridgeCurrencies),
               customer_id: string(),
               deposit_id: string(),
               id: string(),
@@ -127,7 +127,7 @@ export default function hook({
             object({ type: literal("microdeposit"), id: string(), customer_id: string() }), // cspell:ignore microdeposit
             object({
               customer_id: string(),
-              currency: picklist(BridgeCurrency),
+              currency: picklist(bridgeCurrencies),
               deposit_id: nullish(string()),
               id: string(),
               type: literal("payment_processed"),
@@ -135,7 +135,7 @@ export default function hook({
             }),
             object({
               customer_id: string(),
-              currency: picklist(BridgeCurrency),
+              currency: picklist(bridgeCurrencies),
               deposit_id: optional(string()),
               id: string(),
               type: literal("payment_submitted"),
@@ -152,7 +152,7 @@ export default function hook({
         object({
           event_type: literal("transfer.updated.status_transitioned"),
           event_object: object({
-            currency: picklist(BridgeCurrency),
+            currency: picklist(bridgeCurrencies),
             destination: object({ external_account_id: nullish(string()) }),
             id: string(),
             on_behalf_of: string(),

@@ -46,7 +46,15 @@ import { credentials } from "../../database/schema";
 import exceptionType from "../exceptionType";
 import { latinAddress, latinName, normalizePostalCode } from "../identity";
 import { BusinessApplicationError } from "../panda";
-import * as Persona from "../persona";
+import {
+  BridgeAccount,
+  BUSINESS_TEMPLATE,
+  idClassToBridge,
+  identificationClasses,
+  isMissingOrNull,
+  issuerIdClassToBridge,
+  throwInvalid,
+} from "../persona";
 import ServiceError from "../ServiceError";
 
 import type * as schema from "../../database/schema";
@@ -55,9 +63,8 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export const name = "bridge" as const;
 
-export const EVMNetwork = ["BASE"] as const;
-export const Network = [...EVMNetwork, "SOLANA", "STELLAR", "TRON"] as const;
-export const OfframpNetwork = ["BASE", "SOLANA", "STELLAR", "TRON"];
+export const evmNetworks = ["BASE"] as const;
+export const networks = [...evmNetworks, "SOLANA", "STELLAR", "TRON"] as const;
 
 export default function bridge(key: string, url: string) {
   return {
@@ -376,7 +383,7 @@ export default function bridge(key: string, url: string) {
           ({
             addressValid: beneficiary_address_valid ?? undefined,
             bankName: bank_name ?? undefined,
-            currency: parse(picklist(FiatCurrency), FiatByBridgeCurrency[currency]),
+            currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[currency]),
             id,
             ownerName: account_owner_name,
           }) satisfies InferOutput<typeof ExternalAccount>,
@@ -397,16 +404,16 @@ export default function bridge(key: string, url: string) {
     customerId: string,
     account: string,
     externalAccountId: string,
-    currency: (typeof FiatCurrency)[number],
+    currency: (typeof fiatCurrencies)[number],
     rail?: "ach" | "wire",
     reference?: string,
   ) {
-    const supportedChain = Supported[chain.id];
+    const supportedChain = supportedChains[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
     }
-    const paymentRail = rail ?? PaymentRailByBridgeCurrency[CurrencyToBridge[currency]];
+    const paymentRail = rail ?? paymentRailByBridgeCurrency[currencyToBridge[currency]];
     if (!paymentRail) throw new Error("not available currency");
     return await createTransfer(
       {
@@ -414,7 +421,7 @@ export default function bridge(key: string, url: string) {
         client_reference_id: account,
         source: { currency: "usdc", payment_rail: supportedChain },
         destination: {
-          currency: CurrencyToBridge[currency],
+          currency: currencyToBridge[currency],
           payment_rail: paymentRail,
           external_account_id: externalAccountId,
           ach_reference: paymentRail === "ach" ? reference : undefined,
@@ -474,19 +481,19 @@ export default function bridge(key: string, url: string) {
   }
   async function getCryptoDepositDetails(
     currency: "USDC" | "USDT",
-    network: (typeof Network)[number],
+    network: (typeof networks)[number],
     account: string,
     customer: InferOutput<typeof CustomerResponse>,
   ) {
-    const supportedChainId = Supported[chain.id];
+    const supportedChainId = supportedChains[chain.id];
     if (!supportedChainId) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
     }
     if (customer.status !== "active") throw new Error("not active customer");
 
-    const paymentRail = NetworkToCryptoPaymentRail[network];
-    if (network === nativeNetwork[supportedChainId].network || !CurrencyByPaymentRail[paymentRail].includes(currency)) {
+    const paymentRail = networkToCryptoPaymentRail[network];
+    if (network === nativeNetwork[supportedChainId].network || !currencyByPaymentRail[paymentRail].includes(currency)) {
       throw new Error("not supported");
     }
 
@@ -494,7 +501,7 @@ export default function bridge(key: string, url: string) {
     let liquidationAddress = liquidationAddresses.find(
       ({ chain: bridgeChain, currency: bridgeCurrency, destination_payment_rail }) =>
         bridgeChain === paymentRail &&
-        CurrencyToBridge[currency] === bridgeCurrency &&
+        currencyToBridge[currency] === bridgeCurrency &&
         destination_payment_rail === supportedChainId,
     );
 
@@ -504,7 +511,7 @@ export default function bridge(key: string, url: string) {
         destination_address: account,
         destination_currency: "usdc",
         destination_payment_rail: supportedChainId,
-        currency: CurrencyToBridge[currency],
+        currency: currencyToBridge[currency],
         chain: paymentRail,
       }),
     );
@@ -512,26 +519,26 @@ export default function bridge(key: string, url: string) {
     return getDepositDetailsFromLiquidationAddress(
       liquidationAddress,
       account,
-      paymentRail === "evm" ? parse(picklist(EVMNetwork), network) : undefined,
+      paymentRail === "evm" ? parse(picklist(evmNetworks), network) : undefined,
     );
   }
   async function getCryptoOfframpDepositDetails(
     currency: "USDC" | "USDT",
-    network: (typeof Network)[number],
+    network: (typeof networks)[number],
     toAddress: string,
     account: Address,
     customer: InferOutput<typeof CustomerResponse>,
     memo?: string,
   ) {
     if (customer.status !== "active") throw new Error("not active customer");
-    const supportedChain = Supported[chain.id];
+    const supportedChain = supportedChains[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
     }
 
-    const paymentRail = parse(picklist(["solana", "stellar", "tron", "base"]), NetworkToOfframpRail[network]);
-    if (network === nativeNetwork[supportedChain].network || !CurrencyByPaymentRail[paymentRail].includes(currency)) {
+    const paymentRail = parse(picklist(["solana", "stellar", "tron", "base"]), networkToOfframpRail[network]);
+    if (network === nativeNetwork[supportedChain].network || !currencyByPaymentRail[paymentRail].includes(currency)) {
       throw new Error("not supported");
     }
 
@@ -541,7 +548,7 @@ export default function bridge(key: string, url: string) {
         client_reference_id: account,
         source: { currency: "usdc", payment_rail: supportedChain },
         destination: {
-          currency: CurrencyToBridge[currency],
+          currency: currencyToBridge[currency],
           payment_rail: paymentRail,
           to_address: toAddress,
           blockchain_memo: memo,
@@ -582,11 +589,11 @@ export default function bridge(key: string, url: string) {
     );
   }
   async function getDepositDetails(
-    currency: (typeof FiatCurrency)[number],
+    currency: (typeof fiatCurrencies)[number],
     account: string,
     customer: InferOutput<typeof CustomerResponse>,
   ) {
-    const supportedChainId = Supported[chain.id];
+    const supportedChainId = supportedChains[chain.id];
     if (!supportedChainId) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
@@ -600,13 +607,13 @@ export default function bridge(key: string, url: string) {
     const virtualAccounts = await getVirtualAccounts(customer.id);
     let virtualAccount = virtualAccounts.find(
       ({ destination, source_deposit_instructions, status }) =>
-        source_deposit_instructions.currency === CurrencyToBridge[currency] &&
+        source_deposit_instructions.currency === currencyToBridge[currency] &&
         destination.payment_rail === supportedChainId &&
         status === "activated",
     );
 
     virtualAccount ??= await createVirtualAccount(customer.id, {
-      source: { currency: CurrencyToBridge[currency] },
+      source: { currency: currencyToBridge[currency] },
       developer_fee_percentage: "0.0",
       destination: { currency: "usdc", payment_rail: supportedChainId, address: account },
       travel_rule_data: {
@@ -624,7 +631,7 @@ export default function bridge(key: string, url: string) {
   function getDepositDetailsFromLiquidationAddress(
     liquidationAddress: InferOutput<typeof LiquidationAddress>,
     account: string,
-    evmNetwork?: (typeof EVMNetwork)[number],
+    evmNetwork?: (typeof evmNetworks)[number],
   ) {
     if (liquidationAddress.destination_address.toLowerCase() !== account.toLowerCase()) {
       throw new Error("invalid destination account");
@@ -780,7 +787,7 @@ export default function bridge(key: string, url: string) {
   async function getKYCLink(
     customerId: string,
     redirectUri?: string,
-    endorsement?: (typeof Endorsements)[number],
+    endorsement?: (typeof endorsementTypes)[number],
     dedicated?: boolean,
   ) {
     const query = new URLSearchParams();
@@ -832,10 +839,10 @@ export default function bridge(key: string, url: string) {
     externalAccountId: string,
     account: string,
     customer: InferOutput<typeof CustomerResponse>,
-    currency: (typeof SupportedCurrency)[number],
+    currency: (typeof supportedCurrencies)[number],
   ) {
     if (customer.status !== "active") throw new Error("not active customer");
-    const supportedChain = Supported[chain.id];
+    const supportedChain = supportedChains[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
@@ -843,10 +850,10 @@ export default function bridge(key: string, url: string) {
 
     const externalAccount = await getExternalAccount(customer.id, externalAccountId);
     if (!externalAccount) throw new Error("external account not found");
-    if (externalAccount.currency !== CurrencyToBridge[currency]) {
+    if (externalAccount.currency !== currencyToBridge[currency]) {
       throw new Error("external account currency mismatch");
     }
-    const paymentRail = PaymentRailByBridgeCurrency[externalAccount.currency];
+    const paymentRail = paymentRailByBridgeCurrency[externalAccount.currency];
     if (!paymentRail) throw new Error("external account not supported");
     const templates = await getStaticTemplates(customer.id);
     const transfer = templates.find(
@@ -889,7 +896,7 @@ export default function bridge(key: string, url: string) {
     },
     persona: ReturnType<typeof createPersona>,
   ) {
-    const supportedChain = Supported[chain.id];
+    const supportedChain = supportedChains[chain.id];
     if (!supportedChain) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
@@ -900,7 +907,7 @@ export default function bridge(key: string, url: string) {
 
     const currencies = {
       onramp: [
-        ...EVMNetwork.map((network) => ({ currency: "USDC" as const, network })),
+        ...evmNetworks.map((network) => ({ currency: "USDC" as const, network })),
         { currency: "USDC" as const, network: "SOLANA" as const },
         { currency: "USDC" as const, network: "STELLAR" as const },
         { currency: "USDT" as const, network: "TRON" as const },
@@ -931,10 +938,10 @@ export default function bridge(key: string, url: string) {
           return {
             status: "ONBOARDING" as const,
             onramp: {
-              currencies: [...currencies.onramp, ...CurrencyByEndorsement.base.currencies],
+              currencies: [...currencies.onramp, ...currencyByEndorsement.base.currencies],
             },
             offramp: {
-              currencies: [...currencies.offramp, ...CurrencyByEndorsement.base.currencies],
+              currencies: [...currencies.offramp, ...currencyByEndorsement.base.currencies],
             },
             kycLink: await maybeKYCLink(
               bridgeUser,
@@ -954,8 +961,8 @@ export default function bridge(key: string, url: string) {
           ) {
             return {
               status: "ONBOARDING" as const,
-              onramp: { currencies: [...currencies.onramp, ...CurrencyByEndorsement.base.currencies] },
-              offramp: { currencies: [...currencies.offramp, ...CurrencyByEndorsement.base.currencies] },
+              onramp: { currencies: [...currencies.onramp, ...currencyByEndorsement.base.currencies] },
+              offramp: { currencies: [...currencies.offramp, ...currencyByEndorsement.base.currencies] },
               kycLink: await maybeKYCLink(
                 bridgeUser,
                 (() => {
@@ -1082,13 +1089,13 @@ export default function bridge(key: string, url: string) {
         onramp: {
           currencies: [
             ...currencies.onramp,
-            ...BusinessEndorsements.flatMap((endorsement) => CurrencyByEndorsement[endorsement].currencies),
+            ...businessEndorsements.flatMap((endorsement) => currencyByEndorsement[endorsement].currencies),
           ],
         },
         offramp: {
           currencies: [
             ...currencies.offramp,
-            ...BusinessEndorsements.flatMap((endorsement) => CurrencyByEndorsement[endorsement].currencies),
+            ...businessEndorsements.flatMap((endorsement) => currencyByEndorsement[endorsement].currencies),
           ],
         },
       };
@@ -1098,20 +1105,20 @@ export default function bridge(key: string, url: string) {
       data: [account],
     } = await persona.getUnknownAccount(params.credentialId);
     if (!account) throw new Error("no persona account");
-    if (account.attributes["country-code"] && Denylist.has(account.attributes["country-code"])) {
+    if (account.attributes["country-code"] && denylist.has(account.attributes["country-code"])) {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
     if (account.attributes.fields?.bridge_enable?.value !== true) {
       return {
         status: "ONBOARDING" as const,
-        onramp: { currencies: [...currencies.onramp, ...CurrencyByEndorsement.base.currencies] },
-        offramp: { currencies: [...currencies.offramp, ...CurrencyByEndorsement.base.currencies] },
+        onramp: { currencies: [...currencies.onramp, ...currencyByEndorsement.base.currencies] },
+        offramp: { currencies: [...currencies.offramp, ...currencyByEndorsement.base.currencies] },
       };
     }
 
-    const result = safeParse(Persona.BridgeAccount, account);
-    if (!result.success && !result.issues.every((issue) => Persona.isMissingOrNull(issue))) {
-      Persona.throwInvalid(result.issues);
+    const result = safeParse(BridgeAccount, account);
+    if (!result.success && !result.issues.every((issue) => isMissingOrNull(issue))) {
+      throwInvalid(result.issues);
     }
     const countryCode = account.attributes["country-code"];
     if (countryCode && !alpha2ToAlpha3(countryCode)) throw new Error("no country alpha3");
@@ -1145,11 +1152,11 @@ export default function bridge(key: string, url: string) {
       },
     };
   }
-  async function getQuote(from: "USD", to: (typeof QuoteCurrency)[number]) {
+  async function getQuote(from: "USD", to: (typeof quoteCurrencies)[number]) {
     if (["USDC", "USD"].includes(to)) return { buyRate: "1.0", sellRate: "1.0" };
     const quote = await request(
       Quote,
-      `/exchange_rates?from=${CurrencyToBridge[from]}&to=${CurrencyToBridge[to]}`,
+      `/exchange_rates?from=${currencyToBridge[from]}&to=${currencyToBridge[to]}`,
       {},
       undefined,
       "GET",
@@ -1280,14 +1287,14 @@ export default function bridge(key: string, url: string) {
       accounts.push(...page.data);
     }
     return accounts.flatMap((account) => {
-      const currency = FiatByBridgeCurrency[account.currency];
+      const currency = fiatByBridgeCurrency[account.currency];
       if (!currency) return [];
       if (!account.active) return [];
       if (
         !templates.some(
           ({ destination, source, state }) =>
             destination.external_account_id === account.id &&
-            source.payment_rail === Supported[chain.id] &&
+            source.payment_rail === supportedChains[chain.id] &&
             source.currency === "usdc" &&
             state !== "canceled",
         )
@@ -1369,17 +1376,17 @@ export default function bridge(key: string, url: string) {
   ) {
     if (params.customerId) throw new Error("already onboarded");
 
-    if (!Supported[chain.id]) {
+    if (!supportedChains[chain.id]) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
       throw new Error("not supported chain id");
     }
-    if (params.accountType !== (Supported[chain.id] === "base" ? "business" : "consumer")) {
+    if (params.accountType !== (supportedChains[chain.id] === "base" ? "business" : "consumer")) {
       throw new Error("not supported account type");
     }
 
     switch (params.accountType) {
       case "business": {
-        const inquiry = await persona.getInquiry(params.credentialId, Persona.BUSINESS_TEMPLATE);
+        const inquiry = await persona.getInquiry(params.credentialId, BUSINESS_TEMPLATE);
         if (!inquiry) throw new BusinessApplicationError("business inquiry not started", "not started");
         if (inquiry.attributes["reference-id"] !== params.credentialId)
           throw new BusinessApplicationError("business inquiry does not match credential", "bad request");
@@ -1409,7 +1416,7 @@ export default function bridge(key: string, url: string) {
             business_legal_name: profile["business-name"],
             client_reference_id: params.credentialId,
             email: profile["primary-contact-email"],
-            endorsements: [...BusinessEndorsements],
+            endorsements: [...businessEndorsements],
             signed_agreement_id: params.acceptedTermsId,
             type: "business",
           },
@@ -1423,15 +1430,12 @@ export default function bridge(key: string, url: string) {
       }
       case "consumer": {
         const personaAccount = await persona.getAccount(params.credentialId, "bridge").catch(async (error: unknown) => {
-          if (
-            error instanceof ValiError &&
-            error.issues.every((issue: BaseIssue<unknown>) => Persona.isMissingOrNull(issue))
-          ) {
+          if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
             const {
               data: [account],
             } = await persona.getUnknownAccount(params.credentialId);
             const countryCode = account?.attributes["country-code"];
-            if (countryCode && Denylist.has(countryCode)) throw new Error("denylisted country");
+            if (countryCode && denylist.has(countryCode)) throw new Error("denylisted country");
             if (account?.attributes.fields?.bridge_enable?.value !== true) {
               throw new Error("not enabled", { cause: "missing fields" });
             }
@@ -1442,7 +1446,7 @@ export default function bridge(key: string, url: string) {
         if (!personaAccount) throw new Error("no persona account");
 
         const countryCode = personaAccount.attributes["country-code"];
-        if (Denylist.has(countryCode)) {
+        if (denylist.has(countryCode)) {
           captureException(new Error("bridge denylisted country"), {
             contexts: { bridge: { credentialId: params.credentialId, countryCode } },
             level: "warning",
@@ -1461,7 +1465,7 @@ export default function bridge(key: string, url: string) {
         const validDocument = persona.getDocumentForBridge(personaAccount.attributes.fields.documents.value);
         if (!validDocument) throw new Error("no document");
 
-        const endorsements: (typeof Endorsements)[number][] = ["base", "sepa"];
+        const endorsements: (typeof endorsementTypes)[number][] = ["base", "sepa"];
         if (countryCode === "MX") endorsements.push("spei");
         if (countryCode === "BR") endorsements.push("pix_offramp", "pix_onramp");
         if (countryCode === "GB") endorsements.push("faster_payments");
@@ -1482,11 +1486,11 @@ export default function bridge(key: string, url: string) {
               )
             : undefined,
         ]);
-        const idClass = safeParse(picklist(Persona.IdentificationClasses), validDocument.id_class.value);
+        const idClass = safeParse(picklist(identificationClasses), validDocument.id_class.value);
         const bridgeIdType =
           idClass.success &&
-          (Persona.IssuerIdClassToBridge[validDocument.id_issuing_country.value]?.[idClass.output] ??
-            Persona.IdClassToBridge[idClass.output]);
+          (issuerIdClassToBridge[validDocument.id_issuing_country.value]?.[idClass.output] ??
+            idClassToBridge[idClass.output]);
         if (!bridgeIdType) throw new Error("not found identification class");
         const country = alpha2ToAlpha3(countryCode);
         if (!country) throw new Error("no country alpha3");
@@ -1658,7 +1662,7 @@ export default function bridge(key: string, url: string) {
       return {
         addressValid: externalAccount.beneficiary_address_valid ?? undefined,
         bankName: externalAccount.bank_name ?? undefined,
-        currency: parse(picklist(FiatCurrency), FiatByBridgeCurrency[externalAccount.currency]),
+        currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[externalAccount.currency]),
         id: externalAccount.id,
         ownerName: externalAccount.account_owner_name,
       } satisfies InferOutput<typeof ExternalAccount>;
@@ -1671,8 +1675,8 @@ export default function bridge(key: string, url: string) {
   }
 }
 
-const PaymentRailByBridgeCurrency: Partial<
-  Record<(typeof BridgeCurrency)[number], (typeof TransferPaymentRail)[number]>
+const paymentRailByBridgeCurrency: Partial<
+  Record<(typeof bridgeCurrencies)[number], (typeof transferPaymentRails)[number]>
 > = {
   usd: "ach",
   eur: "sepa",
@@ -1689,20 +1693,20 @@ const issues = new Set([
   "place_of_birth_missing",
 ]);
 
-const Denylist = new Set(["ID"]);
-const Endorsements = ["base", "faster_payments", "pix", "pix_offramp", "pix_onramp", "sepa", "spei"] as const; // cspell:ignore spei, sepa
+const denylist = new Set(["ID"]);
+const endorsementTypes = ["base", "faster_payments", "pix", "pix_offramp", "pix_onramp", "sepa", "spei"] as const; // cspell:ignore spei, sepa
 
-const BusinessEndorsements = ["base", "sepa"] as const;
+const businessEndorsements = ["base", "sepa"] as const;
 
-export const BridgeCurrency = ["brl", "eur", "gbp", "mxn", "usd", "usdc", "usdt"] as const;
+export const bridgeCurrencies = ["brl", "eur", "gbp", "mxn", "usd", "usdc", "usdt"] as const;
 
-const VirtualAccountStatus = ["activated", "deactivated"] as const;
+const virtualAccountStatuses = ["activated", "deactivated"] as const;
 
-export const FiatCurrency = ["BRL", "EUR", "GBP", "MXN", "USD"] as const;
-export const CryptoCurrency = ["USDT", "USDC"] as const;
-export const SupportedCurrency = [...FiatCurrency, ...CryptoCurrency] as const;
+export const fiatCurrencies = ["BRL", "EUR", "GBP", "MXN", "USD"] as const;
+export const cryptoCurrencies = ["USDT", "USDC"] as const;
+export const supportedCurrencies = [...fiatCurrencies, ...cryptoCurrencies] as const;
 
-export const QuoteCurrency = [
+export const quoteCurrencies = [
   "BRL",
   "EUR",
   "GBP",
@@ -1710,9 +1714,9 @@ export const QuoteCurrency = [
   "USD",
   "USDC",
   "USDT",
-] as const satisfies readonly (typeof SupportedCurrency)[number][];
+] as const satisfies readonly (typeof supportedCurrencies)[number][];
 
-const CurrencyToBridge: Record<(typeof SupportedCurrency)[number], (typeof BridgeCurrency)[number]> = {
+const currencyToBridge: Record<(typeof supportedCurrencies)[number], (typeof bridgeCurrencies)[number]> = {
   BRL: "brl",
   EUR: "eur",
   GBP: "gbp",
@@ -1722,9 +1726,9 @@ const CurrencyToBridge: Record<(typeof SupportedCurrency)[number], (typeof Bridg
   USDT: "usdt",
 } as const;
 
-export const CurrencyByEndorsement: Record<
-  (typeof Endorsements)[number],
-  { currencies: (typeof FiatCurrency)[number][]; only?: "offramp" | "onramp" }
+export const currencyByEndorsement: Record<
+  (typeof endorsementTypes)[number],
+  { currencies: (typeof fiatCurrencies)[number][]; only?: "offramp" | "onramp" }
 > = {
   base: { currencies: ["USD"] },
   faster_payments: { currencies: ["GBP"] },
@@ -1735,15 +1739,15 @@ export const CurrencyByEndorsement: Record<
   spei: { currencies: ["MXN"] },
 };
 
-function fiat(endorsement: (typeof Endorsements)[number], ramp: "offramp" | "onramp") {
-  const { currencies, only } = CurrencyByEndorsement[endorsement];
+function fiat(endorsement: (typeof endorsementTypes)[number], ramp: "offramp" | "onramp") {
+  const { currencies, only } = currencyByEndorsement[endorsement];
   return only && only !== ramp ? [] : currencies;
 }
 
-export const CryptoPaymentRail = ["evm", "solana", "stellar", "tron", "base"] as const;
-export const BridgeChain = ["base", "optimism"] as const;
+export const cryptoPaymentRails = ["evm", "solana", "stellar", "tron", "base"] as const;
+export const bridgeChains = ["base", "optimism"] as const;
 
-const CurrencyByPaymentRail: Record<(typeof CryptoPaymentRail)[number], (typeof CryptoCurrency)[number][]> = {
+const currencyByPaymentRail: Record<(typeof cryptoPaymentRails)[number], (typeof cryptoCurrencies)[number][]> = {
   base: ["USDC"],
   evm: ["USDC"],
   solana: ["USDC"],
@@ -1751,21 +1755,21 @@ const CurrencyByPaymentRail: Record<(typeof CryptoPaymentRail)[number], (typeof 
   tron: ["USDT"],
 };
 
-const NetworkToCryptoPaymentRail: Record<(typeof Network)[number], (typeof CryptoPaymentRail)[number]> = {
+const networkToCryptoPaymentRail: Record<(typeof networks)[number], (typeof cryptoPaymentRails)[number]> = {
   BASE: "evm",
   SOLANA: "solana",
   STELLAR: "stellar",
   TRON: "tron",
 } as const;
 
-const NetworkToOfframpRail: Record<(typeof OfframpNetwork)[number], (typeof CryptoPaymentRail)[number]> = {
+const networkToOfframpRail: Record<(typeof networks)[number], (typeof cryptoPaymentRails)[number]> = {
   BASE: "base",
   SOLANA: "solana",
   STELLAR: "stellar",
   TRON: "tron",
 } as const;
 
-const Supported: Record<number, (typeof BridgeChain)[number]> = {
+const supportedChains: Record<number, (typeof bridgeChains)[number]> = {
   [base.id]: "base",
   [baseSepolia.id]: "base",
   [optimism.id]: "optimism",
@@ -1775,9 +1779,9 @@ const Supported: Record<number, (typeof BridgeChain)[number]> = {
 const nativeNetwork = {
   base: { network: "BASE", displayName: "Base" },
   optimism: { network: "OPTIMISM", displayName: "Optimism" },
-} as const satisfies Record<(typeof BridgeChain)[number], { displayName: string; network: string }>;
+} as const satisfies Record<(typeof bridgeChains)[number], { displayName: string; network: string }>;
 
-export const TINType = [
+export const tinTypes = [
   "drivers_license",
   "matriculate_id",
   "military_id",
@@ -1925,7 +1929,7 @@ export const TINType = [
   "y_tunnus", // cspell:ignore y_tunnus
 ] as const;
 
-const CustomerStatus = [
+const customerStatuses = [
   "awaiting_questionnaire",
   "awaiting_ubo",
   "under_review",
@@ -1937,14 +1941,14 @@ const CustomerStatus = [
   "active",
 ] as const;
 
-const AdditionalRequirements = [
+const additionalRequirements = [
   "kyc_with_proof_of_address",
   "tos_v2_acceptance",
   "tos_acceptance",
   "kyc_approval",
 ] as const;
 
-const EndorsementStatus = ["incomplete", "approved", "revoked"] as const;
+const endorsementStatuses = ["incomplete", "approved", "revoked"] as const;
 
 const Quote = object({ midmarket_rate: string(), buy_rate: string(), sell_rate: string() }); // cspell:ignore midmarket
 
@@ -1953,13 +1957,13 @@ const AgreementLinkResponse = object({ url: string() });
 const CustomerResponse = object({
   id: string(),
   email: string(),
-  status: picklist(CustomerStatus),
+  status: picklist(customerStatuses),
   endorsements: pipe(
     array(
       object({
         name: string(),
-        status: picklist(EndorsementStatus),
-        additional_requirements: optional(array(picklist(AdditionalRequirements))),
+        status: picklist(endorsementStatuses),
+        additional_requirements: optional(array(picklist(additionalRequirements))),
         requirements: object({
           complete: array(union([string(), unknown()])),
           pending: array(union([string(), unknown()])),
@@ -1987,7 +1991,7 @@ const CustomerResponse = object({
     ),
     transform((endorsements) =>
       endorsements.flatMap((endorsement) => {
-        const parsed = safeParse(picklist(Endorsements), endorsement.name);
+        const parsed = safeParse(picklist(endorsementTypes), endorsement.name);
         if (parsed.success) return [{ ...endorsement, name: parsed.output }];
         captureException(new Error("unknown bridge endorsement"), {
           contexts: { bridge: { endorsement: endorsement.name } },
@@ -2009,7 +2013,7 @@ const IdentityDocument = object({
 });
 
 const TIN = object({
-  type: picklist(TINType),
+  type: picklist(tinTypes),
   number: string(),
   issuing_country: string(),
 });
@@ -2048,29 +2052,29 @@ const CreateCustomer = variant("type", [
     signed_agreement_id: string(),
     nationality: string(),
     identifying_information: array(union([IdentityDocument, TIN])),
-    endorsements: optional(array(picklist(Endorsements))),
+    endorsements: optional(array(picklist(endorsementTypes))),
   }),
   object({
     type: literal("business"),
     business_legal_name: string(),
     client_reference_id: string(),
     email: string(),
-    endorsements: array(picklist(Endorsements)),
+    endorsements: array(picklist(endorsementTypes)),
     signed_agreement_id: string(),
   }),
 ]);
 
-const NewCustomer = object({ status: picklist(CustomerStatus), id: string() });
+const NewCustomer = object({ status: picklist(customerStatuses), id: string() });
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const CreateVirtualAccount = object({
   developer_fee_percentage: optional(string()),
   source: object({
-    currency: picklist(BridgeCurrency),
+    currency: picklist(bridgeCurrencies),
   }),
   destination: object({
     currency: picklist(["usdc"]),
-    payment_rail: picklist(BridgeChain),
+    payment_rail: picklist(bridgeChains),
     address: Address,
   }),
   travel_rule_data: object({
@@ -2084,16 +2088,16 @@ const CreateVirtualAccount = object({
 
 const VirtualAccount = object({
   id: string(),
-  status: picklist(VirtualAccountStatus),
+  status: picklist(virtualAccountStatuses),
   developer_fee_percentage: optional(string()),
   source_deposit_instructions: variant("currency", [
     object({
-      currency: literal("brl" as const satisfies (typeof BridgeCurrency)[number]),
+      currency: literal("brl" as const satisfies (typeof bridgeCurrencies)[number]),
       account_holder_name: string(),
       br_code: string(),
     }),
     object({
-      currency: literal("usd" as const satisfies (typeof BridgeCurrency)[number]),
+      currency: literal("usd" as const satisfies (typeof bridgeCurrencies)[number]),
       bank_name: string(),
       bank_address: string(),
       bank_routing_number: string(),
@@ -2102,7 +2106,7 @@ const VirtualAccount = object({
       bank_beneficiary_address: string(),
     }),
     object({
-      currency: literal("eur" as const satisfies (typeof BridgeCurrency)[number]),
+      currency: literal("eur" as const satisfies (typeof bridgeCurrencies)[number]),
       bank_name: string(),
       bank_address: string(),
       account_holder_name: string(),
@@ -2110,12 +2114,12 @@ const VirtualAccount = object({
       bic: string(),
     }),
     object({
-      currency: literal("mxn" as const satisfies (typeof BridgeCurrency)[number]),
+      currency: literal("mxn" as const satisfies (typeof bridgeCurrencies)[number]),
       account_holder_name: string(),
       clabe: string(), // cspell:ignore clabe
     }),
     object({
-      currency: literal("gbp" as const satisfies (typeof BridgeCurrency)[number]),
+      currency: literal("gbp" as const satisfies (typeof bridgeCurrencies)[number]),
       account_number: string(),
       sort_code: string(),
       account_holder_name: string(),
@@ -2134,8 +2138,8 @@ const VirtualAccountEvents = object({ data: array(object({ type: string() })) })
 
 const CreateLiquidationAddress = object({
   currency: picklist(["usdc", "usdt"]),
-  chain: picklist([...CryptoPaymentRail]),
-  destination_payment_rail: picklist(BridgeChain),
+  chain: picklist([...cryptoPaymentRails]),
+  destination_payment_rail: picklist(bridgeChains),
   destination_currency: picklist(["usdc"]),
   destination_address: Address,
 });
@@ -2143,7 +2147,7 @@ const CreateLiquidationAddress = object({
 const LiquidationAddress = object({
   id: string(),
   currency: picklist(["usdc", "usdt", "any"]),
-  chain: picklist([...CryptoPaymentRail]),
+  chain: picklist([...cryptoPaymentRails]),
   address: string(),
   destination_address: Address,
   destination_payment_rail: string(),
@@ -2531,7 +2535,7 @@ const BridgeExternalAccount = object({
   id: string(),
   customer_id: string(),
   account_type: string(),
-  currency: picklist(BridgeCurrency),
+  currency: picklist(bridgeCurrencies),
   account_owner_name: string(),
   bank_name: nullish(string()),
   active: boolean(),
@@ -2545,12 +2549,12 @@ export const ExternalAccountId = pipe(string(), regex(/^[\w-]+$/));
 export const ExternalAccount = object({
   addressValid: optional(boolean()),
   bankName: optional(string()),
-  currency: picklist(FiatCurrency),
+  currency: picklist(fiatCurrencies),
   id: string(),
   ownerName: string(),
 });
 
-const FiatByBridgeCurrency: Partial<Record<(typeof BridgeCurrency)[number], (typeof FiatCurrency)[number]>> = {
+const fiatByBridgeCurrency: Partial<Record<(typeof bridgeCurrencies)[number], (typeof fiatCurrencies)[number]>> = {
   brl: "BRL",
   eur: "EUR",
   gbp: "GBP",
@@ -2558,7 +2562,7 @@ const FiatByBridgeCurrency: Partial<Record<(typeof BridgeCurrency)[number], (typ
   usd: "USD",
 };
 
-const TransferCurrency = [
+const transferCurrencies = [
   "brl",
   "cop",
   "dai",
@@ -2573,7 +2577,7 @@ const TransferCurrency = [
   "usdt",
 ] as const;
 
-const TransferPaymentRail = [
+const transferPaymentRails = [
   "ach",
   "ach_push",
   "ach_same_day",
@@ -2615,14 +2619,14 @@ const CreateTransfer = object({
     }),
   ),
   source: object({
-    currency: picklist(TransferCurrency),
-    payment_rail: picklist(TransferPaymentRail),
+    currency: picklist(transferCurrencies),
+    payment_rail: picklist(transferPaymentRails),
     from_address: optional(Address),
     bridge_wallet_id: optional(string()),
   }),
   destination: object({
-    currency: picklist(TransferCurrency),
-    payment_rail: picklist(TransferPaymentRail),
+    currency: picklist(transferCurrencies),
+    payment_rail: picklist(transferPaymentRails),
     external_account_id: optional(string()),
     bridge_wallet_id: optional(string()),
     to_address: optional(string()),
@@ -2643,21 +2647,21 @@ const Transfer = object({
   client_reference_id: optional(string()),
   state: string(),
   amount: nullish(string()),
-  currency: optional(picklist(TransferCurrency)),
+  currency: optional(picklist(transferCurrencies)),
   developer_fee: optional(string()),
   developer_fee_percent: optional(string()),
   on_behalf_of: string(),
   source: object({
-    payment_rail: picklist(TransferPaymentRail),
-    currency: picklist(TransferCurrency),
+    payment_rail: picklist(transferPaymentRails),
+    currency: picklist(transferCurrencies),
     from_address: nullish(string()),
   }),
   destination: object({
     ach_reference: nullish(string()),
     blockchain_memo: nullish(string()),
-    currency: picklist(TransferCurrency),
+    currency: picklist(transferCurrencies),
     external_account_id: nullish(string()),
-    payment_rail: picklist(TransferPaymentRail),
+    payment_rail: picklist(transferPaymentRails),
     reference: nullish(string()),
     sepa_reference: nullish(string()),
     spei_reference: nullish(string()),
@@ -2665,8 +2669,8 @@ const Transfer = object({
     wire_message: nullish(string()),
   }),
   source_deposit_instructions: object({
-    payment_rail: picklist(TransferPaymentRail),
-    currency: picklist(TransferCurrency),
+    payment_rail: picklist(transferPaymentRails),
+    currency: picklist(transferCurrencies),
     from_address: nullish(string()),
     to_address: nullish(string()),
   }),

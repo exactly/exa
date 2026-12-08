@@ -9,7 +9,18 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import domain from "@exactly/common/domain";
 
 import appOrigin from "../../utils/appOrigin";
-import createPersona, * as Persona from "../../utils/persona";
+import createPersona, {
+  BridgeAccount,
+  BUSINESS_TEMPLATE,
+  CARD_LIMIT_TEMPLATE,
+  getAllowedMantecaIds,
+  isMissingOrNull,
+  MANTECA_TEMPLATE_EXTRA_FIELDS,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
+  PANDA_TEMPLATE,
+  parseAccount,
+  type AccountScope,
+} from "../../utils/persona";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
 
@@ -23,7 +34,7 @@ vi.mock("../../utils/pax");
 vi.mock("@sentry/core", { spy: true });
 vi.mock("@sentry/node", { spy: true });
 
-const persona = { ...Persona, ...createPersona("persona", "https://persona.test") };
+const persona = createPersona("persona", "https://persona.test");
 
 describe("is missing or null util", () => {
   const schema = object({
@@ -66,7 +77,7 @@ describe("is missing or null util", () => {
 
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(true);
+    expect(issue && isMissingOrNull(issue)).toBe(true);
   });
 
   it("returns false if field is not valid", () => {
@@ -83,7 +94,7 @@ describe("is missing or null util", () => {
 
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(false);
+    expect(issue && isMissingOrNull(issue)).toBe(false);
   });
 
   it("returns true if nested field is null or undefined", () => {
@@ -100,7 +111,7 @@ describe("is missing or null util", () => {
 
     expect(result.success).toBe(false);
     expect(result.issues?.length).toBe(1);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(true);
+    expect(issue && isMissingOrNull(issue)).toBe(true);
   });
 
   it("returns true if union is null or undefined", () => {
@@ -118,7 +129,7 @@ describe("is missing or null util", () => {
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
     expect(issue?.issues).toHaveLength(2);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(true);
+    expect(issue && isMissingOrNull(issue)).toBe(true);
   });
 
   it("returns true if union is defined but all sub issues are undefined or null", () => {
@@ -136,7 +147,7 @@ describe("is missing or null util", () => {
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
     expect(issue?.issues).toHaveLength(2);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(true);
+    expect(issue && isMissingOrNull(issue)).toBe(true);
   });
 
   it("returns false if union is defined and at least one sub issue is not undefined or null", () => {
@@ -154,7 +165,7 @@ describe("is missing or null util", () => {
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
     expect(issue?.issues).toHaveLength(2);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(false);
+    expect(issue && isMissingOrNull(issue)).toBe(false);
   });
 
   it("returns true if array is empty and min length is 1", () => {
@@ -171,7 +182,7 @@ describe("is missing or null util", () => {
 
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
-    expect(issue && persona.isMissingOrNull(issue)).toBe(true);
+    expect(issue && isMissingOrNull(issue)).toBe(true);
   });
 });
 
@@ -259,7 +270,7 @@ describe("getInquiry", () => {
     );
     fetchSpy.mockClear();
 
-    await expect(persona.getInquiry("reference-id", persona.BUSINESS_TEMPLATE)).resolves.toMatchObject({
+    await expect(persona.getInquiry("reference-id", BUSINESS_TEMPLATE)).resolves.toMatchObject({
       id: "inquiry-1",
     });
     expect(fetchSpy.mock.calls[0]?.[0]).toContain("filter[status]=approved");
@@ -277,14 +288,14 @@ describe("getInquiry", () => {
         }),
       );
 
-    await expect(persona.getInquiry("reference-id", persona.PANDA_TEMPLATE)).resolves.toStrictEqual({
+    await expect(persona.getInquiry("reference-id", PANDA_TEMPLATE)).resolves.toStrictEqual({
       id: "inquiry-2",
       type: "inquiry",
       attributes: { status: "pending", "reference-id": "reference-id" },
     });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy.mock.calls[1]?.[0]).toBe(
-      `https://persona.test/inquiries?page[size]=1&filter[reference-id]=reference-id&filter[inquiry-template-id]=${persona.PANDA_TEMPLATE}`,
+      `https://persona.test/inquiries?page[size]=1&filter[reference-id]=reference-id&filter[inquiry-template-id]=${PANDA_TEMPLATE}`,
     );
   });
 });
@@ -299,13 +310,13 @@ describe("getLatestInquiry", () => {
       }),
     );
 
-    await expect(persona.getLatestInquiry("reference-id", persona.PANDA_TEMPLATE)).resolves.toStrictEqual({
+    await expect(persona.getLatestInquiry("reference-id", PANDA_TEMPLATE)).resolves.toStrictEqual({
       id: "inquiry-1",
       type: "inquiry",
       attributes: { status: "created", "reference-id": "reference-id" },
     });
     expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
-      `https://persona.test/inquiries?page[size]=1&filter[reference-id]=reference-id&filter[inquiry-template-id]=${persona.PANDA_TEMPLATE}`,
+      `https://persona.test/inquiries?page[size]=1&filter[reference-id]=reference-id&filter[inquiry-template-id]=${PANDA_TEMPLATE}`,
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -313,7 +324,7 @@ describe("getLatestInquiry", () => {
   it("returns undefined without inquiries", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: [] }));
 
-    await expect(persona.getLatestInquiry("reference-id", persona.PANDA_TEMPLATE)).resolves.toBeUndefined();
+    await expect(persona.getLatestInquiry("reference-id", PANDA_TEMPLATE)).resolves.toBeUndefined();
   });
 });
 
@@ -327,12 +338,12 @@ describe("getFailedInquiries", () => {
       }),
     );
 
-    await expect(persona.getFailedInquiries("reference-id", persona.PANDA_TEMPLATE, 3)).resolves.toStrictEqual([
+    await expect(persona.getFailedInquiries("reference-id", PANDA_TEMPLATE, 3)).resolves.toStrictEqual([
       { id: "inquiry-1", type: "inquiry", attributes: { status: "failed", "reference-id": "reference-id" } },
     ]);
     expect(fetchSpy).toHaveBeenCalledOnce();
     expect(fetchSpy.mock.calls[0]?.[0]).toBe(
-      `https://persona.test/inquiries?page[size]=3&filter[reference-id]=reference-id&filter[inquiry-template-id]=${persona.PANDA_TEMPLATE}&filter[status]=failed`,
+      `https://persona.test/inquiries?page[size]=3&filter[reference-id]=reference-id&filter[inquiry-template-id]=${PANDA_TEMPLATE}&filter[status]=failed`,
     );
   });
 });
@@ -348,7 +359,7 @@ describe("evaluateAccount", () => {
   });
 
   it("throws when scope is not supported", async () => {
-    await expect(persona.evaluateAccount({ data: [] }, "invalid" as Persona.AccountScope)).rejects.toThrow(
+    await expect(persona.evaluateAccount({ data: [] }, "invalid" as AccountScope)).rejects.toThrow(
       "unhandled account scope: invalid",
     );
   });
@@ -357,13 +368,13 @@ describe("evaluateAccount", () => {
     it("returns panda template when account not found", async () => {
       const result = await persona.evaluateAccount({ data: [] }, "basic");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns panda template when all fields are missing", async () => {
       const result = await persona.evaluateAccount(emptyAccount, "basic");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns undefined when account exists and is valid", async () => {
@@ -389,13 +400,13 @@ describe("evaluateAccount", () => {
     it("returns panda template when account not found", async () => {
       const result = await persona.evaluateAccount({ data: [] }, "manteca");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns manteca template when account exists and id class is allowed", async () => {
       const result = await persona.evaluateAccount(basicAccount, "manteca");
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
     });
 
     it("throws when account exists but country is not allowed", async () => {
@@ -443,7 +454,7 @@ describe("evaluateAccount", () => {
     it("returns panda template when account exists but basic scope is not valid", async () => {
       const result = await persona.evaluateAccount(emptyAccount, "manteca");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns manteca template when new account has a id class that is not allowed", async () => {
@@ -476,7 +487,7 @@ describe("evaluateAccount", () => {
         "manteca",
       );
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+      expect(result).toBe(MANTECA_TEMPLATE_WITH_ID_CLASS);
     });
 
     it("returns manteca template when id document is missing photos", async () => {
@@ -494,7 +505,7 @@ describe("evaluateAccount", () => {
 
       const result = await persona.evaluateAccount(accountWithIdDocument, "manteca");
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+      expect(result).toBe(MANTECA_TEMPLATE_WITH_ID_CLASS);
     });
 
     it("returns manteca template extra fields when id document has both photos", async () => {
@@ -517,7 +528,7 @@ describe("evaluateAccount", () => {
 
       const result = await persona.evaluateAccount(accountWithIdDocument, "manteca");
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
     });
 
     it("returns manteca template extra fields when user has only pp document (no getDocument call)", async () => {
@@ -555,7 +566,7 @@ describe("evaluateAccount", () => {
         "manteca",
       );
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
     });
 
     it("returns manteca template extra fields when user has id and pp, id has both photos", async () => {
@@ -578,7 +589,7 @@ describe("evaluateAccount", () => {
 
       const result = await persona.evaluateAccount(accountWithIdAndPpDocuments, "manteca");
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
     });
 
     it("returns manteca template extra fields when user has id and pp, id missing photos (fallback to pp)", async () => {
@@ -596,7 +607,7 @@ describe("evaluateAccount", () => {
 
       const result = await persona.evaluateAccount(accountWithIdAndPpDocuments, "manteca");
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
     });
 
     it("returns manteca template extra fields when multiple same-class documents exist and latest is valid", async () => {
@@ -660,7 +671,7 @@ describe("evaluateAccount", () => {
         "manteca",
       );
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_EXTRA_FIELDS);
+      expect(result).toBe(MANTECA_TEMPLATE_EXTRA_FIELDS);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -763,13 +774,13 @@ describe("evaluateAccount", () => {
         "manteca",
       );
 
-      expect(result).toBe(persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+      expect(result).toBe(MANTECA_TEMPLATE_WITH_ID_CLASS);
     });
   });
 
   describe("business", () => {
     it("returns business template when account not found", async () => {
-      await expect(persona.evaluateAccount({ data: [] }, "business")).resolves.toBe(persona.BUSINESS_TEMPLATE);
+      await expect(persona.evaluateAccount({ data: [] }, "business")).resolves.toBe(BUSINESS_TEMPLATE);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
@@ -787,7 +798,7 @@ describe("evaluateAccount", () => {
       ).resolves.toBeUndefined();
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(fetchSpy.mock.calls[0]?.[0]).toContain(
-        `filter[account-id]=act_1&filter[inquiry-template-id]=${persona.BUSINESS_TEMPLATE}&filter[status]=approved`,
+        `filter[account-id]=act_1&filter[inquiry-template-id]=${BUSINESS_TEMPLATE}&filter[status]=approved`,
       );
     });
 
@@ -796,7 +807,7 @@ describe("evaluateAccount", () => {
 
       await expect(
         persona.evaluateAccount({ data: [{ id: "act_1", type: "account", attributes: {} }] }, "business"),
-      ).resolves.toBe(persona.BUSINESS_TEMPLATE);
+      ).resolves.toBe(BUSINESS_TEMPLATE);
       expect(fetchSpy).toHaveBeenCalledOnce();
     });
   });
@@ -805,13 +816,13 @@ describe("evaluateAccount", () => {
     it("returns panda template when account not found", async () => {
       const result = await persona.evaluateAccount({ data: [] }, "bridge");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns panda template when all fields are missing", async () => {
       const result = await persona.evaluateAccount(emptyAccount, "bridge");
 
-      expect(result).toBe(persona.PANDA_TEMPLATE);
+      expect(result).toBe(PANDA_TEMPLATE);
     });
 
     it("returns undefined when account has a supported document", async () => {
@@ -1169,7 +1180,7 @@ describe("getUnknownAccount", () => {
       data: [account],
     } = await persona.getUnknownAccount("ref_123");
 
-    expect(safeParse(Persona.BridgeAccount, account).success).toBe(true);
+    expect(safeParse(BridgeAccount, account).success).toBe(true);
   });
 });
 
@@ -1268,13 +1279,13 @@ describe("evaluateAccount cardLimit", () => {
   it("returns panda template when basic is not done", async () => {
     const result = await persona.evaluateAccount(emptyAccount, "cardLimit");
 
-    expect(result).toBe(persona.PANDA_TEMPLATE);
+    expect(result).toBe(PANDA_TEMPLATE);
   });
 
   it("returns card limit template when basic is done", async () => {
     const result = await persona.evaluateAccount(basicAccount, "cardLimit");
 
-    expect(result).toBe(persona.CARD_LIMIT_TEMPLATE);
+    expect(result).toBe(CARD_LIMIT_TEMPLATE);
   });
 });
 
@@ -1349,7 +1360,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns allowed ids for supported countries (AR)", () => {
-      const result = persona.getAllowedMantecaIds("AR");
+      const result = getAllowedMantecaIds("AR");
 
       expect(result).toBeDefined();
       expect(result).toHaveLength(2);
@@ -1358,7 +1369,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns allowed ids for supported countries (BR)", () => {
-      const result = persona.getAllowedMantecaIds("BR");
+      const result = getAllowedMantecaIds("BR");
 
       expect(result).toBeDefined();
       expect(result).toHaveLength(3);
@@ -1368,7 +1379,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns dl fallback for US in development mode", () => {
-      const result = persona.getAllowedMantecaIds("US");
+      const result = getAllowedMantecaIds("US");
 
       expect(result).toBeDefined();
       expect(result).toHaveLength(1);
@@ -1382,7 +1393,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns undefined for unsupported countries", () => {
-      const result = persona.getAllowedMantecaIds("XX");
+      const result = getAllowedMantecaIds("XX");
 
       expect(result).toBeUndefined();
     });
@@ -1394,7 +1405,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns allowed ids for supported countries (AR)", () => {
-      const result = persona.getAllowedMantecaIds("AR");
+      const result = getAllowedMantecaIds("AR");
 
       expect(result).toBeDefined();
       expect(result).toHaveLength(2);
@@ -1403,7 +1414,7 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns allowed ids for supported countries (BR)", () => {
-      const result = persona.getAllowedMantecaIds("BR");
+      const result = getAllowedMantecaIds("BR");
 
       expect(result).toBeDefined();
       expect(result).toHaveLength(3);
@@ -1411,19 +1422,19 @@ describe("getAllowedMantecaIds", () => {
     });
 
     it("returns undefined for US in production mode (no fallback)", () => {
-      const result = persona.getAllowedMantecaIds("US");
+      const result = getAllowedMantecaIds("US");
 
       expect(result).toBeUndefined();
     });
 
     it("returns undefined for invalid country code", () => {
-      const result = persona.getAllowedMantecaIds("XX");
+      const result = getAllowedMantecaIds("XX");
 
       expect(result).toBeUndefined();
     });
 
     it("returns undefined for country not listed", () => {
-      const result = persona.getAllowedMantecaIds("INVALID");
+      const result = getAllowedMantecaIds("INVALID");
 
       expect(result).toBeUndefined();
     });
@@ -2362,14 +2373,14 @@ const accountWithIdDocument = {
 
 describe("parseAccount", () => {
   it("returns undefined when data array is empty", () => {
-    expect(persona.parseAccount({ data: [] })).toBeUndefined();
+    expect(parseAccount({ data: [] })).toBeUndefined();
   });
 
   it("returns the first account when cardLimit scope matches", () => {
     const account = {
       data: [{ id: "cl-id", type: "account" as const, attributes: { fields: { card_limit_usd: { value: 5000 } } } }],
     };
-    const result = persona.parseAccount(account);
+    const result = parseAccount(account);
     expect(result?.id).toBe("cl-id");
     expect(result?.attributes.fields.card_limit_usd?.value).toBe(5000);
   });
@@ -2378,7 +2389,7 @@ describe("parseAccount", () => {
     { name: "null", documents: { value: null } },
     { name: "a null document id", documents: { value: [{ value: { id_document_id: { value: null } } }] } },
   ])("keeps the card limit when documents are $name", ({ documents }) => {
-    const result = persona.parseAccount({
+    const result = parseAccount({
       data: [{ id: "cl-id", type: "account", attributes: { fields: { card_limit_usd: { value: 5000 }, documents } } }],
     });
     expect(result?.attributes.fields).toStrictEqual({ card_limit_usd: { value: 5000 }, documents: undefined });
@@ -2390,7 +2401,7 @@ describe("parseAccount", () => {
         { value: { id_class: { value: "pp" }, id_document_id: { value: "doc" }, id_issuing_country: { value: "EG" } } },
       ],
     };
-    const result = persona.parseAccount({
+    const result = parseAccount({
       data: [{ id: "cl-id", type: "account", attributes: { fields: { card_limit_usd: { value: 5000 }, documents } } }],
     });
     expect(result?.attributes.fields.documents).toStrictEqual(documents);
@@ -2398,14 +2409,14 @@ describe("parseAccount", () => {
 
   it("returns undefined when cardLimit scope value is not positive", () => {
     expect(
-      persona.parseAccount({
+      parseAccount({
         data: [{ id: "cl-id", type: "account" as const, attributes: { fields: { card_limit_usd: { value: 0 } } } }],
       }),
     ).toBeUndefined();
   });
 
   it("returns undefined when cardLimit scope does not match", () => {
-    expect(persona.parseAccount({ data: [{ id: "x", type: "account", attributes: {} }] })).toBeUndefined();
+    expect(parseAccount({ data: [{ id: "x", type: "account", attributes: {} }] })).toBeUndefined();
   });
 });
 

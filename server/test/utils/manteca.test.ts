@@ -9,8 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { Address } from "@exactly/common/validation";
 
 import createPersona from "../../utils/persona";
-import createManteca, * as Manteca from "../../utils/ramps/manteca";
-import { decodeNonceKey, encodeNonceKey, RefundCurrency } from "../../utils/ramps/manteca";
+import createManteca, { decodeNonceKey, encodeNonceKey, refundCurrencies } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -39,7 +38,6 @@ vi.mock("../../utils/publicClient", () => ({ default: {} }));
 const persona = createPersona("persona", "https://persona.test");
 const ramp = createManteca("manteca", "https://manteca.test");
 const manteca = {
-  ...Manteca,
   ...ramp,
   onboarding: (account: Parameters<typeof ramp.onboarding>[0], credentialId: string) =>
     ramp.onboarding(account, credentialId, persona),
@@ -1503,9 +1501,9 @@ describe("manteca utils", () => {
     });
 
     it("refunds through the user and entity of a mapped currency", async () => {
-      RefundCurrency.push("BRL");
+      refundCurrencies.push("BRL");
       onTestFinished(() => {
-        RefundCurrency.pop();
+        refundCurrencies.pop();
       });
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")

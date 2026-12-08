@@ -35,37 +35,27 @@ import route from "../../api/ramp";
 import database, { credentials } from "../../database";
 import authenticate from "../../middleware/auth";
 import { BusinessApplicationError } from "../../utils/panda";
-import createPersona, * as Persona from "../../utils/persona";
+import createPersona, { ADDRESS_TEMPLATE, MANTECA_TEMPLATE_WITH_ID_CLASS, PANDA_TEMPLATE } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
-import createBridge, * as Bridge from "../../utils/ramps/bridge";
-import createManteca, * as Manteca from "../../utils/ramps/manteca";
-import { encodeNonceKey } from "../../utils/ramps/manteca";
+import createBridge from "../../utils/ramps/bridge";
+import createManteca, { encodeNonceKey } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
 
 vi.mock("@sentry/core", { spy: true });
 
-const bridge = Object.assign(
-  createBridge(
-    parse(pipe(string(), nonEmpty()), env.BRIDGE_API_KEY),
-    parse(pipe(string(), nonEmpty()), env.BRIDGE_API_URL),
-  ),
-  Bridge,
+const bridge = createBridge(
+  parse(pipe(string(), nonEmpty()), env.BRIDGE_API_KEY),
+  parse(pipe(string(), nonEmpty()), env.BRIDGE_API_URL),
 );
-const manteca = Object.assign(
-  createManteca(
-    parse(pipe(string(), nonEmpty()), env.MANTECA_API_KEY),
-    parse(pipe(string(), nonEmpty()), env.MANTECA_API_URL),
-  ),
-  Manteca,
+const manteca = createManteca(
+  parse(pipe(string(), nonEmpty()), env.MANTECA_API_KEY),
+  parse(pipe(string(), nonEmpty()), env.MANTECA_API_URL),
 );
-const persona = Object.assign(
-  createPersona(
-    parse(pipe(string(), nonEmpty()), env.PERSONA_API_KEY),
-    parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
-  ),
-  Persona,
+const persona = createPersona(
+  parse(pipe(string(), nonEmpty()), env.PERSONA_API_KEY),
+  parse(pipe(string(), nonEmpty()), env.PERSONA_URL),
 );
 
 const pay = createPay(redis);
@@ -1297,7 +1287,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
-        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(persona.getAccount).not.toHaveBeenCalled();
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "warning",
@@ -1468,7 +1458,7 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(200);
           await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
-          expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+          expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
           expect(captureException).not.toHaveBeenCalled();
         },
       );
@@ -1545,7 +1535,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
-        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+        expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -1847,7 +1837,7 @@ describe("ramp api", () => {
           sessionToken: "token_addr",
         });
         expect(persona.createInquiry).toHaveBeenCalledTimes(1);
-        expect(persona.getInquiry).toHaveBeenCalledWith("ramp-test", persona.ADDRESS_TEMPLATE);
+        expect(persona.getInquiry).toHaveBeenCalledWith("ramp-test", ADDRESS_TEMPLATE);
       });
 
       it("resumes existing inquiry for invalid address when inquiry is resumable", async () => {
@@ -1986,7 +1976,7 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(200);
           await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
-          expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
+          expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE);
           expect(persona.createInquiry).not.toHaveBeenCalled();
           expect(captureException).not.toHaveBeenCalled();
         },
@@ -2034,7 +2024,7 @@ describe("ramp api", () => {
             inquiryId: status === "expired" ? "inq_doc_old" : "inq_doc_new",
             sessionToken: "token_doc",
           });
-          expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", persona.MANTECA_TEMPLATE_WITH_ID_CLASS);
+          expect(persona.getLatestInquiry).toHaveBeenCalledWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
           expect(persona.createInquiry).toHaveBeenCalledTimes(status === "expired" ? 0 : 1);
           expect(captureException).toHaveBeenCalledExactlyOnceWith(
             ...noDocumentCapture({ id: "inq_doc_old", status, idClass }, status === "approved" && idClass === "pp"),
@@ -2121,15 +2111,9 @@ describe("ramp api", () => {
           inquiryId: "inq_doc_first",
           sessionToken: "token_doc_first",
         });
-        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith(
-          "ramp-test",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
-        );
+        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(persona.getFailedInquiries).not.toHaveBeenCalled();
-        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith(
-          "ramp-test",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
-        );
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(persona.resumeInquiry).toHaveBeenCalledExactlyOnceWith("inq_doc_first");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(
           ...noDocumentCapture({ id: undefined, status: undefined, idClass: undefined }),
@@ -2192,13 +2176,10 @@ describe("ramp api", () => {
         });
         expect(persona.getFailedInquiries).toHaveBeenCalledExactlyOnceWith(
           "ramp-test",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
+          MANTECA_TEMPLATE_WITH_ID_CLASS,
           3,
         );
-        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith(
-          "ramp-test",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
-        );
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_WITH_ID_CLASS);
         expect(persona.resumeInquiry).toHaveBeenCalledExactlyOnceWith("inq_doc_retry");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(
           ...noDocumentCapture({ id: "inq_doc_failed", status: "failed", idClass: undefined }),
@@ -2226,7 +2207,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
         expect(persona.getFailedInquiries).toHaveBeenCalledExactlyOnceWith(
           "ramp-test",
-          persona.MANTECA_TEMPLATE_WITH_ID_CLASS,
+          MANTECA_TEMPLATE_WITH_ID_CLASS,
           3,
         );
         expect(persona.createInquiry).not.toHaveBeenCalled();
@@ -2270,10 +2251,10 @@ describe("ramp api", () => {
             inquiryId: "inq_basic_new",
             sessionToken: "token_basic",
           });
-          expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
+          expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE);
           expect(persona.getInquiry).not.toHaveBeenCalled();
           expect(captureException).not.toHaveBeenCalled();
-          expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
+          expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE);
           expect(persona.resumeInquiry).toHaveBeenCalledExactlyOnceWith("inq_basic_new");
         },
       );
@@ -2321,7 +2302,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
-        expect(persona.getFailedInquiries).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE, 3);
+        expect(persona.getFailedInquiries).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE, 3);
         expect(persona.createInquiry).not.toHaveBeenCalled();
         expect(persona.resumeInquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -2353,8 +2334,8 @@ describe("ramp api", () => {
           inquiryId: "inq_basic_first",
           sessionToken: "token_basic_first",
         });
-        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
-        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", persona.PANDA_TEMPLATE);
+        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE);
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PANDA_TEMPLATE);
         expect(persona.resumeInquiry).toHaveBeenCalledExactlyOnceWith("inq_basic_first");
         expect(captureException).not.toHaveBeenCalled();
       });

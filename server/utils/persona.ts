@@ -278,8 +278,8 @@ export default function persona(key: string, url: string) {
   // eslint-disable-next-line unicorn/consistent-function-scoping
   function getDocumentForBridge<T extends { id_class: { value: string } }>(documents: { value: T }[]): T | undefined {
     const classDocuments = documents.filter(({ value: { id_class } }) => {
-      const result = safeParse(picklist(IdentificationClasses), id_class.value);
-      return result.success && IdClassToBridge[result.output];
+      const result = safeParse(picklist(identificationClasses), id_class.value);
+      return result.success && idClassToBridge[result.output];
     });
     if (classDocuments.length === 0) return;
     return classDocuments.at(-1)?.value;
@@ -414,7 +414,7 @@ export default function persona(key: string, url: string) {
   }
 }
 
-export const IdentificationClasses = ["dl", "id", "pp", "pr", "rp", "visa", "wp"] as const;
+export const identificationClasses = ["dl", "id", "pp", "pr", "rp", "visa", "wp"] as const;
 
 const File = object({
   filename: string(),
@@ -698,10 +698,10 @@ export function throwInvalid(issues: [BaseIssue<unknown>, ...BaseIssue<unknown>[
   );
 }
 
-export const MantecaCountryCode = ["AR", "CL", "BR", "CO", "PA", "CR", "GT", "MX", "PH", "BO"] as const;
+export const mantecaCountries = ["AR", "CL", "BR", "CO", "PA", "CR", "GT", "MX", "PH", "BO"] as const;
 
-type MantecaId = { id: (typeof IdentificationClasses)[number]; side: "both" | "front" };
-const mantecaIds: Partial<Record<(typeof MantecaCountryCode)[number], readonly MantecaId[]>> = {
+type MantecaId = { id: (typeof identificationClasses)[number]; side: "both" | "front" };
+const mantecaIds: Partial<Record<(typeof mantecaCountries)[number], readonly MantecaId[]>> = {
   AR: [
     { id: "id", side: "both" },
     { id: "pp", side: "front" },
@@ -717,10 +717,10 @@ export function getAllowedMantecaIds(country: string): readonly MantecaId[] | un
   if (country === "US" && (chain.id === baseSepolia.id || chain.id === optimismSepolia.id)) {
     return [{ id: "dl", side: "front" }];
   }
-  return is(picklist(MantecaCountryCode), country) ? mantecaIds[country] : undefined;
+  return is(picklist(mantecaCountries), country) ? mantecaIds[country] : undefined;
 }
 
-export const BridgeIdentityDocumentType = [
+export const bridgeIdentityDocumentTypes = [
   "drivers_license",
   "matriculate_id",
   "military_id",
@@ -731,9 +731,9 @@ export const BridgeIdentityDocumentType = [
   "visa",
 ] as const;
 
-export const IdClassToBridge: Record<
-  (typeof IdentificationClasses)[number],
-  (typeof BridgeIdentityDocumentType)[number] | undefined
+export const idClassToBridge: Record<
+  (typeof identificationClasses)[number],
+  (typeof bridgeIdentityDocumentTypes)[number] | undefined
 > = {
   id: "national_id",
   pp: "passport",
@@ -744,7 +744,7 @@ export const IdClassToBridge: Record<
   visa: "visa",
 };
 
-export const IssuerIdClassToBridge: Partial<Record<string, Partial<typeof IdClassToBridge>>> = {
+export const issuerIdClassToBridge: Partial<Record<string, Partial<typeof idClassToBridge>>> = {
   US: { id: "state_or_provincial_id" },
 };
 

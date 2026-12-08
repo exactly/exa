@@ -946,7 +946,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
       getCustomer: vi
         .fn()
         .mockImplementation((id: string) => Promise.resolve({ id, status: customers.get(id)?.status ?? "active" })),
-      getDepositDetails: vi.fn().mockImplementation((currency: (typeof original.FiatCurrency)[number]) => {
+      getDepositDetails: vi.fn().mockImplementation((currency: (typeof original.fiatCurrencies)[number]) => {
         const details = { beneficiaryName: "Test User", fee: "0.0", estimatedProcessingTime: "300" };
         switch (currency) {
           case "USD":
@@ -1078,7 +1078,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
             });
           },
         ),
-      getQuote: vi.fn().mockImplementation((_: "USD", to: (typeof original.QuoteCurrency)[number]) => {
+      getQuote: vi.fn().mockImplementation((_: "USD", to: (typeof original.quoteCurrencies)[number]) => {
         const rate = { BRL: "5.4", EUR: "0.9", GBP: "0.8", MXN: "18", USD: "1.0", USDC: "1.0", USDT: "1.0" }[to];
         return Promise.resolve({ buyRate: rate, sellRate: rate });
       }),
@@ -1119,7 +1119,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
           users.has(account)
             ? {
                 onramp: {
-                  currencies: original.CurrenciesByExchange.ARGENTINA,
+                  currencies: original.currenciesByExchange.ARGENTINA,
                   limits: {
                     monthly: { available: "10000000", limit: "10000000", symbol: "ARS" },
                     yearly: { available: "120000000", limit: "120000000", symbol: "ARS" },
@@ -1127,7 +1127,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
                 },
                 status: "ACTIVE",
               }
-            : { onramp: { currencies: original.CurrenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
+            : { onramp: { currencies: original.currenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
         ),
       ),
       getQuote: vi

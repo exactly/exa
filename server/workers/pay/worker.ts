@@ -7,7 +7,7 @@ import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, inWindow, name, type Job } from "./job";
-import { decodeNonceKey, findOperation, PayCurrency, RefundCurrency } from "../../utils/ramps/manteca";
+import { decodeNonceKey, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -129,7 +129,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
-      const currency = RefundCurrency.find((asset) =>
+      const currency = refundCurrencies.find((asset) =>
         withdraws.some(({ receiver }) => settlements[asset]?.includes(receiver)),
       );
       const refundable = currency && settlements[currency];
@@ -270,7 +270,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
       if (job.data.refunded && job.data.toppedUp === false) return later("pay top up not sent");
 
-      async function topUp(value: bigint, asset: (typeof PayCurrency)[number]) {
+      async function topUp(value: bigint, asset: (typeof payCurrencies)[number]) {
         if (job.data.toppedUp) return;
         await manteca.topUp(userOpHash, value, asset).then(
           () => {
@@ -338,7 +338,7 @@ function kind(error: unknown) {
 const Check = v.object({
   account: Address,
   code: v.string(),
-  currency: v.optional(v.picklist(PayCurrency), "ARS"),
+  currency: v.optional(v.picklist(payCurrencies), "ARS"),
   expireAt: v.nullish(v.pipe(v.string(), v.isoTimestamp())),
   refunded: v.optional(v.boolean()),
   timestamp: v.number(),

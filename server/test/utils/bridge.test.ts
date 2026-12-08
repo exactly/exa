@@ -14,8 +14,8 @@ import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import database, { credentials } from "../../database";
-import createPersona, * as Persona from "../../utils/persona";
-import createBridge, * as Bridge from "../../utils/ramps/bridge";
+import createPersona, { BridgeAccount, BUSINESS_TEMPLATE, type Inquiry } from "../../utils/persona";
+import createBridge, { ExternalAccountInput, UpdateExternalAccountInput } from "../../utils/ramps/bridge";
 
 const chainMock = vi.hoisted(() => ({ id: 10 }));
 
@@ -26,10 +26,9 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => ({
 
 vi.mock("@sentry/core", { spy: true });
 
-const persona = { ...Persona, ...createPersona("persona", "https://persona.test") };
+const persona = createPersona("persona", "https://persona.test");
 const ramp = createBridge("bridge", "https://bridge.test");
 const bridge = {
-  ...Bridge,
   ...ramp,
   getProvider: (params: Parameters<typeof ramp.getProvider>[0]) => ramp.getProvider(params, persona),
   onboarding: (params: Parameters<typeof ramp.onboarding>[0]) => ramp.onboarding(params, database, persona),
@@ -237,7 +236,7 @@ describe("bridge utils", () => {
         }),
       ).resolves.toBeUndefined();
 
-      expect(getInquiry).toHaveBeenCalledExactlyOnceWith("cred-1", Persona.BUSINESS_TEMPLATE);
+      expect(getInquiry).toHaveBeenCalledExactlyOnceWith("cred-1", BUSINESS_TEMPLATE);
       expect(getAccount).not.toHaveBeenCalled();
       expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
         "https://bridge.test/customers",
@@ -2789,7 +2788,7 @@ describe("bridge utils", () => {
           .catch((error_: unknown) => error_);
 
         expect(error).toBeInstanceOf(ValiError);
-        expect((error as ValiError<typeof Persona.BridgeAccount>).issues).toStrictEqual([
+        expect((error as ValiError<typeof BridgeAccount>).issues).toStrictEqual([
           {
             kind: "schema",
             type: "string",
@@ -3491,7 +3490,7 @@ describe("bridge utils", () => {
     it("throws validation error when account fields are invalid", async () => {
       vi.spyOn(persona, "getAccount").mockImplementationOnce(() =>
         Promise.resolve().then(() =>
-          parse(Persona.BridgeAccount, {
+          parse(BridgeAccount, {
             ...enabledPersonaAccount,
             attributes: { ...enabledPersonaAccount.attributes, "name-first": 3 },
           }),
@@ -3683,7 +3682,7 @@ describe("bridge utils", () => {
       ).rejects.toThrow("not found identification class");
     });
 
-    it("throws not found identification class when id class is not listed in IdentificationClasses", async () => {
+    it("throws not found identification class when id class is not listed in identification classes", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
       vi.spyOn(persona, "getDocumentForBridge").mockReturnValueOnce({
         ...identityDocument,
@@ -5666,7 +5665,7 @@ describe("bridge utils", () => {
     };
 
     it("rejects USD input without state at the schema level", () => {
-      const result = safeParse(Bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         accountOwnerName: "John Doe",
         accountNumber: "1210002481111",
@@ -5678,7 +5677,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts non-USD input without state at the schema level", () => {
-      const result = safeParse(Bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "EUR",
         accountOwnerName: "Jane Doe",
         accountOwnerType: "individual",
@@ -5691,7 +5690,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts legacy USD input without rail or reference", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         accountOwnerName: "John Doe",
         accountNumber: "1210002481111",
@@ -5702,7 +5701,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts USD wire input with a reference", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         rail: "wire",
         accountOwnerName: "John Doe",
@@ -5715,7 +5714,7 @@ describe("bridge utils", () => {
     });
 
     it("rejects a wire message with a line over 35 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         rail: "wire",
         accountOwnerName: "John Doe",
@@ -5728,7 +5727,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts a wire message spread over four lines", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         rail: "wire",
         accountOwnerName: "John Doe",
@@ -5741,7 +5740,7 @@ describe("bridge utils", () => {
     });
 
     it("rejects a wire message with more than four lines", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         rail: "wire",
         accountOwnerName: "John Doe",
@@ -5754,7 +5753,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts USD ach input with a short reference", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         accountOwnerName: "John Doe",
         accountNumber: "1210002481111",
@@ -5766,7 +5765,7 @@ describe("bridge utils", () => {
     });
 
     it("rejects a USD ach reference longer than 10 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "USD",
         accountOwnerName: "John Doe",
         accountNumber: "1210002481111",
@@ -5778,7 +5777,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts a non-USD reference", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "GBP",
         accountOwnerName: "Jane Doe",
         accountNumber: "12345678",
@@ -5789,7 +5788,7 @@ describe("bridge utils", () => {
     });
 
     it("rejects a faster payments reference longer than 18 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "GBP",
         accountOwnerName: "Jane Doe",
         accountNumber: "12345678",
@@ -5800,7 +5799,7 @@ describe("bridge utils", () => {
     });
 
     it("rejects a sepa reference shorter than 6 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "EUR",
         accountOwnerName: "Jane Doe",
         accountOwnerType: "individual",
@@ -5814,7 +5813,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts a pix reference longer than 18 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "BRL",
         accountOwnerName: "John Doe",
         account: { pixKey: "john@example.com" },
@@ -5824,7 +5823,7 @@ describe("bridge utils", () => {
     });
 
     it("accepts a spei reference longer than 18 characters", () => {
-      const result = safeParse(bridge.ExternalAccountInput, {
+      const result = safeParse(ExternalAccountInput, {
         currency: "MXN",
         accountOwnerName: "John Doe",
         clabe: "012345678901234567",
@@ -6509,19 +6508,19 @@ describe("bridge utils", () => {
     });
 
     it("rejects empty update payloads at the schema level", () => {
-      const result = safeParse(Bridge.UpdateExternalAccountInput, { currency: "USD" });
+      const result = safeParse(UpdateExternalAccountInput, { currency: "USD" });
       expect(result.success).toBe(false);
       expect(result.issues?.[0]?.message).toBe("address or account is required");
     });
 
     it("rejects account-only updates with no fields at the schema level", () => {
-      const result = safeParse(Bridge.UpdateExternalAccountInput, { currency: "USD", account: {} });
+      const result = safeParse(UpdateExternalAccountInput, { currency: "USD", account: {} });
       expect(result.success).toBe(false);
       expect(result.issues?.[0]?.message).toBe("account requires at least one field");
     });
 
     it("rejects non-us updates without address at the schema level", () => {
-      const result = safeParse(Bridge.UpdateExternalAccountInput, {
+      const result = safeParse(UpdateExternalAccountInput, {
         currency: "EUR",
         account: { routingNumber: "121000248" },
       });
@@ -6530,7 +6529,7 @@ describe("bridge utils", () => {
     });
 
     it("drops account for non-us updates at the schema level", () => {
-      const result = safeParse(Bridge.UpdateExternalAccountInput, {
+      const result = safeParse(UpdateExternalAccountInput, {
         currency: "EUR",
         address,
         account: { routingNumber: "121000248" },
@@ -7408,4 +7407,4 @@ const businessInquiry = {
     "reference-id": "cred-1",
     status: "approved",
   },
-} satisfies InferOutput<typeof Persona.Inquiry>;
+} satisfies InferOutput<typeof Inquiry>;
