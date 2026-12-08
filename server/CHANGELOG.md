@@ -1,5 +1,27 @@
 # @exactly/server
 
+## 0.12.0
+
+### Minor Changes
+
+- [#2275](https://github.com/exactly/exa/pull/2275) [`328e737`](https://github.com/exactly/exa/commit/328e737aac0dd3801eff884d4fa149564dd7c103) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 report blocked currencies needing kyc or review
+
+### Patch Changes
+
+- [#2326](https://github.com/exactly/exa/pull/2326) [`d7f2751`](https://github.com/exactly/exa/commit/d7f27519fac152e25ceadc88b0b37ccf090f640e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 add company address to business card users
+
+- [#2317](https://github.com/exactly/exa/pull/2317) [`f569e4b`](https://github.com/exactly/exa/commit/f569e4bdf01fd4ec26e50192025cf3999429d6cf) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace payments by lock code
+
+- [#2341](https://github.com/exactly/exa/pull/2341) [`a03e41f`](https://github.com/exactly/exa/commit/a03e41f43ca2f3ba4665d952b549c4ef7bf6b4bc) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ lower backfill poke priority
+
+- [#2325](https://github.com/exactly/exa/pull/2325) [`a9fca9e`](https://github.com/exactly/exa/commit/a9fca9e92734a9b8522774fce3f07c7fd0faa6ac) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ keep persona account data out of sentry
+
+- [#2337](https://github.com/exactly/exa/pull/2337) [`7ff99a9`](https://github.com/exactly/exa/commit/7ff99a9a3e04a3bc09880e57e67dacaaefcf5ee9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 keep published maturity scan chunks on rerun
+
+- [#2318](https://github.com/exactly/exa/pull/2318) [`9390c0b`](https://github.com/exactly/exa/commit/9390c0bedf9c1d67ace75cb58f8396ed1b20a670) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 trace card purchases end to end
+
+- [#2340](https://github.com/exactly/exa/pull/2340) [`663569a`](https://github.com/exactly/exa/commit/663569a375097586ba3b658a2a5f9b6cfd448870) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 fit card name in panda limit
+
 ## 0.11.1
 
 ### Patch Changes

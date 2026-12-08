@@ -1,5 +1,21 @@
 # @exactly/mobile
 
+## 1.2.74
+
+### Patch Changes
+
+- [#2314](https://github.com/exactly/exa/pull/2314) [`7f7eaf0`](https://github.com/exactly/exa/commit/7f7eaf055e62177b852ea4bb263f38f148499692) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 unlock home actions for remote funds
+
+- [#2275](https://github.com/exactly/exa/pull/2275) [`0c61ba8`](https://github.com/exactly/exa/commit/0c61ba85039995bec74a5e2674072861d3d35da6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 route blocked currencies to verification
+
+- [#2331](https://github.com/exactly/exa/pull/2331) [`6038a2d`](https://github.com/exactly/exa/commit/6038a2d79fab5ec3821926f83770f6c5c744170a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 share address when copy fails
+
+- [#2319](https://github.com/exactly/exa/pull/2319) [`36de091`](https://github.com/exactly/exa/commit/36de091d3e9a6bb4c1be86a6511647ba90f6dbad) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 scroll pay mode and card limit sheets
+
+- Updated dependencies [[`34c5d87`](https://github.com/exactly/exa/commit/34c5d8735b2a2b1906be23731085e20602dbf319), [`d7f2751`](https://github.com/exactly/exa/commit/d7f27519fac152e25ceadc88b0b37ccf090f640e), [`f569e4b`](https://github.com/exactly/exa/commit/f569e4bdf01fd4ec26e50192025cf3999429d6cf), [`a03e41f`](https://github.com/exactly/exa/commit/a03e41f43ca2f3ba4665d952b549c4ef7bf6b4bc), [`a9fca9e`](https://github.com/exactly/exa/commit/a9fca9e92734a9b8522774fce3f07c7fd0faa6ac), [`7ff99a9`](https://github.com/exactly/exa/commit/7ff99a9a3e04a3bc09880e57e67dacaaefcf5ee9), [`9390c0b`](https://github.com/exactly/exa/commit/9390c0bedf9c1d67ace75cb58f8396ed1b20a670), [`328e737`](https://github.com/exactly/exa/commit/328e737aac0dd3801eff884d4fa149564dd7c103), [`663569a`](https://github.com/exactly/exa/commit/663569a375097586ba3b658a2a5f9b6cfd448870)]:
+  - @exactly/common@0.0.34
+  - @exactly/server@0.12.0
+
 ## 1.2.73
 
 ### Patch Changes
