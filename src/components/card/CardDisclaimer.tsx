@@ -80,6 +80,7 @@ export default function CardDisclaimer({
                     components={{
                       protocol: (
                         <Text
+                          role="link"
                           cursor="pointer"
                           caption
                           color="interactiveOnDisabled"

@@ -30,6 +30,7 @@ export default function MarketClosedBanner({ open }: { open: boolean }) {
           components={{
             learn: (
               <Text
+                role="link"
                 caption
                 color="uiNeutralPrimary"
                 cursor="pointer"

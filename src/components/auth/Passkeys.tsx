@@ -71,6 +71,7 @@ export default function Passkeys() {
                 components={{
                   terms: (
                     <Text
+                      role="link"
                       fontSize={11}
                       color="interactiveBaseBrandDefault"
                       onPress={() => {

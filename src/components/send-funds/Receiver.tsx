@@ -265,7 +265,7 @@ export default function ReceiverSelection() {
                         caption2
                         brand
                         textDecorationLine="underline"
-                        role="button"
+                        role="link"
                         cursor="pointer"
                         opacity="press:0.7"
                         onPress={() => {

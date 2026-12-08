@@ -263,6 +263,7 @@ export default function AddFunds() {
                 chain: chain.name,
               })}
               <Text
+                role="link"
                 cursor="pointer"
                 emphasized
                 caption2

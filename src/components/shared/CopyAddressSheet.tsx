@@ -221,6 +221,7 @@ function Copied({
         <Text caption2 primary>
           {warning}{" "}
           <Text
+            role="link"
             cursor="pointer"
             caption2
             color="uiWarningSecondary"

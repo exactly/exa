@@ -24,6 +24,7 @@ export default function MantecaDisclaimer({ primary }: { primary?: boolean }) {
             components={{
               provider: (
                 <Text
+                  role="link"
                   color="interactiveTextBrandDefault"
                   caption2
                   cursor="pointer"
@@ -34,6 +35,7 @@ export default function MantecaDisclaimer({ primary }: { primary?: boolean }) {
               ),
               terms: (
                 <Text
+                  role="link"
                   color="interactiveTextBrandDefault"
                   caption2
                   cursor="pointer"

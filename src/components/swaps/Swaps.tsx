@@ -1305,6 +1305,7 @@ export default function Swaps() {
                         components={{
                           provider: (
                             <Text
+                              role="link"
                               cursor="pointer"
                               caption2
                               color="interactiveOnDisabled"

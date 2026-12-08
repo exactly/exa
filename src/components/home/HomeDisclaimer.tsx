@@ -45,7 +45,14 @@ export default function HomeDisclaimer() {
 
 function DisclaimerLink({ onPress, children }: { children?: React.ReactNode; onPress: () => void }) {
   return (
-    <Text cursor="pointer" caption2 color="interactiveOnDisabled" textDecorationLine="underline" onPress={onPress}>
+    <Text
+      role="link"
+      cursor="pointer"
+      caption2
+      color="interactiveOnDisabled"
+      textDecorationLine="underline"
+      onPress={onPress}
+    >
       {children}
     </Text>
   );

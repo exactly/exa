@@ -237,6 +237,7 @@ export default function Receiver() {
                       components={{
                         learn: (
                           <Text
+                            role="link"
                             caption2
                             emphasized
                             color="uiBrandSecondary"

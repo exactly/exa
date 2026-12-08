@@ -157,6 +157,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
                   components={{
                     terms: (
                       <Text
+                        role="link"
                         color="interactiveTextBrandDefault"
                         cursor="pointer"
                         onPress={() => {

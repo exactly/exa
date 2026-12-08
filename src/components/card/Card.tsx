@@ -574,6 +574,7 @@ export default function Card() {
                       components={{
                         protocol: (
                           <Text
+                            role="link"
                             cursor="pointer"
                             caption2
                             color="interactiveOnDisabled"
