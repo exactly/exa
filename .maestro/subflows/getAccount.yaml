@@ -9,7 +9,9 @@ appId: ${APP_ID ?? "app.exactly"}
       - evalScript: ${output.account = maestro.copiedText}
       - runFlow:
           when: { platform: android }
-          commands: [{ assertVisible: Clipboard }, { tapOn: Address copied }]
+          commands:
+            - runFlow: { when: { visible: Clipboard }, commands: [{ tapOn: Address copied }] }
+            - assertVisible: Address copied
       - runFlow: { file: scrollTo.yaml, env: { element: Close } }
       - tapOn: Close
       - evalScript: ${output.credential = JSON.parse(http.get("http://localhost:3000/e2e/credential?account=" + output.account).body).id}
