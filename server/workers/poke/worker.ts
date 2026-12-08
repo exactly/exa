@@ -1,4 +1,4 @@
-import { captureException, withScope } from "@sentry/node";
+import { captureException, continueTrace, startSpan, withScope } from "@sentry/node";
 import { DelayedError } from "bullmq";
 import { v5 } from "uuid";
 import { object, parse, string } from "valibot";
@@ -20,6 +20,7 @@ import exaChain, {
 import { Address } from "@exactly/common/validation";
 
 import { attempts, name, type Job } from "./job";
+import createPoke from "./queue";
 import t from "../../i18n";
 import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
@@ -46,15 +47,23 @@ export default function worker({
   segment: ReturnType<typeof createSegment>;
 }) {
   const credit = createCredit(bullmq);
+  const poke = createPoke(bullmq);
   const prices = new Map<number, bigint>();
-  return own(
+  const rechecks = new Set<Promise<unknown>>();
+  const instance = own(
     createWorker<Job>({
       attempts,
       bullmq,
       failed(job, error) {
         withScope((scope) => {
-          if (job) scope.setUser({ id: job.data.account });
           const noBalance = error.message === NO_BALANCE;
+          if (job) {
+            scope.setUser({ id: job.data.account });
+            recheck(
+              job.data,
+              noBalance ? [job.data.poked, job.data.assets].flatMap((list) => list ?? []) : job.data.poked,
+            );
+          }
           captureException(error, {
             extra: { account: job?.data.account, attempts: job?.attemptsMade, id: job?.id },
             fingerprint: noBalance ? ["{{ default }}", "NoBalance"] : revertFingerprint(error),
@@ -64,7 +73,7 @@ export default function worker({
         });
       },
       name,
-      ready: credit.ready(),
+      ready: Promise.all([credit.ready(), poke.ready()]),
       async process(job, span, token) {
         const chain = activityChains.get(job.data.chainId);
         if (!chain?.smartAccount) throw new Error(`unsupported chain ${job.data.chainId}`);
@@ -84,18 +93,7 @@ export default function worker({
           ? await Promise.all(
               [...new Set(job.data.assets ?? [ETH, ...marketsByAsset.keys()])]
                 .filter((asset) => asset === ETH || marketsByAsset.has(asset))
-                .map(async (asset) => ({
-                  asset,
-                  balance:
-                    asset === ETH
-                      ? await client.getBalance({ address: job.data.account })
-                      : await client.readContract({
-                          address: asset,
-                          functionName: "balanceOf",
-                          args: [job.data.account],
-                          abi: erc20Abi,
-                        }),
-                })),
+                .map(async (asset) => ({ asset, balance: await balanceOf(client, job.data.account, asset) })),
             )
           : [];
         if (!isDeployed && (job.data.origin !== "allow" || balances.some(({ balance }) => balance > 0n))) {
@@ -225,6 +223,7 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
+              poked: [...(job.data.poked ?? []), asset],
             });
           }
         }
@@ -249,7 +248,52 @@ export default function worker({
       },
     }),
     () => credit.close(),
+    () => Promise.allSettled(rechecks).then(() => poke.close()),
   );
+  instance.queue.on("completed", ({ data }) => recheck(data));
+  return instance;
+
+  function recheck(data: Job, assets = data.poked) {
+    const chain = activityChains.get(data.chainId);
+    if (!assets || !chain?.smartAccount) return;
+    continueTrace({ sentryTrace: data.sentryTrace, baggage: data.sentryBaggage }, () => {
+      const pending: Promise<unknown> = startSpan(
+        { name: "poke recheck", op: "exa.recheck", attributes: { account: data.account }, forceTransaction: true },
+        async () => {
+          const client = chain.id === exaChain.id ? publicClient : createWallet(poker, chain);
+          const balances = await Promise.all(
+            [...new Set(assets)].map(async (asset) => ({
+              asset,
+              balance: await balanceOf(client, data.account, asset),
+            })),
+          );
+          const funded = balances.filter(({ balance }) => balance > 0n).map(({ asset }) => asset);
+          if (funded.length === 0) return;
+          await poke.enqueue({
+            account: data.account,
+            assets: funded,
+            chainId: data.chainId,
+            factory: data.factory,
+            origin: "activity",
+            publicKey: data.publicKey,
+            salt: data.salt,
+            source: data.source,
+          });
+        },
+      )
+        .catch((error: unknown) =>
+          captureException(error, { extra: { account: data.account }, level: "error", tags: { queue: name } }),
+        )
+        .finally(() => rechecks.delete(pending));
+      rechecks.add(pending);
+    });
+  }
+}
+
+function balanceOf(client: ReturnType<typeof createWallet> | typeof publicClient, account: Address, asset: Address) {
+  return asset === ETH
+    ? client.getBalance({ address: account })
+    : client.readContract({ address: asset, functionName: "balanceOf", args: [account], abi: erc20Abi });
 }
 
 const GAS_DELAY = 10 * 60_000;
