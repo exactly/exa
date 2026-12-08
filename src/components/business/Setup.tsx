@@ -66,9 +66,6 @@ export default function Setup() {
     setTerms(undefined);
     if (error instanceof APIError && error.code === 400) {
       switch (error.text) {
-        case "already onboarded":
-          queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
-          return;
         case "bad kyb":
         case "bad kyc":
         case "not started":
