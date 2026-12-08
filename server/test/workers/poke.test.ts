@@ -448,6 +448,43 @@ describe("poke queue", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("promotes a delayed poke for the same assets", async () => {
+    const id = `${request.chainId}-${account}-${token}`;
+    await queue.add("poke", { ...request, assets: [token] }, { jobId: id, delay: 60_000 });
+
+    await expect(poke.enqueue({ ...request, assets: [token] })).resolves.toBeUndefined();
+
+    await expect(queue.getJobState(id)).resolves.toBe("waiting");
+    expect(captureException).not.toHaveBeenCalled();
+    await queue.remove(id);
+  });
+
+  it("skips promotion when the delayed poke runs first", async () => {
+    const id = `${request.chainId}-${account}`;
+    await queue.add("poke", request, { jobId: id, delay: 60_000 });
+    const { promote } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    vi.spyOn(QueueJob.prototype, "promote").mockImplementationOnce(async function (this: QueueJob) {
+      await promote.call(this);
+      return promote.call(this);
+    });
+
+    await expect(poke.enqueue(request)).resolves.toBeUndefined();
+
+    await expect(queue.getJobState(id)).resolves.toBe("waiting");
+    await queue.remove(id);
+  });
+
+  it("propagates delayed promotion failures", async () => {
+    const error = new Error("promotion error");
+    const id = `${request.chainId}-${account}`;
+    await queue.add("poke", request, { jobId: id, delay: 60_000 });
+    vi.spyOn(QueueJob.prototype, "promote").mockRejectedValueOnce(error);
+
+    await expect(poke.enqueue(request)).rejects.toThrow(error);
+
+    await queue.remove(id);
+  });
+
   it("pokes live accounts before backfills", async () => {
     const deposit = parseEther("5");
     const live = createRequest();
@@ -661,7 +698,7 @@ describe("poke worker", () => {
     await jobFinished({ ...request, assets: [eth, weth], origin: "activity" });
 
     expect(updateData.mock.calls.filter(([data]) => (data as Poke).account === account)).toStrictEqual([
-      [{ ...request, assets: [], origin: "activity", sentryTrace: expect.any(String) as string }],
+      [{ ...request, assets: [], origin: "activity", poked: [eth], sentryTrace: expect.any(String) as string }],
     ]);
     expect(await getWETHMarket(account)).toMatchObject({
       deposited: ethDeposit + wethDeposit,
@@ -869,6 +906,148 @@ describe("poke worker", () => {
       ],
     ]);
     await job.remove();
+  });
+
+  it("pokes a retrying activity as soon as new funds arrive", async () => {
+    const deposit = parseEther("2");
+    const current = { ...request, assets: [token], origin: "activity" as const };
+    const id = `${current.chainId}-${account}-${token}`;
+    const emitter: EventEmitter = events;
+    const retrying = new Promise<void>((resolve) => {
+      emitter.on("delayed", function listener({ jobId }: { jobId: string }) {
+        if (jobId !== id) return;
+        emitter.off("delayed", listener);
+        resolve();
+      });
+    });
+    const poked = finished(events, id);
+    await poke.enqueue(current);
+    await traceJobs([id]);
+    await retrying;
+    await mint(token, account, deposit);
+
+    await poke.enqueue(current);
+
+    await expect(queue.getJobState(id)).resolves.not.toBe("delayed");
+    await poked;
+    expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("pokes funds that land while a poke completes", async () => {
+    const deposit = parseEther("2");
+    const current = { ...request, assets: [token], origin: "activity" as const };
+    const id = `${current.chainId}-${account}-${token}`;
+    const { updateData } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    let landed = false;
+    vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(async function (this: QueueJob, data) {
+      const { account: address, sentryTrace } = data as Poke;
+      if (address === account) {
+        traces.add(sentryTrace?.split("-")[0] ?? "");
+        if (!landed) {
+          landed = true;
+          await mint(token, account, deposit);
+          await poke.enqueue(current);
+        }
+      }
+      return updateData.call(this, data);
+    });
+    const emitter: EventEmitter = events;
+    const poked = new Promise<void>((resolve, reject) => {
+      let remaining = 2;
+      function completed() {
+        remaining -= 1;
+        if (remaining > 0) return;
+        emitter.off(`completed:${id}`, completed).off(`failed:${id}`, failed);
+        resolve();
+      }
+      function failed({ failedReason }: { failedReason: string }) {
+        emitter.off(`completed:${id}`, completed).off(`failed:${id}`, failed);
+        reject(new Error(failedReason));
+      }
+      emitter.on(`completed:${id}`, completed).on(`failed:${id}`, failed);
+    });
+    await mint(token, account, deposit);
+
+    await poke.enqueue(current);
+
+    await poked;
+    expect(await getWETHMarket(account)).toMatchObject({ deposited: 2n * deposit, isCollateral: true });
+    expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("pokes funds that land while a poke fails for good", async () => {
+    const deposit = parseEther("2");
+    const id = `${request.chainId}-${account}-${token}-${token2}`;
+    const { updateData } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    let landed = false;
+    vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(async function (this: QueueJob, data) {
+      const { account: address, sentryTrace } = data as Poke;
+      if (address === account) {
+        traces.add(sentryTrace?.split("-")[0] ?? "");
+        if (!landed) {
+          landed = true;
+          await mint(token, account, deposit);
+        }
+      }
+      return updateData.call(this, data);
+    });
+    const poked = finished(events, `${request.chainId}-${account}-${token}`);
+    await mint(token, account, deposit);
+
+    await expect(jobFinished({ ...request, assets: [token, token2], origin: "activity" })).rejects.toThrow(
+      "NoBalance()",
+    );
+
+    await poked;
+    expect(await getWETHMarket(account)).toMatchObject({ deposited: 2n * deposit, isCollateral: true });
+    expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
+    expect(pushes()).toStrictEqual([]);
+    expect(captures()).toStrictEqual([
+      [
+        expect.objectContaining({ message: "NoBalance()" }),
+        {
+          extra: { account, attempts: 1, id },
+          fingerprint: ["{{ default }}", "NoBalance"],
+          level: "warning",
+          tags: { queue: "poke", job: "poke" },
+        },
+      ],
+    ]);
+  });
+
+  it("captures recheck failures", async () => {
+    const error = new Error("recheck error");
+    const deposit = parseEther("2");
+    await mint(token, account, deposit);
+    const { updateData } = QueueJob.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    let poked = false;
+    vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(function (this: QueueJob, data) {
+      if ((data as Poke).account === account) poked = true;
+      return updateData.call(this, data);
+    });
+    const readContract = publicClient.readContract;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      poked && parameters.functionName === "balanceOf" && parameters.args?.includes(account)
+        ? Promise.reject(error)
+        : readContract(parameters as never),
+    );
+    const capture = vi.mocked(captureException).getMockImplementation();
+    const failure = new Promise<Parameters<typeof captureException>>((resolve) => {
+      vi.mocked(captureException).mockImplementation((...parameters) => {
+        if (parameters[0] === error) resolve(parameters);
+        return capture?.(...parameters) ?? "";
+      });
+    });
+
+    await jobFinished({ ...request, assets: [token], origin: "activity" });
+
+    await expect(failure).resolves.toStrictEqual([error, { level: "error", tags: { queue: "poke" } }]);
+    expect(await getWETHMarket(account)).toMatchObject({ deposited: deposit, isCollateral: true });
+    expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
+    expect(pushes()).toStrictEqual([]);
   });
 
   it("deploys and pokes other chains without queuing credit", async () => {

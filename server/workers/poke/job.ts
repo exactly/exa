@@ -10,6 +10,7 @@ export type Job = {
   delayedAt?: number;
   factory: Address;
   origin: "activity" | "allow";
+  poked?: Address[];
   publicKey: Hex;
   salt: Address;
   sentryBaggage?: string;
