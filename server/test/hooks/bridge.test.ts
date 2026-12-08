@@ -5,16 +5,16 @@ import sardineCustomer from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureEvent, captureException } from "@sentry/core";
+import { captureEvent, captureException, getClient, spanToJSON } from "@sentry/core";
 import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { createHash, createPrivateKey, createSign, generateKeyPairSync } from "node:crypto";
 import { env } from "node:process";
 import { v5 } from "uuid";
 import { nonEmpty, parse, pipe, string } from "valibot";
-import { hexToBytes, padHex, zeroHash } from "viem";
+import { hexToBytes, keccak256, padHex, toBytes, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -1235,6 +1235,9 @@ describe("bridge hook", () => {
   });
 
   it("returns 200 without tracking for transfer without external_account_id", async () => {
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
     const payload = {
@@ -1253,6 +1256,7 @@ describe("bridge hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(sendPushNotification).not.toHaveBeenCalled();
+    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -1293,6 +1297,156 @@ describe("bridge hook", () => {
       expect.objectContaining({ message: "credential not found" }),
       { level: "error", contexts: { details: { bridgeId: "unknown-customer" } } },
     );
+  });
+
+  it("traces every webhook of a ramp in one trace", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const deposit = { ...fundsScheduled, event_object: { ...fundsScheduled.event_object, deposit_id: "deposit_123" } };
+
+    const responses = await Promise.all(
+      [
+        deposit,
+        fundsReceived,
+        { ...deposit, event_object: { ...deposit.event_object, type: "in_review" } },
+        paymentSubmitted,
+        paymentProcessed,
+        { ...deposit, event_object: { ...deposit.event_object, type: "refund" } },
+        drain,
+        { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } },
+        transferFundsReceived,
+        transferProcessed,
+      ].map((payload) =>
+        appClient.index.$post({
+          header: { "x-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        }),
+      ),
+    );
+
+    expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 200]);
+    expect(
+      spans
+        .filter(({ op }) => op?.startsWith("bridge."))
+        .map(({ data, description, op, status, trace_id: trace }) => ({
+          description,
+          op,
+          status,
+          trace,
+          data: data["ramp.id"],
+        }))
+        .toSorted((a, b) => (a.op ?? "").localeCompare(b.op ?? "")),
+    ).toStrictEqual(
+      [
+        ["deposit", "deposit_123", "funds_received"],
+        ["deposit", "deposit_123", "funds_scheduled"],
+        ["deposit", "deposit_123", "in_review"],
+        ["deposit", "deposit_123", "payment_processed"],
+        ["deposit", "deposit_123", "payment_submitted"],
+        ["deposit", "deposit_123", "refund"],
+        ["drain", "drain_123", "payment_processed"],
+        ["drain", "drain_123", "payment_submitted"],
+        ["transfer", "tr_123", "funds_received"],
+        ["transfer", "tr_123", "payment_processed"],
+      ].map(([kind, id = "", status]) => ({
+        description: `bridge.${kind}.${status}`,
+        op: `bridge.${kind}.${status}`,
+        status: "ok",
+        trace: keccak256(toBytes(id)).slice(2, 34),
+        data: id,
+      })),
+    );
+  });
+
+  it("tracks onramp for payment_processed with a null deposit id", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const payload = { ...paymentProcessed, event_object: { ...paymentProcessed.event_object, deposit_id: null } };
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "Onramp",
+      properties: { currency: "usd", amount: 1000, provider: "bridge", source: null, usdcAmount: 995 },
+    });
+    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
+  });
+
+  it("marks the ramp span when the webhook fails", async () => {
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    vi.spyOn(
+      Reflect.getPrototypeOf(database.query.credentials) as typeof database.query.credentials,
+      "findFirst",
+    ).mockRejectedValueOnce(new Error("database down"));
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(drain) },
+      json: drain as never,
+    });
+
+    expect(response.status).toBe(500);
+    expect(
+      spans
+        .filter(({ op }) => op?.startsWith("bridge."))
+        .map(({ data, description, op, status, trace_id: trace }) => ({
+          description,
+          op,
+          status,
+          trace,
+          ramp: data["ramp.id"],
+        })),
+    ).toStrictEqual([
+      {
+        description: "bridge.drain.payment_submitted",
+        op: "bridge.drain.payment_submitted",
+        status: "internal_error",
+        trace: keccak256(toBytes("drain_123")).slice(2, 34),
+        ramp: "drain_123",
+      },
+    ]);
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("skips the ramp trace without a sentry client", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(drain) },
+      json: drain as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      headings: t("Deposited funds"),
+      contents: t("{{amount}} {{asset}} deposited", { amount: f("500"), asset: "USDC" }),
+      idempotencyKey: v5("https://exact.ly/bridge-drain/drain_123/payment_submitted", v5.URL),
+    });
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "Onramp",
+      properties: { currency: "usdc", amount: 500, provider: "bridge", source: null, usdcAmount: 500 },
+    });
+    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
+    expect(captureException).not.toHaveBeenCalled();
   });
 });
 
@@ -1369,6 +1523,7 @@ const paymentProcessed = {
     type: "payment_processed",
     currency: "usd",
     customer_id: "bridgeCustomerId",
+    deposit_id: "deposit_123",
     receipt: { initial_amount: "1000", final_amount: "995" },
   },
 };

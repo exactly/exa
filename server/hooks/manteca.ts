@@ -2,12 +2,18 @@ import { vValidator } from "@hono/valibot-validator";
 import {
   captureEvent,
   captureException,
+  continueTrace,
+  dynamicSamplingContextToSentryBaggageHeader,
   getActiveSpan,
+  getClient,
+  getDynamicSamplingContextFromClient,
   getRootSpan,
+  getSpanStatusFromHttpCode,
   logger,
   setHttpStatus,
   setUser,
   startInactiveSpan,
+  startSpan,
 } from "@sentry/core";
 import createDebug from "debug";
 import { eq } from "drizzle-orm";
@@ -35,7 +41,7 @@ import {
   variant,
   type InferInput,
 } from "valibot";
-import { isHash } from "viem";
+import { isHash, keccak256, toBytes } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
@@ -247,6 +253,41 @@ export default function hook({
     "/",
     headerValidator(mantecaWebhookKey),
     vValidator("json", Payload, validatorHook({ code: "bad manteca", status: 200, debug })),
+    (c, next) => {
+      const payload = c.req.valid("json");
+      const client = getClient();
+      const [kind, external, own, status] =
+        payload.event === "DEPOSIT_DETECTED"
+          ? ["deposit", undefined, payload.data.id, "detected"]
+          : payload.event === "ORDER_STATUS_UPDATE"
+            ? ["order", payload.data.externalId, payload.data.id, payload.data.status.toLowerCase()]
+            : payload.event === "WITHDRAW_STATUS_UPDATE"
+              ? ["withdraw", payload.data.externalId, payload.data.id, payload.data.status.toLowerCase()]
+              : payload.event === "SYNTHETIC_STATUS_UPDATE"
+                ? ["synthetic", payload.data.externalId, payload.data.id, payload.data.status.toLowerCase()]
+                : [];
+      const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
+      if (!id || isHash(id) || !client) return next();
+      const hash = keccak256(toBytes(id));
+      const traceId = hash.slice(2, 34);
+      return continueTrace(
+        {
+          sentryTrace: `${traceId}-${hash.slice(34, 50)}`,
+          baggage: dynamicSamplingContextToSentryBaggageHeader({
+            ...getDynamicSamplingContextFromClient(traceId, client),
+            sample_rand: String(Number.parseInt(hash.slice(-13), 16) / 2 ** 52),
+          }),
+        },
+        () =>
+          startSpan(
+            { name: `manteca.${kind}.${status}`, op: `manteca.${kind}.${status}`, attributes: { "ramp.id": id } },
+            async (span) => {
+              await next();
+              span.setStatus(getSpanStatusFromHttpCode(c.res.status));
+            },
+          ),
+      );
+    },
     async (c, next) => {
       const payload = c.req.valid("json");
       const traced =

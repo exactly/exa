@@ -18,10 +18,10 @@ import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
 import { v5 } from "uuid";
-import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
+import { hexToBytes, keccak256, padHex, toBytes, zeroAddress, zeroHash } from "viem";
 import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -1810,6 +1810,9 @@ describe("manteca hook", () => {
     });
 
     it("fails the delivery when the conversion fails", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
       vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("manteca down"));
       const payload = {
         event: "DEPOSIT_DETECTED",
@@ -1829,6 +1832,25 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(500);
+      expect(
+        spans
+          .filter(({ op }) => op?.startsWith("manteca."))
+          .map(({ data, description, op, status, trace_id: trace }) => ({
+            description,
+            op,
+            status,
+            trace,
+            ramp: data["ramp.id"],
+          })),
+      ).toStrictEqual([
+        {
+          description: "manteca.deposit.detected",
+          op: "manteca.deposit.detected",
+          status: "internal_error",
+          trace: keccak256(toBytes("deposit123")).slice(2, 34),
+          ramp: "deposit123",
+        },
+      ]);
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureEvent).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -3014,6 +3036,162 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(segment.track).not.toHaveBeenCalled();
       expect(sendPushNotification).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ramp trace", () => {
+    it("traces every webhook of a ramp in one trace", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+      const payloads = [
+        { event: "SYNTHETIC_STATUS_UPDATE", data: { ...offrampSynthetic, status: "ACTIVE", userExternalId } },
+        {
+          event: "ORDER_STATUS_UPDATE",
+          data: {
+            id: "order123",
+            against: "ARS",
+            asset: "USDC",
+            assetAmount: "1",
+            effectivePrice: "1400",
+            exchange: "ARGENTINA",
+            externalId: "offramp-123",
+            side: "SELL",
+            status: "COMPLETED",
+            userExternalId,
+            userNumberId: "456",
+          },
+        },
+        {
+          event: "WITHDRAW_STATUS_UPDATE",
+          data: { ...fiatWithdraw, externalId: "offramp-123", status: "EXECUTED", userExternalId },
+        },
+        {
+          event: "WITHDRAW_STATUS_UPDATE",
+          data: { ...fiatWithdraw, id: "withdraw-123", externalId: undefined, status: "PENDING", userExternalId },
+        },
+      ];
+
+      const responses = await Promise.all(
+        payloads.map((payload) =>
+          appClient.index.$post({
+            header: { "md-webhook-signature": createSignature(payload) },
+            json: payload as never,
+          }),
+        ),
+      );
+
+      expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200]);
+      expect(
+        spans
+          .filter(({ op }) => op?.startsWith("manteca."))
+          .map(({ data, description, op, status, trace_id: trace }) => ({
+            description,
+            op,
+            status,
+            trace,
+            ramp: data["ramp.id"],
+          }))
+          .toSorted((a, b) => (a.op ?? "").localeCompare(b.op ?? "")),
+      ).toStrictEqual(
+        [
+          ["order.completed", "offramp-123"],
+          ["synthetic.active", "offramp-123"],
+          ["withdraw.executed", "offramp-123"],
+          ["withdraw.pending", "withdraw-123"],
+        ].map(([op, ramp = ""]) => ({
+          description: `manteca.${op}`,
+          op: `manteca.${op}`,
+          status: "ok",
+          trace: keccak256(toBytes(ramp)).slice(2, 34),
+          ramp,
+        })),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("traces a deposit by its id", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+      const payload = {
+        event: "DEPOSIT_DETECTED",
+        data: {
+          id: "deposit456",
+          asset: "USDC",
+          amount: "100",
+          userExternalId,
+          userNumberId: "456",
+          userLegalId: "12345678",
+          network: "OPTIMISM",
+        },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(
+        spans
+          .filter(({ op }) => op?.startsWith("manteca."))
+          .map(({ data, description, op, status, trace_id: trace }) => ({
+            description,
+            op,
+            status,
+            trace,
+            ramp: data["ramp.id"],
+          })),
+      ).toStrictEqual([
+        {
+          description: "manteca.deposit.detected",
+          op: "manteca.deposit.detected",
+          status: "ok",
+          trace: keccak256(toBytes("deposit456")).slice(2, 34),
+          ramp: "deposit456",
+        },
+      ]);
+    });
+
+    it("leaves payments to the trace of their lock code", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: { ...fiatWithdraw, externalId: `refund-${userOpHash}`, status: "EXECUTED", userExternalId },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(spans.filter(({ op }) => op?.startsWith("manteca."))).toStrictEqual([]);
+    });
+
+    it("skips the ramp trace without a sentry client", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+      vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+      const payload = {
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: { ...fiatWithdraw, externalId: "offramp-123", status: "EXECUTED", userExternalId },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(spans.filter(({ op }) => op?.startsWith("manteca."))).toStrictEqual([]);
     });
   });
 });

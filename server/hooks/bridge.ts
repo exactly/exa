@@ -1,5 +1,15 @@
 import { vValidator } from "@hono/valibot-validator";
-import { captureEvent, captureException, setUser } from "@sentry/core";
+import {
+  captureEvent,
+  captureException,
+  continueTrace,
+  dynamicSamplingContextToSentryBaggageHeader,
+  getClient,
+  getDynamicSamplingContextFromClient,
+  getSpanStatusFromHttpCode,
+  setUser,
+  startSpan,
+} from "@sentry/core";
 import createDebug from "debug";
 import { and, DrizzleQueryError, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -7,6 +17,7 @@ import { validator } from "hono/validator";
 import { createHash, createVerify } from "node:crypto";
 import { v5 } from "uuid";
 import { literal, nullish, object, optional, parse, picklist, string, unknown, variant } from "valibot";
+import { keccak256, toBytes } from "viem";
 
 import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
@@ -101,12 +112,23 @@ export default function hook({
               id: string(),
               type: literal("funds_received"),
             }),
-            object({ type: literal("funds_scheduled"), id: string(), customer_id: string() }),
-            object({ type: literal("in_review"), id: string(), customer_id: string() }),
+            object({
+              type: literal("funds_scheduled"),
+              id: string(),
+              customer_id: string(),
+              deposit_id: nullish(string()),
+            }),
+            object({
+              type: literal("in_review"),
+              id: string(),
+              customer_id: string(),
+              deposit_id: nullish(string()),
+            }),
             object({ type: literal("microdeposit"), id: string(), customer_id: string() }), // cspell:ignore microdeposit
             object({
               customer_id: string(),
               currency: picklist(BridgeCurrency),
+              deposit_id: nullish(string()),
               id: string(),
               type: literal("payment_processed"),
               receipt: object({ initial_amount: string(), final_amount: string() }),
@@ -119,7 +141,7 @@ export default function hook({
               type: literal("payment_submitted"),
               receipt: object({ initial_amount: string() }),
             }),
-            object({ type: literal("refund"), id: string(), customer_id: string() }),
+            object({ type: literal("refund"), id: string(), customer_id: string(), deposit_id: nullish(string()) }),
           ]),
         }),
         object({ event_type: literal("virtual_account.activity.updated"), event_object: unknown() }),
@@ -153,6 +175,46 @@ export default function hook({
       ]),
       validatorHook({ code: "bad bridge", status: 200, debug }),
     ),
+    (c, next) => {
+      const payload = c.req.valid("json");
+      const client = getClient();
+      const [kind, id, status] =
+        payload.event_type === "virtual_account.activity.created"
+          ? [
+              "deposit",
+              "deposit_id" in payload.event_object && payload.event_object.deposit_id,
+              payload.event_object.type,
+            ]
+          : payload.event_type === "liquidation_address.drain.updated.status_transitioned"
+            ? ["drain", payload.event_object.id, payload.event_object.state]
+            : payload.event_type === "transfer.updated.status_transitioned"
+              ? [
+                  "transfer",
+                  payload.event_object.destination.external_account_id && payload.event_object.id,
+                  payload.event_object.state,
+                ]
+              : [];
+      if (!id || !client) return next();
+      const hash = keccak256(toBytes(id));
+      const traceId = hash.slice(2, 34);
+      return continueTrace(
+        {
+          sentryTrace: `${traceId}-${hash.slice(34, 50)}`,
+          baggage: dynamicSamplingContextToSentryBaggageHeader({
+            ...getDynamicSamplingContextFromClient(traceId, client),
+            sample_rand: String(Number.parseInt(hash.slice(-13), 16) / 2 ** 52),
+          }),
+        },
+        () =>
+          startSpan(
+            { name: `bridge.${kind}.${status}`, op: `bridge.${kind}.${status}`, attributes: { "ramp.id": id } },
+            async (span) => {
+              await next();
+              span.setStatus(getSpanStatusFromHttpCode(c.res.status));
+            },
+          ),
+      );
+    },
     async (c) => {
       const payload = c.req.valid("json");
       switch (payload.event_type) {
