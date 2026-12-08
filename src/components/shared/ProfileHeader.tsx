@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "react-native";
+import { Pressable, Share } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 import { useRouter } from "expo-router";
@@ -66,6 +66,10 @@ export default function ProfileHeader() {
             setStringAsync(address)
               .then(() => {
                 setCopyAddressShown(true);
+              })
+              .catch(async (error: unknown) => {
+                reportError(error);
+                await Share.share({ message: address });
               })
               .catch(reportError);
           }}

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PixelRatio, Pressable, Share } from "react-native";
 
@@ -102,15 +102,19 @@ export default function AddCrypto() {
   const [copyAddressShown, setCopyAddressShown] = useState(false);
   const [supportedAssetsShown, setSupportedAssetsShown] = useState(false);
 
-  const copy = useCallback(() => {
+  function copy() {
     if (!address) return;
     selectionAsync().catch(reportError);
     setStringAsync(address)
       .then(() => {
         setCopyAddressShown(true);
       })
+      .catch(async (error: unknown) => {
+        reportError(error);
+        await share();
+      })
       .catch(reportError);
-  }, [address]);
+  }
 
   async function share() {
     if (!address) return;
@@ -249,6 +253,10 @@ export default function AddCrypto() {
                       setStringAsync(memo)
                         .then(() => {
                           toast.success(t("Memo copied!"), { duration: 1000 });
+                        })
+                        .catch(async (error: unknown) => {
+                          reportError(error);
+                          await share();
                         })
                         .catch(reportError);
                     }}
