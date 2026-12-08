@@ -18,7 +18,6 @@ import {
   http,
   padHex,
   parseEther,
-  parseGwei,
   publicActions,
   walletActions,
   zeroAddress,
@@ -1104,9 +1103,7 @@ describe("poke worker", () => {
     const id = `${network.id}-${account}`;
     const chainId = chain.id;
     const keeper = walletClient.account.address;
-    const funds = await publicClient.getBalance({ address: keeper });
     const { fees } = network;
-    const maxFeePerGas = parseGwei("10");
     const gas = await wallet(poker, network).estimateContractGas({
       account: poker.address,
       address: request.factory,
@@ -1116,12 +1113,22 @@ describe("poke worker", () => {
       dataSuffix,
     });
     Object.assign(chain, { id: 1 });
+    let active: string | undefined;
+    let quote: undefined | { balance: bigint; maxFeePerGas: bigint };
+    function activate({ id: current }: { id?: string }) {
+      active = current;
+    }
+    async function estimateFeesPerGas() {
+      if (active !== id) return null;
+      const balance = await publicClient.getBalance({ address: keeper });
+      const maxFeePerGas = balance / gas;
+      quote = { balance, maxFeePerGas };
+      return { maxFeePerGas, maxPriorityFeePerGas: maxFeePerGas };
+    }
+    worker.queue.on("active", activate);
 
     try {
-      Object.assign(network, {
-        fees: { estimateFeesPerGas: () => Promise.resolve({ maxFeePerGas, maxPriorityFeePerGas: maxFeePerGas }) },
-      });
-      await anvilClient.setBalance({ address: keeper, value: gas * maxFeePerGas });
+      Object.assign(network, { fees: { estimateFeesPerGas } });
       const delayed = new Promise<void>((resolve) => {
         const emitter: EventEmitter = events;
         emitter.on("delayed", function listener({ jobId }: { jobId: string }) {
@@ -1140,14 +1147,15 @@ describe("poke worker", () => {
       expect(await publicClient.getCode({ address: account })).toBeUndefined();
       const pending = await queue.getJob(id);
       expect(pending?.data.unaffordable).toBe(true);
+      if (!quote) throw new Error("missing fee quote");
       const warning = [
         [
           new Error("unaffordable deploy"),
           {
             extra: {
               account,
-              balance: String(gas * maxFeePerGas),
-              cost: String(((gas * 6n) / 5n) * maxFeePerGas),
+              balance: String(quote.balance),
+              cost: String(((gas * 6n) / 5n) * quote.maxFeePerGas),
               id,
             },
             fingerprint: ["{{ default }}", String(network.id)],
@@ -1159,15 +1167,14 @@ describe("poke worker", () => {
       expect(captured(job)).toStrictEqual(warning);
 
       Object.assign(network, { fees });
-      await anvilClient.setBalance({ address: keeper, value: funds });
       const result = finished(events, id);
       await job.promote();
       await result;
       expect(captured(job)).toStrictEqual(warning);
     } finally {
+      worker.queue.off("active", activate);
       Object.assign(network, { fees });
       Object.assign(chain, { id: chainId });
-      await anvilClient.setBalance({ address: keeper, value: funds });
     }
 
     expect(await publicClient.getCode({ address: account })).toBeDefined();
