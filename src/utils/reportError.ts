@@ -83,6 +83,7 @@ const networkTypes = [
   ["TLSFailure", /tls error caused the secure connection to fail/i],
   ["Timeout", /request timed out|request took too long to respond/i],
 ] as const;
+const missingHostObject = /^Object Not Found Matching Id:\d+, MethodName:[^,]+, ParamCount:\d+$/;
 type ParsedError = ReturnType<typeof parseError>;
 
 export function classifyError(error: unknown) {
@@ -178,7 +179,8 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     bundleCancelled ||
     message === "invalid operation" ||
     message === "wallet reconnection timeout";
-  const knownInfo = network !== undefined;
+  const hostObject = message !== undefined && missingHostObject.test(message);
+  const knownInfo = network !== undefined || hostObject;
   const known = knownWarning || knownInfo;
   const value =
     (name === "APIError" && status !== undefined
@@ -190,6 +192,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
     (revert ? [reason] : undefined) ??
     (authKnown ? [code ?? message ?? "unknown"] : undefined) ??
     (rpc && network === undefined ? rpc : undefined) ??
+    (hostObject ? ["MissingHostObject"] : undefined) ??
     (code === undefined || code === "ERR_UNKNOWN"
       ? network === undefined
         ? message === undefined
