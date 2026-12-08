@@ -60,6 +60,7 @@ import { base } from "viem/chains";
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, {
   alchemyChains,
+  appChains,
   auditorAddress,
   exaAddress,
   exaPreviewerAbi,
@@ -671,7 +672,7 @@ export function getBridgeSources(
   }
 
   const chains = [...supportedChains]
-    .filter(({ id }) => id in balancesByChain)
+    .filter(({ id }) => id in balancesByChain && (id === chain.id || appChains.some((c) => c.id === id)))
     .sort((a, b) => {
       const bValue = usdByChain[b.id] ?? 0;
       const aValue = usdByChain[a.id] ?? 0;

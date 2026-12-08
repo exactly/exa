@@ -6,10 +6,7 @@ import { useRouter } from "expo-router";
 
 import { XStack, YStack } from "tamagui";
 
-import { extractChain, type Chain } from "viem";
-import * as chains from "viem/chains";
-
-import chain from "@exactly/common/generated/chain";
+import chain, { appChains } from "@exactly/common/generated/chain";
 import ProposalType, {
   decodeBorrowAtMaturity,
   decodeCrossRepayAtMaturity,
@@ -294,10 +291,7 @@ function ProposalItem({ chainId, proposal }: { chainId: number; proposal: Propos
 
 function MutationItem({ mutation }: { mutation: MutationState<unknown, Error, RouteFrom> & { id: number } }) {
   const { t } = useTranslation();
-  const { name: sourceChainName } = extractChain({
-    chains: Object.values(chains) as unknown as readonly [Chain, ...Chain[]],
-    id: mutation.variables?.chainId ?? 0,
-  });
+  const sourceChainName = appChains.find(({ id }) => id === mutation.variables?.chainId)?.name;
   // TODO map values to other supported mutations
   return (
     <XStack gap="s4" paddingVertical="s3">
