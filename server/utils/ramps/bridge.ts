@@ -400,6 +400,7 @@ export default function bridge(key: string, url: string) {
   async function createOfframpTransfer(
     customerId: string,
     account: string,
+    attestedAt: Date,
     externalAccountId: string,
     currency: (typeof FiatCurrency)[number],
     rail?: "ach" | "wire",
@@ -428,8 +429,20 @@ export default function bridge(key: string, url: string) {
           reference: paymentRail === "pix" || paymentRail === "faster_payments" ? reference : undefined,
         },
         features: { flexible_amount: true, static_template: true, allow_any_from_address: true },
+        travel_rule_data: { originator: party(attestedAt) },
       },
       crypto.randomUUID(),
+    );
+  }
+  async function submitTravelRule(id: string, attestedAt: Date) {
+    return await request(
+      object({}),
+      `/travel_rule_data/${id}`,
+      {},
+      { originator: party(attestedAt) } satisfies InferInput<typeof TravelRule>,
+      "POST",
+      10_000,
+      `${id}-${attestedAt.getTime()}`,
     );
   }
   async function createTransfer(data: InferInput<typeof CreateTransfer>, idempotencyKey: string) {
@@ -524,6 +537,7 @@ export default function bridge(key: string, url: string) {
     network: (typeof Network)[number],
     toAddress: string,
     account: Address,
+    attestedAt: Date,
     customer: InferOutput<typeof CustomerResponse>,
     memo?: string,
   ) {
@@ -551,6 +565,7 @@ export default function bridge(key: string, url: string) {
           blockchain_memo: memo,
         },
         features: { flexible_amount: true, allow_any_from_address: true },
+        travel_rule_data: { originator: party(attestedAt) },
       },
       crypto.randomUUID(),
     ).catch((error: unknown) => {
@@ -592,6 +607,7 @@ export default function bridge(key: string, url: string) {
   async function getDepositDetails(
     currency: (typeof FiatCurrency)[number],
     account: string,
+    attestedAt: Date,
     customer: InferOutput<typeof CustomerResponse>,
   ) {
     const supportedChainId = Supported[chain.id];
@@ -617,13 +633,7 @@ export default function bridge(key: string, url: string) {
       source: { currency: CurrencyToBridge[currency] },
       developer_fee_percentage: "0.0",
       destination: { currency: "usdc", payment_rail: supportedChainId, address: account },
-      travel_rule_data: {
-        beneficiary: {
-          is_self: true,
-          wallet_type: "self_custodied", // cspell:ignore custodied
-          wallet_attested_ownership_at: new Date().toISOString(),
-        },
-      },
+      travel_rule_data: { beneficiary: party(attestedAt) },
     });
 
     return getDepositDetailsFromVirtualAccount(virtualAccount, account);
@@ -843,6 +853,7 @@ export default function bridge(key: string, url: string) {
   async function getOfframpDepositDetails(
     externalAccountId: string,
     account: string,
+    attestedAt: Date,
     customer: InferOutput<typeof CustomerResponse>,
     currency: (typeof SupportedCurrency)[number],
   ) {
@@ -869,6 +880,7 @@ export default function bridge(key: string, url: string) {
         state !== "canceled",
     );
     if (!transfer) throw new Error(ErrorCodes.OFFRAMP_TRANSFER_NOT_FOUND);
+    submitTravelRule(transfer.id, attestedAt).catch((error: unknown) => captureException(error, { level: "error" }));
 
     return [
       {
@@ -2078,6 +2090,20 @@ const CreateCustomer = variant("type", [
 
 const NewCustomer = object({ status: picklist(CustomerStatus), id: string() });
 
+const TravelRuleParty = object({
+  is_self: boolean(),
+  wallet_type: picklist(["external", "hosted", "self_custodied"]), // cspell:ignore custodied
+  wallet_attested_ownership_at: string(),
+});
+
+function party(attestedAt: Date): InferInput<typeof TravelRuleParty> {
+  return {
+    is_self: true,
+    wallet_type: "self_custodied", // cspell:ignore custodied
+    wallet_attested_ownership_at: attestedAt.toISOString(),
+  };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const CreateVirtualAccount = object({
   developer_fee_percentage: optional(string()),
@@ -2089,13 +2115,7 @@ const CreateVirtualAccount = object({
     payment_rail: picklist(BridgeChain),
     address: Address,
   }),
-  travel_rule_data: object({
-    beneficiary: object({
-      is_self: boolean(),
-      wallet_type: picklist(["external", "hosted", "self_custodied"]), // cspell:ignore custodied
-      wallet_attested_ownership_at: string(),
-    }),
-  }),
+  travel_rule_data: object({ beneficiary: TravelRuleParty }),
 });
 
 const VirtualAccount = object({
@@ -2616,6 +2636,8 @@ const TransferPaymentRail = [
   "wire",
 ] as const;
 
+const TravelRule = object({ originator: TravelRuleParty });
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const CreateTransfer = object({
   on_behalf_of: string(),
@@ -2652,6 +2674,7 @@ const CreateTransfer = object({
     blockchain_memo: optional(string()),
     swift_charges: optional(picklist(["ben", "our", "sha"])),
   }),
+  travel_rule_data: optional(TravelRule),
 });
 
 const Transfer = object({

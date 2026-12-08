@@ -930,6 +930,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
           (
             _customerId: string,
             _account: string,
+            _attestedAt: Date,
             id: string,
             _currency: string,
             rail?: "ach" | "wire",
