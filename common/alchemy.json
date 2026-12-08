@@ -84,6 +84,11 @@
     "testnet": true,
     "webhooks": true
   },
+  "312": {
+    "network": "ZKSYNC_TESTNET",
+    "slug": "zksync-testnet",
+    "testnet": true
+  },
   "324": {
     "network": "ZKSYNC_MAINNET",
     "slug": "zksync-mainnet",
