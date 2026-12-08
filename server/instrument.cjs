@@ -13,6 +13,7 @@ const config = {
   dsn: env.SENTRY_DSN,
   release: require("./generated/release"),
   environment: stack,
+  serverName: env.K_SERVICE,
   tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes?.["db.system.name"] ? 0 : 1),
   strictTraceContinuation: true,
   streamGenAiSpans: false,
@@ -186,7 +187,9 @@ const config = {
   },
   beforeSendTransaction: (transaction) => {
     if (transaction.extra?.["exa.ignore"]) return null;
-    if (env.K_SERVICE) transaction.transaction = `${transaction.transaction} · ${env.K_SERVICE}`;
+    if (env.K_SERVICE && transaction.contexts?.trace?.op === "http.server") {
+      transaction.transaction = `${transaction.transaction} · ${env.K_SERVICE.replace(`${stack}-`, "")}`;
+    }
     return transaction;
   },
   spotlight: development,
