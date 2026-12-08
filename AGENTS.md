@@ -187,6 +187,16 @@ extracting a value into a variable and extracting logic into a function are the 
 
 stack-specific guidance lives in nested `AGENTS.md` files and applies only when working in their respective directories. guidance shared by several directories lives in `common/AGENTS.md`, linked from the others.
 
+## reviews
+
+the author drives each pr to merge. reviewers and authors talk directly, so nothing waits on a coordinator.
+
+- **every reviewer, every round**: a ready pr asks every reviewer for a review, and again after each push that changes its content. a pure rebase of a reviewed head needs no new round.
+- **findings once, inline**: a reviewer posts its findings as one review on the pr, inline where they apply, and tells the author's agent it landed: the head, the count and the link. zero findings is a review too.
+- **findings come first**: an author's open findings come before any new work. every thread gets a fix or a reason. the reviewer resolves its own threads, and the author resolves a thread its push fully fixed.
+- **one push per round**: the author folds each fix into the commit it belongs to, rebases on main and pushes once, then asks every reviewer for the next round.
+- **the author calls ready**: 0 behind main, every thread answered, every reviewer reviewed the head, every platform it touches ran. the author checks it and says so on the pr with the head it holds for. a ready pr that falls behind main gets rebased by its author.
+
 ## ai assistant directives
 
 - **adopt, do not replace**: your primary role is to adopt and enforce the project's established conventions. never replace a core convention (e.g., the `gitmoji` commit format) with a different one (e.g., `conventional commits`), even if you believe it is superior.
