@@ -77,7 +77,8 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       { init: { signal: deadline(signal) }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
     );
     if (!post.ok) {
-      throw Object.assign(new APIError("POST", post, stringOrLegacy(await post.json())), {
+      const { code } = await post.json();
+      throw Object.assign(new APIError("POST", post, code), {
         assertion: json.id,
         owner,
         attachment: "authenticatorAttachment" in json ? json.authenticatorAttachment : undefined,
@@ -183,7 +184,7 @@ const api = hc<ExaAPI>(base, {
       }
     }
     if (!response.ok && !response.headers.get("content-type")?.startsWith("application/json")) {
-      throw new APIError(method, response, response.statusText);
+      throw new APIError(method, response);
     }
     return response;
   },
@@ -284,7 +285,10 @@ export type CardWithPIN = Awaited<ReturnType<typeof getPIN>>;
 export async function createCard() {
   await auth();
   const response = await api.card.$post();
-  if (!response.ok) throw new APIError("POST", response, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("POST", response, code);
+  }
   return response.json();
 }
 
@@ -293,8 +297,8 @@ export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN") {
   const response = await api.card.$patch({ json: { status } });
   if (response.ok) return response.json();
   const body = await response.json();
-  if ("code" in body && body.code === "already set") return { status };
-  throw new APIError("PATCH", response, stringOrLegacy(body));
+  if (body.code === "already set") return { status };
+  throw new APIError("PATCH", response, body.code);
 }
 
 async function setCardMode(mode: number) {
@@ -302,8 +306,8 @@ async function setCardMode(mode: number) {
   const response = await api.card.$patch({ json: { mode } });
   if (response.ok) return response.json();
   const body = await response.json();
-  if ("code" in body && body.code === "already set") return { mode };
-  throw new APIError("PATCH", response, stringOrLegacy(body));
+  if (body.code === "already set") return { mode };
+  throw new APIError("PATCH", response, body.code);
 }
 export const cardModeMutationOptions = {
   mutationKey: ["card", "mode"] as const,
@@ -331,7 +335,10 @@ export async function setCardPIN(pin: string) {
   await auth();
   const json = await encryptPIN(pin);
   const response = await api.card.$patch({ json });
-  if (!response.ok) throw new APIError("PATCH", response, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("PATCH", response, code);
+  }
 }
 
 export async function getKYCTokens(
@@ -440,7 +447,10 @@ queryClient.setQueryDefaults(["kyc", "panda-business"], {
 export async function startApplication() {
   await auth();
   const response = await api.kyc.$post({ json: { scope: "panda-business" } });
-  if (!response.ok) throw new APIError("POST", response, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("POST", response, code);
+  }
   return response.json();
 }
 
@@ -503,7 +513,7 @@ export async function createCredential(hints?: string[]) {
   );
   if (!post.ok) {
     const body = await post.json();
-    throw Object.assign(new APIError("POST", post, stringOrLegacy(body)), {
+    throw Object.assign(new APIError("POST", post, body.code), {
       attestation: json.id,
       attachment: "authenticatorAttachment" in json ? json.authenticatorAttachment : undefined,
       aaguid: typeof body === "object" && "aaguid" in body ? body.aaguid : undefined,
@@ -540,7 +550,10 @@ async function getActivity(
   const response = await api.activity.$get(parameters === undefined ? undefined : { query: parameters }, {
     headers: { accept: accept ?? "application/json" },
   });
-  if (!response.ok) throw new APIError("GET", response, stringOrLegacy(await response.json()));
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
   if (accept === "application/pdf") {
     if (!response.headers.get("content-type")?.startsWith("application/pdf")) throw new Error("bad activity response");
     return new Uint8Array(await response.arrayBuffer());
@@ -586,14 +599,7 @@ const Auth = pipe(
 );
 
 export { origin } from "./connectivity";
-export { APIError } from "./queryClient";
-
-function stringOrLegacy(response: string | { code: string } | { legacy: string }) {
-  if (typeof response === "string") return response;
-  if ("code" in response && typeof response.code === "string") return response.code;
-  if ("legacy" in response && typeof response.legacy === "string") return response.legacy;
-  throw new Error("invalid api response");
-}
+export { APIError, type ErrorCode } from "./queryClient";
 
 export async function getRampProviders(countryCode?: string, redirectURL?: string) {
   await auth();

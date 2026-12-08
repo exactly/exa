@@ -27,6 +27,7 @@ import { isAvailable as isOwnerAvailable } from "./wagmi/owner";
 import release from "../generated/release";
 
 import type { Activity } from "./server";
+import type { ErrorCode as ServerErrorCode } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { Span } from "@sentry/react-native";
 import type { PersistedClient } from "@tanstack/query-persist-client-core";
 
@@ -47,8 +48,14 @@ export const isServer = typeof window === "undefined";
 
 export function triage(error: unknown) {
   if (!(error instanceof APIError)) return;
-  if (["bad kyc", "transfer not found"].includes(error.text)) return "warn";
-  if (["no kyc", "not started", "kyc required"].includes(error.text)) return "drop";
+  switch (error.text) {
+    case "bad kyc":
+    case "transfer not found":
+      return "warn";
+    case "no kyc":
+    case "not started":
+      return "drop";
+  }
 }
 
 function versionAwareDeserialize(cache: string): PersistedClient {
@@ -432,12 +439,18 @@ export type ActivityItem = Activity[number];
 
 export default queryClient;
 
+export type ErrorCode = "unexpected error" | ServerErrorCode;
+
 export class APIError extends Error {
   code: number;
   endpoint: string;
-  text: string;
-  constructor(method: string, response: { status: number; url: string }, text: string) {
-    super(`${response.status} ${text}`);
+  text: string extends ErrorCode ? never : ErrorCode | undefined;
+  constructor(
+    method: string,
+    response: { status: number; statusText: string; url: string },
+    text?: string extends ErrorCode ? never : ErrorCode,
+  ) {
+    super(`${response.status} ${text ?? response.statusText}`);
     this.code = response.status;
     this.endpoint = endpoint(method, response.url);
     this.text = text;

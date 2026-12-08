@@ -47,7 +47,7 @@ import { presentArticle } from "../../utils/intercom";
 import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, createExternalAccount } from "../../utils/server";
+import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -96,12 +96,12 @@ export default function NewRecipient() {
     },
     meta: {
       toast: (error) => {
-        const codeMessage = error instanceof APIError ? errorMessages[error.text] : undefined;
+        const codeMessage = error instanceof APIError && error.text ? errorMessages[error.text] : undefined;
         return [codeMessage ? t(codeMessage) : t("Couldn't create the account. Please try again."), { duration: 3000 }];
       },
     },
     onError: (error) => {
-      if (!(error instanceof APIError && errorMessages[error.text])) reportError(error);
+      if (!(error instanceof APIError && error.text && errorMessages[error.text])) reportError(error);
     },
   });
 
@@ -367,7 +367,7 @@ const pixKeyLabels: Record<PixKeyType, string> = {
   [PixKeyType.Evp]: "Random key",
 };
 
-const errorMessages: Record<string, string> = {
+const errorMessages: Partial<Record<ErrorCode, string>> = {
   "not approved": "Your KYC isn't approved for this currency",
   "not started": "Bridge setup incomplete",
   "no credential": "Session expired, please log in again",

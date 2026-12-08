@@ -26,7 +26,7 @@ import { isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, updateExternalAccount } from "../../utils/server";
+import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -87,12 +87,12 @@ export default function EditRecipient() {
     },
     meta: {
       toast: (error) => {
-        const codeMessage = error instanceof APIError ? errorMessages[error.text] : undefined;
+        const codeMessage = error instanceof APIError && error.text ? errorMessages[error.text] : undefined;
         return [codeMessage ? t(codeMessage) : t("Couldn't update the contact. Please try again."), { duration: 3000 }];
       },
     },
     onError: (error) => {
-      if (!(error instanceof APIError && errorMessages[error.text])) reportError(error);
+      if (!(error instanceof APIError && error.text && errorMessages[error.text])) reportError(error);
     },
   });
 
@@ -247,7 +247,7 @@ export default function EditRecipient() {
   );
 }
 
-const errorMessages: Record<string, string> = {
+const errorMessages: Partial<Record<ErrorCode, string>> = {
   "external account not found": "This contact no longer exists",
   "not approved": "Your KYC isn't approved for this currency",
   "not started": "Bridge setup incomplete",

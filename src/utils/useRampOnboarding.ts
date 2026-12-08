@@ -56,7 +56,7 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
         if (error instanceof APIError) return { code: error.text };
         throw error;
       });
-      const kycCode = "code" in status && typeof status.code === "string" ? status.code : "not started";
+      const kycCode = "code" in status ? status.code : "not started";
 
       if (kycCode === "not started") {
         router.replace({

@@ -268,7 +268,7 @@ export default function Card() {
       error instanceof APIError &&
       error.code !== 409 &&
       error.code !== 504 &&
-      !error.text.includes("already created") &&
+      error.text !== "already created" &&
       !isOffboarded(error),
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
@@ -287,7 +287,7 @@ export default function Card() {
         errorToast(error, t("Error activating card"), { duration: 1000 });
         return;
       }
-      if (error.text.includes("already created")) {
+      if (error.text === "already created") {
         queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
         await queryClient.refetchQueries({ queryKey: ["card", "details"] });
         await queryClient.setQueryData(["card-details-open"], true);
