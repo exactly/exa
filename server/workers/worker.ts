@@ -17,7 +17,11 @@ import { own } from "../supervise";
 import type { Breadcrumb, Scope, Span } from "@sentry/core";
 import type * as BullMQ from "bullmq";
 
-export default function worker<Job extends { sentryBaggage?: string; sentryTrace?: string }, Ready = unknown>({
+export default function worker<
+  Job extends { sentryBaggage?: string; sentryTrace?: string },
+  Ready = unknown,
+  Result = void,
+>({
   attempts,
   bullmq,
   completed,
@@ -28,10 +32,10 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
 }: {
   attempts: number;
   bullmq: Redis;
-  completed?: (job: BullMQ.Job<Job>) => void;
+  completed?: (job: BullMQ.Job<Job>, result: Result) => void;
   failed: (job: BullMQ.Job<Job> | undefined, error: Error) => void;
   name: string;
-  process: (job: BullMQ.Job<Job>, span: Span, token?: string) => Promise<void>;
+  process: (job: BullMQ.Job<Job>, span: Span, token?: string) => Promise<Result>;
   ready?: Promise<Ready>;
 }) {
   const check = argv.includes("--check");
@@ -39,7 +43,7 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
   const breadcrumbs: Breadcrumb[] = [];
   let started = false;
   let pending: Error | undefined;
-  const queue = new Worker<Job, void>(
+  const queue = new Worker<Job, Result>(
     name,
     (job, token) => {
       const callback = () =>
@@ -59,9 +63,10 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
             },
             async (span) => {
               try {
-                await process(job, span, token);
+                const result = await process(job, span, token);
                 span.setStatus({ code: SPAN_STATUS_OK });
                 parent.setStatus({ code: SPAN_STATUS_OK });
+                return result;
               } catch (error: unknown) {
                 if (error instanceof DelayedError) {
                   span.setStatus({ code: SPAN_STATUS_OK });
@@ -88,7 +93,7 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
     },
     { connection: bullmq, limiter: { max: 10, duration: 1000 }, autorun: !check },
   )
-    .on("completed", (job) => completed?.(job))
+    .on("completed", (job, result) => completed?.(job, result))
     .on("failed", (job, error) => {
       if (job && job.attemptsMade < (job.opts.attempts ?? attempts) && !(error instanceof UnrecoverableError)) return;
       const scope = scopes.get(error);

@@ -405,7 +405,10 @@ export default function hook({
                             .enqueue(
                               {
                                 account: sender,
-                                ...(lock.status === "fulfilled" && { expireAt: lock.value?.expireAt ?? null }),
+                                ...(lock.status === "fulfilled" && {
+                                  expireAt: lock.value?.expireAt ?? null,
+                                  lockedAt: lock.value?.creationTime,
+                                }),
                                 ...(refundCurrencies.some((asset) => settlements?.[entityOf(asset)]) && {
                                   amount: String(
                                     sent

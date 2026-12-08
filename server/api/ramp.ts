@@ -1,4 +1,12 @@
-import { captureException, getActiveSpan, getRootSpan, logger, setUser } from "@sentry/core";
+import {
+  captureException,
+  getActiveSpan,
+  getRootSpan,
+  logger,
+  setUser,
+  spanToJSON,
+  startInactiveSpan,
+} from "@sentry/core";
 import { getCountryCode } from "@vvo/tzdb";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -38,7 +46,7 @@ import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
 import clientIP from "../utils/clientIP";
 import { BusinessApplicationError } from "../utils/panda";
-import { sendPayRoot } from "../utils/payTrace";
+import { inPayTrace, linked } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
   getAllowedMantecaIds,
@@ -1040,7 +1048,18 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             "pay.expiry": lock.expireAt,
           };
           const active = getActiveSpan();
-          sendPayRoot(lock.code, active && getRootSpan(active), attributes);
+          const request = active && getRootSpan(active);
+          inPayTrace(lock.code, () => {
+            const span = startInactiveSpan({
+              name: "pay lock",
+              op: "pay.lock",
+              startTime: request && spanToJSON(request).start_timestamp,
+              attributes,
+              links: linked(request, "request"),
+            });
+            request?.addLink({ context: span.spanContext(), attributes: { "sentry.link.type": "pay" } });
+            span.end();
+          });
           logger.info("pay lock", attributes);
           return c.json(
             {

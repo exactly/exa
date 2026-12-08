@@ -3660,7 +3660,7 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("sends the payment root span with the lock code as its trace", async () => {
+      it("sends the lock span in the trace of its lock code", async () => {
         const ended: Span[] = [];
         const off = getClient()?.on("spanEnd", (span) => ended.push(span));
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
@@ -3679,12 +3679,14 @@ describe("ramp api", () => {
 
         expect(status).toBe(200);
         const { traceId, spanId } = request.spanContext();
-        expect(ended.map((span) => spanToJSON(span)).find(({ description }) => description === "pay")).toMatchObject({
+        const spans = ended.map((span) => spanToJSON(span));
+        expect(spans.find(({ op }) => op === "pay")).toBeUndefined();
+        const locked = spans.find(({ op }) => op === "pay.lock");
+        expect(locked).toMatchObject({
+          description: "pay lock",
           trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
-          span_id: "8003de9a0ec9c77a",
-          parent_span_id: undefined,
-          op: "pay",
-          status: "ok",
+          parent_span_id: "8003de9a0ec9c77a",
+          start_timestamp: spanToJSON(request).start_timestamp,
           data: expect.objectContaining({
             "pay.code": code,
             "pay.asset": "ARS",
@@ -3697,7 +3699,7 @@ describe("ramp api", () => {
         expect(spanToJSON(request).links).toStrictEqual([
           {
             trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
-            span_id: "8003de9a0ec9c77a",
+            span_id: locked?.span_id,
             sampled: true,
             attributes: { "sentry.link.type": "pay" },
           },

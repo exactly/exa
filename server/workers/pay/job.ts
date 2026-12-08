@@ -13,6 +13,8 @@ export type Job = {
   code: string;
   currency?: string;
   expireAt?: null | string;
+  lockedAt?: string;
+  manual?: boolean;
   missing?: boolean;
   refunded?: boolean;
   reported?: string[];

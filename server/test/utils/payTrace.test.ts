@@ -1,6 +1,6 @@
 import "../mocks/sentry";
 
-import { getActiveSpan, getClient, spanToJSON, startSpan, type Span } from "@sentry/core";
+import { getActiveSpan, getClient, SPAN_STATUS_OK, spanToJSON, startSpan, type Span } from "@sentry/core";
 import { describe, expect, it } from "vitest";
 
 import { inPayTrace, payTrace, sendPayRoot } from "../../utils/payTrace";
@@ -11,7 +11,7 @@ describe("pay trace", () => {
     const off = getClient()?.on("spanEnd", (span) => ended.push(span));
 
     const [request, traceId] = startSpan({ name: "request" }, (span) => {
-      sendPayRoot("not-a-uuid", span, { "pay.code": "not-a-uuid" });
+      sendPayRoot("not-a-uuid", Date.now(), { code: SPAN_STATUS_OK }, { "pay.code": "not-a-uuid" });
       return [span, inPayTrace("not-a-uuid", () => getActiveSpan()?.spanContext().traceId)] as const;
     });
     off?.();
@@ -20,5 +20,19 @@ describe("pay trace", () => {
     expect(traceId).toBe(request.spanContext().traceId);
     expect(ended.map((span) => spanToJSON(span).description)).toStrictEqual(["request"]);
     expect(spanToJSON(request).links).toBeUndefined();
+  });
+
+  it("starts the payment root when it is sent if its start time is not finite", () => {
+    const ended: Span[] = [];
+    const off = getClient()?.on("spanEnd", (span) => ended.push(span));
+    const before = Date.now() / 1000;
+
+    sendPayRoot("95e769be-4708-4aec-8c4a-59695da97d4a", Number.NaN, { code: SPAN_STATUS_OK }, {});
+    off?.();
+
+    const [root] = ended.map((span) => spanToJSON(span));
+    expect(root).toMatchObject({ description: "pay", trace_id: "95e769be47084aec8c4a59695da97d4a" });
+    expect(root?.start_timestamp).toBeGreaterThanOrEqual(before);
+    expect(root?.start_timestamp).toBeLessThanOrEqual(root?.timestamp ?? 0);
   });
 });
