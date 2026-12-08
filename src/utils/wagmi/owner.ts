@@ -4,17 +4,16 @@ import { sdk } from "@farcaster/miniapp-sdk";
 import { farcasterMiniApp as miniAppConnector } from "@farcaster/miniapp-wagmi-connector";
 import { getConnection, watchConnection } from "@wagmi/core";
 import { http } from "viem";
-import * as chains from "viem/chains";
 import { createConfig, createStorage, custom, injected } from "wagmi";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import { dataSuffix } from "@exactly/common/attribution";
-import chain, { alchemyChains } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, appChains } from "@exactly/common/generated/chain";
 
 import publicClient from "../publicClient";
 
 const config = createConfig({
-  chains: [chain, ...Object.values(chains)],
+  chains: [chain, ...appChains],
   connectors: [
     (parameters) => {
       const connector = miniAppConnector()(parameters);
@@ -31,7 +30,7 @@ const config = createConfig({
     injected(),
   ],
   transports: {
-    ...Object.fromEntries(Object.values(chains).map((c) => [c.id, http()])),
+    ...Object.fromEntries(appChains.map((c) => [c.id, http()])),
     ...Object.fromEntries(
       [...alchemyChains.values()].map(({ id, rpcUrls }) => [id, http(`${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`)]),
     ),
