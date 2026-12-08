@@ -5020,7 +5020,9 @@ describe("pay", () => {
         },
         json: update as never,
       });
-      await vi.waitFor(() => expect(ended.map((span) => core.spanToJSON(span).description)).toContain("pay webhook"));
+      await vi.waitFor(() =>
+        expect(ended.map((span) => core.spanToJSON(span).description)).toContain("synthetic completed"),
+      );
       off?.();
 
       expect([locked.status, executed.status, webhook.status]).toStrictEqual([200, 200, 200]);
@@ -5037,9 +5039,9 @@ describe("pay", () => {
         parent_span_id: check?.span_id,
         data: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
       });
-      expect(spans.find(({ description }) => description === "pay webhook")).toMatchObject({
+      expect(spans.find(({ description }) => description === "synthetic completed")).toMatchObject({
         parent_span_id: traceId.slice(16),
-        data: expect.objectContaining({ "pay.event": "SYNTHETIC_STATUS_UPDATE", "pay.status": "COMPLETED" }) as unknown,
+        op: "pay.hook",
       });
       const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
       expect(vi.mocked(logger.info).mock.calls).toStrictEqual([
@@ -5048,7 +5050,7 @@ describe("pay", () => {
       ]);
       expect(vi.mocked(core.logger.info).mock.calls).toStrictEqual([
         ["pay lock", expect.objectContaining({ "pay.code": recorded }) as unknown],
-        ["pay webhook", { ...attributes, "pay.event": "SYNTHETIC_STATUS_UPDATE", "pay.status": "COMPLETED" }],
+        ["pay hook", { ...attributes, "pay.hook": "synthetic completed" }],
       ]);
       expect(core.logger.warn).not.toHaveBeenCalled();
     });

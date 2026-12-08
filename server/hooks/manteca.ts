@@ -343,12 +343,17 @@ export default function hook({
       const payload = c.req.valid("json");
       const traced =
         payload.event === "PAYMENT_REFUND"
-          ? { reference: payload.data.paymentExternalId, status: undefined }
+          ? { kind: "refund", reference: payload.data.paymentExternalId, status: undefined }
           : payload.event === "WITHDRAW_STATUS_UPDATE" ||
               payload.event === "SYNTHETIC_STATUS_UPDATE" ||
               payload.event === "ORDER_STATUS_UPDATE"
-            ? { reference: payload.data.externalId, status: payload.data.status }
+            ? {
+                kind: payload.event.split("_")[0]?.toLowerCase(),
+                reference: payload.data.externalId,
+                status: payload.data.status?.toLowerCase(),
+              }
             : undefined;
+      const prefix = /^(refund|topup)-/.exec(traced?.reference ?? "")?.[1];
       const userOpHash = traced?.reference?.replace(/^(?:refund|topup)-/, "").toLowerCase();
       if (!userOpHash || !isHash(userOpHash)) return next();
       const start = Date.now();
@@ -368,16 +373,12 @@ export default function hook({
         const code = job?.data.code;
         if (!code) return;
         emit(redis, job.data.account);
-        const attributes = {
-          "pay.code": code,
-          "pay.userOpHash": userOpHash,
-          "pay.event": payload.event,
-          "pay.status": traced?.status,
-        };
+        const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
+        const name = [prefix, traced?.kind, traced?.status].filter(Boolean).join(" ");
         inPayTrace(code, () => {
           const span = startInactiveSpan({
-            name: "pay webhook",
-            op: "pay.webhook",
+            name,
+            op: "pay.hook",
             startTime: start,
             attributes,
             links: linked(request, "request"),
@@ -385,7 +386,7 @@ export default function hook({
           if (linkBack) request?.addLink({ context: span.spanContext(), attributes: { "sentry.link.type": "pay" } });
           setHttpStatus(span, status);
           span.end(end);
-          logger.info("pay webhook", attributes);
+          logger.info("pay hook", { ...attributes, "pay.hook": name });
         });
       }
       if (!lookup.done) {

@@ -464,20 +464,20 @@ describe("manteca hook", () => {
         });
         return [span, response.status] as const;
       });
-      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook"));
+      await vi.waitFor(() =>
+        expect(ended.map((span) => spanToJSON(span).description)).toContain("synthetic completed"),
+      );
       off?.();
 
       expect(status).toBe(200);
-      const webhook = ended.find((span) => spanToJSON(span).description === "pay webhook");
+      const webhook = ended.find((span) => spanToJSON(span).description === "synthetic completed");
       expect(webhook && spanToJSON(webhook)).toMatchObject({
         trace_id: traceId,
         parent_span_id: traceId.slice(16),
-        op: "pay.webhook",
+        op: "pay.hook",
         data: expect.objectContaining({
           "pay.code": code,
           "pay.userOpHash": reference,
-          "pay.event": "SYNTHETIC_STATUS_UPDATE",
-          "pay.status": "COMPLETED",
           "http.response.status_code": 200,
         }) as unknown,
         links: [
@@ -489,11 +489,10 @@ describe("manteca hook", () => {
           },
         ],
       });
-      expect(logger.info).toHaveBeenCalledWith("pay webhook", {
+      expect(logger.info).toHaveBeenCalledWith("pay hook", {
         "pay.code": code,
         "pay.userOpHash": reference,
-        "pay.event": "SYNTHETIC_STATUS_UPDATE",
-        "pay.status": "COMPLETED",
+        "pay.hook": "synthetic completed",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ name: "MethodNotFoundRpcError" }),
@@ -538,17 +537,21 @@ describe("manteca hook", () => {
       const now = Date.now();
       const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5000);
       read.resolve(true);
-      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook"));
+      await vi.waitFor(() =>
+        expect(ended.map((span) => spanToJSON(span).description)).toContain("refund withdraw executed"),
+      );
       clock.mockRestore();
       off?.();
 
       expect(status).toBe(200);
-      expect(answered).not.toContain("pay webhook");
-      const webhook = ended.map((span) => spanToJSON(span)).find(({ description }) => description === "pay webhook");
+      expect(answered).not.toContain("refund withdraw executed");
+      const webhook = ended
+        .map((span) => spanToJSON(span))
+        .find(({ description }) => description === "refund withdraw executed");
       expect(webhook).toMatchObject({
         trace_id: traceId,
         parent_span_id: traceId.slice(16),
-        data: expect.objectContaining({ "pay.event": "WITHDRAW_STATUS_UPDATE", "pay.status": "EXECUTED" }) as unknown,
+        op: "pay.hook",
         links: [
           {
             trace_id: request.spanContext().traceId,
@@ -560,11 +563,10 @@ describe("manteca hook", () => {
       });
       expect(webhook?.timestamp).toBeLessThanOrEqual(now / 1000);
       expect((webhook?.timestamp ?? Infinity) - (webhook?.start_timestamp ?? 0)).toBeLessThan(1);
-      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay webhook", {
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay hook", {
         "pay.code": code,
         "pay.userOpHash": reference,
-        "pay.event": "WITHDRAW_STATUS_UPDATE",
-        "pay.status": "EXECUTED",
+        "pay.hook": "refund withdraw executed",
       });
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -590,7 +592,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" }));
       off?.();
-      expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook");
+      expect(ended.map((span) => spanToJSON(span).description)).toContain("refund withdraw executed");
     });
 
     it("reports a payment webhook span that fails before the answer", async () => {
@@ -616,7 +618,7 @@ describe("manteca hook", () => {
         [expect.objectContaining({ name: "MethodNotFoundRpcError" }), { level: "warning" }],
         [error, { level: "warning" }],
       ]);
-      expect(ended.map((span) => spanToJSON(span).description)).toContain("pay webhook");
+      expect(ended.map((span) => spanToJSON(span).description)).toContain("refund");
     });
 
     it("answers a webhook of a payment whose check read fails outside any payment trace", async () => {
@@ -633,8 +635,8 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("pay webhook");
-      expect(logger.info).not.toHaveBeenCalledWith("pay webhook", expect.anything());
+      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("refund withdraw executed");
+      expect(logger.info).not.toHaveBeenCalledWith("pay hook", expect.anything());
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -650,8 +652,8 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("pay webhook");
-      expect(logger.info).not.toHaveBeenCalledWith("pay webhook", expect.anything());
+      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("refund withdraw executed");
+      expect(logger.info).not.toHaveBeenCalledWith("pay hook", expect.anything());
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -675,13 +677,12 @@ describe("manteca hook", () => {
 
       expect(status).toBe(200);
       expect(getJob).toHaveBeenCalledExactlyOnceWith(reference);
-      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay webhook", {
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay hook", {
         "pay.code": code,
         "pay.userOpHash": reference,
-        "pay.event": "PAYMENT_REFUND",
-        "pay.status": undefined,
+        "pay.hook": "refund",
       });
-      const webhook = ended.find((span) => spanToJSON(span).description === "pay webhook");
+      const webhook = ended.find((span) => spanToJSON(span).description === "refund");
       expect(webhook && spanToJSON(webhook).trace_id).toBe(traceId);
       expect(spanToJSON(request).links).toStrictEqual([
         {
