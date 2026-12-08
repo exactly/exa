@@ -104,8 +104,7 @@ never commit a message that keeps the `# Conflicts:` list or other comment lines
 
 # observability
 🥅 app: group unexpected errors by endpoint
-📈 app: add wallet context to sentry
-🔊 server: log authorization rejections
+📈 server: trace payments by lock code
 
 # tests
 ✅ e2e: wait for queued proposals
@@ -142,6 +141,7 @@ never commit a message that keeps the `# Conflicts:` list or other comment lines
 ### gitmoji usage notes
 
 - 🧑‍💻 `technologist` — improve developer experience. always use for ai/agent related changes (skills, rules, prompts, agent config).
+- 🥅 `goal-net` and 📈 `chart-with-upwards-trend` — the only observability gitmojis: 🥅 for errors, 📈 for tracing, metrics and analytics.
 - 🦖 `t-rex` — add backwards compatibility. allowed even though the installed list predates it.
 - 💚 `green-heart` — fix ci build. only for a change that exists solely because something external broke ci. our own ci fixes are 👷.
 - 🎉 `tada` — begin a project. use only for starting new subprojects.
