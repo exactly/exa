@@ -3752,11 +3752,19 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["status", transition, "MantecaSyntheticStatusUpdate"],
-      ["refund", reimburse, "pay refund cancelled"],
-    ] as const)("fails a %s whose write fails before it alerts", async (_, send, message) => {
-      const id = padHex(send === transition ? "0xa6" : "0xa7", { size: 32 });
+      ["status", "0xa6", transition, "MantecaSyntheticStatusUpdate"],
+      ["refund", "0xa7", reimburse, "pay refund cancelled"],
+      [
+        "merchant refund",
+        "0xad",
+        (id: string, _: string, code?: number) => refundPayment(id, "2026-12-07T13:00:00.000Z", code),
+        "MantecaPaymentRefund",
+      ],
+    ] as const)("fails a %s whose write fails before it alerts", async (_, key, send, message) => {
+      const id = padHex(key, { size: 32 });
       await seed(id);
+      vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       vi.spyOn(database, "update").mockReturnValueOnce({
         set: () => ({ where: () => Promise.reject(new Error("database down")) }),
       } as never);
@@ -3814,6 +3822,26 @@ describe("manteca hook", () => {
       await expect(read(id)).resolves.toMatchObject({
         hashes: [id, zeroHash],
         payload: { type: "pay", bodies: appended([{ status: "COMPLETED" }]) },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("records each merchant refund of a completed payment once", async () => {
+      const id = padHex("0xac", { size: 32 });
+      await seed(id);
+      vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+
+      await transition(id, "COMPLETED");
+      await refundPayment(id, "2026-12-07T13:00:00.000Z");
+      await refundPayment(id, "2026-12-07T13:00:00.000Z");
+      await transition(id, "CANCELLED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: {
+          type: "pay",
+          bodies: appended([{ status: "COMPLETED" }, { refundedAt: "2026-12-07T13:00:00.000Z" }]),
+        },
       });
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -4550,6 +4578,26 @@ function reimburse(externalId: string, status: string, code?: number) {
     {
       event: "WITHDRAW_STATUS_UPDATE",
       data: { id: "withdraw", externalId: `refund-${externalId}`, asset: "USDC", amount: "1.0", status },
+    },
+    code,
+  );
+}
+
+function refundPayment(paymentExternalId: string, refundedAt: string, code?: number) {
+  return post(
+    {
+      event: "PAYMENT_REFUND",
+      data: {
+        amount: "4128.09",
+        asset: "ARS",
+        partial: false,
+        paymentExternalId,
+        paymentNumberId: "1",
+        refundReason: "Refund",
+        refundedAt,
+        userId: "user",
+        userNumberId: "1",
+      },
     },
     code,
   );

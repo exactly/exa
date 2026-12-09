@@ -1150,6 +1150,14 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
         if (!code) return c.json({ code: "payment not found" }, 404);
         if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
+        const recorded = await database.query.transactions.findFirst({
+          where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, credentialId)),
+          columns: { payload: true },
+        });
+        const completed = recorded && safeParse(PayCompleted, recorded.payload);
+        if (completed?.success && completed.output) {
+          return c.json({ id: completed.output, status: "COMPLETED" } satisfies InferOutput<typeof Payment>, 200);
+        }
         const executed = await manteca.getSynthetic(userOpHash);
         const lock = executed ? undefined : await manteca.getPaymentLock(code);
         const synthetic = executed ?? (lock ? null : await manteca.getSynthetic(userOpHash));
@@ -1485,6 +1493,24 @@ const PayBodies = object({
     }),
   ),
 });
+
+const PayCompleted = pipe(
+  object({
+    type: literal("pay"),
+    bodies: array(
+      object({
+        refundedAt: optional(string()),
+        status: optional(picklist(syntheticStatuses)),
+        synthetic: optional(string()),
+      }),
+    ),
+  }),
+  transform(({ bodies }) =>
+    bodies.some(({ status }) => status === "COMPLETED") && bodies.every(({ refundedAt }) => refundedAt === undefined)
+      ? bodies.findLast(({ synthetic }) => synthetic !== undefined)?.synthetic
+      : undefined,
+  ),
+);
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 

@@ -441,6 +441,7 @@ export default function hook({
       if (payload.event === "PAYMENT_REFUND") {
         const userOpHash = payload.data.paymentExternalId?.toLowerCase();
         const lookup = userOpHash !== undefined && isHash(userOpHash);
+        if (lookup) await append(database, userOpHash, "refundedAt", { refundedAt: payload.data.refundedAt });
         const missed: string[] = [];
         const deadline = sleep(3000, "missed" as const, { ref: false });
         const within = <T>(name: string, promise: Promise<T>) =>
@@ -909,8 +910,8 @@ function rampDirection(asset: string): "offramp" | "onramp" {
 async function append(
   database: NodePgDatabase<typeof schema>,
   externalId: string | undefined,
-  key: "refund" | "status",
-  body: { amount?: string; refund?: string; status?: string; withdraw?: string },
+  key: "refund" | "refundedAt" | "status",
+  body: { amount?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
 ) {
   const userOpHash = externalId?.toLowerCase();
   if (!userOpHash || !isHash(userOpHash)) return true;
@@ -920,7 +921,7 @@ async function append(
     captureException(new Error("pay transaction not found"), {
       level: "warning",
       tags: { userOpHash },
-      contexts: { [key === "refund" ? "refund" : "synthetic"]: { userOpHash, ...body } },
+      contexts: { [key === "status" ? "synthetic" : "refund"]: { userOpHash, ...body } },
     });
     return false;
   }

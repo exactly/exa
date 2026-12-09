@@ -22,7 +22,7 @@ import { HTTPException } from "hono/http-exception";
 import { testClient } from "hono/testing";
 import { env } from "node:process";
 import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
-import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash } from "viem";
+import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash, type Hex } from "viem";
 import { entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -4238,6 +4238,65 @@ describe("ramp api", () => {
     describe("status", () => {
       const nonce = BigInt(encodeNonceKey(code)) << 64n;
 
+      describe("with a pay record", () => {
+        afterEach(() => database.delete(transactions).where(eq(transactions.id, userOpHash)));
+
+        it("returns a completed payment without manteca calls", async () => {
+          await save(
+            [{ synthetic: "synthetic" }, { status: "ACTIVE" }, { status: "COMPLETED" }],
+            new Date(),
+            "ramp-test",
+            userOpHash,
+          );
+          const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+          const calls = (Object.keys(manteca) as (keyof typeof manteca)[]).map((key) => vi.spyOn(manteca, key));
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ id: "synthetic", status: "COMPLETED" });
+          expect(request).toHaveBeenCalledExactlyOnceWith(
+            { method: "eth_getUserOperationReceipt", params: [userOpHash] },
+            { dedupe: true },
+          );
+          for (const spy of calls) expect(spy).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["a running payment", [{ synthetic: "synthetic" }, { status: "ACTIVE" }], "ramp-test"],
+          ["a completed payment without synthetic", [{ status: "COMPLETED" }], "ramp-test"],
+          [
+            "a completed payment the merchant refunded",
+            [{ synthetic: "synthetic" }, { status: "COMPLETED" }, { refundedAt: "2026-12-07T13:00:00.000Z" }],
+            "ramp-test",
+          ],
+          ["a record it can't read", [{ synthetic: "synthetic" }, { status: 1 }], "ramp-test"],
+          [
+            "a completed payment of another credential",
+            [{ synthetic: "other" }, { status: "COMPLETED" }],
+            "ramp-bridge",
+          ],
+        ])("reads manteca for %s", async (_, bodies, credentialId) => {
+          await save(bodies, new Date(), credentialId, userOpHash);
+          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+          vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+          const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ id: "synthetic", status: "STARTING" });
+          expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        });
+      });
+
       it("returns the synthetic of a payment of the account", async () => {
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
@@ -5494,8 +5553,12 @@ const externalAccount = {
   ownerName: "John Doe",
 };
 
-async function save(bodies: object[], createdAt = new Date(), credentialId = "ramp-test") {
-  const id = padHex(`0x${crypto.randomUUID().replaceAll("-", "")}`, { size: 32 });
+async function save(
+  bodies: object[],
+  createdAt = new Date(),
+  credentialId = "ramp-test",
+  id: Hex = padHex(`0x${crypto.randomUUID().replaceAll("-", "")}`, { size: 32 }),
+) {
   await database.insert(transactions).values({
     id,
     credentialId,
