@@ -870,8 +870,9 @@ describe("onchain", () => {
     });
     const borrower = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
     const headers = { "test-credential-id": owner.account.address };
-    const [collector, former, unrelated] = [
+    const [collector, former, unrelated, upcoming] = [
       await client.readContract({ address: exaPluginAddress, abi: exaPluginAbi, functionName: "collector" }),
+      privateKeyToAddress(generatePrivateKey()),
       privateKeyToAddress(generatePrivateKey()),
       privateKeyToAddress(generatePrivateKey()),
     ];
@@ -962,47 +963,48 @@ describe("onchain", () => {
     const emitted = await client.waitForTransactionReceipt({ hash: await owner.sendTransaction({ to: emitter }) });
     expect(emitted.logs.map(({ address }) => getAddress(address))).toStrictEqual([emitter]);
     const admin = await multicall(client);
-    const { status: granted } = await client.waitForTransactionReceipt({
-      hash: await client.writeContract({
-        address: exaPluginAddress,
-        abi: exaPluginAbi,
-        functionName: "grantRole",
-        args: [zeroHash, admin],
-        account: null,
-      }),
-    });
-    expect(granted).toBe("success");
-    const rotation = await client.waitForTransactionReceipt({
-      hash: await owner.writeContract({
-        address: admin,
-        abi: multicall3Abi,
-        functionName: "aggregate3",
-        args: [
-          [
-            ...[former, collector].map((address) => ({
-              target: exaPluginAddress,
-              allowFailure: false,
-              callData: encodeFunctionData({ abi: exaPluginAbi, functionName: "setCollector", args: [address] }),
-            })),
-            {
-              target: exaPluginAddress,
-              allowFailure: false,
-              callData: encodeFunctionData({
-                abi: exaPluginAbi,
-                functionName: "renounceRole",
-                args: [zeroHash, admin],
-              }),
-            },
+    async function rotate(...addresses: Hex[]) {
+      const { status: granted } = await client.waitForTransactionReceipt({
+        hash: await client.writeContract({
+          address: exaPluginAddress,
+          abi: exaPluginAbi,
+          functionName: "grantRole",
+          args: [zeroHash, admin],
+          account: null,
+        }),
+      });
+      expect(granted).toBe("success");
+      const rotation = await client.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: admin,
+          abi: multicall3Abi,
+          functionName: "aggregate3",
+          args: [
+            [
+              ...addresses.map((address) => ({
+                target: exaPluginAddress,
+                allowFailure: false,
+                callData: encodeFunctionData({ abi: exaPluginAbi, functionName: "setCollector", args: [address] }),
+              })),
+              {
+                target: exaPluginAddress,
+                allowFailure: false,
+                callData: encodeFunctionData({
+                  abi: exaPluginAbi,
+                  functionName: "renounceRole",
+                  args: [zeroHash, admin],
+                }),
+              },
+            ],
           ],
-        ],
-      }),
-    });
-    expect(
-      parseEventLogs({ abi: exaPluginAbi, eventName: "CollectorSet", logs: rotation.logs }).map(({ args }) => args),
-    ).toStrictEqual([
-      { collector: former, account: getAddress(admin) },
-      { collector, account: getAddress(admin) },
-    ]);
+        }),
+      });
+      expect(
+        parseEventLogs({ abi: exaPluginAbi, eventName: "CollectorSet", logs: rotation.logs }).map(({ args }) => args),
+      ).toStrictEqual(addresses.map((address) => ({ collector: address, account: getAddress(admin) })));
+      return rotation;
+    }
+    await rotate(former, collector);
     const { status: proposed } = await client.waitForTransactionReceipt({
       hash: await owner.writeContract({
         address: borrower,
@@ -1035,6 +1037,7 @@ describe("onchain", () => {
             },
             propose(former),
             propose(unrelated),
+            propose(upcoming),
           ],
         ],
       }),
@@ -1046,7 +1049,7 @@ describe("onchain", () => {
         address: borrower,
         abi: upgradeableModularAccountAbi,
         functionName: "executeBatch",
-        args: [[borrow(former), borrow(unrelated), borrow(collector)]],
+        args: [[borrow(former), borrow(unrelated), borrow(upcoming), borrow(collector)]],
       }),
     });
     expect(borrowed.status).toBe("success");
@@ -1054,14 +1057,15 @@ describe("onchain", () => {
       parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: borrowed.logs }).map(
         ({ args }) => args.receiver,
       ),
-    ).toStrictEqual([former, unrelated, collector]);
+    ).toStrictEqual([former, unrelated, upcoming, collector]);
+    const rotated = await rotate(upcoming, collector);
     await vi.waitFor(
       async () => {
         const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
           string,
           { block: { number: number } }
         >;
-        expect(status[remote.name]?.block.number).toBeGreaterThanOrEqual(Number(borrowed.blockNumber));
+        expect(status[remote.name]?.block.number).toBeGreaterThanOrEqual(Number(rotated.blockNumber));
       },
       { timeout: 30_000 },
     );
@@ -1070,6 +1074,7 @@ describe("onchain", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual([
+      expect.objectContaining({ chainId: remote.id, receiver: upcoming, type: "loan" }),
       expect.objectContaining({ chainId: remote.id, receiver: unrelated, type: "loan" }),
       expect.objectContaining({ chainId: remote.id, receiver: former, type: "loan" }),
     ]);
