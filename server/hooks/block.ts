@@ -69,8 +69,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 import * as indexer from "../database/indexer";
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
-import { headerValidator } from "../utils/alchemy";
-import appOrigin from "../utils/appOrigin";
+import { blockName, headerValidator } from "../utils/alchemy";
 import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import indexed from "../utils/indexed";
@@ -1571,7 +1570,6 @@ function discoverEmitters(chainId: number, client: PublicClient, { legacy: old, 
     );
 }
 
-const url = `${appOrigin}/hooks/block`;
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
 const managerSetTopic = toEventSelector(getAbiItem({ abi: exaPluginAbi, name: "ProposalManagerSet" }));
 const subscribed = new WeakMap<Set<string>, string>();
@@ -1583,18 +1581,19 @@ async function initializeAlchemy(
   network: string,
   proposalEmitters: () => Promise<Set<Address>>,
 ) {
-  const path = chainId === chain.id ? url : `${url}/${chainId}`;
-  const hooks = await alchemy
+  const named = await alchemy
     .getWebhooks()
     .then((webhooks) =>
       webhooks.filter(
-        ({ is_active, network: hookNetwork, webhook_type, webhook_url }) =>
-          is_active &&
-          hookNetwork === network &&
-          webhook_type === "GRAPHQL" &&
-          (webhook_url === path || webhook_url.startsWith(`${path}?`)),
+        ({ is_active, name, webhook_type }) => is_active && webhook_type === "GRAPHQL" && name === blockName,
       ),
     );
+  const hooks = named.filter(({ network: hookNetwork }) => hookNetwork === network);
+  const home = named
+    .find(({ network: hookNetwork }) => hookNetwork === chain.alchemyNetwork)
+    ?.webhook_url.split("?")[0];
+  const path = hooks[0]?.webhook_url.split("?")[0] ?? (home && `${home}/${chainId}`);
+  if (!path) throw new Error("missing block webhook");
   for (const { id, signing_key } of hooks) if (!retired.get(signingKeys)?.has(id)) signingKeys.add(signing_key);
   const addresses = [
     ...new Set([...(await proposalEmitters()), ...(chainId === chain.id ? [marketUSDCAddress] : [])]),
@@ -1631,6 +1630,7 @@ async function initializeAlchemy(
   const webhookUrl = `${path}?query=${createHash("sha256").update(query).digest("hex")}`;
   if (!hooks.some(({ webhook_url }) => webhook_url === webhookUrl)) {
     const { signing_key } = await alchemy.createWebhook({
+      name: blockName,
       network,
       webhook_type: "GRAPHQL",
       webhook_url: webhookUrl,

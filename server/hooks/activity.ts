@@ -21,7 +21,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { activityChain, activityUrl } from "../utils/alchemy";
+import { activityChain, activityName } from "../utils/alchemy";
 import { emit } from "../utils/events";
 import indexed from "../utils/indexed";
 import { clients } from "../utils/publicClient";
@@ -362,7 +362,7 @@ export default function hook({
               (current) =>
                 current.is_active &&
                 current.webhook_type === "ADDRESS_ACTIVITY" &&
-                current.webhook_url === activityUrl &&
+                current.name === activityName &&
                 !!activityChain(current.network),
             )
             .map((current) => [current.id, { network: current.network, signingKey: current.signing_key }]),

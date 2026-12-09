@@ -25,7 +25,6 @@ supervise(
   "block",
   Promise.all([
     secret("block-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
-    secret("block-alchemy-block-key", secrets),
     secret("block-postgres-url", secrets).then((url) => drizzle(url, { schema })),
     signer("executor", kms),
     Promise.all([secret("block-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
@@ -37,11 +36,10 @@ supervise(
     ),
     secret("redis-url", secrets).then((url) => publisher(new Redis(url))),
     secret("block-segment-write-key", secrets).then((key) => createSegment(key)),
-  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis, segment]) => {
+  ]).then(([alchemy, database, executor, manteca, onesignal, persona, redis, segment]) => {
     const pay = createPay(redis);
     const hook = block({
       alchemy,
-      blockKey,
       database,
       executor,
       manteca,

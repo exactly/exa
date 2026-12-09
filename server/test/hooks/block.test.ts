@@ -118,8 +118,7 @@ import createBlockHook from "../../hooks/block";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
-import createAlchemy from "../../utils/alchemy";
-import appOrigin from "../../utils/appOrigin";
+import createAlchemy, { blockName } from "../../utils/alchemy";
 import ensClient from "../../utils/ensClient";
 import { refresh } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
@@ -169,6 +168,22 @@ const defaults = {
   redis,
   segment: createSegment("segment"),
 };
+const blockWebhook: Awaited<ReturnType<typeof getWebhooks>>[number] = {
+  id: "block",
+  is_active: true,
+  name: blockName,
+  network: "ANVIL",
+  signing_key: "block-signing-key",
+  webhook_type: "GRAPHQL",
+  webhook_url: "https://exa.test/hooks/block",
+};
+vi.mocked(getWebhooks).mockResolvedValue([blockWebhook]);
+const { fetch: nativeFetch } = globalThis;
+vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  (input instanceof Request ? input.url : String(input)).startsWith("https://dashboard.alchemy.com/api/delete-webhook")
+    ? Promise.resolve(new Response("{}"))
+    : nativeFetch(input, init),
+);
 const blockHook = createBlockHook(defaults);
 const appClient = testClient(blockHook.app);
 
@@ -177,17 +192,14 @@ beforeAll(async () => {
   keeper = wallet(privateKeyToAccount(padHex("0x69")));
 });
 
+beforeEach(async () => {
+  await redis.del(`rotations:${chain.id}`);
+});
+
 afterAll(() => Promise.all([checks.close(), results.close(), pay.close(), blockHook.close()]));
 
 describe("initialization", () => {
-  const existing: Awaited<ReturnType<typeof getWebhooks>>[number] = {
-    id: "existing",
-    is_active: true,
-    network: "ANVIL",
-    signing_key: "existing-signing-key",
-    webhook_type: "GRAPHQL",
-    webhook_url: `${appOrigin}/hooks/block`,
-  };
+  const existing = { ...blockWebhook, id: "existing", signing_key: "existing-signing-key" };
 
   it("starts with a discovered key when reconciliation fails", async () => {
     const error = new Error("creation failed");
@@ -248,9 +260,10 @@ describe("initialization", () => {
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
     vi.mocked(createWebhook).mockClear();
     vi.mocked(getWebhooks).mockResolvedValueOnce([
-      { ...existing, id: "stale", signing_key: "stale-key", webhook_url: `${appOrigin}/hooks/block` },
+      { ...existing, id: "stale", signing_key: "stale-key" },
       { ...existing, id: "current", signing_key: "current-key", webhook_url: options.webhook_url },
-      { ...existing, id: "other", signing_key: "other-key", webhook_url: `${appOrigin}/hooks/blocks` },
+      { ...existing, id: "other", signing_key: "other-key", name: "block:10" },
+      { ...existing, id: "unnamed", signing_key: "unnamed-key", name: null },
       { ...existing, id: "activity", signing_key: "activity-key", webhook_type: "ADDRESS_ACTIVITY" as const },
       { ...existing, id: "inactive", signing_key: "inactive-key", is_active: false },
       { ...existing, id: "network", signing_key: "network-key", network: "OPT_MAINNET" },
@@ -267,7 +280,7 @@ describe("initialization", () => {
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(options.webhook_url).toBe(
-      `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+      `${blockWebhook.webhook_url}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
     );
     const { plugins, managers } = await factoryEmitters();
     expect(options.graphql_query.query).toContain(
@@ -382,15 +395,20 @@ describe("initialization", () => {
   it("watches proposals on every network through its own webhook", async () => {
     const network = [...chains.values()].find(({ id }) => id !== chain.id);
     if (!network) throw new Error("missing network");
+    await testHook(defaults).ready;
+    const home = created().at(-1);
+    if (!home) throw new Error("missing webhook");
+    vi.mocked(createWebhook).mockClear();
     const listWebhooks = vi.mocked(getWebhooks).getMockImplementation() as typeof getWebhooks;
-    vi.mocked(getWebhooks).mockResolvedValue(
-      [`${appOrigin}/hooks/block/${network.id}?query=0`, `${appOrigin}/hooks/block`].map((webhook_url, index) => ({
+    vi.mocked(getWebhooks).mockResolvedValue([
+      { ...existing, id: "home", webhook_url: home.webhook_url },
+      {
         ...existing,
-        id: index === 0 ? "network-stale" : "network-home",
+        id: "network-stale",
         network: network.alchemyNetwork,
-        webhook_url,
-      })),
-    );
+        webhook_url: `https://hooks.test/hooks/block/${network.id}?query=0`,
+      },
+    ]);
     onTestFinished(() => {
       vi.mocked(getWebhooks).mockImplementation(listWebhooks);
     });
@@ -407,9 +425,11 @@ describe("initialization", () => {
     if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
 
     const { plugins, managers } = await factoryEmitters(network.id);
-    expect(options.webhook_url).toBe(
-      `${appOrigin}/hooks/block/${network.id}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
-    );
+    expect(created()).toHaveLength(0);
+    expect(options).toMatchObject({
+      name: blockName,
+      webhook_url: `https://hooks.test/hooks/block/${network.id}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    });
     expect(options.graphql_query.query).toContain(
       `addresses: ${JSON.stringify([...new Set([exaPluginAddress, ...plugins, ...managers])].toSorted())}`,
     );
@@ -427,6 +447,32 @@ describe("initialization", () => {
         expect.objectContaining({ method: "DELETE" }),
       ],
     ]);
+  });
+
+  it("derives a network webhook url from the home webhook", async () => {
+    const network = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!network) throw new Error("missing network");
+    await testHook(defaults).ready;
+    const options = created(network.alchemyNetwork).at(-1);
+    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+
+    expect(options).toMatchObject({
+      name: blockName,
+      webhook_url: `${blockWebhook.webhook_url}/${network.id}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    });
+  });
+
+  it("fails without a named block webhook", async () => {
+    vi.mocked(createWebhook).mockClear();
+    const listWebhooks = vi.mocked(getWebhooks).getMockImplementation() as typeof getWebhooks;
+    vi.mocked(getWebhooks).mockResolvedValue([{ ...existing, name: null }]);
+    onTestFinished(() => {
+      vi.mocked(getWebhooks).mockImplementation(listWebhooks);
+    });
+    const currentHook = testHook(defaults);
+
+    await expect(currentHook.ready).rejects.toThrow("missing block webhook");
+    expect(createWebhook).not.toHaveBeenCalled();
   });
 
   it("fails without a signing key when initialization fails", async () => {
@@ -2698,6 +2744,7 @@ describe("legacy withdraw", () => {
     const delivering = {
       id: "delivering",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "delivering-key",
       webhook_type: "GRAPHQL" as const,
@@ -2815,6 +2862,7 @@ describe("legacy withdraw", () => {
     const restored = {
       id: "restored",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "restored-key",
       webhook_type: "GRAPHQL" as const,
@@ -2881,6 +2929,7 @@ describe("legacy withdraw", () => {
     const previous = {
       id: "previous",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "previous-key",
       webhook_type: "GRAPHQL" as const,
@@ -2944,6 +2993,7 @@ describe("legacy withdraw", () => {
     const previous = {
       id: "previous",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "previous-key",
       webhook_type: "GRAPHQL" as const,
@@ -3007,6 +3057,7 @@ describe("legacy withdraw", () => {
     const previous = {
       id: "previous",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "previous-key",
       webhook_type: "GRAPHQL" as const,
@@ -3041,6 +3092,7 @@ describe("legacy withdraw", () => {
     const first = {
       id: "first",
       is_active: true,
+      name: blockName,
       network: "ANVIL",
       signing_key: "first-key",
       webhook_type: "GRAPHQL" as const,
@@ -5835,6 +5887,7 @@ describe("pay", () => {
       {
         id: "delivering",
         is_active: true,
+        name: blockName,
         network: "ANVIL",
         signing_key: "delivering-key",
         webhook_type: "GRAPHQL",

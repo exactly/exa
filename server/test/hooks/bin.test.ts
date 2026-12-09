@@ -134,7 +134,6 @@ describe("hook bin", () => {
       accounts: ["executor"],
       config: {
         alchemy,
-        blockKey: "block-alchemy-block-key",
         database,
         executor: account,
         manteca,
@@ -149,7 +148,6 @@ describe("hook bin", () => {
       name: "block",
       secrets: [
         "block-alchemy-webhooks-key",
-        "block-alchemy-block-key",
         "block-postgres-url",
         "block-manteca-api-key",
         "manteca-api-url",
