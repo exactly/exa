@@ -146,7 +146,7 @@ extracting a value into a variable and extracting logic into a function are the 
   - `infra`: pulumi gcp infrastructure (`@exactly/infra`).
   - `.maestro`: end-to-end test scripts (`@exactly/e2e`).
 - **running tasks**: always use `pnpm nx` — never bare `nx`, `npx`, or `pnpm --filter`.
-  - `pnpm nx <target> <project>` — run a target for one project (e.g., `pnpm nx dev server`)
+  - `pnpm nx <target> <project>` — run a target for one project (e.g., `pnpm nx build docs`)
   - `pnpm nx run-many -t <target>` — run across all projects
   - `pnpm nx affected -t <target>` — run for affected projects only
 - **nx integration**: the workspace extends `nx/presets/npm.json`, which infers targets from package.json scripts. the `@nx/eslint/plugin` auto-injects `test:eslint` for all projects. nx provides caching, dependency management, and parallel execution.
