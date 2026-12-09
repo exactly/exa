@@ -1090,6 +1090,9 @@ importers:
       '@valora/viem-account-hsm-gcp':
         specifier: ^1.2.19
         version: 1.2.19(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
+      '@vvo/tzdb':
+        specifier: ^6.211.0
+        version: 6.211.0
       async-mutex:
         specifier: ^0.5.0
         version: 0.5.0
@@ -7925,6 +7928,9 @@ packages:
 
   '@vitest/utils@5.0.5':
     resolution: {integrity: sha512-/rBu7gzLDQI/SC79Tn98b5DwOgaHU/Gt4I9OVeP3YofzNaYtbImRCOJQmT1S6vOJg9gEIlWC+r3QxKkjuSa1nQ==}
+
+  '@vvo/tzdb@6.211.0':
+    resolution: {integrity: sha512-3nB5/0NhcAUB82lIGjQ3KjK7jCCVBr+48NwJ0/1zsTstIVvHuvU1/WZWUGkPfS0FvRaR/6t6c16CiLMdiZDKuA==}
 
   '@wagmi/cli@2.10.0':
     resolution: {integrity: sha512-2tYt6Bp1q26mWexH+XE6dMpPB5/Gp/3OVtE2SeeJ/gNHKLZmVF/TuoZR75mpJKTpofyvpz/fnuMCkUxzbc/kRw==}
@@ -25610,6 +25616,8 @@ snapshots:
       '@vitest/pretty-format': 5.0.5
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@vvo/tzdb@6.211.0': {}
 
   '@wagmi/cli@2.10.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
