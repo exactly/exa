@@ -391,17 +391,20 @@ export default function hook({
                       async (span) => {
                         request?.addLink({ context: span.spanContext(), attributes: { "sentry.link.type": "pay" } });
                         let queued = false;
-                        let lock: ReturnType<typeof manteca.getPaymentLock> | undefined;
+                        let lock: PromiseSettledResult<Awaited<ReturnType<typeof manteca.getPaymentLock>>> | undefined;
+                        let account:
+                          | PromiseSettledResult<Awaited<ReturnType<typeof persona.getAccount<"basic">>> | undefined>
+                          | undefined;
                         if (args.success && code) {
-                          lock = manteca.getPaymentLock(code);
+                          [lock, account] = await Promise.allSettled([
+                            manteca.getPaymentLock(code),
+                            settlements && persona.getAccount(credential.id, "basic"),
+                          ]);
                           queued = await checks
                             .enqueue(
                               {
                                 account: sender,
-                                ...(await lock.then(
-                                  (current) => ({ expireAt: current?.expireAt ?? null }),
-                                  () => undefined,
-                                )),
+                                ...(lock.status === "fulfilled" && { expireAt: lock.value?.expireAt ?? null }),
                                 ...(refundCurrencies.some((asset) => settlements?.[asset]) && {
                                   amount: String(
                                     sent
@@ -510,11 +513,10 @@ export default function hook({
                                 }),
                             ),
                         )
-                          .then(() => lock)
-                          .then((current) =>
-                            pay(manteca, persona, credential.id, {
+                          .then(() =>
+                            pay(manteca, account, {
                               ...args,
-                              lock: current,
+                              lock,
                               sender,
                               settlements,
                               logs: events,

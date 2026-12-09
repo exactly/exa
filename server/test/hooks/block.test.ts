@@ -4520,7 +4520,7 @@ describe("pay", () => {
     );
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockRejectedValueOnce(error).mockResolvedValueOnce(lock);
-    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
 
     const response = await appClient.index.$post(
@@ -4529,7 +4529,9 @@ describe("pay", () => {
 
     expect(response.status).toBe(500);
     expect(getPaymentLock).toHaveBeenCalledTimes(2);
-    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-next", "basic");
+    expect(getAccount).toHaveBeenCalledTimes(2);
+    expect(getAccount).toHaveBeenCalledWith("block-pay", "basic");
+    expect(getAccount).toHaveBeenCalledWith("block-pay-next", "basic");
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, userOpHash);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -4594,6 +4596,96 @@ describe("pay", () => {
       contexts: {
         payment: { account: payer, userOpHash, amount: "2449218", code, cause: "lock", refund: "automatic" },
       },
+    });
+  });
+
+  it("reads the persona account while it reads the lock", async () => {
+    const { receipt, operation, withdraw } = await payOnchain("block-pay-persona", code);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+    const read = Promise.withResolvers<typeof lock>();
+    vi.spyOn(manteca, "getPaymentLock").mockReturnValueOnce(read.promise);
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+
+    const request = appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+    await vi.waitFor(() => expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona", "basic"));
+    expect(executePayment).not.toHaveBeenCalled();
+    read.resolve(lock);
+    const response = await request;
+
+    expect(response.status).toBe(200);
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores a persona failure of a payment without lock", async () => {
+    const { receipt, operation, withdraw } = await payOnchain("block-pay-persona-failure", code);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    const getAccount = vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
+
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+
+    const { userOpHash: opHash, sender } = operation.args;
+    expect(response.status).toBe(200);
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-persona-failure", "basic");
+    expect(executePayment).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "lock", { "pay.code": code, "pay.userOpHash": opHash });
+    expect(captureException).not.toHaveBeenCalled();
+    expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+      level: "info",
+      fingerprint: ["pay-not-executed", "automatic"],
+      tags: { refund: "automatic", userOpHash: opHash, cause: "lock" },
+      contexts: {
+        payment: { account: sender, userOpHash: opHash, amount: "2449218", code, cause: "lock", refund: "automatic" },
+      },
+    });
+  });
+
+  it("fails a locked payment for redelivery when persona fails", async () => {
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+    const error = new Error("persona down");
+    const getAccount = vi.spyOn(persona, "getAccount").mockRejectedValueOnce(error);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(500);
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
+    expect(executePayment).not.toHaveBeenCalled();
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      tags: { userOpHash },
+      level: "error",
+      contexts: { payment: { account: payer, userOpHash, code } },
     });
   });
 

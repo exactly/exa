@@ -48,7 +48,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
-import type { IdentityDocument } from "../persona";
+import type { AccountOutput, IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -1166,21 +1166,20 @@ export const UploadIdentityFileResponse = object({ url: string() });
 
 export async function pay(
   ramp: ReturnType<typeof manteca>,
-  persona: Pick<ReturnType<typeof createPersona>, "getAccount">,
-  credentialId: string,
+  account: PromiseSettledResult<AccountOutput<"basic"> | undefined> | undefined,
   {
     userOpHash,
     sender,
     nonce,
     success,
-    lock,
+    lock: settled,
     logs,
     refund,
     settlements,
     accept,
   }: {
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
-    lock: InferOutput<typeof PaymentLockResponse> | null | undefined;
+    lock: PromiseSettledResult<InferOutput<typeof PaymentLockResponse> | null | undefined> | undefined;
     logs: Log[];
     nonce: bigint;
     refund: boolean;
@@ -1223,6 +1222,8 @@ export async function pay(
     }
     return { code: "invalid payment" };
   }
+  if (settled?.status === "rejected") throw settled.reason;
+  const lock = settled?.value;
   if (!lock) {
     const synthetic = await ramp.getSynthetic(userOpHash);
     if (synthetic) return synthetic;
@@ -1244,7 +1245,8 @@ export async function pay(
     outcome(lock === null ? "expired" : "lock", code);
     return { code: lock === null ? "expired lock" : "invalid payment" };
   }
-  const personaAccount = await persona.getAccount(credentialId, "basic");
+  if (account?.status === "rejected") throw account.reason;
+  const personaAccount = account?.value;
   const { sender: payer } = lock;
   if (
     !payer ||
