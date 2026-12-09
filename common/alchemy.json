@@ -296,14 +296,12 @@
   },
   "7000": {
     "network": "ZETACHAIN_MAINNET",
-    "slug": "zetachain-mainnet",
-    "webhooks": true
+    "slug": "zetachain-mainnet"
   },
   "7001": {
     "network": "ZETACHAIN_TESTNET",
     "slug": "zetachain-testnet",
-    "testnet": true,
-    "webhooks": true
+    "testnet": true
   },
   "8217": {
     "network": "KAIA_MAINNET",
