@@ -1374,7 +1374,7 @@ export default function bridge(key: string, url: string) {
     database: NodePgDatabase<typeof schema>,
     persona: ReturnType<typeof createPersona>,
   ) {
-    if (params.customerId) throw new Error("already onboarded");
+    if (params.customerId) return;
 
     if (!supportedChains[chain.id]) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });

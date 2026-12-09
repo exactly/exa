@@ -1713,18 +1713,6 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toMatchObject({ code: "bad onboarding", legacy: "bad onboarding" });
       });
 
-      it("returns 400 when already onboarded", async () => {
-        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("already onboarded"));
-
-        const response = await appClient.index.$post(
-          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
-          { headers: { "test-credential-id": "ramp-bridge" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "already onboarded" });
-      });
-
       it("returns 400 when country is denylisted", async () => {
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("denylisted country"));
 

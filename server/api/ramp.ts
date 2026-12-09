@@ -474,7 +474,6 @@ export default function route({
               if (error instanceof ServiceError && error.status === 422) return c.json({ code: "not supported" }, 400);
               if (error instanceof Error) {
                 switch (error.message) {
-                  case "already onboarded":
                   case "denylisted country":
                   case "email already exists":
                   case "not enabled":

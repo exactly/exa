@@ -400,8 +400,9 @@ describe("bridge utils", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("throws already onboarded when the business credential has a customer", async () => {
-      const createCustomer = vi.spyOn(ramp, "createCustomer");
+    it("skips onboarding when the business credential has a customer", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      vi.mocked(captureException).mockClear();
 
       await expect(
         bridge.onboarding({
@@ -410,8 +411,9 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: "cust-1",
         }),
-      ).rejects.toThrow("already onboarded");
-      expect(createCustomer).not.toHaveBeenCalled();
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws not supported chain id for unsupported chain", async () => {
@@ -3311,7 +3313,10 @@ describe("bridge utils", () => {
   });
 
   describe("onboarding", () => {
-    it("throws already onboarded when customerId exists", async () => {
+    it("skips onboarding when customerId exists", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      vi.mocked(captureException).mockClear();
+
       await expect(
         bridge.onboarding({
           accountType: "consumer",
@@ -3319,7 +3324,9 @@ describe("bridge utils", () => {
           customerId: "cust-1",
           acceptedTermsId: "terms-1",
         }),
-      ).rejects.toThrow("already onboarded");
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws not supported chain id for unsupported chain", async () => {
