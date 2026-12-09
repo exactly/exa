@@ -796,7 +796,13 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
           return locked;
         }
         try {
-          let lock = await lockWith(document);
+          const [locked] = await Promise.allSettled([
+            lockWith(document),
+            manteca.getMinimum(),
+            manteca.getSettlements(),
+          ]);
+          if (locked.status === "rejected") throw locked.reason;
+          let lock = locked.value;
           const asset = lock.paymentAsset;
           if (!is(picklist(payCurrencies), asset)) {
             return c.json({ code: "not supported currency" }, 400);
