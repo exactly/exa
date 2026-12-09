@@ -24,7 +24,6 @@ env:
 - assertVisible: { text: In review, above: Business profile }
 - assertTrue: '${http.post("http://localhost:3000/e2e/review", { body: "persona" }).ok}'
 - tapOn: Home
-- tapOn: { id: Close, above: Invest in companies you know }
 - tapOn: Get a business Exa Card
 - assertVisible: { text: Complete, rightOf: Business profile }
 - tapOn: { text: Start verification, below: Get an Exa Card for your business }
@@ -40,7 +39,6 @@ env:
 - runFlow: ../subflows/storeCoverage.yaml
 - launchApp: { clearState: true }
 - tapOn: I already have an account
-- tapOn: { id: Close, above: Invest in companies you know }
 - tapOn: Get a business Exa Card
 - tapOn: { text: Add card user, below: Get an Exa Card for your business }
 - tapOn: { id: Close }
