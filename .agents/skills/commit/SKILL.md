@@ -291,7 +291,7 @@ if files span multiple scopes, split them into separate commits. if the develope
 
 ### gitmoji
 
-never settle for "the obvious one": weigh every possibly relevant gitmoji from the full list in `node_modules/gitmojis/dist/index.mjs` — be extensive, no count limit — and pick the 1 or 2 that fit best.
+weigh every gitmoji in `node_modules/gitmojis/dist/index.mjs` that could fit, and pick the 1 or 2 that fit best.
 
 gitmojis are how history gets scanned at a glance, so changes to ci, docs, infra or tests keep their own gitmojis (👷, 📝, 🧱, ✅, 🤡, 📸) even when they fix, pin or speed something up. the rest of the list stays with the code the project ships.
 
@@ -309,7 +309,7 @@ the developer picks 1 or 2 gitmojis. **wait for their response.**
 
 ### message
 
-never settle for the first message that comes to mind: write exactly **9** commit message options — always 9, no less — using the chosen gitmojis, then pick the best.
+write 9 commit message options using the chosen gitmojis, then pick the best.
 
 when the developer reviews before committing, number the options 1–9, output them as a **plain numbered list** (one per line) in a regular text message and let the developer reply with their choice. **never use a selection widget for this choice** — most cap below 9 options. plain text is the only reliable format.
 

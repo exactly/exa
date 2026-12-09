@@ -13,7 +13,7 @@ absurdly amazing ux is the ultimate goal. every rule in these files exists to se
 
 ## core philosophy
 
-this codebase will outlive you. every shortcut becomes someone else's burden. every hack compounds into technical debt that slows the whole team down. you are not just writing code. you are shaping the future of this project. the patterns you establish will be copied. the corners you cut will be cut again. fight entropy. leave the codebase better than you found it.
+this codebase is long-lived and the next change copies what it finds: a shortcut or a hack here becomes a pattern, and its cost lands on whoever touches the code next. leave the codebase better than you found it.
 
 - **simplicity and clarity**: write code that is easy to read, understand, and maintain. avoid cleverness for its own sake. prefer explicit over implicit.
 - **consistency**: consistency is more important than personal preference. adhere to the established patterns in the codebase.
@@ -23,7 +23,6 @@ this codebase will outlive you. every shortcut becomes someone else's burden. ev
 - **environment**: zero config local dev. no `.env` files. mock all external services. keys that will be exposed anyway (in builds) are hardcoded as defaults in the code. production secrets are environment variables at runtime only - never in files.
 - **prose style**: **all internal documentation and commit messages must be lowercase**.
 - **diff-friendliness**: diffs matter. avoid adding items at the end of json/array lists (add in the middle or sorted position). trailing commas everywhere. structure code so changes are minimal and reviewable.
-- **obsessive attention to detail**: every line of code, every comment, and every commit message reflects the quality of the project.
 - **fix the cause**: find out why something breaks before changing anything, then fix it at the layer that owns the problem with the smallest idiomatic change. never work around a bug downstream of it.
 - **minimal upstream diffs**: a dependency patch (`patches/`) holds the smallest change that fixes the bug, fit to land upstream as a pr.
 - **no new vendors**: build on the third-party services the project already integrates. adding another one takes an explicit request.
@@ -63,7 +62,7 @@ this project follows bob nystrom's "long names are long" philosophy. names must 
 
 ## capitalization
 
-a core principle is specific capitalization for different contexts. this must be followed with obsessive precision.
+a core principle is specific capitalization for different contexts. the lowercase rules below are unusual, so they hold even where standard english would capitalize.
 
 - **internal documentation prose (`AGENTS.md` files, `README.md`)**: all narrative text (headings, paragraphs, list items, proper nouns, brand names) must be **lowercase**. there are no exceptions.
   - ✅ `...built with astro and the starlight theme.`
