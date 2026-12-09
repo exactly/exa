@@ -13,7 +13,7 @@ absurdly amazing ux is the ultimate goal. every rule in these files exists to se
 
 ## core philosophy
 
-this codebase is long-lived and the next change copies what it finds: a shortcut or a hack here becomes a pattern, and its cost lands on whoever touches the code next. leave the codebase better than you found it.
+this codebase is long-lived and the next change copies what it finds: a shortcut or a hack here becomes a pattern, and its cost lands on whoever touches the code next. leave what the change touches better than you found it; anything beyond that is its own change.
 
 - **simplicity and clarity**: write code that is easy to read, understand, and maintain. avoid cleverness for its own sake. prefer explicit over implicit.
 - **consistency**: consistency is more important than personal preference. adhere to the established patterns in the codebase.
