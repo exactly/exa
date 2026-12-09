@@ -223,6 +223,7 @@ describe("chat hook", () => {
 
   it("captures and propagates queue failures", async () => {
     const error = new Error("queue down");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     add.mockRejectedValueOnce(error);
     const response = await request(JSON.stringify(message()));
     expect(response.status).toBe(500);

@@ -213,6 +213,7 @@ describe("authentication", () => {
 
   it.each(origins)("verifies wallet signup, login, and registration from %s", async (origin) => {
     const siwe = await vi.importActual<typeof ViemSiwe>("viem/siwe");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const verify = vi
       .spyOn(publicClient.default, "verifySiweMessage")
       .mockImplementation((args) => verifyMessage({ ...args, address: parse(Address, args.address) }));
@@ -532,6 +533,7 @@ describe("authentication", () => {
   });
 
   it("returns wallet extension token on ios siwe signup", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:ios-siwe-signup")), 12)));
     const start = Date.now();
@@ -930,6 +932,7 @@ describe("authentication", () => {
   });
 
   it("creates a credential with source and ip using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-source-ip")), 12)));
     const response = await appClient.index.$post(
@@ -970,6 +973,7 @@ describe("authentication", () => {
   });
 
   it("omits an invalid signup ip from Sardine", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-invalid-ip")), 12)));
 
@@ -997,6 +1001,7 @@ describe("authentication", () => {
     ["client-fid", "1".repeat(37), "client-fid Invalid length: Expected <=36 but received 37"],
     ["x-session-id", "bull:maturity:id", "x-session-id bad base64url"],
   ])("rejects an invalid %s on siwe signup", async (header, value, message) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const verify = vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes(`auth:siwe-invalid-${header}`)), 12)));
 
@@ -1022,6 +1027,7 @@ describe("authentication", () => {
   });
 
   it("creates a credential using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-authentication")), 12)));
 
@@ -1055,6 +1061,7 @@ describe("authentication", () => {
   });
 
   it("requires the owner key on siwe sign-in", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-owner-key")), 12)));
     await database.insert(credentials).values({
@@ -1075,6 +1082,7 @@ describe("authentication", () => {
   });
 
   it("requires the owner key on siwe sign-in by account", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const owner = parse(Address, slice(keccak256(toBytes("auth:siwe-owner-key-by-account")), 12));
     const factory = parse(Address, exaAccountFactoryAddress);
@@ -1128,6 +1136,7 @@ describe("authentication", () => {
   });
 
   it("accepts a registered origin using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-app-origin")), 12)));
 
@@ -1145,6 +1154,7 @@ describe("authentication", () => {
   });
 
   it("creates a credential with the tenant salt from the origin using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-business-origin")), 12)));
 
@@ -1179,6 +1189,7 @@ describe("authentication", () => {
   });
 
   it("creates a personal credential from the tenant origin when business is disabled using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-business-disabled")), 12)));
 
@@ -1212,6 +1223,7 @@ describe("authentication", () => {
   });
 
   it("creates a credential with the tenant salt from the tenant host using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-tenant-host")), 12)));
     const app = authentication({
@@ -1241,6 +1253,7 @@ describe("authentication", () => {
 
   it("creates a personal credential from a tenant origin outside the app origins using siwe", async () => {
     expect(origins).not.toContain(foreign);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-foreign-tenant")), 12)));
 
@@ -1258,6 +1271,7 @@ describe("authentication", () => {
   });
 
   it("keeps a personal and a business account for the same owner using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const factory = parse(Address, exaAccountFactoryAddress);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-both-tenants")), 12)));
@@ -1332,6 +1346,7 @@ describe("authentication", () => {
     { header: { origin: unregistered }, name: "an unregistered origin" },
     { header: {}, name: "no origin" },
   ])("creates a personal credential with $name using siwe", async ({ header, name }) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes(`auth:siwe-${name}`)), 12)));
     const response = await appClient.index.$post(
@@ -1352,6 +1367,7 @@ describe("authentication", () => {
   });
 
   it("returns 400 if the siwe message is invalid", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
     const id = "0xaBcDef1234567890123456789012345678901234";
 
@@ -1365,6 +1381,7 @@ describe("authentication", () => {
   });
 
   it("consumes challenge after failed siwe authentication to prevent replay", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
     const id = "0x1234567890123456789012345678901234567894";
 
@@ -1384,6 +1401,7 @@ describe("authentication", () => {
   });
 
   it("rejects a bad siwe signature on an existing credential", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-bad-signature")), 12)));
     const publicKey = new Uint8Array(hexToBytes(id));
@@ -1409,6 +1427,7 @@ describe("authentication", () => {
   });
 
   it("creates a credential with factory using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const factory = factories.versions.find((f) => f !== exaAccountFactoryAddress);
     assert.ok(factory);
@@ -1429,6 +1448,7 @@ describe("authentication", () => {
   });
 
   it("returns 400 for invalid factory using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = "0xFace000000000000000000000000000000000002";
     const response = await appClient.index.$post(
@@ -1445,6 +1465,7 @@ describe("authentication", () => {
   });
 
   it("signs in to a legacy factory account using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-legacy-factory")), 12)));
     const publicKey = new Uint8Array(hexToBytes(id));
@@ -1498,6 +1519,7 @@ describe("authentication", () => {
   });
 
   it("rejects new accounts on a legacy factory using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = parse(Address, slice(keccak256(toBytes("auth:siwe-legacy-new")), 12));
     const response = await appClient.index.$post(
@@ -1522,6 +1544,7 @@ describe("authentication", () => {
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-race")), 12)));
     const publicKey = new Uint8Array(hexToBytes(id));
     const account = deriveAddress(factory, { ...decodePublicKey(publicKey), salt: zeroAddress });
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const verify = vi
       .spyOn(publicClient.default, "verifySiweMessage")
       .mockResolvedValue(true)
@@ -1566,6 +1589,7 @@ describe("authentication", () => {
   });
 
   it("creates a personal account when another backend creates the business one first using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const factory = parse(Address, exaAccountFactoryAddress);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-tenant-race")), 12)));
@@ -1606,6 +1630,7 @@ describe("authentication", () => {
   });
 
   it("returns 400 when a siwe credential conflict leaves no credential", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const error = new DrizzleQueryError(
       "insert into credentials",
@@ -1641,6 +1666,7 @@ describe("authentication", () => {
     ["a cause without code", new Error("boom")],
     ["another database error", Object.assign(new Error("foreign key"), { code: "23503" })],
   ])("reports siwe authentication database errors with %s", async (_, cause) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const error = new DrizzleQueryError("insert into credentials", [], cause);
     vi.spyOn(database, "insert").mockImplementationOnce(() => {
@@ -1802,6 +1828,7 @@ describe("registration", () => {
   });
 
   it("rejects registration on a legacy factory using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = parse(Address, slice(keccak256(toBytes("auth:siwe-legacy-registration")), 12));
     const response = await registrationAppClient.index.$post(
@@ -2010,6 +2037,7 @@ describe("registration", () => {
   });
 
   it("creates a credential using siwe", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-registration")), 12)));
 
@@ -2042,6 +2070,7 @@ describe("registration", () => {
   });
 
   it("rejects siwe registration of a registered credential", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-registered")), 12)));
     const first = await registrationAppClient.index.$post(
@@ -2071,6 +2100,7 @@ describe("registration", () => {
   });
 
   it("rejects siwe registration of a second account in the same tenant", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const factory = parse(Address, exaAccountFactoryAddress);
     const other = factories.versions.find((f) => f !== factory);
@@ -2109,6 +2139,7 @@ describe("registration", () => {
   });
 
   it("rejects siwe registration of a second account in a tenant with a legacy factory account", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(true);
     const factory = parse(Address, exaAccountFactoryAddress);
     const id = own(parse(Address, slice(keccak256(toBytes("auth:siwe-legacy-tenant")), 12)));
@@ -2145,6 +2176,7 @@ describe("registration", () => {
   });
 
   it("consumes challenge after failed siwe registration to prevent replay", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient.default, "verifySiweMessage").mockResolvedValue(false);
     const id = "0x1234567890123456789012345678901234567896";
 

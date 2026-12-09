@@ -148,6 +148,7 @@ describe("siwe verifyMessage", () => {
   });
 
   it("returns false when public client rejects the signature", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const verify = vi.spyOn(publicClient, "verifyMessage").mockResolvedValueOnce(false);
     const args = await verifyInput();
 
@@ -161,6 +162,7 @@ describe("siwe verifyMessage", () => {
   });
 
   it("returns true when public client accepts the signature", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const verify = vi.spyOn(publicClient, "verifyMessage").mockResolvedValueOnce(true);
     const args = await verifyInput();
 

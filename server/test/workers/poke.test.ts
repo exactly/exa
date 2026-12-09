@@ -258,6 +258,7 @@ beforeEach(async () => {
   sendPushNotificationMock.mockResolvedValue({});
   ({ account, request } = createRequest());
   const waitForReceipt = publicClient.waitForTransactionReceipt;
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
     waitForReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10 }),
   );
@@ -441,6 +442,7 @@ describe("poke queue", () => {
 
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
 
     await expect(poke.enqueue(request)).rejects.toThrow(error);
@@ -675,6 +677,7 @@ describe("poke worker", () => {
 
   it("treats ignored no balance receipts as idempotent success", async () => {
     const readContract = publicClient.readContract;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
       parameters.functionName === "balanceOf" && parameters.args?.includes(account)
         ? Promise.resolve(2n)
@@ -732,6 +735,7 @@ describe("poke worker", () => {
     const deposit = parseEther("5");
     const add = queue.add.bind(queue);
     await anvilClient.setBalance({ address: account, value: deposit });
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     const spy = vi
       .spyOn(Queue.prototype, "add")
       .mockImplementation((jobName: string, data: unknown, options?: JobsOptions) => {
@@ -763,6 +767,7 @@ describe("poke worker", () => {
     const deposit = parseEther("5");
     const getBalance = publicClient.getBalance;
     let hidden = true;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getBalance").mockImplementation(async (parameters) => {
       if (!hidden || parameters.address !== account) return getBalance(parameters);
       hidden = false;
@@ -785,6 +790,7 @@ describe("poke worker", () => {
     const readContract = publicClient.readContract;
     let hidden = true;
     await mint(token, account, wethDeposit);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
       if (
         hidden &&
@@ -813,6 +819,7 @@ describe("poke worker", () => {
     const readContract = publicClient.readContract;
     let hidden = true;
     await mint(token, account, parseEther("2"));
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
       if (
         hidden &&
@@ -1460,6 +1467,7 @@ describe("poke worker", () => {
   it("retries rpc failures", async () => {
     const readContract = publicClient.readContract;
     let failed = false;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
       if (failed || !parameters.args?.includes(account)) return readContract(parameters as never);
       failed = true;
@@ -1479,6 +1487,7 @@ describe("poke worker", () => {
     const setUser = await spyScopeSetUser();
     const id = `${request.chainId}-${account}-${token}`;
     const readContract = publicClient.readContract;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
       parameters.args?.includes(account) ? Promise.reject(error) : readContract(parameters as never),
     );
@@ -1523,6 +1532,7 @@ describe("poke worker", () => {
     });
     const readContract = publicClient.readContract;
     let failed = false;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) => {
       if (failed || !parameters.args?.includes(account)) return readContract(parameters as never);
       failed = true;

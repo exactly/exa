@@ -147,6 +147,7 @@ describe("chat queue", () => {
 
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
     await expect(publisher.enqueue({ from: "US.12345678", id: "whatsapp-failure", text: "Hi!" })).rejects.toThrow(
       error,

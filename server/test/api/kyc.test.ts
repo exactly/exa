@@ -1045,6 +1045,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const readContract = vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([]);
       const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
@@ -1064,6 +1065,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const readContract = vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([exaPluginAddress]);
       const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
@@ -1083,6 +1085,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
@@ -1111,6 +1114,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
@@ -1146,6 +1150,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockImplementation((_credentialId, templateId) => {
@@ -1174,6 +1179,7 @@ describe("authenticated", () => {
         .update(credentials)
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
       getInquiry.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined

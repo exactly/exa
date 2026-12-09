@@ -244,6 +244,7 @@ describe("initialization", () => {
   it("watches a plugin whose proposal manager read reverts", async () => {
     const { plugins } = await factoryEmitters();
     const { readContract } = publicClient;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
       parameters.functionName === "proposalManager"
         ? Promise.reject(new ExecutionRevertedError())
@@ -368,6 +369,7 @@ describe("proposal", () => {
       const anotherWithdraw = proposals[1]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
       const receiver = getAddress(decodeWithdraw(withdraw.args.data));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValueOnce("alice.eth").mockResolvedValueOnce(null);
 
       const expected = [
@@ -451,6 +453,7 @@ describe("proposal", () => {
       const setUser = await spyScopeSetUser();
       const error = new Error("push failed");
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({}).mockRejectedValueOnce(error);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue("alice.eth");
       const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
       const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
@@ -509,6 +512,7 @@ describe("proposal", () => {
     });
 
     it("ignores proposals emitted by another contract", async () => {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
       const zadd = spyZadd();
@@ -529,6 +533,7 @@ describe("proposal", () => {
     });
 
     it("executes proposals emitted by a legacy plugin on optimism", async () => {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
       const currentHook = createBlockHook({ ...defaults, chainId: optimism.id });
@@ -546,9 +551,11 @@ describe("proposal", () => {
       ["an unknown error", new Error("rpc unavailable")],
       ["an rpc error", new HttpRequestError({ url: "https://rpc.test" })],
     ])("fails until the emitters can be read after %s", async (_, error) => {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});
       const { readContract } = publicClient;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const lookup = vi
         .spyOn(publicClient, "readContract")
         .mockImplementation((parameters) =>
@@ -591,6 +598,7 @@ describe("proposal", () => {
 
     it("executes the proposal", async () => {
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValueOnce({ ARS: [settlement] });
       const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
@@ -638,6 +646,7 @@ describe("proposal", () => {
 
     it("executes the proposal when settlements fail", async () => {
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const getSettlements = vi.spyOn(manteca, "getSettlements").mockRejectedValueOnce(new Error("manteca down"));
       const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
@@ -679,6 +688,7 @@ describe("proposal", () => {
     it("increments nonce", async () => {
       const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const nonceSkip = waitForProposalNonce(withdraw.args.account, withdraw.args.nonce);
       const proposalRemovals = waitForProposalRemovals([
@@ -747,6 +757,7 @@ describe("proposal", () => {
     it("increments nonce and notifies redeemed assets", async () => {
       const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
@@ -800,6 +811,7 @@ describe("proposal", () => {
     it("notifies redeemed assets", async () => {
       const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       const executions = waitForSuccessfulProposalExecutions([redeem.args.nonce]);
       const removals = waitForProposalRemovals([{ account: redeem.args.account, nonce: redeem.args.nonce }]);
@@ -851,10 +863,12 @@ describe("proposal", () => {
     ])("reports and notifies without amount when execution has no %s", async (_, synthetic, ensName) => {
       const redeem = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(ensName);
       if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
       const exaSend = keeper.exaSend.bind(keeper);
       let hash: Hash | undefined;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementation(async (span, call, options) => {
         const receipt = await exaSend(span, call, options);
         if (call.functionName !== "executeProposal" || !receipt) return receipt;
@@ -1027,9 +1041,11 @@ describe("proposal", () => {
       const removals = waitForRemovals([match]);
       if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
       const exaSend = keeper.exaSend.bind(keeper);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const exaSendSpy = vi
         .spyOn(keeper, "exaSend")
         .mockImplementation((span, call, options) => exaSend(span, call, options));
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "simulateContract").mockImplementation((params) => {
         if (params.functionName !== "executeProposal") return simulateContract(params);
         zadd.mockImplementationOnce(async (...args) => {
@@ -1704,6 +1720,7 @@ describe("proposal", () => {
       const notNextAbi = [{ type: "error", name: "NotNext", inputs: [] }] as const;
       const { simulateContract } = publicClient;
       let injected = false;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "simulateContract").mockImplementation((params) => {
         if (
           !injected &&
@@ -1993,6 +2010,7 @@ describe("legacy withdraw", () => {
     const payload = await payloadAtHead(1n, withdrawAccount);
     payload.json.event.data.block.logs = accounts.map((address) => proposedLog(address));
     const original = publicClient.getLogs.bind(publicClient);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const lookups = vi
       .spyOn(publicClient, "getLogs")
       .mockImplementation((parameters) =>
@@ -2005,6 +2023,7 @@ describe("legacy withdraw", () => {
     const failed = await appClient.index.$post(payload);
     const queuedOnFailure = zadd.mock.calls.filter((call) => call[0] === "proposals" && call[2].includes(account));
     lookups.mockClear();
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     lookups.mockImplementation(original);
     const retried = await appClient.index.$post(payload);
 
@@ -2158,6 +2177,7 @@ describe("legacy withdraw", () => {
       }),
       { abi: auditorAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2190,6 +2210,7 @@ describe("legacy withdraw", () => {
       }),
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2225,6 +2246,7 @@ describe("legacy withdraw", () => {
       }),
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2248,14 +2270,17 @@ describe("legacy withdraw", () => {
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const removals = waitForRemovals([match]);
     const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(ensClient, "getEnsName").mockResolvedValue("alice.eth");
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
       if (functionName === "decimals") return Promise.resolve(6);
       if (functionName === "symbol") return Promise.resolve("exaUSDC");
@@ -2287,14 +2312,17 @@ describe("legacy withdraw", () => {
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const removals = waitForRemovals([match]);
     const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
       if (functionName === "decimals") return Promise.resolve(6);
       if (functionName === "symbol") return Promise.resolve("exaUSDC");
@@ -2328,11 +2356,13 @@ describe("legacy withdraw", () => {
     vi.spyOn(ensClient, "getEnsName").mockRejectedValue(new Error("ens failed"));
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
       if (functionName === "decimals") return Promise.resolve(6);
       if (functionName === "symbol") return Promise.resolve("exaUSDC");
@@ -2366,14 +2396,17 @@ describe("legacy withdraw", () => {
     sendPushNotificationMock.mockImplementation(({ userId }) =>
       userId === withdrawAccount ? Promise.reject(error) : Promise.resolve({}),
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(ensClient, "getEnsName").mockResolvedValue("alice.eth");
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
         ? Promise.resolve({ status: "success" } as TransactionReceipt)
         : exaSend(span, call, options),
     );
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(({ functionName }) => {
       if (functionName === "decimals") return Promise.resolve(6);
       if (functionName === "symbol") return Promise.resolve("exaUSDC");
@@ -2394,6 +2427,7 @@ describe("legacy withdraw", () => {
     const removals = waitForRemovals([match]);
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw"
         ? Promise.resolve({ status: "reverted" } as TransactionReceipt)
@@ -2411,6 +2445,7 @@ describe("legacy withdraw", () => {
     const amount = 1_625_000n;
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const zrem = vi.spyOn(Redis.prototype, "zrem");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       throw new Error("plain withdraw error");
@@ -2457,6 +2492,7 @@ describe("legacy withdraw", () => {
     const zrem = vi.spyOn(Redis.prototype, "zrem");
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) => {
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- validates non-error throwables
       if (call.functionName === "withdraw") return Promise.reject("plain withdraw value");
@@ -2502,6 +2538,7 @@ describe("legacy withdraw", () => {
     const exaSend = keeper.exaSend.bind(keeper);
     const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () =>
       Promise.reject(new Error("InsufficientAccountLiquidity()"));
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -2545,6 +2582,7 @@ describe("legacy withdraw", () => {
     const amount = 1_955_000n;
     const match = matchWithdraw(amount, withdrawAccount, withdrawMarket, withdrawReceiver);
     const zrem = vi.spyOn(Redis.prototype, "zrem");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2612,6 +2650,7 @@ describe("legacy withdraw", () => {
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
     const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(terminalError as Error);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -2640,6 +2679,7 @@ describe("legacy withdraw", () => {
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
     const exaSend = keeper.exaSend.bind(keeper);
     const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(noProposalError as Error);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -2652,6 +2692,7 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw wrapped errors with inner selector", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2705,6 +2746,7 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by reason", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       throw new ContractFunctionExecutionError(
@@ -2755,6 +2797,7 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by signature", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2804,6 +2847,7 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert by unknown contract data", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- returns error
@@ -2853,6 +2897,7 @@ describe("legacy withdraw", () => {
   });
 
   it("fingerprints withdraw revert as unknown", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "simulateContract").mockImplementation(async (params) => {
       if (params.functionName !== "withdraw") return simulateContract(params);
       throw new Error("withdraw failed");
@@ -3327,6 +3372,7 @@ describe("pay", () => {
   });
 
   it("pays only the user operations of the payment", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const getTransactionReceipt = vi
       .spyOn(publicClient, "getTransactionReceipt")
       .mockResolvedValueOnce(
@@ -3359,6 +3405,7 @@ describe("pay", () => {
     ["30.123.456", "30123456"],
     ["1234.5678-A", "12345678a"],
   ])("pays a payer whose document %s manteca returns as %s", async (document, legalId) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3421,6 +3468,7 @@ describe("pay", () => {
   });
 
   it("executes once when the hook redelivers the payment", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValue(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3484,6 +3532,7 @@ describe("pay", () => {
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
     ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer, ...override }),
@@ -3525,6 +3574,7 @@ describe("pay", () => {
       { cause: "payer", persona: "act_pay" },
     ],
   ] as const)("reports %s to another entity without a refund", async (_, override, paymentLock, details) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer, ...override }),
@@ -3562,6 +3612,7 @@ describe("pay", () => {
   });
 
   it("reports a payment without the lock in the nonce key", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3594,6 +3645,7 @@ describe("pay", () => {
     ["owner", { owner: stranger }],
     ["market", { address: marketWETHAddress }],
   ] as const)("ignores a payment to the wrong %s without reporting", async (_, override) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer, ...override }),
@@ -3618,6 +3670,7 @@ describe("pay", () => {
     ["an unknown lock", undefined],
     ["another payer", { ...lock, sender: { ...lock.sender, legalId: "99999999" } }],
   ] as const)("ignores %s of a payment to the wrong receiver without reporting", async (_, paymentLock) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: stranger, owner: payer }),
@@ -3639,6 +3692,7 @@ describe("pay", () => {
   });
 
   it("ignores a failed user operation before reading the lock", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3660,6 +3714,7 @@ describe("pay", () => {
   });
 
   it("ignores a payment whose lock expired after the execute", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3717,6 +3772,7 @@ describe("pay", () => {
     ["of a user operation without a lock", [operationLog({ sender: payer, nonce: 0n })]],
   ])("ignores withdraws %s when settlements fail", async (_, operations) => {
     vi.spyOn(manteca, "getSettlements").mockRejectedValueOnce(new Error("manteca down"));
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const getTransactionReceipt = vi
       .spyOn(publicClient, "getTransactionReceipt")
       .mockResolvedValueOnce(
@@ -3749,6 +3805,7 @@ describe("pay", () => {
       factory: exaAccountFactoryAddress,
     });
     vi.spyOn(manteca, "getSettlements").mockRejectedValueOnce(error);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3775,6 +3832,7 @@ describe("pay", () => {
   it("reports payments without a user operation of a known account", async () => {
     const other = padHex("0x7f", { size: 32 });
     const direct = padHex("0x7e1", { size: 32 });
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const getTransactionReceipt = vi
       .spyOn(publicClient, "getTransactionReceipt")
       .mockResolvedValueOnce(transactionReceipt(other, [operationLog({ sender: stranger, nonce })]))
@@ -3813,6 +3871,7 @@ describe("pay", () => {
 
   it("fails a payment for redelivery", async () => {
     const error = new Error("lock lookup failed");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3836,6 +3895,7 @@ describe("pay", () => {
   });
 
   it("fails a payment whose lock asset has no settlement for redelivery", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3874,6 +3934,7 @@ describe("pay", () => {
       account: next,
       factory: exaAccountFactoryAddress,
     });
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3904,6 +3965,7 @@ describe("pay", () => {
   });
 
   it("reports a payment the lock rejects", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3932,6 +3994,7 @@ describe("pay", () => {
   });
 
   it("reports a payment with an unknown lock code", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3962,6 +4025,7 @@ describe("pay", () => {
   });
 
   it("fails a payment for redelivery when manteca fails", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -3993,6 +4057,7 @@ describe("pay", () => {
     ["a timeout", new ServiceError("Manteca", 408, "request timeout")],
     ["too many requests", new ServiceError("Manteca", 429, "too many requests")],
   ])("fails a payment for redelivery when manteca answers %s", async (_, error) => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -6732,6 +6797,7 @@ describe("pay", () => {
 
     function mockReceipt(logs: ReturnType<typeof receiptLog>[]) {
       operationLogs = logs;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValue(
         transactionReceipt(hash, [...logs, operationLog({ sender: payer, nonce: recordedNonce, userOpHash: opHash })]),
       );
@@ -6743,6 +6809,7 @@ describe("pay", () => {
         | null
         | { logs?: ReturnType<typeof receiptLog>[]; nonce?: Hex; sender?: Address; success: boolean },
     ) {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       return vi.spyOn(publicClient, "request").mockImplementation((parameters, options) => {
         if ((parameters as { method: string }).method !== "eth_getUserOperationReceipt") {
           return request(parameters, options);
@@ -6938,6 +7005,7 @@ async function waitForSuccessfulProposalExecutions(expectedNonces: bigint[]) {
   const expected = new Set(expectedNonces);
   const successfulReceipts = new Map<bigint, TransactionReceipt>();
   const failures = new Map<bigint, unknown>();
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   vi.spyOn(keeper, "exaSend").mockImplementation(async (span, call, options) => {
     const nonce =
       call.functionName === "executeProposal" &&
@@ -6966,6 +7034,7 @@ function waitForProposalNonce(account: Address, nonce: bigint) {
   const settled = Promise.withResolvers<boolean>();
   if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
   const exaSend = keeper.exaSend.bind(keeper);
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   vi.spyOn(keeper, "exaSend").mockImplementation(async (span, call, options) => {
     const matched =
       call.functionName === "setProposalNonce" &&

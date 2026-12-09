@@ -135,6 +135,7 @@ async function batchFinished(accounts: Address[], chainId: number = moonbeamDev.
   const result = finished(events, id);
   if (options) {
     const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
       return addBulk.call(
         this,
@@ -270,6 +271,7 @@ async function spyWallet(...spies: ((client: ReturnType<typeof wallet>) => unkno
 function spyBackfill() {
   const settled: Promise<void>[] = [];
   const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
   const spy = vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
     const batches = jobs.filter(({ name }) => name === "allow");
     for (const { data } of batches as { data: Batch }[]) traces.add(data.sentryTrace?.split("-")[0] ?? "");
@@ -415,6 +417,7 @@ describe("allow queue", () => {
 
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
 
     await expect(allow.enqueue(request)).rejects.toThrow(error);

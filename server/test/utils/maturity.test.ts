@@ -330,6 +330,7 @@ describe("worker", () => {
       10_000,
     );
     await Promise.all(["check-debts-24h", "check-debts-1h"].map((id) => queue.removeJobScheduler(id)));
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     await Promise.all([queue.obliterate(), notificationQueue.obliterate()]);
     await database.delete(credentials).where(
       or(
@@ -347,6 +348,7 @@ describe("worker", () => {
   });
 
   it("schedules checks on start after one failure", async () => {
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     const setGlobalConcurrency = vi
       .spyOn(Queue.prototype, "setGlobalConcurrency")
       .mockRejectedValueOnce(new Error("redis error"));
@@ -361,6 +363,7 @@ describe("worker", () => {
   });
 
   it("fails start after two failures", async () => {
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     const setGlobalConcurrency = vi
       .spyOn(Queue.prototype, "setGlobalConcurrency")
       .mockRejectedValueOnce(new Error("redis error"))

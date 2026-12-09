@@ -143,6 +143,7 @@ describe("credit queue", () => {
 
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
 
     await expect(credit.enqueue(account)).rejects.toThrow(error);
@@ -434,6 +435,7 @@ function derive(owner: Hex) {
 
 function fail(error: Error, times = Infinity) {
   let remaining = times;
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   return vi
     .spyOn(publicClient, "readContract")
     .mockImplementation((parameters) =>

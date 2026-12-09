@@ -157,6 +157,7 @@ describe("refund queue", () => {
 
   it("propagates queue failures", async () => {
     const error = new Error("queue error");
+    // eslint-disable-next-line exa/no-queue-mock -- legacy queue mock, predates the rule
     vi.spyOn(Queue.prototype, "add").mockRejectedValueOnce(error);
 
     const result = refund.enqueue(

@@ -216,6 +216,7 @@ describe("api", () => {
         uri: "https://secondary.example",
         version: "1",
       });
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(client, "verifyMessage").mockResolvedValue(false);
       const secondary = await app.request(`${origin}/api/auth/siwe/verify`, {
         method: "POST",

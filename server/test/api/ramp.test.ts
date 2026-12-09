@@ -2785,6 +2785,7 @@ describe("ramp api", () => {
       const nonce = BigInt(encodeNonceKey(code)) << 64n;
 
       it("returns the synthetic of a payment of the account", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
@@ -2806,6 +2807,7 @@ describe("ramp api", () => {
       });
 
       it("returns the synthetic of a payment executed after its lock expired", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi
@@ -2826,10 +2828,12 @@ describe("ramp api", () => {
       });
 
       it("returns 404 for an expired payment the server has not processed yet", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce({
           ...operation(account, nonce),
           receipt: { blockNumber: "0x2a" },
         });
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const getBlock = vi
           .spyOn(publicClient, "getBlock")
           .mockResolvedValueOnce({ timestamp: BigInt(Math.floor(Date.now() / 1000) - 60) } as Awaited<
@@ -2855,10 +2859,12 @@ describe("ramp api", () => {
       });
 
       it("returns expired for an old payment without a refund check", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce({
           ...operation(account, nonce),
           receipt: { blockNumber: "0x2a" },
         });
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "getBlock").mockResolvedValueOnce({
           timestamp: BigInt(Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60),
         } as Awaited<ReturnType<typeof publicClient.getBlock>>);
@@ -2877,6 +2883,7 @@ describe("ramp api", () => {
       });
 
       it("returns failed for a reverted user operation", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce({ ...operation(account, nonce), success: false });
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
@@ -2897,6 +2904,7 @@ describe("ramp api", () => {
         ["PENDING", "REFUNDING"],
         ["EXECUTED", "REFUNDED"],
       ] as const)("returns the refund of an expired payment with a %s withdraw", async (withdraw, status) => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -2921,6 +2929,7 @@ describe("ramp api", () => {
         ["EXECUTED", "REFUNDED"],
         ["CANCELLED", "EXPIRED"],
       ] as const)("returns the refund of a cancelled synthetic with a %s withdraw", async (withdraw, status) => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "CANCELLED" });
@@ -2941,6 +2950,7 @@ describe("ramp api", () => {
       });
 
       it("returns expired for a cancelled refund", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -3026,6 +3036,7 @@ describe("ramp api", () => {
         await pay.enqueue({ account, amount, code, timestamp }, userOpHash, 3_600_000);
         vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
         const getSettlements = vi.spyOn(manteca, "getSettlements");
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(current);
@@ -3050,6 +3061,7 @@ describe("ramp api", () => {
           3_600_000,
         );
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -3074,6 +3086,7 @@ describe("ramp api", () => {
       });
 
       it("returns the refund of a payment whose lock is not found", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unknown lock
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -3096,6 +3109,7 @@ describe("ramp api", () => {
       });
 
       it("fails when the lock lookup fails", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
@@ -3112,6 +3126,7 @@ describe("ramp api", () => {
       });
 
       it("fails when the refund lookup fails", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -3126,6 +3141,7 @@ describe("ramp api", () => {
       });
 
       it("returns 404 for a payment not executed", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -3148,6 +3164,7 @@ describe("ramp api", () => {
         ["an unknown user operation", null],
         ["a user operation without lock", operation(account, 0n)],
       ])("returns 404 for %s", async (_, receipt) => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(receipt);
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");

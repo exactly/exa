@@ -133,6 +133,7 @@ describe("signer", () => {
 describe("fault tolerance", () => {
   it("recovers if transaction is missing", async () => {
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
       waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
     );
@@ -156,6 +157,7 @@ describe("fault tolerance", () => {
       new RpcRequestError({ body: {}, url: "", error: { code: -32_000, message: "already known" } }),
     );
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
       waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
     );
@@ -172,6 +174,7 @@ describe("fault tolerance", () => {
   it("skips capture when rebroadcast finds the transaction mined", async () => {
     const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction");
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation(async (parameters) => {
       await vi.waitUntil(() => sendRawTransaction.mock.settledResults[1]?.type === "rejected", {
         timeout: 15_000,
@@ -198,6 +201,7 @@ describe("fault tolerance", () => {
       .spyOn(publicClient, "getTransactionReceipt")
       .mockRejectedValueOnce(new Error("missing receipt"));
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation(async (parameters) => {
       await vi.waitUntil(() => getTransactionReceipt.mock.settledResults[0]?.type === "rejected", {
         timeout: 15_000,
@@ -221,6 +225,7 @@ describe("fault tolerance", () => {
       new RpcRequestError({ body: {}, url: "", error: { code: -32_000, message: "nonce too low" } }),
     );
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
       waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
     );
@@ -351,10 +356,12 @@ describe("fault tolerance", () => {
 
   it("times out if can't send transaction", async () => {
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
       waitForTransactionReceipt({ ...parameters, timeout: 320 }),
     );
     const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     sendRawTransaction.mockResolvedValue("0x");
     const onHash = vi.fn<() => void>();
 
@@ -395,6 +402,7 @@ describe("fault tolerance", () => {
     );
 
     const blocked = Promise.withResolvers<boolean>();
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const mockWaitForTransactionReceipt = vi
       .spyOn(publicClient, "waitForTransactionReceipt")
       .mockImplementation(async (parameters) => {
@@ -461,6 +469,7 @@ describe("fault tolerance", () => {
     );
 
     const blocked = Promise.withResolvers<boolean>();
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const mockWaitForTransactionReceipt = vi
       .spyOn(publicClient, "waitForTransactionReceipt")
       .mockImplementation(async (parameters) => {
@@ -684,6 +693,7 @@ describe("trace transaction retry", () => {
   it("retries on ResourceNotFoundRpcError", async () => {
     const { default: traceClient } = await import("../../utils/traceClient");
     const traceTransaction = vi.spyOn(traceClient, "traceTransaction");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     traceTransaction
       .mockRejectedValueOnce(new ResourceNotFoundRpcError(new HttpRequestError({ body: {}, url: "" })))
       .mockResolvedValueOnce({
@@ -707,6 +717,7 @@ describe("trace transaction retry", () => {
   it("retries on InvalidInputRpcError", async () => {
     const { default: traceClient } = await import("../../utils/traceClient");
     const traceTransaction = vi.spyOn(traceClient, "traceTransaction");
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     traceTransaction
       .mockRejectedValueOnce(new InvalidInputRpcError(new HttpRequestError({ body: {}, url: "" })))
       .mockResolvedValueOnce({
@@ -787,6 +798,7 @@ async function replace(
   const fetched = Promise.withResolvers<Awaited<ReturnType<typeof publicClient.getTransaction>>>();
   const sendRawTransaction = publicClient.sendRawTransaction;
   const sent = Promise.withResolvers<null>();
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   vi.spyOn(publicClient, "sendRawTransaction").mockImplementation(async (parameters) => {
     const hash = await sendRawTransaction(parameters);
     sent.resolve(null);
@@ -800,6 +812,7 @@ async function replace(
       return transaction;
     },
   };
+  // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
   vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
     waitForReceipt(client, { ...parameters, pollingInterval: 10, retryDelay: 10 }),
   );

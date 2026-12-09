@@ -540,6 +540,7 @@ describe("address activity", () => {
   it("reports market deposits without amount when prices fail", async () => {
     const error = new Error("price feed down");
     const readContract = publicClient.readContract.bind(publicClient);
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
       parameters.functionName === "markets" ? Promise.reject(error) : readContract(parameters)) as typeof readContract);
     const transfer = { ...activityPayload.json.event.activity[2], rawContract: { address: wethAddress } };

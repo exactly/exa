@@ -202,6 +202,7 @@ describe("card operations", () => {
       });
 
       it("fails with replay", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(traceClient, "traceCall").mockResolvedValue({
           ...callFrame,
           output: encodeErrorResult({ abi: issuerCheckerAbi, errorName: "Replay" }),
@@ -894,6 +895,7 @@ describe("card operations", () => {
       });
 
       it("fails when tracing", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const trace = vi.spyOn(traceClient, "traceCall").mockResolvedValue({
           ...callFrame,
           output: encodeErrorResult({
@@ -934,6 +936,7 @@ describe("card operations", () => {
       });
 
       it("fails with bad collection", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(traceClient, "traceCall").mockResolvedValueOnce({ ...callFrame });
         const cardId = "rc-bad-collection";
         await database
@@ -1853,6 +1856,7 @@ describe("card operations", () => {
       it("sends locale-aware card purchase notification", async () => {
         const sendPushNotification = sendPushNotificationMock;
         // @ts-expect-error mock implementation
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           await args[2]?.onHash?.(zeroHash as Hash);
         });
@@ -1893,6 +1897,7 @@ describe("card operations", () => {
         const error = new Error("push failed");
         sendPushNotificationMock.mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           await args[2]?.onHash?.(zeroHash as Hash);
         });
@@ -1927,6 +1932,7 @@ describe("card operations", () => {
         const error = new Error("feedback failed");
         vi.spyOn(sardine, "feedback").mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           await args[2]?.onHash?.(zeroHash as Hash);
         });
@@ -1985,6 +1991,7 @@ describe("card operations", () => {
         const pending: (() => unknown)[] = [];
         let appended: Promise<unknown> | undefined;
         // @ts-expect-error mock implementation
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           const hash = amountHash(args[1].args?.[0] as bigint);
           pending.push(() => args[2]?.onHash?.(hash));
@@ -2057,6 +2064,7 @@ describe("card operations", () => {
           ]);
         let failure: unknown;
         // @ts-expect-error mock implementation
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           failure = await Promise.resolve(args[2]?.onHash?.(hash)).catch((error: unknown) => error);
         });
@@ -2087,6 +2095,7 @@ describe("card operations", () => {
       it("fails with transaction timeout", async () => {
         const error = new Error("timeout");
         const track = vi.spyOn(segment, "track").mockReturnValue();
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const exaSend = vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           const options = args[2];
           await options?.onHash?.(zeroHash as Hash);
@@ -2178,9 +2187,11 @@ describe("card operations", () => {
 
       it("fails with keeper timeout in debit flow", async () => {
         const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const waitForReceipt = vi
           .spyOn(publicClient, "waitForTransactionReceipt")
           .mockImplementation((parameters) => waitForTransactionReceipt({ ...parameters, timeout: 110 }));
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction").mockResolvedValue("0x");
         const exaSend = vi.spyOn(keeper, "exaSend");
 
@@ -2231,6 +2242,7 @@ describe("card operations", () => {
       });
 
       it("fails with transaction revert", async () => {
+        // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
         vi.spyOn(publicClient, "waitForTransactionReceipt").mockResolvedValue({
           ...receipt,
           status: "reverted",
@@ -4953,6 +4965,7 @@ describe("concurrency", () => {
           },
         },
       } as const;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await parameters[2]?.onHash?.(amountHash(1n));
         throw new Error("reverted");
@@ -5019,6 +5032,7 @@ describe("concurrency", () => {
         },
       } as const;
       await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([reason]) => reason === error), 26_666);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await parameters[2]?.onHash?.(amountHash(1n));
         throw new Error("reverted");
@@ -5082,6 +5096,7 @@ describe("concurrency", () => {
           },
         },
       } as const;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await parameters[2]?.onHash?.(amountHash(1n));
         throw new Error("reverted");
@@ -5730,6 +5745,7 @@ describe("concurrency", () => {
           },
         },
       });
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await parameters[2]?.onHash?.(amountHash(2n));
         throw new Error("receipt timeout");
@@ -5793,6 +5809,7 @@ describe("concurrency", () => {
         },
       } as const;
       const exaSend = keeper.exaSend.bind(keeper);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await exaSend(...parameters);
         throw new Error("receipt timeout");
@@ -6088,6 +6105,7 @@ describe("concurrency", () => {
         },
       });
       const exaSend = keeper.exaSend.bind(keeper);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       vi.spyOn(keeper, "exaSend").mockImplementationOnce(async (...parameters) => {
         await exaSend(...parameters);
         throw new Error("receipt timeout");
@@ -7847,6 +7865,7 @@ describe("webhooks", () => {
     const error = new Error("queue down");
     hookQueue.enqueue.mockRejectedValueOnce(error);
     // @ts-expect-error mock implementation
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
       await args[2]?.onReceipt?.({
         ...receipt,

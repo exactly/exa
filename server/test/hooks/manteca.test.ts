@@ -526,6 +526,7 @@ describe("manteca hook", () => {
   });
 
   it("finds the account, withdraw and synthetic of a payment refund by the user operation hash", async () => {
+    // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
     const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
     const getRefund = vi
       .spyOn(manteca, "getRefund")
@@ -1052,6 +1053,7 @@ describe("manteca hook", () => {
     });
 
     it("tags it none for a completed synthetic while the operation misses the deadline", async () => {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const request = vi.spyOn(publicClient, "request").mockReturnValueOnce(new Promise<never>(() => undefined));
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
@@ -1232,6 +1234,7 @@ describe("manteca hook", () => {
     it("finds the account of a payment by the user operation hash", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...refundedSynthetic, externalId: userOpHash } };
       const response = await appClient.index.$post({
@@ -1285,6 +1288,7 @@ describe("manteca hook", () => {
     });
 
     it("captures a payment whose user operation is not found", async () => {
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(null);
       const payload = {
         event: "SYNTHETIC_STATUS_UPDATE",
@@ -2346,6 +2350,7 @@ describe("manteca hook", () => {
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       else request.mockResolvedValueOnce(result);
       const payload = { event: "WITHDRAW_STATUS_UPDATE", data };
       const response = await appClient.index.$post({
@@ -2468,6 +2473,7 @@ describe("manteca hook", () => {
     ] as const)("reports a cancelled pay refund once %s", async (_, result, user) => {
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       else request.mockResolvedValueOnce(result);
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
@@ -2522,6 +2528,7 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       else request.mockResolvedValueOnce(result);
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
@@ -2663,6 +2670,7 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const request = vi.spyOn(publicClient, "request").mockReturnValueOnce(new Promise(() => undefined));
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const payload = { event, data };
@@ -2688,6 +2696,7 @@ describe("manteca hook", () => {
 
     it("waits for a slow lookup up to its bound", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const request = vi
         .spyOn(publicClient, "request")
         .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 4999, operation(account))));
@@ -2778,6 +2787,7 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       if (result) request.mockResolvedValueOnce(result);
       const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, externalId, status: "CANCELLED" } };
       const response = await appClient.index.$post({

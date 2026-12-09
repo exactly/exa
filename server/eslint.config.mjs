@@ -44,6 +44,10 @@ export default defineConfig([
   },
   {
     files: ["test/**"],
-    rules: { "@nx/enforce-module-boundaries": ["error", { allow: ["@exactly/infra/utils/modules"] }] },
+    rules: {
+      "@nx/enforce-module-boundaries": ["error", { allow: ["@exactly/infra/utils/modules"] }],
+      "exa/no-queue-mock": "error",
+      "exa/real-chain-state": "error",
+    },
   },
 ]);

@@ -502,6 +502,7 @@ describe.concurrent("authenticated", () => {
       const read = publicClient.getTransactionReceipt.bind(publicClient);
       let reading = 0;
       let peak = 0;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const receipt = vi.spyOn(publicClient, "getTransactionReceipt").mockImplementation(async (parameters) => {
         if (!hashes.includes(parameters.hash)) return read(parameters);
         peak = Math.max(peak, ++reading);
@@ -539,6 +540,7 @@ describe.concurrent("authenticated", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
       const hashes = Array.from({ length: 30 }, (_, index) => padHex(toHex(0x20_00 + index), { size: 32 }));
       const read = publicClient.getTransactionReceipt.bind(publicClient);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const receipt = vi.spyOn(publicClient, "getTransactionReceipt").mockImplementation(async (parameters) => {
         if (!hashes.includes(parameters.hash)) return read(parameters);
         await new Promise((resolve) => setTimeout(resolve, 5));
@@ -625,6 +627,7 @@ describe.concurrent("authenticated", () => {
       const owner = { credentialId: "unreadable-credential", cardId: "unreadable-card" };
       const hashes = [padHex("0x1", { size: 32 }), padHex("0x2", { size: 32 })];
       const read = publicClient.getTransactionReceipt.bind(publicClient);
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const receipt = vi
         .spyOn(publicClient, "getTransactionReceipt")
         .mockImplementation((parameters) =>
@@ -2888,6 +2891,7 @@ describe.concurrent("authenticated", () => {
       const { timestamp } = await anvilClient.getBlock({ blockNumber: receipt.blockNumber });
       const error = new Error("logs unavailable");
       const { getContractEvents } = publicClient;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const events = vi
         .spyOn(publicClient, "getContractEvents")
         .mockImplementation((parameters) =>
@@ -3047,6 +3051,7 @@ describe.concurrent("authenticated", () => {
       const { timestamp } = await anvilClient.getBlock({ blockNumber: resolved.blockNumber });
       const error = new Error("transaction unavailable");
       const { getTransaction } = publicClient;
+      // eslint-disable-next-line exa/real-chain-state -- legacy stub, predates the rule
       const transaction = vi
         .spyOn(publicClient, "getTransaction")
         .mockImplementation((parameters) =>
