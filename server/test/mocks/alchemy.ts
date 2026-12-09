@@ -39,10 +39,11 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
     ...["ANVIL", "ANVIL2", "BNB_MAINNET", "ETH_MAINNET", "OPT_MAINNET"].map((network) => ({
       id: network === "ANVIL" ? "activity" : network,
       is_active: true,
+      name: original.activityName,
       network,
       signing_key: "activity",
       webhook_type: "ADDRESS_ACTIVITY",
-      webhook_url: original.activityUrl,
+      webhook_url: "https://exa.test/hooks/activity",
     })),
     {
       id: "block",

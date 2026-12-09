@@ -13,7 +13,7 @@ import chain, { exaAccountFactoryAddress } from "@exactly/common/generated/chain
 import { Address } from "@exactly/common/validation";
 
 import database, { credentials } from "../../database";
-import { activityUrl } from "../../utils/alchemy";
+import { activityName } from "../../utils/alchemy";
 import redis, { bullmq } from "../../utils/redis";
 import { name } from "../../workers/subscribe/job";
 import createSubscribe from "../../workers/subscribe/queue";
@@ -139,7 +139,9 @@ describe("subscribe worker", () => {
   it("creates missing webhooks before backfilling", async () => {
     const alchemy = api();
     const current = address(1);
-    alchemy.getWebhooks.mockResolvedValue([]);
+    alchemy.getWebhooks.mockResolvedValue([
+      { ...webhook("stale", "ETH_MAINNET"), webhook_url: "https://stale.test/hooks/activity" },
+    ]);
     alchemy.createWebhook.mockResolvedValue(webhook("new"));
 
     worker = subscribeWorker({ alchemy, bullmq, database: source([current]) });
@@ -147,19 +149,31 @@ describe("subscribe worker", () => {
 
     expect(alchemy.createWebhook).toHaveBeenCalledExactlyOnceWith({
       addresses: [],
+      name: activityName,
       network: "ANVIL",
       webhook_type: "ADDRESS_ACTIVITY",
-      webhook_url: activityUrl,
+      webhook_url: "https://stale.test/hooks/activity",
     });
     expect(alchemy.getWebhookAddresses.mock.calls).toStrictEqual([["new"], ["new"]]);
     expect(calls(alchemy, current)).toStrictEqual([["new", [current]]]);
     expect(alchemy.setWebhookActive).not.toHaveBeenCalled();
   });
 
+  it("fails without a named webhook to copy the url from", async () => {
+    const alchemy = api();
+    alchemy.getWebhooks.mockResolvedValue([{ ...webhook("other"), name: "activity:10" }]);
+
+    worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
+
+    await expect(worker.ready).rejects.toThrow("activity webhook discovery failed");
+    await expect(worker.ready).rejects.toMatchObject({ errors: [new Error("missing activity webhook")] });
+    expect(alchemy.createWebhook).not.toHaveBeenCalled();
+  });
+
   it("backfills before activating inactive webhooks", async () => {
     const alchemy = api();
     const current = address(1);
-    alchemy.getWebhooks.mockResolvedValue([]);
+    alchemy.getWebhooks.mockResolvedValue([webhook("stale", "ETH_MAINNET")]);
     alchemy.createWebhook.mockResolvedValue(webhook("new", "ANVIL", false));
     alchemy.getWebhookAddresses
       .mockResolvedValueOnce({ data: [], pagination: { cursors: {}, total_count: 0 } })
@@ -182,6 +196,18 @@ describe("subscribe worker", () => {
 
     await expect(worker.ready).rejects.toThrow("activity webhook discovery failed");
     await expect(worker.ready).rejects.toMatchObject({ errors: [new Error("duplicate ANVIL activity webhooks")] });
+    expect(alchemy.createWebhook).not.toHaveBeenCalled();
+  });
+
+  it("fails when a network keeps an unnamed webhook at the same url", async () => {
+    mocks.networks = networks("ANVIL", "OPT_SEPOLIA");
+    const alchemy = api();
+    alchemy.getWebhooks.mockResolvedValue([webhook("own"), { ...webhook("unnamed", "OPT_SEPOLIA"), name: "" }]);
+
+    worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
+
+    await expect(worker.ready).rejects.toThrow("activity webhook discovery failed");
+    await expect(worker.ready).rejects.toMatchObject({ errors: [new Error("unnamed OPT_SEPOLIA activity webhook")] });
     expect(alchemy.createWebhook).not.toHaveBeenCalled();
   });
 
@@ -330,11 +356,12 @@ describe("subscribe worker", () => {
     });
     alchemy.getWebhooks.mockResolvedValue([
       webhook("own"),
-      { ...webhook("peer"), webhook_url: "https://base.exactly.app/hooks/activity" },
-      { ...webhook("graphql"), webhook_type: "GRAPHQL", webhook_url: "https://base.exactly.app/hooks/activity" },
-      { ...webhook("unknown"), webhook_url: "https://example.com/hooks/activity" },
-      { ...webhook("inactive", "ANVIL", false), webhook_url: "https://web.exactly.app/hooks/activity" },
-      { ...webhook("network", "OPT_SEPOLIA"), webhook_url: "https://base-sepolia.exactly.app/hooks/activity" },
+      { ...webhook("peer"), name: "activity:8453" },
+      { ...webhook("graphql"), name: "activity:8453", webhook_type: "GRAPHQL" },
+      { ...webhook("block"), name: "block:8453" },
+      { ...webhook("unnamed"), name: "" },
+      { ...webhook("inactive", "ANVIL", false), name: "activity:10" },
+      { ...webhook("network", "OPT_SEPOLIA"), name: "activity:84532" },
     ]);
     worker = subscribeWorker({ alchemy, bullmq, database });
     await worker.ready;
@@ -362,7 +389,7 @@ describe("subscribe worker", () => {
 
   it("activates an empty inactive webhook after its first subscription", async () => {
     const alchemy = api();
-    alchemy.getWebhooks.mockResolvedValue([]);
+    alchemy.getWebhooks.mockResolvedValue([webhook("stale", "ETH_MAINNET")]);
     alchemy.createWebhook.mockResolvedValue(webhook("new", "ANVIL", false));
     worker = subscribeWorker({ alchemy, bullmq, database: source([]) });
     await worker.ready;
@@ -617,10 +644,11 @@ function webhook(id: string, network = "ANVIL", active = true): Webhook {
   return {
     id,
     is_active: active,
+    name: activityName,
     network,
     signing_key: `${id}-key`,
     webhook_type: "ADDRESS_ACTIVITY",
-    webhook_url: activityUrl,
+    webhook_url: "https://exa.test/hooks/activity",
   };
 }
 

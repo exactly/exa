@@ -18,6 +18,7 @@ import { bytesToHex, formatUnits, hexToBigInt, zeroAddress } from "viem";
 import { anvil } from "viem/chains";
 
 import exaChain, {
+  activityChains,
   exaPreviewerAbi,
   exaPreviewerAddress,
   factoryChains,
@@ -28,7 +29,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { activityChain, activityUrl } from "../utils/alchemy";
+import { activityChain, activityName } from "../utils/alchemy";
 import publicClient from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
@@ -318,18 +319,31 @@ export default function hook({
     refreshing ??= alchemy
       .getWebhooks()
       .then((webhooks) => {
+        const named = webhooks.filter(
+          (current) =>
+            current.webhook_type === "ADDRESS_ACTIVITY" &&
+            current.name === activityName &&
+            !!activityChain(current.network),
+        );
         entries = new Map(
-          webhooks
-            .filter(
-              (current) =>
-                current.is_active &&
-                current.webhook_type === "ADDRESS_ACTIVITY" &&
-                current.webhook_url === activityUrl &&
-                !!activityChain(current.network),
-            )
+          named
+            .filter((current) => current.is_active)
             .map((current) => [current.id, { network: current.network, signingKey: current.signing_key }]),
         );
-        if (cached) refreshed = Date.now();
+        if (cached) {
+          refreshed = Date.now();
+          return;
+        }
+        const networks = new Set(named.map(({ network }) => network));
+        const missing = [...activityChains.values()]
+          .map(({ alchemyNetwork }) => alchemyNetwork)
+          .filter((network) => !networks.has(network));
+        if (missing.length > 0) {
+          captureException(new Error("missing activity webhook"), {
+            level: "warning",
+            contexts: { activity: { name: activityName, missing } },
+          });
+        }
       })
       .finally(() => {
         refreshing = undefined;
