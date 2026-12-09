@@ -3420,6 +3420,52 @@ describe("pay", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("pays a payer whose lock sender is their passport", async () => {
+    const { receipt, operation, withdraw } = await payOnchain("block-pay-passport", code);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ BRL: [settlement] });
+    mockLock(
+      Response.json({
+        code,
+        type: "PIX",
+        companyId: "68a6270d62a6d9f582f40c00",
+        userId: "6adff3dadff8e3ababa6f482",
+        userNumberId: "100114169",
+        userExternalId: "Exactly-brazil",
+        sender: { exchange: "ARGENTINA", legalId: "AAA123456", name: "ALEXANDER J", surname: "SAMPLE" },
+        paymentRecipientName: "TEST USER",
+        paymentRecipientLegalId: "123******09",
+        paymentAssetAmount: "1.00",
+        paymentAsset: "BRL",
+        paymentPrice: "5.81800000",
+        paymentEffectivePrice: "5.81800004",
+        paymentAgainstAmount: "0.17188037",
+        paymentAgainst: "USDC",
+        expireAt: "2026-11-19T10:08:16.000-03:00",
+        creationTime: "2026-11-19T10:03:16.778-03:00",
+      }),
+    );
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+    const getSettlement = vi.spyOn(manteca, "getSettlement");
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+
+    const response = await appClient.index.$post(
+      withLogs([
+        {
+          topics: withdraw.topics as [Hex, ...Hex[]],
+          data: withdraw.data,
+          account: { address: withdraw.address },
+          transaction: { hash: receipt.transactionHash },
+        },
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    expect(getSettlement).not.toHaveBeenCalled();
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("executes once when the hook redelivers the payment", async () => {
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValue(
       transactionReceipt(hash, [
@@ -3481,6 +3527,33 @@ describe("pay", () => {
       { cause: "payer", persona: "act_pay" },
     ],
     ["a payer without national id", {}, passportAccount, lock, { cause: "payer", persona: "act_pay" }],
+    [
+      "a payer whose matching document is a driver license",
+      {},
+      {
+        ...basicAccount,
+        attributes: {
+          ...basicAccount.attributes,
+          fields: {
+            ...basicAccount.attributes.fields,
+            documents: {
+              value: [
+                {
+                  value: {
+                    id_class: { value: "dl" },
+                    id_number: { value: "30123456" },
+                    id_issuing_country: { value: "AR" },
+                    id_document_id: { value: "doc_dl" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      lock,
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
     ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
@@ -4077,6 +4150,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, code: recorded });
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
       vi.spyOn(manteca, "executePayment").mockResolvedValueOnce({ ...synthetic, externalId: opHash });
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, externalId: opHash, status: "COMPLETED" });
       const update = {
@@ -4095,7 +4169,10 @@ describe("pay", () => {
           persona,
           pay,
         }),
-      ).pay.$post({ json: { pay: "qr3" } }, { headers: { "test-credential-id": "block-pay" } });
+      ).pay.$post(
+        { json: { pay: "qr3" } },
+        { headers: { "test-credential-id": "block-pay", "time-zone": "America/Argentina/Buenos_Aires" } },
+      );
       const executed = await appClient.index.$post(
         withLogs([
           {

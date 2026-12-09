@@ -1,4 +1,5 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
+import { rawTimeZones } from "@vvo/tzdb";
 import {
   array,
   boolean,
@@ -44,6 +45,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
+import type { IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -53,6 +55,8 @@ export default function manteca(key: string, url: string) {
     | undefined
     | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
+  let principals: undefined | { expiry: number; response: Promise<string[]> };
+  let live: undefined | { at: number; value: string[] };
   return {
     acceptTermsAndConditions,
     balances,
@@ -62,6 +66,7 @@ export default function manteca(key: string, url: string) {
     getDepositDetails,
     getLimits,
     getMinimum,
+    getPayCountries,
     getPaymentLock,
     getProvider,
     getRefund,
@@ -210,6 +215,40 @@ export default function manteca(key: string, url: string) {
       };
     }
     return await minimum.response.then((cached) => cached?.value);
+  }
+  async function getPayCountries() {
+    if (!principals || Date.now() >= principals.expiry) {
+      const entry: NonNullable<typeof principals> = {
+        expiry: Date.now() + 10 * 60_000,
+        response: Promise.all(
+          Array.from({ length: Math.ceil(Principals.size / 50) }, (_, index) => {
+            const ids = [...Principals.keys()].slice(index * 50, (index + 1) * 50);
+            const query = new URLSearchParams([["limit", String(ids.length)], ...ids.map((id) => ["userAnyId", id])]);
+            return request(PrincipalsResponse, `/crypto/v2/users?${String(query)}`, {}, undefined, "GET", 10_000);
+          }),
+        )
+          .then((pages) => {
+            const users = pages.flatMap(({ data }) => data);
+            if (users.length === 0) throw new Error("unexpected manteca principals");
+            const value = [
+              ...new Set(users.filter(({ status }) => status === "ACTIVE").map(({ externalId }) => externalId)),
+            ].toSorted();
+            live = { at: Date.now(), value };
+            return value;
+          })
+          .catch((error: unknown) => {
+            if (!live || Date.now() - live.at >= 60 * 60_000) {
+              entry.expiry = Date.now() + 30_000;
+              throw error;
+            }
+            captureException(error, { level: "warning" });
+            entry.expiry = Math.min(entry.expiry, live.at + 60 * 60_000);
+            return live.value;
+          }),
+      };
+      principals = entry;
+    }
+    return await principals.response;
   }
   async function getPaymentLock(code: string) {
     return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
@@ -414,6 +453,7 @@ export default function manteca(key: string, url: string) {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           if (error.cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
           if (error.cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          if (error.cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
         }
         throw error;
       },
@@ -877,11 +917,43 @@ const CompanyResponse = object({
   }),
 });
 
+const Principals = new Map(
+  rawTimeZones.map(({ countryCode, countryName }) => [
+    `Exactly-${countryName
+      .normalize("NFD")
+      .replaceAll(/[\u0300-\u036F]/g, "")
+      .toLowerCase()
+      .replaceAll(/[^a-z]+/g, "-")
+      .replaceAll(/^-|-$/g, "")}`,
+    countryCode,
+  ]),
+);
+export function payDocument(
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  ...countries: string[]
+) {
+  const accepted = documents
+    .map(({ value }) => value)
+    .filter(({ id_class: { value: idClass }, id_issuing_country: { value: issuer } }) =>
+      issuer === "AR" ? idClass === "id" || !countries.includes("AR") : issuer !== "BR" || !countries.includes("BR"),
+    );
+  const document = ["id", "pp"]
+    .map((idClass) => {
+      const ofClass = accepted.filter(({ id_class: { value } }) => value === idClass);
+      return ofClass.findLast(({ id_issuing_country: { value } }) => countries.includes(value)) ?? ofClass.at(-1);
+    })
+    .find((found) => found !== undefined);
+  return document && { legalId: document.id_number.value, legalIdNationality: document.id_issuing_country.value };
+}
+
 export const payCurrencies = ["ARS", "BRL"] as const;
 const companies = {
   ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
   BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
 } as const satisfies Record<(typeof payCurrencies)[number], { entity: string; user: string }>;
+export function payCountry(currency: (typeof payCurrencies)[number]) {
+  return parse(string(), Principals.get(companies[currency].user));
+}
 export const CompanyUser = picklist(Object.values(companies).map(({ user }) => user));
 export const refundCurrencies: (typeof payCurrencies)[number][] = ["ARS"];
 
@@ -1025,6 +1097,18 @@ export const NewUserResponse = object({
 });
 
 export const userStatuses = ["ONBOARDING", "ACTIVE", "INACTIVE"] as const;
+const PrincipalsResponse = object({
+  data: array(
+    object({
+      externalId: pipe(
+        string(),
+        transform((id) => Principals.get(id)),
+        string(),
+      ),
+      status: picklist(userStatuses),
+    }),
+  ),
+});
 export const UserResponse = object({
   id: string(),
   numberId: string(),
@@ -1156,10 +1240,15 @@ export async function pay(
     return { code: lock === null ? "expired lock" : "invalid payment" };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
-  const document = personaAccount?.attributes.fields.documents.value.find(
-    ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-  )?.value;
-  if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
+  const { sender: payer } = lock;
+  if (
+    !payer ||
+    !personaAccount?.attributes.fields.documents.value.some(
+      ({ value }) =>
+        (value.id_class.value === "id" || value.id_class.value === "pp") &&
+        legalId(value.id_number.value) === legalId(payer.legalId),
+    )
+  ) {
     outcome("payer", code);
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {

@@ -1,7 +1,8 @@
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/core";
-import { parse } from "valibot";
+import { rawTimeZones } from "@vvo/tzdb";
+import { parse, ValiError } from "valibot";
 import { hexToBigInt, padHex } from "viem";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -9,7 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { Address } from "@exactly/common/validation";
 
 import createPersona from "../../utils/persona";
-import createManteca, { decodeNonceKey, encodeNonceKey, refundCurrencies } from "../../utils/ramps/manteca";
+import createManteca, {
+  decodeNonceKey,
+  encodeNonceKey,
+  payCountry,
+  payCurrencies,
+  payDocument,
+  refundCurrencies,
+} from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -867,6 +875,7 @@ describe("manteca utils", () => {
         },
       ],
       ["invalid pay", { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" }],
+      ["no document", { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
     ])("throws %s when manteca rejects the user input", async (code, body) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
 
@@ -2108,6 +2117,187 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("getPayCountries", () => {
+    it("returns the countries of the active principals", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+        principals([
+          { externalId: "Exactly-argentina", status: "ACTIVE" },
+          { externalId: "Exactly-brazil", status: "ACTIVE" },
+          { externalId: "Exactly-venezuela", status: "ONBOARDING" },
+          { externalId: "Exactly-peru", status: "INACTIVE" },
+        ]),
+      );
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).resolves.toStrictEqual([
+        "AR",
+        "BR",
+      ]);
+      const urls = fetchSpy.mock.calls.map(([url]) => fetchURL(url));
+      expect(urls.every(({ pathname }) => pathname === "/crypto/v2/users")).toBe(true);
+      expect(urls.every(({ searchParams }) => !searchParams.has("status"))).toBe(true);
+      expect(urls.every(({ href }) => href.length < 4096)).toBe(true);
+      const ids = urls.flatMap(({ searchParams }) => searchParams.getAll("userAnyId"));
+      expect(ids).toHaveLength(new Set(rawTimeZones.map(({ countryName }) => countryName)).size);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toStrictEqual(
+        expect.arrayContaining(["Exactly-argentina", "Exactly-brazil", "Exactly-venezuela", "Exactly-united-states"]),
+      );
+      expect(fetchSpy.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a user that is not a principal", { externalId: "Exactly-mars", status: "ACTIVE" }],
+      ["a user without external id", { status: "ACTIVE" }],
+    ])("rejects %s", async (_, user) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(mockFetchResponse({ data: [user] }));
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).rejects.toThrow(ValiError);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns no countries when every principal is inactive", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation(
+        principals([
+          { externalId: "Exactly-argentina", status: "INACTIVE" },
+          { externalId: "Exactly-brazil", status: "ONBOARDING" },
+        ]),
+      );
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).resolves.toStrictEqual([]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unknown principal status", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation(
+        principals([{ externalId: "Exactly-argentina", status: "PAUSED" }]),
+      );
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).rejects.toThrow(ValiError);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("rejects an answer without principals", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation(principals([]));
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).rejects.toThrow(
+        "unexpected manteca principals",
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fetches the countries again after ten minutes", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const countries = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(principals([{ externalId: "Exactly-argentina", status: "ACTIVE" }]));
+
+      await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR"]);
+      const calls = fetchSpy.mock.calls.length;
+      vi.setSystemTime(10 * 60_000 - 1);
+      await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR"]);
+      expect(fetchSpy).toHaveBeenCalledTimes(calls);
+      fetchSpy.mockImplementation(
+        principals([
+          { externalId: "Exactly-argentina", status: "ACTIVE" },
+          { externalId: "Exactly-venezuela", status: "ACTIVE" },
+        ]),
+      );
+      vi.setSystemTime(10 * 60_000);
+      await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR", "VE"]);
+      expect(fetchSpy).toHaveBeenCalledTimes(2 * calls);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("retries the countries 30 seconds after a failed first fetch", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const countries = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(mockFetchError(500, "internal"));
+
+      await expect(countries.getPayCountries()).rejects.toThrow(ServiceError);
+      const calls = fetchSpy.mock.calls.length;
+      fetchSpy.mockImplementation(principals([{ externalId: "Exactly-argentina", status: "ACTIVE" }]));
+      vi.setSystemTime(30_000 - 1);
+      await expect(countries.getPayCountries()).rejects.toThrow(ServiceError);
+      expect(fetchSpy).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(30_000);
+      await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR"]);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("keeps the previous countries when the refresh fails, for an hour", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const countries = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(principals([{ externalId: "Exactly-argentina", status: "ACTIVE" }]));
+
+      await countries.getPayCountries();
+      fetchSpy.mockResolvedValue(mockFetchError(500, "internal"));
+      vi.setSystemTime(55 * 60_000);
+      await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      vi.setSystemTime(60 * 60_000);
+      await expect(countries.getPayCountries()).rejects.toThrow(ServiceError);
+      vi.useRealTimers();
+    });
+  });
+
+  describe("payCountry", () => {
+    it("maps every pay currency to its country", () => {
+      expect(payCurrencies.map((currency) => payCountry(currency))).toStrictEqual(["AR", "BR"]);
+    });
+  });
+
+  describe("payDocument", () => {
+    it.each([
+      ["an argentine id in argentina", [document("pp", "AR"), document("id", "AR")], "AR", ["id-AR", "AR"]],
+      ["a brazilian id in argentina", [document("pp", "AR"), document("id", "BR")], "AR", ["id-BR", "BR"]],
+      [
+        "an argentine id before a newer foreign one in argentina",
+        [document("id", "AR"), document("id", "UY")],
+        "AR",
+        ["id-AR", "AR"],
+      ],
+      ["the newest foreign id elsewhere", [document("id", "AR"), document("id", "UY")], "VE", ["id-UY", "UY"]],
+      ["a foreign passport in argentina", [document("pp", "US")], "AR", ["pp-US", "US"]],
+      ["an argentine passport outside argentina", [document("pp", "AR")], "BR", ["pp-AR", "AR"]],
+      ["an id before a passport", [document("pp", "PT"), document("id", "AR")], "BR", ["id-AR", "AR"]],
+      ["a passport without an id", [document("pp", "PT")], "BR", ["pp-PT", "PT"]],
+      ["the newest passport", [document("pp", "PT", "old"), document("pp", "PT", "new")], "BR", ["new", "PT"]],
+      ["a brazilian id in brazil", [document("id", "BR")], "BR", undefined],
+      ["a brazilian id elsewhere", [document("id", "BR")], "VE", ["id-BR", "BR"]],
+      ["no documents", [], "VE", undefined],
+    ] as const)("picks for %s", (_, documents, country, expected) => {
+      expect(payDocument(documents, country)).toStrictEqual(
+        expected && { legalId: expected[0], legalIdNationality: expected[1] },
+      );
+    });
+
+    it.each([
+      [
+        "an argentine id for brazil and argentina",
+        [document("id", "PT"), document("id", "AR")],
+        ["BR", "AR"],
+        ["id-AR", "AR"],
+      ],
+      ["no argentine passport for argentina", [document("pp", "AR")], ["BR", "AR"], undefined],
+      ["no brazilian id for argentina and brazil", [document("id", "BR")], ["AR", "BR"], undefined],
+      ["a foreign passport for argentina and brazil", [document("pp", "PT")], ["AR", "BR"], ["pp-PT", "PT"]],
+      ["no brazilian id for brazil", [document("id", "BR"), document("pp", "PT")], ["VE", "BR"], ["pp-PT", "PT"]],
+    ] as const)("picks across countries %s", (_, documents, countries, expected) => {
+      expect(payDocument(documents, ...countries)).toStrictEqual(
+        expected && { legalId: expected[0], legalIdNationality: expected[1] },
+      );
+    });
+  });
+
   describe("nonce key", () => {
     it("decodes the lock code of an onchain nonce", () => {
       expect(decodeNonceKey(hexToBigInt("0x6578610000000000dd1f1124a4c64601a509849e3ab0b8e50000000000000000"))).toBe(
@@ -2353,4 +2543,28 @@ function unknownStatus(status: unknown, fingerprint: string) {
       contexts: { synthetic: { status } },
     },
   ];
+}
+
+function principals(data: { externalId: string; status: string }[]) {
+  return (input: Parameters<typeof fetch>[0]) =>
+    Promise.resolve(
+      mockFetchResponse({
+        data: data.filter(({ externalId }) => fetchURL(input).searchParams.getAll("userAnyId").includes(externalId)),
+      }),
+    );
+}
+
+function document(idClass: string, country: string, number = `${idClass}-${country}`) {
+  return {
+    value: {
+      id_class: { value: idClass },
+      id_number: { value: number },
+      id_issuing_country: { value: country },
+      id_document_id: { value: `doc-${number}` },
+    },
+  };
+}
+
+function fetchURL(input: Parameters<typeof fetch>[0]) {
+  return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 }

@@ -24,7 +24,7 @@ import { nonEmpty, parse, pipe, string } from "valibot";
 import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash } from "viem";
 import { entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -2480,7 +2480,144 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
     });
 
+    describe("availability", () => {
+      const ar = "ARS";
+      const br = "BRL";
+
+      it("returns 400 for no credential", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockReturnValueOnce(new Promise(() => undefined));
+        vi.spyOn(persona, "getAccount").mockReturnValueOnce(new Promise(() => undefined));
+        const response = await appClient.pay.$get({}, { headers: { "test-credential-id": "non-existent" } });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails when the persona read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+
+      it("fails when the countries read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockRejectedValueOnce(new Error("manteca down"));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+
+      it.each([
+        ["argentina with an argentine id", "America/Argentina/Buenos_Aires", basicAccount, true, [ar, br]],
+        ["a legacy argentine zone", "America/Buenos_Aires", basicAccount, true, [ar, br]],
+        ["argentina with only an argentine passport", "America/Argentina/Cordoba", passportAccount, false, [br]],
+        ["argentina with a brazilian id", "America/Argentina/Buenos_Aires", foreignAccount, true, [ar]],
+        ["argentina with a foreign passport", "America/Argentina/Buenos_Aires", foreignPassportAccount, true, [ar, br]],
+        ["brazil with only an argentine passport", "America/Sao_Paulo", passportAccount, true, [br]],
+        ["brazil with an argentine id", "America/Sao_Paulo", basicAccount, true, [ar, br]],
+        ["brazil with only a brazilian id", "America/Fortaleza", foreignAccount, false, [ar]],
+        [
+          "brazil without documents",
+          "America/Sao_Paulo",
+          {
+            ...basicAccount,
+            attributes: {
+              ...basicAccount.attributes,
+              fields: { ...basicAccount.attributes.fields, documents: { value: [] } },
+            },
+          },
+          false,
+          [],
+        ],
+      ])("answers for %s", async (_, zone, personaAccount, available, currencies) => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": zone } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available, currencies });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a country where pay is not live", { "time-zone": "America/Lima" }],
+        ["a zone without country", { "time-zone": "Etc/UTC" }],
+        ["no time zone", {}],
+      ])("is not available for %s", async (_, headers) => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$get({}, { headers: { "test-credential-id": "ramp-test", ...headers } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [ar, br] });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("leaves out a live country without a settled currency", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR", "PE"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [ar, br] });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("is not available for a business account", async () => {
+        await setBridgeCredential({ salt: business });
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-bridge", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("is not available without a persona account", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+
     describe("lock", () => {
+      beforeEach(() => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
+      });
+
       it("returns 400 for a business account", async () => {
         await setBridgeCredential({ salt: business });
         const getAccount = vi.spyOn(persona, "getAccount");
@@ -2510,7 +2647,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(200);
@@ -2541,6 +2678,366 @@ describe("ramp api", () => {
           "pay.usdc": "2.44921774",
           "pay.expiry": lock.expireAt,
         });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a country where pay is not live", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a live country without a settled currency without reading providers", async () => {
+        const getAccount = vi.spyOn(persona, "getAccount");
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR", "PE"]);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(manteca.getPayCountries).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a zone without country", { "time-zone": "Etc/UTC" }],
+        ["no time zone", {}],
+      ])("returns 400 for %s without reading providers", async (_, headers) => {
+        const getAccount = vi.spyOn(persona, "getAccount");
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", ...headers } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(manteca.getPayCountries).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a brazilian id in brazil", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks in brazil with a foreign passport as sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignPassportAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        expect(lockPayment).toHaveBeenCalledWith({
+          paymentDestination: "pix",
+          against: "USDC",
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a document the currency of the destination does not take", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" });
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(lockPayment).toHaveBeenCalledWith({
+          paymentDestination: "pix",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 when manteca blocks the payer", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockRejectedValueOnce(new Error("no document", { cause: new Error("synthetic provider error") }));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("payer blocked"), { level: "warning" });
+        expect(vi.mocked(captureException).mock.calls[0]?.[0]).not.toHaveProperty("cause");
+      });
+
+      it("keeps the first lock when its document fits the country of the destination too", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [
+                  ...basicAccount.attributes.fields.documents.value,
+                  {
+                    value: {
+                      id_class: { value: "id" },
+                      id_number: { value: "PT123" },
+                      id_issuing_country: { value: "PT" },
+                      id_document_id: { value: "doc_pt" },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "PT", legalId: "PT123", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks a destination in another live country with the same document", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks a destination in another live country with an id of the device country", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [
+                  ...basicAccount.attributes.fields.documents.value,
+                  {
+                    value: {
+                      id_class: { value: "id" },
+                      id_number: { value: "PT123" },
+                      id_issuing_country: { value: "PT" },
+                      id_document_id: { value: "doc_pt" },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "pix",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["another number", "PT123"],
+        ["the same number", "30123456"],
+      ])("locks again with a document that fits the country of the destination too, %s", async (_, number) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [
+                  {
+                    value: {
+                      id_class: { value: "id" },
+                      id_number: { value: number },
+                      id_issuing_country: { value: "PT" },
+                      id_document_id: { value: "doc_pt" },
+                    },
+                  },
+                  ...foreignAccount.attributes.fields.documents.value,
+                ],
+              },
+            },
+          },
+        });
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        for (let call = 0; call < 4; call++) {
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        }
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({
+            ...lock,
+            code: "00000000-0000-4000-8000-000000000000",
+            paymentAgainstAmount: "9",
+            paymentAsset: "BRL",
+          })
+          .mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "BRL",
+          assetAmount: "1706.37",
+        });
+        expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.relock": "00000000-0000-4000-8000-000000000000" }); // cspell:ignore relock
+        expect(lockPayment).toHaveBeenCalledTimes(2);
+        expect(lockPayment).toHaveBeenNthCalledWith(1, {
+          paymentDestination: "pix",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(lockPayment).toHaveBeenNthCalledWith(2, {
+          paymentDestination: "pix",
+          against: "USDC",
+          sender: { legalIdNationality: "PT", legalId: number, name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails when the second lock changes the currency", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: {
+                value: [
+                  {
+                    value: {
+                      id_class: { value: "id" },
+                      id_number: { value: "PT123" },
+                      id_issuing_country: { value: "PT" },
+                      id_document_id: { value: "doc_pt" },
+                    },
+                  },
+                  ...foreignAccount.attributes.fields.documents.value,
+                ],
+              },
+            },
+          },
+        });
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" })
+          .mockResolvedValueOnce(lock);
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(lockPayment).toHaveBeenCalledTimes(2);
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a destination in a country where pay is not live", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("sends the payment root span with the lock code as its trace", async () => {
@@ -2554,7 +3051,7 @@ describe("ramp api", () => {
         const [request, status] = await startSpan({ name: "lock request" }, async (span) => {
           const response = await appClient.pay.$post(
             { json: { pay: "qr3" } },
-            { headers: { "test-credential-id": "ramp-test" } },
+            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
           );
           return [span, response.status] as const;
         });
@@ -2603,7 +3100,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(200);
@@ -2632,7 +3129,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2660,7 +3157,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(503);
@@ -2685,7 +3182,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3manualamount" } }, // cspell:ignore manualamount
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(206);
@@ -2710,7 +3207,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2724,7 +3221,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3manualamount" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2737,7 +3234,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2751,7 +3248,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2770,7 +3267,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(500);
@@ -2786,7 +3283,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3", amount: "0" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2803,7 +3300,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3", amount: "" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2818,7 +3315,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -2826,18 +3323,22 @@ describe("ramp api", () => {
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it("returns 400 with a national id issued outside argentina", async () => {
+      it("locks in argentina with a national id issued outside argentina", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
-        const lockPayment = vi.spyOn(manteca, "lockPayment");
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
-        expect(lockPayment).not.toHaveBeenCalled();
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
       });
 
       it("fails without payment instructions when the lock has no sender", async () => {
@@ -2847,7 +3348,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(500);
@@ -3357,7 +3858,7 @@ describe("ramp api", () => {
 
         const response = await appClient.pay.$post(
           { json: { userOpHash } as never },
-          { headers: { "test-credential-id": "ramp-test" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
         expect(response.status).toBe(400);
@@ -4247,6 +4748,28 @@ const passportAccount = {
   attributes: {
     ...basicAccount.attributes,
     fields: { ...basicAccount.attributes.fields, documents: { value: [passport] } },
+  },
+};
+
+const foreignPassportAccount = {
+  ...basicAccount,
+  attributes: {
+    ...basicAccount.attributes,
+    fields: {
+      ...basicAccount.attributes.fields,
+      documents: {
+        value: [
+          {
+            value: {
+              id_class: { value: "pp" },
+              id_number: { value: "P1234567" },
+              id_issuing_country: { value: "PT" },
+              id_document_id: { value: "doc_pp" },
+            },
+          },
+        ],
+      },
+    },
   },
 };
 

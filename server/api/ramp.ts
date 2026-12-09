@@ -1,10 +1,12 @@
 import { captureException, getActiveSpan, getRootSpan, logger, setUser } from "@sentry/core";
+import { getCountryCode } from "@vvo/tzdb";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 import { resolver, validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
+  boolean,
   is,
   literal,
   nonEmpty,
@@ -16,6 +18,7 @@ import {
   safeParse,
   string,
   toLowerCase,
+  transform,
   union,
   url,
   ValiError,
@@ -57,7 +60,9 @@ import {
   decodeNonceKey,
   encodeNonceKey,
   findOperation,
+  payCountry,
   payCurrencies,
+  payDocument,
   syntheticStatuses,
 } from "../utils/ramps/manteca";
 import ServiceError from "../utils/ServiceError";
@@ -87,6 +92,14 @@ export default function route({
   pay: ReturnType<typeof createPay>;
   persona: ReturnType<typeof createPersona>;
 }) {
+  function getBasicAccount(credentialId: string) {
+    return persona.getAccount(credentialId, "basic").catch((error: unknown) => {
+      if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
+        return;
+      }
+      throw error;
+    });
+  }
   return new Hono()
     .get(
       "/",
@@ -561,13 +574,72 @@ export default function route({
         return c.json({ code: "ok" }, 200);
       },
     )
+    .get(
+      "/pay",
+      auth,
+      describeRoute({
+        summary: "Get pay availability",
+        description: `
+Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies the server settles whose country has pay live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them.
+        `,
+        tags: ["Pay"],
+        security: [{ credentialAuth: [] }],
+        validateResponse: true,
+        responses: {
+          200: {
+            description: "Pay availability",
+            content: { "application/json": { schema: resolver(PayAvailability, { errorMode: "ignore" }) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: picklist(["no credential"]) }), { errorMode: "ignore" }),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("header", PayHeaders, validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const reads = Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        setUser({ id: parse(Address, credential.account) });
+        if (parse(Address, credential.salt) === business) {
+          return c.json({ available: false, currencies: [] } satisfies InferOutput<typeof PayAvailability>, 200);
+        }
+        const [live, account] = await reads;
+        if (live.status === "rejected") throw live.reason;
+        if (account.status === "rejected") throw account.reason;
+        const countries = live.value;
+        const personaAccount = account.value;
+        const documents = personaAccount?.attributes.fields.documents.value ?? [];
+        const payable = payCurrencies.filter((currency) => {
+          const country = payCountry(currency);
+          return countries.includes(country) && !!payDocument(documents, country);
+        });
+        const country = c.req.valid("header")?.["time-zone"];
+        return c.json(
+          {
+            available: payable.some((currency) => payCountry(currency) === country),
+            currencies: payable,
+          } satisfies InferOutput<typeof PayAvailability>,
+          200,
+        );
+      },
+    )
     .post(
       "/pay",
       auth,
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with the national id of the user as sender.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
 
@@ -608,6 +680,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                       "invalid pay",
                       "no document",
                       "no persona account",
+                      "not available",
                       "not supported currency",
                     ]),
                   }),
@@ -631,6 +704,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         object({ pay: string(), amount: optional(pipe(string(), nonEmpty())) }),
         validatorHook({ code: "bad pay" }),
       ),
+      vValidator("header", PayHeaders, validatorHook({ code: "bad pay" })),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const payment = c.req.valid("json");
@@ -642,41 +716,62 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
 
-        const personaAccount = await persona.getAccount(credentialId, "basic").catch((error: unknown) => {
-          if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
-            return;
-          }
-          throw error;
-        });
+        const country = c.req.valid("header")?.["time-zone"];
+        if (!country || !payCurrencies.some((currency) => payCountry(currency) === country)) {
+          return c.json({ code: "not available" }, 400);
+        }
+        const [personaAccount, countries] = await Promise.all([
+          getBasicAccount(credentialId),
+          manteca.getPayCountries(),
+        ]);
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
-        const document = personaAccount.attributes.fields.documents.value.find(
-          ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-        )?.value;
+        if (!countries.includes(country)) return c.json({ code: "not available" }, 400);
+        const documents = personaAccount.attributes.fields.documents.value;
+        const document = payDocument(documents, country);
         if (!document) return c.json({ code: "no document" }, 400);
         getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
-        try {
-          const lock = await manteca.lockPayment({
+        const name = personaAccount.attributes.fields.name.value;
+        async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
+          const locked = await manteca.lockPayment({
             paymentDestination: payment.pay,
             amount: payment.amount,
             against: "USDC",
             sender: {
-              legalIdNationality: document.id_issuing_country.value,
-              legalId: document.id_number.value,
-              name: personaAccount.attributes.fields.name.value.first.value,
-              surname: personaAccount.attributes.fields.name.value.last.value,
+              legalId,
+              legalIdNationality,
+              name: name.first.value,
+              surname: name.last.value,
             },
           });
           getActiveSpan()?.setAttributes({
-            "pay.code": lock.code,
-            "pay.asset": lock.paymentAsset,
-            "pay.amount": lock.paymentAssetAmount,
-            "pay.price": lock.paymentPrice,
-            "pay.usdc": lock.paymentAgainstAmount,
-            "pay.expiry": lock.expireAt,
+            "pay.code": locked.code,
+            "pay.asset": locked.paymentAsset,
+            "pay.amount": locked.paymentAssetAmount,
+            "pay.price": locked.paymentPrice,
+            "pay.usdc": locked.paymentAgainstAmount,
+            "pay.expiry": locked.expireAt,
           });
+          return locked;
+        }
+        try {
+          let lock = await lockWith(document);
           const asset = lock.paymentAsset;
           if (!is(picklist(payCurrencies), asset)) {
             return c.json({ code: "not supported currency" }, 400);
+          }
+          const currencyCountry = payCountry(asset);
+          if (!countries.includes(currencyCountry)) return c.json({ code: "not available" }, 400);
+          const sent = documents.filter(
+            ({ value }) =>
+              value.id_number.value === document.legalId &&
+              value.id_issuing_country.value === document.legalIdNationality,
+          );
+          if (!payDocument(sent, country, currencyCountry)) {
+            const both = payDocument(documents, country, currencyCountry);
+            if (!both) return c.json({ code: "no document" }, 400);
+            getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
+            lock = await lockWith(both);
+            if (lock.paymentAsset !== asset) throw new Error("lock currency changed");
           }
           if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
           if (!lock.sender) throw new Error("lock without sender");
@@ -709,7 +804,11 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             200,
           );
         } catch (error) {
-          if (error instanceof Error && (error.message === "invalid amount" || error.message === "invalid pay")) {
+          if (
+            error instanceof Error &&
+            (error.message === "invalid amount" || error.message === "invalid pay" || error.message === "no document")
+          ) {
+            if (error.message === "no document") captureException(new Error("payer blocked"), { level: "warning" });
             return c.json({ code: error.message }, 400);
           }
           throw error;
@@ -942,6 +1041,19 @@ async function getOrCreateInquiry(
 }
 
 type QuoteResponse = undefined | { buyRate: string; sellRate: string };
+
+const PayHeaders = optional(
+  object({
+    "time-zone": optional(
+      pipe(
+        string(),
+        transform((zone) => getCountryCode(zone)),
+      ),
+    ),
+  }),
+);
+
+const PayAvailability = object({ available: boolean(), currencies: array(picklist(payCurrencies)) });
 
 const PayLock = object({
   code: string(),
