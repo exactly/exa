@@ -151,7 +151,7 @@ these rules apply to all yaml files in the repository.
 
 ## comments
 
-- **sparse comments**: yaml should be self-documenting. avoid unnecessary comments.
+- **no comments**: like the rest of the codebase, yaml has no comments besides static analysis annotations (`yamllint disable-line` and the directives below), the short reason beside any check turned off, and `TODO`/`HACK`/`FIXME` markers.
 - **cspell directives**: use `# cspell:ignore <word>` for technical terms.
 - **conditional directives**: tools may use special comment syntax (e.g., `# @if`).
 
