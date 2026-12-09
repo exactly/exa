@@ -1,9 +1,9 @@
-import { digits, is, object, pipe, string } from "valibot";
+import { digits, is, object, pipe, string, type InferOutput } from "valibot";
 
-import type { payCurrencies } from "../../utils/ramps/manteca";
-import type createManteca from "../../utils/ramps/manteca";
+import { payCurrencies } from "../../utils/ramps/manteca";
 
-import type { Address } from "@exactly/common/validation";
+import type { PaymentLockResponse } from "../../utils/ramps/manteca";
+import type { Address, Hash } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
 
 export const name = "pay";
@@ -17,7 +17,10 @@ export type Job = {
   currency?: string;
   expireAt?: null | string;
   missing?: boolean;
+  payment?: { amount: string; currency: string; merchant?: string; usd: string };
   refunded?: boolean;
+  refundReason?: string;
+  rejected?: string;
   reported?: string[];
   sentryBaggage?: string;
   sentryTrace?: string;
@@ -29,6 +32,30 @@ export type Job = {
 
 export function inWindow(queued: number, timestamp: number) {
   return queued - timestamp * 1000 <= 24 * 60 * 60_000 && timestamp * 1000 >= Date.parse("2026-12-01T00:00:00Z");
+}
+
+export function summarize(lock: InferOutput<typeof PaymentLockResponse>) {
+  if (!is(payCurrencies, lock.paymentAsset)) return;
+  return {
+    amount: lock.paymentAssetAmount,
+    currency: lock.paymentAsset,
+    merchant: lock.paymentRecipientName,
+    usd: lock.paymentAgainstAmount,
+  };
+}
+
+export function describe(id: Hash, source: null | string, payment: Job["payment"]) {
+  return {
+    id,
+    source,
+    merchant: {
+      name: payment?.merchant,
+      country: payment && ({ ARS: "AR", BRL: "BR" } as Partial<Record<string, string>>)[payment.currency],
+    },
+    amount: payment && Number(payment.amount),
+    currency: payment?.currency,
+    usdAmount: payment && Number(payment.usd),
+  };
 }
 
 export function refunding(check: BullJob<Job> | undefined) {
