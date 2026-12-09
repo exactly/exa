@@ -69,7 +69,7 @@ import { effectiveRate, WAD } from "@exactly/lib";
 
 import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
-import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
+import { declineKey, declineMessage, markup, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
@@ -818,6 +818,8 @@ const Merchant = object({
   mcc: optional(string()),
 });
 
+const Markup = object({ low: number(), high: number() });
+
 const Installment = object({ amount: number(), maturity: number(), fee: number(), rate: number() });
 
 const CardOperation = object({
@@ -832,6 +834,7 @@ const CardOperation = object({
   amount: number(),
   usdAmount: number(),
   merchant: Merchant,
+  markup: optional(Markup),
   status: optional(literal("declined")),
   reason: optional(string()),
   mode: number(),
@@ -866,6 +869,7 @@ const Activity = array(
       amount: number(),
       usdAmount: number(),
       merchant: Merchant,
+      markup: optional(Markup),
       operations: array(CardOperation),
       timestamp: string(),
       status: picklist(["declined", "pending", "settled"]),
@@ -1051,6 +1055,7 @@ export const PandaActivity = pipe(
         icon: flow.completed?.merchant.icon ?? flow.updates.at(-1)?.merchant.icon,
         mcc,
       },
+      markup: latest.currency === details.currency ? details.markup : latest.markup,
       operations: operations.filter(({ transactionHash }) => transactionHash !== zeroHash),
       timestamp,
       type,
@@ -1068,6 +1073,7 @@ const PandaBase = {
     id: string(),
     spend: object({
       amount: number(),
+      authorizationMethod: nullish(string()),
       authorizedAmount: nullish(number()),
       currency: literal("usd"),
       localAmount: number(),
@@ -1164,6 +1170,7 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
         icon: activity.body.spend.enrichedMerchantIcon,
         mcc: activity.body.spend.merchantCategoryCode,
       },
+      markup: markup(activity.body.spend),
       ...((activity.action === "requested" || activity.action === "created") && {
         status: activity.status,
         reason: activity.reason,

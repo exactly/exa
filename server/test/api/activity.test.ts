@@ -685,6 +685,29 @@ describe.concurrent("authenticated", () => {
       expect(panda.output.status).toBe("pending");
     });
 
+    it("flags in-store purchases the merchant charged in dollars", () => {
+      const panda = parse(PandaActivity, {
+        type: "panda",
+        hashes: [zeroHash],
+        borrows: [null],
+        bodies: [
+          {
+            action: "created",
+            resource: "transaction",
+            createdAt: new Date(0).toISOString(),
+            body: {
+              id: "converted",
+              type: "spend",
+              spend: { ...spendTemplate, localCurrency: "usd", merchantCountry: "BR" },
+            },
+          },
+        ],
+      });
+
+      expect(panda.markup).toStrictEqual({ low: 0.133, high: 0.133 });
+      expect(panda.currency).toBe("USD");
+    });
+
     it("returns refunds settled in usd with usd currency", () => {
       const panda = safeParse(PandaActivity, {
         type: "panda",
@@ -724,6 +747,7 @@ describe.concurrent("authenticated", () => {
           icon: "https://storage.googleapis.com/icon/icon.png",
           mcc: "once",
         },
+        markup: undefined,
         operations: [],
         timestamp: new Date(0).toISOString(),
         type: "panda",
@@ -771,6 +795,7 @@ describe.concurrent("authenticated", () => {
           icon: "https://storage.googleapis.com/icon/icon.png",
           mcc: "once",
         },
+        markup: undefined,
         operations: [],
         timestamp: new Date(0).toISOString(),
         type: "panda",
@@ -825,6 +850,7 @@ describe.concurrent("authenticated", () => {
           icon: "https://storage.googleapis.com/icon/icon.png",
           mcc: "once",
         },
+        markup: undefined,
         operations: [],
         timestamp: new Date(0).toISOString(),
         type: "panda",
@@ -878,12 +904,37 @@ describe.concurrent("authenticated", () => {
           icon: "https://storage.googleapis.com/icon/icon.png",
           mcc: "once",
         },
+        markup: undefined,
         operations: [],
         timestamp: new Date(0).toISOString(),
         type: "panda",
         usdAmount: 15,
         status: "pending",
       });
+    });
+
+    it("drops the markup when an update charges in local currency", () => {
+      const panda = parse(PandaActivity, {
+        type: "panda",
+        hashes: [zeroHash, zeroHash],
+        borrows: [null, null],
+        bodies: [
+          {
+            action: "created",
+            resource: "transaction",
+            createdAt: new Date(0).toISOString(),
+            body: { id: "dcc", type: "spend", spend: { ...spendTemplate, localAmount: 100, localCurrency: "usd" } },
+          },
+          {
+            action: "updated",
+            resource: "transaction",
+            createdAt: new Date(1).toISOString(),
+            body: { id: "dcc", type: "spend", spend: { ...spendTemplate, localCurrency: "BRL" } },
+          },
+        ],
+      });
+
+      expect(panda).toMatchObject({ currency: "BRL", markup: undefined });
     });
 
     describe("retried collects", () => {
@@ -1072,10 +1123,12 @@ describe.concurrent("authenticated", () => {
           icon: "https://storage.googleapis.com/icon/icon.png",
           mcc: "once",
         },
+        markup: undefined,
         operations: [
           {
             type: "card",
             provider: "panda",
+            markup: undefined,
             action: "created",
             id: "partial",
             transactionHash: padHex("0x1", { size: 32 }),
@@ -1099,6 +1152,7 @@ describe.concurrent("authenticated", () => {
           {
             type: "card",
             provider: "panda",
+            markup: undefined,
             action: "completed",
             id: "partial",
             transactionHash: padHex("0x2", { size: 32 }),
@@ -3552,6 +3606,7 @@ describe.concurrent("authenticated", () => {
           mcc: "once",
           state: "",
         },
+        markup: { low: 0.029, high: 0.179 },
         operations: [],
         timestamp: "2024-01-15T10:30:00.000Z",
       });
@@ -3799,6 +3854,7 @@ describe.concurrent("authenticated", () => {
           mcc: "once",
           state: "",
         },
+        markup: { low: 0.029, high: 0.179 },
         operations: [],
         timestamp: "2024-01-15T11:00:00.000Z",
       });
