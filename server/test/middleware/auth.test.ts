@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { serializeSigned } from "hono/utils/cookie";
+import { describeRoute, resolver } from "hono-openapi";
+import { number, object, string } from "valibot";
 import { describe, expect, it } from "vitest";
 
 import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
@@ -7,7 +9,19 @@ import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import createAuth from "../../middleware/auth";
 import authSecret from "../../utils/authSecret";
 
-const app = new Hono().get("/", createAuth(authSecret), (c) => c.json(c.req.valid("cookie")));
+const app = new Hono().get(
+  "/",
+  createAuth(authSecret),
+  describeRoute({
+    responses: {
+      200: {
+        description: "Credential",
+        content: { "application/json": { schema: resolver(object({ credentialId: string(), expires: number() })) } },
+      },
+    },
+  }),
+  (c) => c.json(c.req.valid("cookie")),
+);
 
 describe("auth middleware", () => {
   it("accepts unexpired cookie", async () => {

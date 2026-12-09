@@ -4,6 +4,7 @@ import "../mocks/sentry";
 import { captureException } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { uniqueSymbol } from "hono-openapi";
 import assert from "node:assert";
 import { createHmac } from "node:crypto";
 import { env } from "node:process";
@@ -316,6 +317,49 @@ describe("api", () => {
 
   it("preserves every client response type", () => {
     expectTypeOf<AnyResponses<ReturnType<typeof hc<ExaAPI>>>>().toBeNever();
+  });
+
+  it("documents every route", async () => {
+    const [{ default: api }, { default: createAuth }] = await Promise.all([
+      import("../../api"),
+      import("../../middleware/auth"),
+    ]);
+    const { app } = api({
+      authSecret,
+      database,
+      bridge: undefined as never,
+      business: true,
+      credit: undefined as never,
+      intercom: undefined as never,
+      manteca: undefined as never,
+      panda: undefined as never,
+      pax: undefined as never,
+      persona: undefined as never,
+      pay: undefined as never,
+      redis: undefined as never,
+      sardine: undefined as never,
+      segment: undefined as never,
+      subscribe: undefined as never,
+      walletExtension: undefined as never,
+    });
+    const authentication = createAuth(authSecret);
+    const shared = uniqueSymbol in authentication ? authentication[uniqueSymbol] : undefined;
+    const documented = new Set(
+      app.routes
+        .filter(
+          ({ handler }) =>
+            uniqueSymbol in handler && handler[uniqueSymbol] !== shared && "spec" in (handler[uniqueSymbol] as object),
+        )
+        .map(({ method, path }) => `${method} ${path}`),
+    );
+    expect([
+      ...new Set(
+        app.routes
+          .filter(({ method }) => method !== "ALL")
+          .map(({ method, path }) => `${method} ${path}`)
+          .filter((route) => !documented.has(route)),
+      ),
+    ]).toStrictEqual([]);
   });
 
   it("types validator hook codes", () => {

@@ -10,6 +10,7 @@ if (env.NODE_ENV === "e2e" && env.PERSONA_API_KEY && !env.PERSONA_API_KEY.starts
 export default defineConfig({
   test: {
     globalSetup: ["test/anvil.ts", "test/database.ts", "test/redis.ts", "test/spotlight.ts"],
+    setupFiles: ["test/openapi.ts"],
     coverage: {
       enabled: true,
       allowExternal: true,
