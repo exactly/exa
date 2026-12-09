@@ -34,7 +34,7 @@ import {
 import database, { credentials } from "../../database";
 import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
-import createAlchemy, { activityChain, activityUrl, type Webhook } from "../../utils/alchemy";
+import createAlchemy, { activityChain, activityName, type Webhook } from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
@@ -1139,17 +1139,20 @@ describe("webhook authentication", () => {
     current.getWebhooks.mockResolvedValue([
       webhook("inactive", "ANVIL", false),
       { ...webhook("graphql"), webhook_type: "GRAPHQL" },
-      { ...webhook("other-url"), webhook_url: "https://example.com" },
+      { ...webhook("other-name"), name: "activity:10" },
+      { ...webhook("unnamed"), name: null },
       webhook("other-network", "OTHER"),
       webhook("activity"),
     ]);
     const hook = createHook(current);
     await hook.ready;
 
-    const rejected = await deliver(hook.app, payload("inactive", "ANVIL"), "inactive-key");
+    const rejected = await Promise.all(
+      ["inactive", "other-name", "unnamed"].map((id) => deliver(hook.app, payload(id, "ANVIL"), `${id}-key`)),
+    );
     const accepted = await deliver(hook.app, payload("activity", "ANVIL"), "activity-key");
 
-    expect(rejected.status).toBe(401);
+    expect(rejected.map(({ status }) => status)).toStrictEqual([401, 401, 401]);
     expect(accepted.status).toBe(200);
     expect(current.getWebhooks).toHaveBeenCalledTimes(2);
   });
@@ -1382,10 +1385,11 @@ function webhook(id: string, network = "ANVIL", active = true): Webhook {
   return {
     id,
     is_active: active,
+    name: activityName,
     network,
     signing_key: `${id}-key`,
     webhook_type: "ADDRESS_ACTIVITY",
-    webhook_url: activityUrl,
+    webhook_url: "https://exa.test/hooks/activity",
   };
 }
 

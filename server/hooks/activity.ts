@@ -28,7 +28,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { activityChain, activityUrl } from "../utils/alchemy";
+import { activityChain, activityName } from "../utils/alchemy";
 import publicClient from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
@@ -324,7 +324,7 @@ export default function hook({
               (current) =>
                 current.is_active &&
                 current.webhook_type === "ADDRESS_ACTIVITY" &&
-                current.webhook_url === activityUrl &&
+                current.name === activityName &&
                 !!activityChain(current.network),
             )
             .map((current) => [current.id, { network: current.network, signingKey: current.signing_key }]),

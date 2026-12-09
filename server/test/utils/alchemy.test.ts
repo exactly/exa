@@ -104,6 +104,8 @@ describe("alchemy", () => {
     const hooks = [
       webhook("inactive", chain.alchemyNetwork, false),
       webhook("other", "ETH_MAINNET"),
+      { ...webhook("named", "ETH_MAINNET"), name: "activity:1" },
+      { ...webhook("unnamed", "ETH_MAINNET"), name: null },
       webhook("unknown", "BNB_TESTNET"),
       { ...webhook("mined"), webhook_type: "MINED_TRANSACTION" },
       { ...webhook("graphql"), webhook_type: "GRAPHQL" as const },
@@ -139,12 +141,14 @@ describe("alchemy", () => {
 
     await alchemy.createWebhook({
       addresses: [],
+      name: "activity:1",
       network: "OPT_SEPOLIA",
       webhook_type: "ADDRESS_ACTIVITY",
       webhook_url: "https://example.com/activity",
     });
     await alchemy.createWebhook({
       addresses: [],
+      name: "activity:1",
       webhook_type: "ADDRESS_ACTIVITY",
       webhook_url: "https://example.com/activity",
     });
@@ -152,12 +156,14 @@ describe("alchemy", () => {
     expect(bodies()).toStrictEqual([
       {
         addresses: [],
+        name: "activity:1",
         network: "OPT_SEPOLIA",
         webhook_type: "ADDRESS_ACTIVITY",
         webhook_url: "https://example.com/activity",
       },
       {
         addresses: [],
+        name: "activity:1",
         network: chain.alchemyNetwork,
         webhook_type: "ADDRESS_ACTIVITY",
         webhook_url: "https://example.com/activity",
@@ -205,7 +211,12 @@ describe("alchemy", () => {
     [
       "create",
       (alchemy: ReturnType<typeof createAlchemy>) =>
-        alchemy.createWebhook({ addresses: [], webhook_type: "ADDRESS_ACTIVITY", webhook_url: "https://example.com" }),
+        alchemy.createWebhook({
+          addresses: [],
+          name: "activity:1",
+          webhook_type: "ADDRESS_ACTIVITY",
+          webhook_url: "https://example.com",
+        }),
     ],
     ["addresses", (alchemy: ReturnType<typeof createAlchemy>) => alchemy.getWebhookAddresses("activity")],
     ["activation", (alchemy: ReturnType<typeof createAlchemy>) => alchemy.setWebhookActive("activity", true)],

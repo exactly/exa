@@ -37,16 +37,18 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
     ["ANVIL", "ANVIL2", "BNB_MAINNET", "ETH_MAINNET", "OPT_MAINNET"].map((network) => ({
       id: network === "ANVIL" ? "activity" : network,
       is_active: true,
+      name: original.activityName,
       network,
       signing_key: "activity",
       webhook_type: "ADDRESS_ACTIVITY",
-      webhook_url: original.activityUrl,
+      webhook_url: "https://exa.test/hooks/activity",
     })),
   );
-  createWebhook.mockImplementation(({ network, webhook_type, webhook_url }) =>
+  createWebhook.mockImplementation(({ name, network, webhook_type, webhook_url }) =>
     Promise.resolve({
       id: "mock-webhook-id",
       is_active: true,
+      name,
       network: network ?? chain.alchemyNetwork,
       signing_key: "mock-signing-key",
       webhook_type,

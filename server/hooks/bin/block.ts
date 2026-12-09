@@ -21,7 +21,6 @@ supervise(
   "block",
   Promise.all([
     secret("block-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
-    secret("block-alchemy-block-key", secrets),
     secret("block-postgres-url", secrets).then((url) => drizzle(url, { schema })),
     signer("executor", kms),
     Promise.all([secret("block-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
@@ -32,9 +31,9 @@ supervise(
       createPersona(key, url),
     ),
     secret("redis-url", secrets).then((url) => new Redis(url)),
-  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis]) => {
+  ]).then(([alchemy, database, executor, manteca, onesignal, persona, redis]) => {
     const pay = createPay(redis);
-    const hook = block({ alchemy, blockKey, database, executor, manteca, onesignal, persona, checks: pay, redis });
+    const hook = block({ alchemy, database, executor, manteca, onesignal, persona, checks: pay, redis });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
       () => database.$client.end(),

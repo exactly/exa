@@ -62,8 +62,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { headerValidator } from "../utils/alchemy";
-import appOrigin from "../utils/appOrigin";
+import { blockName, headerValidator } from "../utils/alchemy";
 import ensClient from "../utils/ensClient";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
@@ -997,7 +996,6 @@ function discoverEmitters(chainId: number) {
     );
 }
 
-const url = `${appOrigin}/hooks/block`;
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
 async function initializeAlchemy(
   alchemy: ReturnType<typeof createAlchemy>,
@@ -1005,10 +1003,10 @@ async function initializeAlchemy(
   proposalEmitters: () => Promise<Set<Address>>,
 ) {
   const currentHook = await alchemy.findWebhook(
-    ({ webhook_type, webhook_url }) =>
-      webhook_type === "GRAPHQL" && (webhook_url === url || webhook_url.startsWith(`${url}?`)),
+    ({ name, webhook_type }) => webhook_type === "GRAPHQL" && name === blockName,
   );
-  if (currentHook) signingKeys.add(currentHook.signing_key);
+  if (!currentHook) throw new Error("missing block webhook");
+  signingKeys.add(currentHook.signing_key);
   const addresses = [...new Set([...(await proposalEmitters()), marketUSDCAddress])].toSorted();
   const query = `#graphql
 {
@@ -1038,24 +1036,24 @@ async function initializeAlchemy(
     }
   }
 }`;
+  const [url] = currentHook.webhook_url.split("?");
   const webhookUrl = `${url}?query=${createHash("sha256").update(query).digest("hex")}`;
-  if (currentHook?.webhook_url === webhookUrl) return;
+  if (currentHook.webhook_url === webhookUrl) return;
 
   const newHook = await alchemy.createWebhook({
+    name: blockName,
     webhook_type: "GRAPHQL",
     webhook_url: webhookUrl,
     graphql_query: { skip_empty_messages: true, query },
   });
   signingKeys.add(newHook.signing_key);
-  if (currentHook) {
-    const deleteResponse = await fetch(
-      `https://dashboard.alchemy.com/api/delete-webhook?webhook_id=${currentHook.id}`,
-      { headers: alchemy.headers, method: "DELETE" },
-    );
-    if (!deleteResponse.ok) throw new ServiceError("Alchemy", deleteResponse.status, await deleteResponse.text());
-    await setTimeout(5000);
-    signingKeys.delete(currentHook.signing_key);
-  }
+  const deleteResponse = await fetch(`https://dashboard.alchemy.com/api/delete-webhook?webhook_id=${currentHook.id}`, {
+    headers: alchemy.headers,
+    method: "DELETE",
+  });
+  if (!deleteResponse.ok) throw new ServiceError("Alchemy", deleteResponse.status, await deleteResponse.text());
+  await setTimeout(5000);
+  signingKeys.delete(currentHook.signing_key);
 }
 
 const Proposal = v.pipe(

@@ -2,11 +2,11 @@ import { captureException, captureMessage, withScope } from "@sentry/node";
 import { setTimeout as wait } from "node:timers/promises";
 import { parse } from "valibot";
 
-import { activityChains } from "@exactly/common/generated/chain";
+import chain, { activityChains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
 import { attempts, name, type Job } from "./job";
-import { activityChain, activityUrl } from "../../utils/alchemy";
+import { activityChain, activityName } from "../../utils/alchemy";
 import createWorker from "../worker";
 
 import type * as schema from "../../database/schema";
@@ -25,34 +25,40 @@ export default function worker({
   database: NodePgDatabase<typeof schema>;
 }) {
   let next = 0;
-  const webhooks = request(() => alchemy.getWebhooks()).then(async (existing) => ({
-    own: await attempt(
-      activityChains.values(),
-      async ({ alchemyNetwork: network }) => {
-        const matches = existing.filter(
-          (hook) =>
-            hook.webhook_type === "ADDRESS_ACTIVITY" && hook.webhook_url === activityUrl && hook.network === network,
-        );
-        if (matches.length > 1) throw new Error(`duplicate ${network} activity webhooks`);
-        const current = matches[0];
-        if (current) return current;
-        return request(() =>
-          alchemy.createWebhook({ addresses: [], network, webhook_type: "ADDRESS_ACTIVITY", webhook_url: activityUrl }),
-        );
-      },
-      "activity webhook discovery failed",
-    ),
-    peers: existing.filter(
-      (hook) =>
-        hook.webhook_type === "ADDRESS_ACTIVITY" &&
-        hook.webhook_url !== activityUrl &&
-        ["web.exactly.app", "base.exactly.app", "sandbox.exactly.app", "base-sepolia.exactly.app"].some(
-          (host) => hook.webhook_url === `https://${host}/hooks/activity`,
-        ) &&
-        hook.is_active &&
-        !!activityChain(hook.network),
-    ),
-  }));
+  const webhooks = request(() => alchemy.getWebhooks()).then(async (existing) => {
+    const named = existing.filter((hook) => hook.webhook_type === "ADDRESS_ACTIVITY" && hook.name === activityName);
+    const url = (named.find((hook) => hook.network === chain.alchemyNetwork) ?? named[0])?.webhook_url;
+    return {
+      own: await attempt(
+        activityChains.values(),
+        async ({ alchemyNetwork: network }) => {
+          const matches = named.filter((hook) => hook.network === network);
+          if (matches.length > 1) throw new Error(`duplicate ${network} activity webhooks`);
+          const current = matches[0];
+          if (current) return current;
+          if (!url) throw new Error("missing activity webhook");
+          return request(() =>
+            alchemy.createWebhook({
+              addresses: [],
+              name: activityName,
+              network,
+              webhook_type: "ADDRESS_ACTIVITY",
+              webhook_url: url,
+            }),
+          );
+        },
+        "activity webhook discovery failed",
+      ),
+      peers: existing.filter(
+        (hook) =>
+          hook.webhook_type === "ADDRESS_ACTIVITY" &&
+          hook.name !== activityName &&
+          !!hook.name?.startsWith("activity:") &&
+          hook.is_active &&
+          !!activityChain(hook.network),
+      ),
+    };
+  });
   return createWorker<Job>({
     attempts,
     bullmq,

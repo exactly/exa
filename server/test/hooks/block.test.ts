@@ -108,8 +108,7 @@ import createBlockHook from "../../hooks/block";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
-import createAlchemy from "../../utils/alchemy";
-import appOrigin from "../../utils/appOrigin";
+import createAlchemy, { blockName } from "../../utils/alchemy";
 import ensClient from "../../utils/ensClient";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
@@ -155,7 +154,22 @@ const defaults = {
   checks: pay,
   redis,
 };
-vi.mocked(findWebhook).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- create path
+const blockWebhook: NonNullable<Awaited<ReturnType<typeof findWebhook>>> = {
+  id: "block",
+  is_active: true,
+  name: blockName,
+  network: "ANVIL",
+  signing_key: "block-signing-key",
+  webhook_type: "GRAPHQL",
+  webhook_url: "https://exa.test/hooks/block",
+};
+vi.mocked(findWebhook).mockResolvedValue(blockWebhook);
+const { fetch: nativeFetch } = globalThis;
+vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  (input instanceof Request ? input.url : String(input)).startsWith("https://dashboard.alchemy.com/api/delete-webhook")
+    ? Promise.resolve(new Response("{}"))
+    : nativeFetch(input, init),
+);
 const blockHook = createBlockHook(defaults);
 const appClient = testClient(blockHook.app);
 
@@ -167,14 +181,7 @@ beforeAll(async () => {
 afterAll(() => Promise.all([checks.close(), results.close(), pay.close()]));
 
 describe("initialization", () => {
-  const existing: NonNullable<Awaited<ReturnType<typeof findWebhook>>> = {
-    id: "existing",
-    is_active: true,
-    network: "ANVIL",
-    signing_key: "existing-signing-key",
-    webhook_type: "GRAPHQL",
-    webhook_url: "http://localhost:8081/hooks/block",
-  };
+  const existing = { ...blockWebhook, id: "existing", signing_key: "existing-signing-key" };
 
   it("starts with a discovered key when reconciliation fails", async () => {
     const error = new Error("creation failed");
@@ -218,7 +225,7 @@ describe("initialization", () => {
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(options.webhook_url).toBe(
-      `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+      `${blockWebhook.webhook_url}?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
     );
     const { plugins, managers } = await factoryEmitters();
     expect(options.graphql_query.query).toContain(
@@ -233,12 +240,13 @@ describe("initialization", () => {
     const predicate = vi.mocked(findWebhook).mock.lastCall?.[0];
     expect(
       [
-        { ...existing, webhook_url: `${appOrigin}/hooks/block` },
-        { ...existing, webhook_url: options.webhook_url },
-        { ...existing, webhook_url: `${appOrigin}/hooks/blocks` },
-        { ...existing, webhook_type: "ADDRESS_ACTIVITY" as const, webhook_url: options.webhook_url },
+        existing,
+        { ...existing, webhook_url: "https://other.test/hooks/block" },
+        { ...existing, name: "block:10" },
+        { ...existing, name: null },
+        { ...existing, webhook_type: "ADDRESS_ACTIVITY" as const },
       ].map((webhook) => predicate?.(webhook)),
-    ).toStrictEqual([true, true, false, false]);
+    ).toStrictEqual([true, true, false, false, false]);
   });
 
   it("watches a plugin whose proposal manager read reverts", async () => {
@@ -291,6 +299,17 @@ describe("initialization", () => {
         ].toSorted(),
       )}`,
     );
+  });
+
+  it("fails without a named block webhook", async () => {
+    vi.mocked(createWebhook).mockClear();
+    vi.mocked(captureException).mockClear();
+    vi.mocked(findWebhook).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- missing webhook
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).rejects.toThrow("missing block webhook");
+    expect(createWebhook).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("fails without a signing key when initialization fails", async () => {
