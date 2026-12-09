@@ -13,6 +13,8 @@ import unicorn from "eslint-plugin-unicorn";
 import globals from "globals";
 import { configs as ts } from "typescript-eslint";
 
+import rules from "./rules.mjs";
+
 export default defineConfig([
   globalIgnores(["**/build/", "**/cache/", "**/coverage/", "**/dist/", "**/generated/", "**/out/"]),
   js.configs.recommended,
@@ -104,6 +106,7 @@ export default defineConfig([
       perfectionist,
       exa: {
         rules: {
+          ...rules,
           "prefer-string": {
             meta: { type: "suggestion", docs: { description: "`String(x)` over `x.toString()`" }, fixable: "code" },
             create: (context) => ({
