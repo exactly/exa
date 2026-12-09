@@ -28,7 +28,6 @@ import PayModeSheet from "./PayModeSheet";
 import PortfolioSummary from "./PortfolioSummary";
 import PromoSheet from "./PromoSheet";
 import SpendingLimitSheet from "./SpendingLimitSheet";
-import StocksIntroSheet from "./StocksIntroSheet";
 import VisaSignatureBanner from "./VisaSignatureBanner";
 import VisaSignatureModal from "./VisaSignatureSheet";
 import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOptions";
@@ -161,13 +160,11 @@ export default function Home() {
   const { data: spotlightShown } = useQuery<boolean>({ queryKey: ["settings", "installments-spotlight"] });
   const { max: maxInstallments, last: lastInstallments } = useCardInstallments();
   const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
-  const { data: stocksIntroShown } = useQuery<boolean>({ queryKey: ["settings", "stocks-intro-shown"] });
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const stocksAvailable = !restrictedCountries.has(country ?? "");
   const spotlightVisible = !!card && card.mode > 0 && !spotlightShown && focused;
   const promoSheetOpen =
     isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && !spotlightVisible && focused;
-  const stocksIntroOpen = isKYCApproved && !stocksIntroShown && stocksAvailable && !spotlightVisible && focused;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
@@ -442,12 +439,7 @@ export default function Home() {
             onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
             onActionPress={openInstallments}
           />
-          <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !stocksIntroOpen} />
-          <StocksIntroSheet
-            open={stocksIntroOpen}
-            onClose={() => queryClient.setQueryData(["settings", "stocks-intro-shown"], true)}
-            onActionPress={openStocks}
-          />
+          <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen} />
           <CreditLimitSheet
             open={creditLimitSheetOpen}
             onClose={() => {
