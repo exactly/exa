@@ -108,7 +108,7 @@ export default function api({
     .route("/kyc", kyc({ auth, business, database, panda, persona, redis }))
     .route("/passkey", passkey({ auth, database })) // eslint-disable-line @typescript-eslint/no-deprecated -- // TODO remove
     .route("/pax", paxRoute({ auth, database, pax }))
-    .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay }))
+    .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay, redis, sardine }))
     .route("/webhook", webhook({ betterAuth, database, org }))
     .on(["POST", "GET"], "/auth/*", (c) => betterAuth.handler(c.req.raw));
   return { app, ready: Promise.resolve() };

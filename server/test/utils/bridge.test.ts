@@ -31,7 +31,8 @@ const ramp = createBridge("bridge", "https://bridge.test");
 const bridge = {
   ...ramp,
   getProvider: (params: Parameters<typeof ramp.getProvider>[0]) => ramp.getProvider(params, persona),
-  onboarding: (params: Parameters<typeof ramp.onboarding>[0]) => ramp.onboarding(params, database, persona),
+  onboarding: (params: Parameters<typeof ramp.onboarding>[0], screen = () => Promise.resolve()) =>
+    ramp.onboarding(params, database, persona, screen),
 };
 
 describe("bridge utils", () => {
@@ -3553,15 +3554,30 @@ describe("bridge utils", () => {
     it("throws when no valid document found", async () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
       vi.spyOn(persona, "getDocumentForBridge").mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      const screen = vi.fn(() => Promise.resolve());
 
       await expect(
-        bridge.onboarding({
-          accountType: "consumer",
-          credentialId: "cred-1",
-          customerId: null,
-          acceptedTermsId: "terms-1",
-        }),
+        bridge.onboarding(
+          { accountType: "consumer", credentialId: "cred-1", customerId: null, acceptedTermsId: "terms-1" },
+          screen,
+        ),
       ).rejects.toThrow("no document");
+      expect(screen).not.toHaveBeenCalled();
+    });
+
+    it("stops before the bridge customer when the screen rejects", async () => {
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
+      const getDocument = vi.spyOn(persona, "getDocument");
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(
+        bridge.onboarding(
+          { accountType: "consumer", credentialId: "cred-1", customerId: null, acceptedTermsId: "terms-1" },
+          () => Promise.reject(new Error("not available")),
+        ),
+      ).rejects.toThrow("not available");
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it("throws denylisted country when country is denylisted", async () => {

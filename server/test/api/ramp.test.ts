@@ -3,6 +3,7 @@ import "../mocks/auth";
 import "../mocks/bridge";
 import "../mocks/manteca";
 import "../mocks/persona";
+import * as sardine from "../mocks/sardine";
 import "../mocks/sentry";
 
 import {
@@ -40,6 +41,7 @@ import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
+import createSardine, { session } from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
 
@@ -66,6 +68,11 @@ const app = route({
   manteca,
   persona,
   pay,
+  redis,
+  sardine: createSardine(
+    parse(pipe(string(), nonEmpty()), env.SARDINE_API_KEY),
+    parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
+  ),
 });
 const appClient = testClient(app);
 
@@ -1590,7 +1597,106 @@ describe("ramp api", () => {
           { accountType: "consumer", acceptedTermsId: "terms_123", credentialId: "ramp-test", customerId: null },
           database,
           persona,
+          expect.any(Function),
         );
+      });
+
+      describe("screen", () => {
+        it("asks sardine for the onboarding risk", async () => {
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+          expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+            flow: { name: "bridge onboarding", type: "onboarding" },
+            checkpoints: ["onboarding"],
+            customer: { id: "ramp-test", type: "customer" },
+          });
+        });
+
+        it("sends the device session to sardine", async () => {
+          await redis.set(session("ramp-test"), "device-session", "EX", 60);
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            {
+              headers: {
+                "test-credential-id": "ramp-test",
+                "user-agent": "exa-test",
+                "accept-language": "en",
+                "do-connecting-ip": "203.0.113.7",
+              },
+            },
+          );
+
+          expect(response.status).toBe(200);
+          expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+            flow: { name: "bridge onboarding", type: "onboarding" },
+            checkpoints: ["onboarding"],
+            sessionKey: "device-session",
+            customer: { id: "ramp-test", type: "customer" },
+            device: { ip: "203.0.113.7", userAgent: "exa-test", language: "en" },
+          });
+          await redis.del(session("ramp-test"));
+        });
+
+        it("answers not available when sardine rates the customer very high", async () => {
+          sardine.customer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("onboards when sardine rates the customer high", async () => {
+          sardine.customer.mockResolvedValueOnce({ status: "Success", level: "high", sessionKey: "risk" });
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        });
+
+        it("fails when sardine fails", async () => {
+          sardine.customer.mockRejectedValueOnce(new Error("sardine down"));
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(500);
+        });
+
+        it("fails when sardine times out", async () => {
+          sardine.customer.mockResolvedValueOnce({ status: "Timeout", level: "low", sessionKey: "risk" });
+          screening();
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(500);
+          expect(captureException).toHaveBeenCalledWith(new Error("sardine timeout"), expect.anything());
+        });
       });
 
       it("passes existing bridgeId as customerId", async () => {
@@ -1612,6 +1718,7 @@ describe("ramp api", () => {
           },
           database,
           persona,
+          expect.any(Function),
         );
       });
 
@@ -1630,6 +1737,7 @@ describe("ramp api", () => {
           { accountType: "business", acceptedTermsId: "terms_789", credentialId: "ramp-bridge", customerId: null },
           database,
           persona,
+          expect.any(Function),
         );
       });
 
@@ -2413,6 +2521,7 @@ describe("ramp api", () => {
           { accountType: "consumer", acceptedTermsId: "terms_123", credentialId: "ramp-test", customerId: null },
           database,
           persona,
+          expect.any(Function),
         );
       });
 
@@ -4804,4 +4913,8 @@ function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: st
       contexts: { credential: expect.objectContaining({ account: expect.any(String) as unknown }) as unknown, inquiry },
     },
   ] as const;
+}
+
+function screening() {
+  return vi.spyOn(bridge, "onboarding").mockImplementation((_params, _database, _persona, screen) => screen());
 }

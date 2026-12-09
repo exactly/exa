@@ -34,6 +34,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 
 import { canRetry } from "./kyc";
 import { credentials } from "../database/schema";
+import clientIP from "../utils/clientIP";
 import { BusinessApplicationError } from "../utils/panda";
 import { sendPayRoot } from "../utils/payTrace";
 import {
@@ -65,6 +66,7 @@ import {
   payDocument,
   syntheticStatuses,
 } from "../utils/ramps/manteca";
+import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import { inWindow, refunding } from "../workers/pay/job";
@@ -74,8 +76,10 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
+import type createSardine from "../utils/sardine";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
 export default function route({
   auth,
@@ -84,6 +88,8 @@ export default function route({
   manteca,
   persona,
   pay,
+  redis,
+  sardine,
 }: {
   auth: Auth;
   bridge: ReturnType<typeof createBridge>;
@@ -91,6 +97,8 @@ export default function route({
   manteca: ReturnType<typeof createManteca>;
   pay: ReturnType<typeof createPay>;
   persona: ReturnType<typeof createPersona>;
+  redis: Redis;
+  sardine: ReturnType<typeof createSardine>;
 }) {
   function getBasicAccount(credentialId: string) {
     return persona.getAccount(credentialId, "basic").catch((error: unknown) => {
@@ -464,6 +472,24 @@ export default function route({
                 },
                 database,
                 persona,
+                async () => {
+                  const headers = safeParse(clientIP({}), c.req.header());
+                  const device = signals(c, headers.success ? headers.output.ip : undefined);
+                  const sessionKey = await redis.get(session(credentialId)).catch((error: unknown) => {
+                    captureException(error, { level: "error" });
+                    return null;
+                  });
+                  const risk = await sardine.customer({
+                    flow: { name: "bridge onboarding", type: "onboarding" },
+                    checkpoints: ["onboarding"],
+                    ...(sessionKey && { sessionKey }),
+                    customer: { id: credentialId, type: "customer" },
+                    ...(device && { device }),
+                  });
+                  if (risk.status !== "Success") throw new Error("sardine timeout");
+                  getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
+                  if (risk.level === "very_high") throw new Error("not available");
+                },
               );
             } catch (error) {
               if (error instanceof BusinessApplicationError) return c.json({ code: error.code }, 400);
@@ -480,7 +506,12 @@ export default function route({
                   : undefined;
               if (syncing(inquiry)) return c.json({ code: "pending" }, 200);
               if (
-                !(error instanceof Error && (error.message === "missing fields" || error.message === "no document"))
+                !(
+                  error instanceof Error &&
+                  (error.message === "missing fields" ||
+                    error.message === "no document" ||
+                    error.message === "not available")
+                )
               ) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
@@ -489,6 +520,7 @@ export default function route({
                 switch (error.message) {
                   case "denylisted country":
                   case "email already exists":
+                  case "not available":
                   case "not enabled":
                   case "not supported account type":
                   case "not supported chain id":

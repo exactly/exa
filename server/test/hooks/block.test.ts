@@ -4168,6 +4168,8 @@ describe("pay", () => {
           manteca,
           persona,
           pay,
+          redis,
+          sardine: createSardine("sardine", "https://sardine.test"),
         }),
       ).pay.$post(
         { json: { pay: "qr3" } },
@@ -6579,6 +6581,8 @@ describe("pay", () => {
           manteca,
           persona,
           pay,
+          redis,
+          sardine: createSardine("sardine", "https://sardine.test"),
         }),
       ).pay[":userOpHash"].$get({ param: { userOpHash: opHash } }, { headers: { "test-credential-id": "block-pay" } });
 

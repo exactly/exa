@@ -1376,6 +1376,7 @@ export default function bridge(key: string, url: string) {
     },
     database: NodePgDatabase<typeof schema>,
     persona: ReturnType<typeof createPersona>,
+    screen: () => Promise<void>,
   ) {
     if (params.customerId) return;
 
@@ -1467,6 +1468,7 @@ export default function bridge(key: string, url: string) {
 
         const validDocument = persona.getDocumentForBridge(personaAccount.attributes.fields.documents.value);
         if (!validDocument) throw new Error("no document");
+        await screen();
 
         const endorsements: (typeof endorsementTypes)[number][] = ["base", "sepa"];
         if (countryCode === "MX") endorsements.push("spei");
