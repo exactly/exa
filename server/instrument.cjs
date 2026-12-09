@@ -92,6 +92,14 @@ const config = {
     },
     ...(development ? [consoleLoggingIntegration()] : []),
   ],
+  beforeBreadcrumb: (breadcrumb) => {
+    if (breadcrumb.data) scrub(breadcrumb.data);
+    return breadcrumb;
+  },
+  beforeSendSpan: (span) => {
+    scrub(span.data);
+    return span;
+  },
   beforeSend: (event, hint) => {
     const exception = event.exception?.values?.at(-1);
     if (
@@ -190,6 +198,13 @@ function omitAbi(object) {
   return /** @type {Record<string, unknown>} */ (
     Object.fromEntries(Object.entries(object).filter(([key]) => key !== "abi"))
   );
+}
+
+/** @param {Record<string, unknown>} data */
+function scrub(data) {
+  for (const [key, value] of Object.entries(data)) {
+    if (typeof value === "string") data[key] = value.replaceAll(/(email=)[^&#]*/g, "$1[Filtered]");
+  }
 }
 
 /**

@@ -31,6 +31,34 @@ afterEach(() => {
 });
 
 describe("instrument", () => {
+  it("filters the email out of breadcrumbs", () => {
+    const breadcrumb = { category: "http", data: { "http.query": "?email=a%40b.com&a=1", status_code: 200 } };
+
+    expect(config.beforeBreadcrumb?.(breadcrumb)).toStrictEqual({
+      category: "http",
+      data: { "http.query": "?email=[Filtered]&a=1", status_code: 200 },
+    });
+    expect(config.beforeBreadcrumb?.({ message: "log" })).toStrictEqual({ message: "log" });
+  });
+
+  it("filters the email out of spans", () => {
+    const span = {
+      data: {
+        "url.full": "https://bridge.test/customers?email=a%40b.com#top",
+        "url.path": "/customers",
+        "url.query": "?email=a%40b.com",
+      },
+    };
+
+    expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
+      data: {
+        "url.full": "https://bridge.test/customers?email=[Filtered]#top",
+        "url.path": "/customers",
+        "url.query": "?email=[Filtered]",
+      },
+    });
+  });
+
   it("titles failed queries by their database cause", () => {
     const cause = new Error('column "salt" does not exist');
     const error = new DrizzleQueryError("select salt from credentials", [], cause);
