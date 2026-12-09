@@ -50,6 +50,7 @@ import {
 import publicClient from "../utils/publicClient";
 import {
   evmNetworks,
+  ExternalAccount,
   ExternalAccountId,
   ExternalAccountInput,
   fiatCurrencies,
@@ -112,6 +113,35 @@ export default function route({
     .get(
       "/",
       auth,
+      describeRoute({
+        summary: "Get ramp providers",
+        description:
+          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Ramp providers",
+            content: {
+              "application/json": { schema: resolver(object({ manteca: ProviderInfo, bridge: ProviderInfo })) },
+            },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist(["bad request", "no credential"]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
       vValidator(
         "query",
         object({ countryCode: optional(string()), redirectURL: optional(pipe(string(), url())) }),
@@ -171,6 +201,49 @@ export default function route({
     .get(
       "/quote",
       auth,
+      describeRoute({
+        summary: "Get ramp quote",
+        description: "Get the quote and the deposit details of `currency` in `provider` for the authenticated user.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Quote and deposit details",
+            content: { "application/json": { schema: resolver(RampResponse) } },
+          },
+          400: {
+            description: "Quote not available",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "external account currency mismatch",
+                      "external account not found",
+                      "external account not supported",
+                      "invalid deposit address",
+                      "no credential",
+                      "not approved",
+                      "not available",
+                      "not started",
+                      "not supported",
+                      "not supported currency",
+                      "transfer not found",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+          503: {
+            description: "Quote unavailable",
+            content: { "application/json": { schema: resolver(object({ code: literal("no quote") })) } },
+          },
+        },
+      }),
       vValidator(
         "query",
         variant("provider", [
@@ -394,6 +467,58 @@ export default function route({
     .post(
       "/",
       auth,
+      describeRoute({
+        summary: "Start ramp onboarding",
+        description: `
+Onboard the authenticated user in \`provider\`.
+
+Returns \`pending\` while a verification is in review. When the provider needs more information, returns \`400\` with the persona inquiry to complete in \`inquiryId\` and \`sessionToken\`.
+        `,
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Onboarding started",
+            content: { "application/json": { schema: resolver(object({ code: picklist(["ok", "pending"]) })) } },
+          },
+          400: {
+            description: "Onboarding not available",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "already onboarded",
+                      "bad kyb",
+                      "bad onboarding",
+                      "bad request",
+                      "denylisted country",
+                      "email already exists",
+                      "failed",
+                      "invalid address",
+                      "invalid legal id",
+                      "missing fields",
+                      "no credential",
+                      "no document",
+                      "not available",
+                      "not enabled",
+                      "not started",
+                      "not supported",
+                      "not supported account type",
+                      "not supported chain id",
+                      "processing",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                    inquiryId: optional(string()),
+                    sessionToken: optional(string()),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
       vValidator(
         "json",
         variant("provider", [
@@ -723,6 +848,8 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                       "not available",
                       "not supported currency",
                     ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
                   }),
                 ),
               },
@@ -881,7 +1008,13 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["bad request", "no credential"]) })),
+                schema: resolver(
+                  object({
+                    code: picklist(["bad request", "no credential"]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
               },
             },
           },
@@ -945,64 +1078,164 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         return c.json({ code: "payment not executed" }, 404);
       },
     )
-    .post("/external-account", auth, vValidator("json", ExternalAccountInput, validatorHook()), async (c) => {
-      const { credentialId } = c.req.valid("cookie");
-      const credential = await database.query.credentials.findFirst({
-        where: eq(credentials.id, credentialId),
-        columns: { account: true, bridgeId: true },
-      });
-      if (!credential) return c.json({ code: "no credential" }, 400);
-      if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
-      setUser({ id: parse(Address, credential.account) });
+    .post(
+      "/external-account",
+      auth,
+      describeRoute({
+        summary: "Add external account",
+        description: "Add a bank account of the authenticated user as an offramp destination.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "External account",
+            content: { "application/json": { schema: resolver(ExternalAccount) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "external account already exists",
+                      "invalid bank name",
+                      "no credential",
+                      "not approved",
+                      "not started",
+                      "postal code required",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("json", ExternalAccountInput, validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, bridgeId: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
+        setUser({ id: parse(Address, credential.account) });
 
-      const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-      if (!bridgeUser) return c.json({ code: "not started" }, 400);
-      if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
+        const bridgeUser = await bridge.getCustomer(credential.bridgeId);
+        if (!bridgeUser) return c.json({ code: "not started" }, 400);
+        if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
 
-      const payload = c.req.valid("json");
-      try {
-        const externalAccount = await bridge.createExternalAccount(bridgeUser, payload);
-        await bridge.createOfframpTransfer(
-          bridgeUser.id,
-          credential.account,
-          externalAccount.id,
-          externalAccount.currency,
-          payload.currency === "USD" ? payload.rail : undefined,
-          payload.reference,
-        );
-        return c.json(externalAccount, 200);
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          !(error instanceof ServiceError) &&
-          is(
-            picklist(["not approved", "invalid bank name", "postal code required", "external account already exists"]),
-            error.message,
+        const payload = c.req.valid("json");
+        try {
+          const externalAccount = await bridge.createExternalAccount(bridgeUser, payload);
+          await bridge.createOfframpTransfer(
+            bridgeUser.id,
+            credential.account,
+            externalAccount.id,
+            externalAccount.currency,
+            payload.currency === "USD" ? payload.rail : undefined,
+            payload.reference,
+          );
+          return c.json(externalAccount, 200);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            !(error instanceof ServiceError) &&
+            is(
+              picklist([
+                "not approved",
+                "invalid bank name",
+                "postal code required",
+                "external account already exists",
+              ]),
+              error.message,
+            )
           )
-        )
-          return c.json({ code: error.message }, 400);
-        throw error;
-      }
-    })
-    .get("/external-account", auth, async (c) => {
-      const { credentialId } = c.req.valid("cookie");
-      const credential = await database.query.credentials.findFirst({
-        where: eq(credentials.id, credentialId),
-        columns: { account: true, bridgeId: true },
-      });
-      if (!credential) return c.json({ code: "no credential" }, 400);
-      if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
-      setUser({ id: parse(Address, credential.account) });
+            return c.json({ code: error.message }, 400);
+          throw error;
+        }
+      },
+    )
+    .get(
+      "/external-account",
+      auth,
+      describeRoute({
+        summary: "Get external accounts",
+        description: "Get the offramp bank accounts of the authenticated user.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "External accounts",
+            content: { "application/json": { schema: resolver(array(ExternalAccount)) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: picklist(["no credential", "not approved", "not started"]) })),
+              },
+            },
+          },
+        },
+      }),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, bridgeId: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        if (!credential.bridgeId) return c.json({ code: "not started" }, 400);
+        setUser({ id: parse(Address, credential.account) });
 
-      const bridgeUser = await bridge.getCustomer(credential.bridgeId);
-      if (!bridgeUser) return c.json({ code: "not started" }, 400);
-      if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
+        const bridgeUser = await bridge.getCustomer(credential.bridgeId);
+        if (!bridgeUser) return c.json({ code: "not started" }, 400);
+        if (bridgeUser.status !== "active") return c.json({ code: "not approved" }, 400);
 
-      return c.json(await bridge.listExternalAccounts(credential.bridgeId), 200);
-    })
+        return c.json(await bridge.listExternalAccounts(credential.bridgeId), 200);
+      },
+    )
     .patch(
       "/external-account/:id",
       auth,
+      describeRoute({
+        summary: "Update external account",
+        description: "Update the offramp bank account `id` of the authenticated user.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "External account",
+            content: { "application/json": { schema: resolver(ExternalAccount) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "external account not found",
+                      "no credential",
+                      "not approved",
+                      "not started",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
       vValidator("param", object({ id: ExternalAccountId }), validatorHook()),
       vValidator("json", UpdateExternalAccountInput, validatorHook()),
       async (c) => {
@@ -1033,6 +1266,39 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
     .delete(
       "/external-account/:id",
       auth,
+      describeRoute({
+        summary: "Remove external account",
+        description: "Remove the offramp bank account `id` of the authenticated user.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "External account removed",
+            content: { "application/json": { schema: resolver(object({ code: literal("ok") })) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "external account not found",
+                      "no credential",
+                      "not approved",
+                      "not started",
+                      "withdrawal in progress",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
       vValidator("param", object({ id: ExternalAccountId }), validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
@@ -1113,7 +1379,6 @@ const Payment = union([
 
 const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const RampResponse = object({
   quote: optional(object({ buyRate: string(), sellRate: string() })),
   depositInfo: array(
@@ -1243,7 +1508,6 @@ const RampResponse = object({
 
 const ProviderStatus = picklist(["ACTIVE", "CONTACT_SUPPORT", "NOT_AVAILABLE", "NOT_STARTED", "ONBOARDING"]);
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const ProviderInfo = variant("provider", [
   object({
     provider: literal("manteca"),

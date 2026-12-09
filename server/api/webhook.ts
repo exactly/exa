@@ -94,7 +94,6 @@ export default function route({
   return new Hono()
     .get(
       "/:name?",
-      org,
       describeRoute({
         summary: "Get webhooks",
         description: `Retrieve the organization's webhook information. Without a name, returns all webhooks as a map keyed by name, or an empty object when the organization has no webhooks configured. With a name, returns the matching webhook, or 404 when the organization has no webhooks configured or no webhook with that name exists. Signing secrets are never returned. Only owner and admin roles can read the webhook information.`,
@@ -116,6 +115,7 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
+                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -155,6 +155,7 @@ export default function route({
           },
         },
       }),
+      org,
       vValidator(
         "param",
         object({ name: optional(pipe(string("invalid name"), regex(slug, "invalid name"))) }),
@@ -191,7 +192,6 @@ export default function route({
     )
     .post(
       "/:name?",
-      org,
       describeRoute({
         summary: "Creates a webhook",
         description: `Creates a new webhook with the given name and generates its signing secret. The name may be provided either as a path parameter (\`POST /webhook/:name\`) or as a \`name\` field in the request body for backwards compatibility; the path parameter takes precedence when both are present. Returns 400 when neither is provided, when the path name fails the slug pattern, when the body fails validation (e.g. missing or malformed \`url\`, body \`name\` not matching the slug pattern), or when any URL uses a non-\`https\` scheme, fails to resolve, or resolves to a private/loopback address. Returns 409 when a webhook with that name already exists for the organization. Only owner and admin roles can create a webhook.`,
@@ -209,6 +209,7 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
+                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -250,6 +251,7 @@ export default function route({
           },
         },
       }),
+      org,
       vValidator(
         "param",
         object({ name: optional(pipe(string("invalid name"), regex(slug, "invalid name"))) }),
@@ -300,7 +302,6 @@ export default function route({
     )
     .patch(
       "/:name",
-      org,
       describeRoute({
         summary: "Updates a webhook",
         description: `Partially updates an existing webhook by name. Only fields included in the request body are modified; omitted fields (including the top-level \`url\` and any nested per-event URLs) keep their stored value. Passing \`null\` for a per-event URL clears it; the parent group is dropped when it has no per-event URLs left. Returns 400 when the path name fails the slug pattern, the body fails validation, or any URL uses a non-\`https\` scheme, fails to resolve, or resolves to a private/loopback address. Returns 404 when the organization has no source configured or no webhook with that name exists. The signing secret is preserved and is not returned in the response. Only owner and admin roles can update a webhook.`,
@@ -318,6 +319,7 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
+                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -357,6 +359,7 @@ export default function route({
           },
         },
       }),
+      org,
       vValidator(
         "param",
         object({ name: pipe(string("invalid name"), regex(slug, "invalid name")) }),
@@ -410,7 +413,6 @@ export default function route({
     )
     .delete(
       "/:name",
-      org,
       describeRoute({
         summary: "Deletes a webhook",
         description: `Deletes a webhook by name. When the deleted webhook is the last one in the organization's source, the source row is removed entirely; otherwise the remaining webhooks are kept. Returns 404 when the organization has no source configured or no webhook with that name exists. Only owner and admin roles can delete a webhook.`,
@@ -430,6 +432,7 @@ export default function route({
                 schema: resolver(
                   object({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
+                    legacy: optional(string()),
                     message: optional(array(string())),
                   }),
                 ),
@@ -469,6 +472,7 @@ export default function route({
           },
         },
       }),
+      org,
       vValidator(
         "param",
         object({ name: pipe(string("invalid name"), regex(slug, "invalid name")) }),

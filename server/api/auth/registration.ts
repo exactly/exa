@@ -186,6 +186,20 @@ export default function route({
               "application/json": { schema: resolver(RegistrationOptions) },
             },
           },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist(["bad credential"]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
         },
         tags: ["Credential"],
       }),
@@ -271,6 +285,40 @@ export default function route({
           200: {
             description: "WebAuthn registration response containing credential identifier and factory address.",
             content: { "application/json": { schema: resolver(Authentication) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad session",
+                      "bad headers",
+                      "bad factory",
+                      "bad registration",
+                      "no registration",
+                      "backup eligibility required",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                    aaguid: optional(string()),
+                  }),
+                ),
+              },
+            },
+          },
+          409: {
+            description: "Conflict",
+            content: { "application/json": { schema: resolver(object({ code: picklist(["already registered"]) })) } },
+          },
+          500: {
+            description: "Internal server error",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: picklist(["ouch"]), legacy: optional(string()) })),
+              },
+            },
           },
         },
         tags: ["Credential"],

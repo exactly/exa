@@ -219,30 +219,6 @@ export default function route({
   return new Hono()
     .get(
       "/",
-      vValidator(
-        "header",
-        object({ sessionid: optional(string()) }),
-        validatorHook({ code: "bad session id", status: 400 }),
-      ),
-      vValidator(
-        "query",
-        optional(
-          object({
-            scope: optional(
-              union([
-                Scopes,
-                pipe(
-                  array(Scopes),
-                  check((scopes) => !(scopes.includes("siwe") && scopes.includes("webauthn")), "bad scope"),
-                ),
-              ]),
-            ),
-          }),
-          {},
-        ),
-        validatorHook(),
-      ),
-      auth,
       describeRoute({
         summary: "Get card information",
         description: `
@@ -320,7 +296,11 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
             content: {
               "application/json": {
                 schema: resolver(
-                  union([object({ code: literal("bad request") }), object({ code: literal("bad session id") })]),
+                  object({
+                    code: picklist(["bad request", "bad session id"]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
                 ),
               },
             },
@@ -343,8 +323,36 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
               },
             },
           },
+          500: {
+            description: "Credential not found",
+            content: { "application/json": { schema: resolver(object({ code: literal("no credential") })) } },
+          },
         },
       }),
+      vValidator(
+        "header",
+        object({ sessionid: optional(string()) }),
+        validatorHook({ code: "bad session id", status: 400 }),
+      ),
+      vValidator(
+        "query",
+        optional(
+          object({
+            scope: optional(
+              union([
+                Scopes,
+                pipe(
+                  array(Scopes),
+                  check((scopes) => !(scopes.includes("siwe") && scopes.includes("webauthn")), "bad scope"),
+                ),
+              ]),
+            ),
+          }),
+          {},
+        ),
+        validatorHook(),
+      ),
+      auth,
       async (c) => {
         const { scope } = c.req.valid("query");
         function include(type: InferInput<typeof Scopes>) {
@@ -607,6 +615,10 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
                 schema: resolver(object({ code: literal("card limit reached") })),
               },
             },
+          },
+          500: {
+            description: "Credential not found",
+            content: { "application/json": { schema: resolver(object({ code: literal("no credential") })) } },
           },
         },
       }),
@@ -906,6 +918,10 @@ async function encryptPIN(pin: string) {
             content: {
               "application/json": { schema: resolver(object({ code: literal("no card") })) },
             },
+          },
+          500: {
+            description: "Credential not found",
+            content: { "application/json": { schema: resolver(object({ code: literal("no credential") })) } },
           },
         },
       }),

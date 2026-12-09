@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver } from "hono-openapi";
-import { literal, object, safeParse, string } from "valibot";
+import { literal, object, picklist, safeParse, string } from "valibot";
 
 import { Address } from "@exactly/common/validation";
 
@@ -39,7 +39,12 @@ export default function route({
             "application/json": { schema: resolver(object({ code: literal("no pax") })) },
           },
         },
-        500: { description: "Internal server error" },
+        500: {
+          description: "Internal server error",
+          content: {
+            "application/json": { schema: resolver(object({ code: picklist(["no credential", "invalid account"]) })) },
+          },
+        },
       },
     }),
     async (c) => {

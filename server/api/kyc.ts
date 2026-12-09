@@ -22,6 +22,7 @@ import {
   parse,
   picklist,
   pipe,
+  record,
   regex,
   safeParse,
   string,
@@ -83,6 +84,21 @@ const KYCStatusResponse = object({
   status: pipe(string(), metadata({ examples: ["approved", "denied"] })),
 });
 
+const ApplicationLink = optional(object({ params: record(string(), string()), url: string() }));
+
+const BusinessStatus = object({
+  completionLink: ApplicationLink,
+  reason: string(),
+  status: string(),
+  verificationLink: ApplicationLink,
+});
+
+const BusinessApplication = object({
+  completionLink: ApplicationLink,
+  type: literal("panda"),
+  verificationLink: ApplicationLink,
+});
+
 const Language = fallback(
   optional(
     pipe(
@@ -128,6 +144,67 @@ export default function route({
     .get(
       "/",
       auth,
+      honoOpenapi.describeRoute({
+        summary: "Get KYC status",
+        description: `
+Get the verification status of the authenticated user for \`scope\`, \`basic\` by default.
+
+With \`countryCode=true\`, the \`User-Country\` header carries the country of the user when it is known.
+
+The \`panda-business\` scope returns the state of the company application, and \`processing\` while it is in review.
+        `,
+        tags: ["KYC"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Verification status",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({ code: picklist(["ok", "legacy kyc"]), legacy: optional(string()) }),
+                    object({ code: picklist(["ok", "processing"]), ...BusinessStatus.entries }),
+                  ]),
+                ),
+              },
+            },
+          },
+          400: {
+            description: "Verification not approved",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({
+                      code: picklist([
+                        "bad kyc",
+                        "bad request",
+                        "no kyc",
+                        "not started",
+                        "not supported",
+                        "processing",
+                        "representative",
+                        "terms",
+                      ]),
+                      legacy: optional(string()),
+                      message: optional(array(string())),
+                    }),
+                    object({ code: literal("bad kyb"), ...BusinessStatus.entries }),
+                  ]),
+                ),
+              },
+            },
+          },
+          500: {
+            description: "Credential not found",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+              },
+            },
+          },
+        },
+      }),
       vValidator(
         "query",
         object({
@@ -318,6 +395,69 @@ export default function route({
     .post(
       "/",
       auth,
+      honoOpenapi.describeRoute({
+        summary: "Start KYC",
+        description: `
+Start or resume the verification of the authenticated user for \`scope\`, \`basic\` by default.
+
+Returns the persona inquiry to complete, with its session token. The \`panda-business\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved.
+        `,
+        tags: ["KYC"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Inquiry to complete",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({ inquiryId: string(), sessionToken: string(), type: literal("persona") }),
+                    object({ code: picklist(["ok", "processing"]), ...BusinessApplication.entries }),
+                  ]),
+                ),
+              },
+            },
+          },
+          400: {
+            description: "Verification not available",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({
+                      code: picklist([
+                        "already approved",
+                        "bad kyb",
+                        "bad kyc",
+                        "bad request",
+                        "failed",
+                        "not started",
+                        "not supported",
+                        "processing",
+                      ]),
+                      legacy: optional(string()),
+                      message: optional(array(string())),
+                    }),
+                    object({ code: literal("bad kyb"), ...BusinessApplication.entries }),
+                  ]),
+                ),
+              },
+            },
+          },
+          409: {
+            description: "Inquiry being created",
+            content: { "application/json": { schema: resolver(object({ code: literal("processing") })) } },
+          },
+          500: {
+            description: "Credential not found",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+              },
+            },
+          },
+        },
+      }),
       vValidator("header", optional(clientIP({ "accept-language": Language })), validatorHook({ debug })),
       vValidator(
         "json",
@@ -759,6 +899,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       code: literal("invalid payload"),
                       message: string(),
                     }),
+                    object({ code: literal("unauthorized"), legacy: literal("unauthorized") }),
                     object({
                       code: string(),
                     }),
@@ -785,6 +926,14 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                     message: optional(string()),
                   }),
                 ),
+              },
+            },
+          },
+          500: {
+            description: "Credential not found",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
               },
             },
           },
@@ -928,6 +1077,14 @@ The admin should add a member using [addMember method](https://www.better-auth.c
               },
             },
           },
+          500: {
+            description: "Credential not found",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+              },
+            },
+          },
         },
       }),
       vValidator("json", ApplicationUpdate, validatorHook({ debug })),
@@ -984,6 +1141,14 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                     }),
                   ]),
                 ),
+              },
+            },
+          },
+          500: {
+            description: "Credential not found",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
               },
             },
           },

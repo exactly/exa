@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { csrf } from "hono/csrf";
+import { describeRoute } from "hono-openapi";
 
 import activity from "./activity";
 import authentication from "./auth/authentication";
@@ -114,7 +115,7 @@ export default function api({
     .route("/pax", paxRoute({ auth, database, pax }))
     .route("/ramp", ramp({ auth, bridge, database, manteca, persona, pay, redis, sardine }))
     .route("/webhook", webhook({ betterAuth, database, org }))
-    .on(["POST", "GET"], "/auth/*", (c) => betterAuth.handler(c.req.raw));
+    .on(["POST", "GET"], "/auth/*", describeRoute({ hide: true }), (c) => betterAuth.handler(c.req.raw));
   return { app, ready: Promise.resolve() };
 }
 

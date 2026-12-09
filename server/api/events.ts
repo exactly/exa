@@ -2,8 +2,8 @@ import { setUser } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { describeRoute } from "hono-openapi";
-import { parse } from "valibot";
+import { describeRoute, resolver } from "hono-openapi";
+import { literal, object, parse } from "valibot";
 
 import { Address } from "@exactly/common/validation";
 
@@ -29,8 +29,10 @@ The stream starts with a \`ready\` event and then sends a \`pay\` event each tim
       security: [{ credentialAuth: [] }],
       responses: {
         200: { description: "Account event stream", content: { "text/event-stream": { schema: { type: "string" } } } },
-        401: { description: "Unauthorized" },
-        500: { description: "Internal server error" },
+        500: {
+          description: "Credential not found",
+          content: { "application/json": { schema: resolver(object({ code: literal("no credential") })) } },
+        },
       },
     }),
     async (c) => {

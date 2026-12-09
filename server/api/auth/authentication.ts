@@ -93,6 +93,7 @@ const AuthenticationOptions = variant("method", [
   pipe(
     object({
       method: pipe(literal("webauthn"), title("Method"), description("WebAuthn.")),
+      challenge: pipe(string(), title("Cryptographic challenge"), description("Random bytes to be signed.")),
       timeout: pipe(optional(number()), title("Time limit"), description("Maximum time to complete authentication.")),
       rpId: pipe(optional(string()), title("Service domain"), description("Domain being authenticated with.")),
       allowCredentials: pipe(
@@ -197,6 +198,20 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
               "application/json": { schema: resolver(AuthenticationOptions) },
             },
           },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist(["bad credential"]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
         },
         tags: ["Credential"],
       }),
@@ -294,6 +309,36 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           200: {
             description: "Authentication response with session expiry",
             content: { "application/json": { schema: resolver(LegacyAuthentication) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad session",
+                      "bad headers",
+                      "bad factory",
+                      "bad authentication",
+                      "no authentication",
+                      "no credential",
+                      "other tenant",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+          500: {
+            description: "Internal server error",
+            content: {
+              "application/json": {
+                schema: resolver(object({ code: picklist(["ouch"]), legacy: optional(string()) })),
+              },
+            },
           },
         },
         tags: ["Credential"],

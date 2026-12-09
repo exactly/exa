@@ -5,6 +5,7 @@ import { Semaphore } from "async-mutex";
 import { and, arrayOverlaps, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
+import { describeRoute, resolver } from "hono-openapi";
 import {
   array,
   bigint,
@@ -88,6 +89,47 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
   return new Hono().get(
     "/",
     auth,
+    describeRoute({
+      summary: "Get activity",
+      description: `
+Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
+
+\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`.
+      `,
+      tags: ["Activity"],
+      security: [{ credentialAuth: [] }],
+      responses: {
+        200: {
+          description: "Activity",
+          content: {
+            "application/json": { schema: resolver(Activity) },
+            "application/pdf": { schema: { type: "string", format: "binary" } },
+          },
+        },
+        400: {
+          description: "Bad request",
+          content: {
+            "application/json": {
+              schema: resolver(
+                object({
+                  code: picklist(["bad request", "invalid maturity"]),
+                  legacy: optional(string()),
+                  message: optional(array(string())),
+                }),
+              ),
+            },
+          },
+        },
+        500: {
+          description: "Credential not found",
+          content: {
+            "application/json": {
+              schema: resolver(object({ code: literal("no credential"), legacy: optional(string()) })),
+            },
+          },
+        },
+      },
+    }),
     vValidator(
       "query",
       optional(
@@ -760,12 +802,95 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           "content-type": "application/pdf",
         });
       }
-      return c.json(response, 200);
+      return c.json(response satisfies InferOutput<typeof Activity>, 200);
     },
   );
 }
 
 const Borrow = object({ maturity: bigint(), assets: bigint(), fee: bigint() });
+
+const Merchant = object({
+  name: string(),
+  city: nullish(string()),
+  country: nullish(string()),
+  state: nullish(string()),
+  icon: optional(string()),
+});
+
+const Installment = object({ amount: number(), maturity: number(), fee: number(), rate: number() });
+
+const CardOperation = object({
+  type: literal("card"),
+  provider: picklist(["cryptomate", "panda"]),
+  action: optional(picklist(["completed", "created", "requested", "updated"])),
+  id: string(),
+  transactionHash: string(),
+  timestamp: string(),
+  currency: nullish(string()),
+  exchangeRate: optional(number()),
+  amount: number(),
+  usdAmount: number(),
+  merchant: Merchant,
+  status: optional(literal("declined")),
+  reason: optional(string()),
+  mode: number(),
+  borrow: optional(
+    union([
+      Installment,
+      object({
+        fee: number(),
+        rate: number(),
+        installments: array(object({ ...Installment.entries, current: number() })),
+      }),
+    ]),
+  ),
+});
+
+const Onchain = {
+  id: string(),
+  currency: string(),
+  amount: number(),
+  usdAmount: number(),
+  transactionHash: string(),
+  timestamp: string(),
+};
+
+const Activity = array(
+  variant("type", [
+    object({ ...CardOperation.entries, cardId: string(), lastFour: string() }),
+    object({
+      type: literal("panda"),
+      id: string(),
+      currency: string(),
+      amount: number(),
+      usdAmount: number(),
+      merchant: Merchant,
+      operations: array(CardOperation),
+      timestamp: string(),
+      status: picklist(["declined", "pending", "settled"]),
+      reason: optional(string()),
+      cardId: string(),
+      lastFour: string(),
+    }),
+    object({
+      type: literal("pay"),
+      id: string(),
+      timestamp: string(),
+      transactionHash: string(),
+      usdAmount: number(),
+      operations: array(object({ ...Onchain, timestamp: optional(string()), mode: number() })),
+      merchant: optional(object({ name: string() })),
+      amount: optional(number()),
+      currency: optional(string()),
+      rate: optional(number()),
+      status: optional(picklist(syntheticStatuses)),
+      refund: optional(picklist(withdrawStatuses)),
+    }),
+    object({ ...Onchain, type: literal("received") }),
+    object({ ...Onchain, type: literal("repay"), positionAmount: number() }),
+    object({ ...Onchain, type: literal("sent"), receiver: Address }),
+  ]),
+);
 
 const Attempts = object({ bodies: array(looseObject({ chainId: optional(number()), id: optional(string()) })) });
 
