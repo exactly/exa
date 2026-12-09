@@ -4349,6 +4349,45 @@ describe("bridge utils", () => {
     });
   });
 
+  describe("deactivateVirtualAccounts", () => {
+    const account = parse(Address, padHex("0x1", { size: 20 }));
+
+    it("deactivates every activated virtual account", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [usdVirtualAccount(account), { ...eurVirtualAccount(account), status: "deactivated" }],
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse({ ...usdVirtualAccount(account), status: "deactivated" }));
+
+      await expect(bridge.deactivateVirtualAccounts("cus_123")).resolves.toMatchObject([
+        { id: "va-usd", status: "deactivated" },
+        { id: "va-eur", status: "deactivated" },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe(
+        "https://bridge.test/customers/cus_123/virtual_accounts/va-usd/deactivate",
+      );
+      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("POST");
+    });
+
+    it("returns virtual accounts already deactivated without calling deactivate", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({ count: 1, data: [{ ...usdVirtualAccount(account), status: "deactivated" }] }),
+        );
+
+      await expect(bridge.deactivateVirtualAccounts("cus_123")).resolves.toMatchObject([
+        { id: "va-usd", status: "deactivated" },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+  });
+
   describe("getDepositDetails", () => {
     const account = parse(Address, padHex("0x1", { size: 20 }));
 
@@ -4425,6 +4464,66 @@ describe("bridge utils", () => {
           },
         },
       });
+    });
+
+    it("refuses a new virtual account when every one was deactivated", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({ count: 1, data: [{ ...eurVirtualAccount(account), status: "deactivated" }] }),
+        );
+
+      await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).rejects.toThrow(
+        "not available",
+      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge deposit blocked"), {
+        level: "warning",
+        contexts: { bridge: { customerId: activeCustomerWithBaseEndorsement.id, currency: "USD" } },
+      });
+    });
+
+    it("refuses a new virtual account when the only one on another chain was deactivated", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({ count: 1, data: [{ ...usdVirtualAccount(account, "base"), status: "deactivated" }] }),
+        );
+
+      await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).rejects.toThrow(
+        "not available",
+      );
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    it("creates a virtual account when one on another chain is still activated", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [{ ...usdVirtualAccount(account), status: "deactivated" }, usdVirtualAccount(account, "base")],
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse(usdVirtualAccount(account)));
+
+      await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).resolves.toBeDefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("creates a virtual account when another on the chain is still activated", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [{ ...usdVirtualAccount(account), id: "va-old", status: "deactivated" }, eurVirtualAccount(account)],
+          }),
+        )
+        .mockResolvedValueOnce(fetchResponse(usdVirtualAccount(account)));
+
+      await expect(bridge.getDepositDetails("USD", account, activeCustomerWithBaseEndorsement)).resolves.toBeDefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
 
     it("creates virtual account on base for base sepolia chain", async () => {
@@ -4765,21 +4864,23 @@ describe("bridge utils", () => {
     });
 
     it("returns TRON deposit details from existing liquidation address", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-1",
-              currency: "usdt",
-              chain: "tron",
-              address: "TAddr123",
-              destination_address: account,
-              destination_payment_rail: "optimism",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-1",
+                currency: "usdt",
+                chain: "tron",
+                address: "TAddr123",
+                destination_address: account,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
 
       const result = await bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer);
 
@@ -4794,21 +4895,23 @@ describe("bridge utils", () => {
     });
 
     it("returns SOLANA deposit details", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-2",
-              currency: "usdc",
-              chain: "solana",
-              address: "SolAddr456",
-              destination_address: account,
-              destination_payment_rail: "optimism",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-2",
+                currency: "usdc",
+                chain: "solana",
+                address: "SolAddr456",
+                destination_address: account,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
 
       const result = await bridge.getCryptoDepositDetails("USDC", "SOLANA", account, activeCustomer);
 
@@ -4823,22 +4926,24 @@ describe("bridge utils", () => {
     });
 
     it("returns STELLAR deposit details", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-3",
-              currency: "usdc",
-              chain: "stellar",
-              address: "StellarAddr789",
-              destination_address: account,
-              destination_payment_rail: "optimism",
-              blockchain_memo: "123456",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-3",
+                currency: "usdc",
+                chain: "stellar",
+                address: "StellarAddr789",
+                destination_address: account,
+                destination_payment_rail: "optimism",
+                blockchain_memo: "123456",
+              },
+            ],
+          }),
+        );
 
       const result = await bridge.getCryptoDepositDetails("USDC", "STELLAR", account, activeCustomer);
 
@@ -4854,21 +4959,23 @@ describe("bridge utils", () => {
     });
 
     it("throws when STELLAR liquidation address has no memo", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-3",
-              currency: "usdc",
-              chain: "stellar",
-              address: "StellarAddr789",
-              destination_address: account,
-              destination_payment_rail: "optimism",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-3",
+                currency: "usdc",
+                chain: "stellar",
+                address: "StellarAddr789",
+                destination_address: account,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
 
       await expect(bridge.getCryptoDepositDetails("USDC", "STELLAR", account, activeCustomer)).rejects.toThrow(
         "missing stellar memo",
@@ -4877,6 +4984,7 @@ describe("bridge utils", () => {
 
     it("creates liquidation address when none exists", async () => {
       vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(
           fetchResponse({
@@ -4897,21 +5005,23 @@ describe("bridge utils", () => {
 
     it("throws INVALID_ACCOUNT when liquidation address destination does not match", async () => {
       const wrongAccount = parse(Address, padHex("0x999", { size: 20 }));
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-1",
-              currency: "usdt",
-              chain: "tron",
-              address: "TAddr123",
-              destination_address: wrongAccount,
-              destination_payment_rail: "optimism",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-1",
+                currency: "usdt",
+                chain: "tron",
+                address: "TAddr123",
+                destination_address: wrongAccount,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
 
       await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).rejects.toThrow(
         "invalid destination account",
@@ -4919,21 +5029,23 @@ describe("bridge utils", () => {
     });
 
     it("returns BASE deposit details from existing evm liquidation address", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        fetchResponse({
-          count: 1,
-          data: [
-            {
-              id: "la-evm",
-              currency: "usdc",
-              chain: "evm",
-              address: deposit,
-              destination_address: account,
-              destination_payment_rail: "optimism",
-            },
-          ],
-        }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-evm",
+                currency: "usdc",
+                chain: "evm",
+                address: deposit,
+                destination_address: account,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
 
       const result = await bridge.getCryptoDepositDetails("USDC", "BASE", account, activeCustomer);
 
@@ -4949,6 +5061,7 @@ describe("bridge utils", () => {
 
     it("creates evm liquidation address when none exists for BASE", async () => {
       vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(
           fetchResponse({
@@ -4993,6 +5106,7 @@ describe("bridge utils", () => {
       chainMock.id = baseSepolia.id;
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }))
         .mockResolvedValueOnce(
           fetchResponse({
             count: 1,
@@ -5024,15 +5138,74 @@ describe("bridge utils", () => {
       expect(result).toStrictEqual([
         { network: "TRON", displayName: "TRON", address: "TBaseAddr", fee: "0.0", estimatedProcessingTime: "300" },
       ]);
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
-      expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("POST");
-      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls[2]?.[1]?.method).toBe("POST");
+      expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
         currency: "usdt",
         chain: "tron",
         destination_payment_rail: "base",
         destination_currency: "usdc",
         destination_address: account,
       });
+    });
+    it("refuses deposit details when every virtual account was deactivated", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({ count: 1, data: [{ ...usdVirtualAccount(account), status: "deactivated" }] }),
+        )
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
+
+      await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).rejects.toThrow(
+        "not available",
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge deposit blocked"), {
+        level: "warning",
+        contexts: { bridge: { customerId: activeCustomer.id, currency: "USDT", network: "TRON" } },
+      });
+    });
+
+    it("refuses deposit details when blocked even if the liquidation address read fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({ count: 1, data: [{ ...usdVirtualAccount(account), status: "deactivated" }] }),
+        )
+        .mockRejectedValueOnce(new Error("bridge down"));
+
+      await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).rejects.toThrow(
+        "not available",
+      );
+      expect(captureException).toHaveBeenCalledWith(new Error("bridge deposit blocked"), expect.anything());
+    });
+
+    it("returns deposit details when a virtual account is still activated", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 2,
+            data: [{ ...usdVirtualAccount(account), status: "deactivated" }, eurVirtualAccount(account)],
+          }),
+        )
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              {
+                id: "la-1",
+                currency: "usdt",
+                chain: "tron",
+                address: "TAddr123",
+                destination_address: account,
+                destination_payment_rail: "optimism",
+              },
+            ],
+          }),
+        );
+
+      await expect(bridge.getCryptoDepositDetails("USDT", "TRON", account, activeCustomer)).resolves.toStrictEqual([
+        expect.objectContaining({ address: "TAddr123" }),
+      ]);
     });
   });
 

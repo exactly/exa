@@ -26,6 +26,8 @@ const mock = vi.hoisted(() => {
       createTransfer: (...parameters: Parameters<Bridge["createTransfer"]>) => current().createTransfer(...parameters),
       createVirtualAccount: (...parameters: Parameters<Bridge["createVirtualAccount"]>) =>
         current().createVirtualAccount(...parameters),
+      deactivateVirtualAccounts: (...parameters: Parameters<Bridge["deactivateVirtualAccounts"]>) =>
+        current().deactivateVirtualAccounts(...parameters),
       getCryptoDepositDetails: (...parameters: Parameters<Bridge["getCryptoDepositDetails"]>) =>
         current().getCryptoDepositDetails(...parameters),
       getCryptoOfframpDepositDetails: (...parameters: Parameters<Bridge["getCryptoOfframpDepositDetails"]>) =>

@@ -421,6 +421,143 @@ describe("bridge hook", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  const deactivated = { id: "va-usd", status: "deactivated" } as Awaited<
+    ReturnType<typeof bridge.deactivateVirtualAccounts>
+  >[number];
+
+  it("deactivates virtual accounts when sardine rates an onramp very high", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([deactivated]);
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(response.status).toBe(200);
+    expect(deactivate).toHaveBeenCalledExactlyOnceWith("bridgeCustomerId");
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "bridge customer blocked",
+        level: "warning",
+        contexts: expect.objectContaining({
+          details: { bridgeId: "bridgeCustomerId", credentialId: "bridge-test", level: "very_high" },
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("reports a redelivered very high onramp as blocked", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer
+      .mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" })
+      .mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([deactivated]);
+
+    for (let delivery = 0; delivery < 2; delivery++) {
+      const response = await appClient.index.$post({
+        header: { "x-webhook-signature": createSignature(paymentProcessed) },
+        json: paymentProcessed as never,
+      });
+      expect(response.status).toBe(200);
+    }
+
+    expect(captureEvent).toHaveBeenCalledTimes(2);
+    expect(captureEvent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ message: "bridge customer blocked", level: "warning" }),
+    );
+  });
+
+  it("reports a very high onramp with no virtual account to deactivate", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([]);
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(response.status).toBe(200);
+    expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "bridge customer not blocked", level: "error" }),
+    );
+  });
+
+  it("fails the onramp when sardine times out so bridge retries it", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Timeout", level: "low", sessionKey: "risk" });
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(response.status).toBe(500);
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("deactivates virtual accounts when sardine rates a drain very high", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([]);
+    const payload = { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } };
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    expect(deactivate).toHaveBeenCalledExactlyOnceWith(drain.event_object.customer_id);
+  });
+
+  it("keeps virtual accounts when sardine rates an onramp high", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "high", sessionKey: "risk" });
+    const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([]);
+
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(response.status).toBe(200);
+    expect(deactivate).not.toHaveBeenCalled();
+    expect(captureEvent).not.toHaveBeenCalled();
+  });
+
+  it("fails the onramp when deactivation fails so bridge retries it", async () => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const deactivate = vi
+      .spyOn(bridge, "deactivateVirtualAccounts")
+      .mockRejectedValueOnce(new Error("bridge down"))
+      .mockResolvedValueOnce([deactivated]);
+
+    const failed = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(failed.status).toBe(500);
+    expect(captureEvent).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+
+    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const retried = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(paymentProcessed) },
+      json: paymentProcessed as never,
+    });
+
+    expect(retried.status).toBe(200);
+    expect(deactivate).toHaveBeenCalledTimes(2);
+    expect(captureEvent).toHaveBeenCalledOnce();
+    expect(segment.track).toHaveBeenCalledOnce();
+  });
+
   it("returns 200 with credential not found when bridgeId does not match", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
@@ -886,14 +1023,25 @@ describe("bridge hook", () => {
   it.each([
     ["virtual account", paymentProcessed],
     ["drain", { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } }],
-    ["transfer", transferProcessed],
-  ])("captures sardine errors on %s ramps", async (_, payload) => {
+  ])("fails the %s onramp on sardine errors so bridge retries it", async (_, payload) => {
+    vi.spyOn(segment, "track").mockReturnValue();
+    sardineCustomer.mockRejectedValueOnce(new Error("sardine failed"));
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(500);
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("captures sardine errors on transfer ramps", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
     const error = new Error("sardine failed");
     sardineCustomer.mockRejectedValueOnce(error);
     const response = await appClient.index.$post({
-      header: { "x-webhook-signature": createSignature(payload) },
-      json: payload as never,
+      header: { "x-webhook-signature": createSignature(transferProcessed) },
+      json: transferProcessed as never,
     });
 
     expect(response.status).toBe(200);

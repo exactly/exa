@@ -75,6 +75,7 @@ export default function bridge(key: string, url: string) {
     createOfframpTransfer,
     createTransfer,
     createVirtualAccount,
+    deactivateVirtualAccounts,
     getCryptoDepositDetails,
     getCryptoOfframpDepositDetails,
     getCustomer,
@@ -452,6 +453,24 @@ export default function bridge(key: string, url: string) {
       crypto.randomUUID(),
     );
   }
+  async function deactivateVirtualAccounts(customerId: string) {
+    const virtualAccounts = await getVirtualAccounts(customerId);
+    return await Promise.all(
+      virtualAccounts.map(async (virtualAccount) =>
+        virtualAccount.status === "activated"
+          ? request(
+              VirtualAccount,
+              `/customers/${customerId}/virtual_accounts/${virtualAccount.id}/deactivate`,
+              {},
+              undefined,
+              "POST",
+              10_000,
+              crypto.randomUUID(),
+            )
+          : virtualAccount,
+      ),
+    );
+  }
   // eslint-disable-next-line unicorn/consistent-function-scoping
   async function encodeFile(file: File) {
     return file
@@ -500,8 +519,21 @@ export default function bridge(key: string, url: string) {
       throw new Error("not supported");
     }
 
-    const liquidationAddresses = await getLiquidationAddresses(customer.id);
-    let liquidationAddress = liquidationAddresses.find(
+    const [virtualAccounts, addresses] = await Promise.allSettled([
+      getVirtualAccounts(customer.id),
+      getLiquidationAddresses(customer.id),
+    ]);
+    if (virtualAccounts.status === "rejected") throw virtualAccounts.reason;
+    if (blocked(virtualAccounts.value)) {
+      captureException(new Error("bridge deposit blocked"), {
+        level: "warning",
+        contexts: { bridge: { customerId: customer.id, currency, network } },
+      });
+      throw new Error("not available");
+    }
+    if (addresses.status === "rejected") throw addresses.reason;
+
+    let liquidationAddress = addresses.value.find(
       ({ chain: bridgeChain, currency: bridgeCurrency, destination_payment_rail }) =>
         bridgeChain === paymentRail &&
         currencyToBridge[currency] === bridgeCurrency &&
@@ -614,6 +646,13 @@ export default function bridge(key: string, url: string) {
         destination.payment_rail === supportedChainId &&
         status === "activated",
     );
+    if (!virtualAccount && blocked(virtualAccounts)) {
+      captureException(new Error("bridge deposit blocked"), {
+        level: "warning",
+        contexts: { bridge: { customerId: customer.id, currency } },
+      });
+      throw new Error("not available");
+    }
 
     virtualAccount ??= await createVirtualAccount(customer.id, {
       source: { currency: currencyToBridge[currency] },
@@ -2146,6 +2185,10 @@ const VirtualAccount = object({
 const VirtualAccounts = object({ count: number(), data: array(VirtualAccount) });
 
 const VirtualAccountEvents = object({ data: array(object({ type: string() })) });
+
+function blocked(virtualAccounts: { status: string }[]) {
+  return virtualAccounts.length > 0 && virtualAccounts.every(({ status }) => status === "deactivated");
+}
 
 const CreateLiquidationAddress = object({
   currency: picklist(["usdc", "usdt"]),

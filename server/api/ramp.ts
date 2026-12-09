@@ -364,19 +364,29 @@ export default function route({
                   200,
                 );
               } catch (error) {
-                if (error instanceof Error && !(error instanceof ServiceError) && error.message === "not supported")
+                if (
+                  error instanceof Error &&
+                  !(error instanceof ServiceError) &&
+                  (error.message === "not supported" || error.message === "not available")
+                )
                   return c.json({ code: error.message }, 400);
                 throw error;
               }
             }
 
-            return c.json(
-              {
-                quote,
-                depositInfo: await bridge.getDepositDetails(query.currency, credential.account, bridgeUser),
-              } satisfies InferOutput<typeof RampResponse>,
-              200,
-            );
+            try {
+              return c.json(
+                {
+                  quote,
+                  depositInfo: await bridge.getDepositDetails(query.currency, credential.account, bridgeUser),
+                } satisfies InferOutput<typeof RampResponse>,
+                200,
+              );
+            } catch (error) {
+              if (error instanceof Error && !(error instanceof ServiceError) && error.message === "not available")
+                return c.json({ code: error.message }, 400);
+              throw error;
+            }
           }
         }
       },

@@ -56,6 +56,19 @@ export default function hook({
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
+  async function screen(credentialId: string, bridgeId: string, request: Parameters<typeof sardine.customer>[0]) {
+    const { level, status } = await sardine.customer(request);
+    if (status !== "Success") throw new Error("sardine timeout");
+    if (level !== "very_high") return;
+    const virtualAccounts = await bridge.deactivateVirtualAccounts(bridgeId);
+    const blocked =
+      virtualAccounts.length > 0 && virtualAccounts.every((virtualAccount) => virtualAccount.status === "deactivated");
+    captureEvent({
+      message: blocked ? "bridge customer blocked" : "bridge customer not blocked",
+      level: blocked ? "warning" : "error",
+      contexts: { details: { bridgeId, credentialId, level } },
+    });
+  }
   const app = new Hono().post(
     "/",
     headerValidator(bridgeWebhookKey),
@@ -370,20 +383,20 @@ export default function hook({
               .catch((error: unknown) => captureException(error, { level: "error" }));
           }
           if (payload.event_object.type === "payment_processed") {
-            sardine
-              .customer(
-                ramp("bridge", "onramp", {
-                  account,
-                  credentialId: credential.id,
-                  id: payload.event_object.id,
-                  usdc: Number(payload.event_object.receipt.final_amount),
-                  fiat: {
-                    amount: Number(payload.event_object.receipt.initial_amount),
-                    currency: payload.event_object.currency,
-                  },
-                }),
-              )
-              .catch((error: unknown) => captureException(error, { level: "error" }));
+            await screen(
+              credential.id,
+              bridgeId,
+              ramp("bridge", "onramp", {
+                account,
+                credentialId: credential.id,
+                id: payload.event_object.id,
+                usdc: Number(payload.event_object.receipt.final_amount),
+                fiat: {
+                  amount: Number(payload.event_object.receipt.initial_amount),
+                  currency: payload.event_object.currency,
+                },
+              }),
+            );
             segment.track({
               userId: account,
               event: "Onramp",
@@ -399,20 +412,20 @@ export default function hook({
           return c.json({ code: "ok" }, 200);
         case "liquidation_address.drain.updated.status_transitioned":
           if (payload.event_object.state === "payment_processed") {
-            sardine
-              .customer(
-                ramp("bridge", "onramp", {
-                  account,
-                  credentialId: credential.id,
-                  id: payload.event_object.id,
-                  usdc: Number(payload.event_object.receipt.outgoing_amount),
-                  fiat: {
-                    amount: Number(payload.event_object.receipt.initial_amount),
-                    currency: payload.event_object.currency,
-                  },
-                }),
-              )
-              .catch((error: unknown) => captureException(error, { level: "error" }));
+            await screen(
+              credential.id,
+              bridgeId,
+              ramp("bridge", "onramp", {
+                account,
+                credentialId: credential.id,
+                id: payload.event_object.id,
+                usdc: Number(payload.event_object.receipt.outgoing_amount),
+                fiat: {
+                  amount: Number(payload.event_object.receipt.initial_amount),
+                  currency: payload.event_object.currency,
+                },
+              }),
+            );
             return c.json({ code: "ok" }, 200);
           }
           if (payload.event_object.state !== "payment_submitted") return c.json({ code: "ok" }, 200);

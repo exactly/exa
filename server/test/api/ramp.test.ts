@@ -482,6 +482,20 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "not started" });
       });
 
+      it("returns 400 when bridge deposit details are not available", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+        vi.spyOn(bridge, "getDepositDetails").mockRejectedValue(new Error("not available"));
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "bridge", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+      });
+
       it("returns quote and deposit info for bridge USD with ACH and WIRE", async () => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
         vi.spyOn(bridge, "getDepositDetails").mockResolvedValue([
@@ -836,6 +850,19 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+      });
+
+      it("returns 400 when bridge crypto deposit details are not available", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+        vi.spyOn(bridge, "getCryptoDepositDetails").mockRejectedValue(new Error("not available"));
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "bridge", currency: "USDC", network: "BASE" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
       });
 
       it("returns 500 when bridge answers crypto onramp with a known code", async () => {
