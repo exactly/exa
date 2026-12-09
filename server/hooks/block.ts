@@ -1,3 +1,4 @@
+// cspell:ignore zscore
 import { vValidator } from "@hono/valibot-validator";
 import { SPAN_STATUS_ERROR, SPAN_STATUS_OK } from "@sentry/core";
 import {
@@ -113,6 +114,41 @@ export default function hook({
     const mutex = new Mutex();
     mutexes.set(address, mutex);
     return mutex;
+  }
+
+  function isLegacyWithdraw({ market, proposalType }: { market: Address; proposalType: ProposalType }) {
+    return (
+      (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) &&
+      isAddressEqual(market, marketWETHAddress)
+    );
+  }
+  async function legacyWithdrawPrimary() {
+    const primary = await redis.get(`legacy-withdraw:${chain.id}`);
+    return primary === null || isAddressEqual(v.parse(Address, primary), executor.address);
+  }
+  function skipLegacyWithdraw(
+    destination: string,
+    account: Address,
+    id: string,
+    sentryTrace?: string,
+    baggage?: string,
+  ) {
+    continueTrace({ sentryTrace, baggage }, () =>
+      startSpan(
+        {
+          name: "skip legacy withdraw",
+          op: "queue.process",
+          attributes: {
+            account,
+            "messaging.system": "redis",
+            "messaging.operation.type": "process",
+            "messaging.destination.name": destination,
+            "messaging.message.id": id,
+          },
+        },
+        () => undefined,
+      ),
+    );
   }
 
   const initialized = new Set<string>();
@@ -531,6 +567,7 @@ export default function hook({
       timestamp,
       unlock,
     } = proposal;
+    const legacy = isLegacyWithdraw(proposal);
     const bodySize = Buffer.byteLength(message);
 
     const processProposal = () =>
@@ -577,6 +614,15 @@ export default function hook({
               },
             },
             async () => {
+              if (legacy && !(await legacyWithdrawPrimary())) {
+                skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
+                return;
+              }
+              if (legacy && (await redis.zscore("proposals", message)) === null) {
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
+                return;
+              }
               const receipt = await (proposalType === ProposalType.None
                 ? skipNonce()
                 : wallet.exaSend(
@@ -625,7 +671,7 @@ export default function hook({
 
               parent.setStatus({ code: SPAN_STATUS_OK });
               if (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) {
-                if (market.toLowerCase() === marketWETHAddress.toLowerCase()) {
+                if (legacy) {
                   await skipNonce().catch((nonceError: unknown) => {
                     captureException(nonceError, {
                       level: "error",
@@ -684,7 +730,18 @@ export default function hook({
                     ),
                 ).catch((error: unknown) => captureException(error));
               }
-              return redis.zrem("proposals", message);
+              if (!legacy) return redis.zrem("proposals", message);
+              const score = Number(unlock + nonce);
+              return redis.zrem(
+                "proposals",
+                message,
+                ...(await redis.zrange("proposals", score, score, "BYSCORE").then((copies) =>
+                  copies.filter((copy) => {
+                    const queued = v.parse(Proposal, deserialize(copy));
+                    return copy !== message && isAddressEqual(queued.account, account) && queued.nonce === nonce;
+                  }),
+                )),
+              );
             },
           ).catch(async (error: unknown) => {
             switch (revertReason(error)) {
@@ -713,6 +770,12 @@ export default function hook({
                   )
                   .toSorted((a, b) => Number(a.nonce - b.nonce));
                 setContext("exa", { idleProposals });
+                const [next] = idleProposals;
+                if (next && isLegacyWithdraw(next) && !(await legacyWithdrawPrimary())) {
+                  skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+                  parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
+                  return;
+                }
                 for (const p of idleProposals) await scheduleProposal(p);
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "rescheduled" });
                 return redis.zrem("proposals", message);
@@ -770,7 +833,11 @@ export default function hook({
       });
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
-      .then(() => {
+      .then(async () => {
+        if (legacy && !(await legacyWithdrawPrimary())) {
+          skipLegacyWithdraw("proposals", account, id, sentryTrace, sentryBaggage);
+          return;
+        }
         const mutex = mutexes.get(account) ?? createMutex(account);
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
@@ -890,14 +957,18 @@ export default function hook({
       });
 
     setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
-      .then(() =>
-        continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
+      .then(async () => {
+        if (!(await legacyWithdrawPrimary())) {
+          skipLegacyWithdraw("withdraw", account, id, sentryTrace, sentryBaggage);
+          return;
+        }
+        return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
             scope.setUser({ id: account });
             return processWithdraw();
           }),
-        ),
-      )
+        );
+      })
       .catch((error: unknown) => {
         withScope((scope) => {
           scope.setUser({ id: account });
