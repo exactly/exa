@@ -98,6 +98,7 @@ const hooks = {
       persona,
       checks: pay,
       redis,
+      segment,
     }),
   bridge: () =>
     createBridgeHook({
