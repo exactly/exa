@@ -19,7 +19,7 @@ import database, { organizations, sources, users } from "../../database";
 import authSecret from "../../utils/authSecret";
 
 import type { ExaAPI } from "../../api";
-import type { hc } from "hono/client";
+import type { hc, InferResponseType } from "hono/client";
 
 vi.mock("../../utils/wallet", () => ({ default: vi.fn() }));
 vi.mock("node:dns/promises", () => ({
@@ -314,6 +314,12 @@ describe("api", () => {
 
   it("preserves every client response type", () => {
     expectTypeOf<AnyResponses<ReturnType<typeof hc<ExaAPI>>>>().toBeNever();
+  });
+
+  it("types validator hook codes", () => {
+    expectTypeOf<
+      Extract<InferResponseType<ReturnType<typeof hc<ExaAPI>>["ramp"]["$post"], 400>, { code: "bad onboarding" }>
+    >().not.toBeNever();
   });
 });
 

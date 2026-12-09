@@ -3,7 +3,7 @@ import createDebug from "debug";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import * as honoOpenapi from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { resolver } from "hono-openapi";
 import {
   array,
   check,
@@ -58,6 +58,7 @@ import {
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
 import ServiceError from "../utils/ServiceError";
+import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
@@ -724,7 +725,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "KYC application submitted successfully",
             content: {
               "application/json": {
-                schema: resolver(object({ status: string() }), { errorMode: "ignore" }),
+                schema: resolver(object({ status: string() })),
               },
             },
           },
@@ -740,9 +741,6 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       message: optional(array(string())),
                     }),
                   ]),
-                  {
-                    errorMode: "ignore",
-                  },
                 ),
               },
             },
@@ -761,7 +759,6 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       code: string(),
                     }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -770,7 +767,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "Conflict",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("already started") }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("already started") })),
               },
             },
           },
@@ -783,13 +780,11 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                     code: picklist(["no permission", "no organization"]),
                     message: optional(string()),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
           },
         },
-        validateResponse: true,
       }),
       vValidator(
         "json",
@@ -908,7 +903,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "KYC application updated successfully",
             content: {
               "application/json": {
-                schema: resolver(buildBaseResponse("ok"), { errorMode: "ignore" }),
+                schema: resolver(buildBaseResponse("ok")),
               },
             },
           },
@@ -925,13 +920,11 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       message: optional(array(string())),
                     }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
           },
         },
-        validateResponse: true,
       }),
       vValidator("json", ApplicationUpdate, validatorHook({ debug })),
       async (c) => {
@@ -970,7 +963,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
             description: "KYC application status",
             content: {
               "application/json": {
-                schema: resolver(KYCStatusResponse, { errorMode: "ignore" }),
+                schema: resolver(KYCStatusResponse),
               },
             },
           },
@@ -986,7 +979,6 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                       message: optional(array(string())),
                     }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },

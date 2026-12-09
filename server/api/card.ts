@@ -3,8 +3,7 @@ import { Mutex } from "async-mutex";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { describeRoute } from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import {
   any,
   array,
@@ -52,6 +51,7 @@ import { partner } from "../utils/panda";
 import publicClient from "../utils/publicClient";
 import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
+import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 import { name as creditName } from "../workers/credit/job";
 
@@ -310,11 +310,10 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
       `,
         tags: ["Card"],
         security: [{ credentialAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Card information",
-            content: { "application/json": { schema: resolver(CardResponse, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(CardResponse) } },
           },
           400: {
             description: "Bad request",
@@ -322,7 +321,6 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
               "application/json": {
                 schema: resolver(
                   union([object({ code: literal("bad request") }), object({ code: literal("bad session id") })]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -333,7 +331,6 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
               "application/json": {
                 schema: resolver(
                   union([object({ code: literal("no panda") }), object({ code: literal("offboarded") })]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -342,7 +339,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
             description: "Not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no card") }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("no card") })),
               },
             },
           },
@@ -479,7 +476,6 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
     `,
         tags: ["Card"],
         security: [{ extensionAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Card provisioning information",
@@ -490,7 +486,6 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
                     id: pipe(string(), metadata({ examples: ["card_abc123"] })),
                     secret: pipe(string(), metadata({ examples: ["otp_xyz"] })),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -499,20 +494,20 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
             description: "Unauthorized",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("unauthorized") }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("unauthorized") })),
               },
             },
           },
           403: {
             description: "Forbidden",
             content: {
-              "application/json": { schema: resolver(object({ code: literal("no panda") }), { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(object({ code: literal("no panda") })) },
             },
           },
           404: {
             description: "Not found",
             content: {
-              "application/json": { schema: resolver(object({ code: literal("no card") }), { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(object({ code: literal("no card") })) },
             },
           },
         },
@@ -574,12 +569,11 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
       describeRoute({
         summary: "Create card",
         tags: ["Card"],
-        validateResponse: true,
         security: [{ credentialAuth: [] }],
         responses: {
           200: {
             description: "Card created",
-            content: { "application/json": { schema: resolver(CreatedCardResponse, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(CreatedCardResponse) } },
           },
           400: {
             description: "Bad request",
@@ -587,7 +581,6 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
               "application/json": {
                 schema: resolver(
                   union([object({ code: literal("bad request") }), object({ code: literal("already created") })]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -603,7 +596,6 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
                     object({ code: literal("offboarded") }),
                     object({ code: literal("kyc not approved") }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -612,7 +604,7 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
             description: "Conflict",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("card limit reached") }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("card limit reached") })),
               },
             },
           },
@@ -820,7 +812,6 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
       describeRoute({
         summary: "Update card",
         tags: ["Card"],
-        validateResponse: true,
         security: [{ credentialAuth: [] }],
         description: `
 Update the card status, installments mode, or PIN, or submit a signed challenge to bind the card to the authenticated user.
@@ -885,7 +876,7 @@ async function encryptPIN(pin: string) {
         responses: {
           200: {
             description: "Card updated",
-            content: { "application/json": { schema: resolver(UpdatedCardResponse, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(UpdatedCardResponse) } },
           },
           400: {
             description: "Bad request",
@@ -900,7 +891,6 @@ async function encryptPIN(pin: string) {
                     object({ code: literal("too many installments"), max: number() }),
                     object({ code: literal("weak pin") }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -908,13 +898,13 @@ async function encryptPIN(pin: string) {
           403: {
             description: "Forbidden",
             content: {
-              "application/json": { schema: resolver(object({ code: literal("no panda") }), { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(object({ code: literal("no panda") })) },
             },
           },
           404: {
             description: "Not found",
             content: {
-              "application/json": { schema: resolver(object({ code: literal("no card") }), { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(object({ code: literal("no card") })) },
             },
           },
         },

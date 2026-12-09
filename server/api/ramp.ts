@@ -2,8 +2,7 @@ import { captureException, getActiveSpan, getRootSpan, logger, setUser } from "@
 import { getCountryCode } from "@vvo/tzdb";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { describeRoute } from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import {
   array,
   boolean,
@@ -68,6 +67,7 @@ import {
 } from "../utils/ramps/manteca";
 import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
+import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 import { inWindow, refunding } from "../workers/pay/job";
 
@@ -628,17 +628,16 @@ Whether the authenticated user can pay where the device is, and the currencies t
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Pay availability",
-            content: { "application/json": { schema: resolver(PayAvailability, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(PayAvailability) } },
           },
           400: {
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["no credential"]) }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: picklist(["no credential"]) })),
               },
             },
           },
@@ -693,19 +692,16 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Locked payment",
-            content: { "application/json": { schema: resolver(PayLock, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(PayLock) } },
           },
           206: {
             description: "Destination without amount",
             content: {
               "application/json": {
-                schema: resolver(object({ recipient: optional(string()), asset: picklist(payCurrencies) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ recipient: optional(string()), asset: picklist(payCurrencies) })),
               },
             },
           },
@@ -728,7 +724,6 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
                       "not supported currency",
                     ]),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -737,7 +732,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
             description: "Minimum order unavailable",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no quote") }), { errorMode: "ignore" }),
+                schema: resolver(object({ code: literal("no quote") })),
               },
             },
           },
@@ -877,19 +872,16 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Payment status",
-            content: { "application/json": { schema: resolver(Payment, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(Payment) } },
           },
           400: {
             description: "Bad request",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["bad request", "no credential"]) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ code: picklist(["bad request", "no credential"]) })),
               },
             },
           },
@@ -897,9 +889,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
             description: "Payment not found or not executed",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["payment not executed", "payment not found"]) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ code: picklist(["payment not executed", "payment not found"]) })),
               },
             },
           },

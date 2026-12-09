@@ -5,7 +5,6 @@ import { Semaphore } from "async-mutex";
 import { and, arrayOverlaps, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
-import { validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
   bigint,
@@ -74,6 +73,7 @@ import publicClient from "../utils/publicClient";
 import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
+import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";

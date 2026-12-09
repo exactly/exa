@@ -5,10 +5,9 @@ import {
   type AuthenticatorTransportFuture,
 } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
-import { Hono, type Env } from "hono";
+import { Hono } from "hono";
 import { setCookie, setSignedCookie } from "hono/cookie";
-import { describeRoute } from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   any,
@@ -55,6 +54,7 @@ import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import { passkey, session, SESSION_TTL, signals } from "../../utils/sardine";
+import vValidator from "../../utils/validator";
 import validatorHook from "../../utils/validatorHook";
 
 import type * as schema from "../../database/schema";
@@ -66,9 +66,10 @@ import type createWalletExtension from "../../utils/walletExtension";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
-const Cookie = object({
-  session_id: optional(pipe(Base64URL, title("Session identifier"), description("HTTP-only cookie."))),
-});
+const Cookie = optional(
+  object({ session_id: optional(pipe(Base64URL, title("Session identifier"), description("HTTP-only cookie."))) }),
+  {},
+);
 
 export const WalletChain = pipe(
   string(),
@@ -193,12 +194,11 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
           200: {
             description: "WebAuthn authentication options",
             content: {
-              "application/json": { schema: resolver(AuthenticationOptions, { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(AuthenticationOptions) },
             },
           },
         },
         tags: ["Credential"],
-        validateResponse: true,
       }),
       vValidator(
         "query",
@@ -293,18 +293,13 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         responses: {
           200: {
             description: "Authentication response with session expiry",
-            content: { "application/json": { schema: resolver(LegacyAuthentication, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(LegacyAuthentication) } },
           },
         },
         tags: ["Credential"],
-        validateResponse: true,
       }),
       // http-only cookie
-      vValidator<typeof Cookie, "cookie", Env, "/", undefined, InferOutput<typeof Cookie>>(
-        "cookie",
-        Cookie,
-        validatorHook({ code: "bad session" }),
-      ),
+      vValidator("cookie", Cookie, validatorHook({ code: "bad session" })),
       vValidator(
         "header",
         optional(

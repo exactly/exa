@@ -190,7 +190,6 @@ peerDependencyRules:
   allowedVersions:
     "@hono/mcp>hono-rate-limiter": "0.5"
     abitype>zod: "3"
-    hono-openapi>zod: "4"
     rollup-plugin-import-trace>vite: "8" # cspell:ignore rollup
 publicHoistPattern:
   - "@babel/runtime"

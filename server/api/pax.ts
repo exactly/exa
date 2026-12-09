@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { describeRoute } from "hono-openapi";
-import { resolver } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import { literal, object, safeParse, string } from "valibot";
 
 import { Address } from "@exactly/common/validation";
@@ -37,7 +36,7 @@ export default function route({
         404: {
           description: "Pax disabled",
           content: {
-            "application/json": { schema: resolver(object({ code: literal("no pax") }), { errorMode: "ignore" }) },
+            "application/json": { schema: resolver(object({ code: literal("no pax") })) },
           },
         },
         500: { description: "Internal server error" },

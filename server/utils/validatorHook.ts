@@ -10,16 +10,18 @@ export default function validatorHook<
   TInput = unknown,
   TOutput = unknown,
   TIssue extends BaseIssue<unknown> = BaseIssue<unknown>,
+  const Code extends string = "bad request",
+  const Status extends ContentfulStatusCode = 400,
 >({
-  code = "bad request",
+  code = "bad request" as Code,
   debug,
   filter,
-  status = 400,
+  status = 400 as Status,
 }: {
-  code?: string;
+  code?: Code;
   debug?: ReturnType<typeof createDebug>;
   filter?: (result: TOutput) => boolean | undefined;
-  status?: ContentfulStatusCode;
+  status?: Status;
 } = {}) {
   return (result: SafeParseResult<BaseSchema<TInput, TOutput, TIssue>>, c: Context) => {
     if (debug?.enabled && (!result.success || !filter || filter(result.output))) {

@@ -46,6 +46,7 @@ import("../api")
       walletExtension: createWalletExtension(zeroHash),
     });
     const spec = await generateSpecs(handle.app, {
+      defaultValidationErrorResponse: false,
       documentation: {
         info: { version, title: "Exa API" },
         servers: [

@@ -7,10 +7,9 @@ import {
 } from "@simplewebauthn/server";
 import { cose } from "@simplewebauthn/server/helpers";
 import { DrizzleQueryError } from "drizzle-orm";
-import { Hono, type Env } from "hono";
+import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
-import { describeRoute } from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import { createPublicKey, randomBytes } from "node:crypto";
 import {
   any,
@@ -51,6 +50,7 @@ import clientIP from "../../utils/clientIP";
 import decodePublicKey from "../../utils/decodePublicKey";
 import publicClient from "../../utils/publicClient";
 import { passkey } from "../../utils/sardine";
+import vValidator from "../../utils/validator";
 import validatorHook from "../../utils/validatorHook";
 
 import type createCredentialFactory from "../../utils/createCredential";
@@ -58,9 +58,10 @@ import type createIntercom from "../../utils/intercom";
 import type createWalletExtension from "../../utils/walletExtension";
 import type { Redis } from "ioredis";
 
-const Cookie = object({
-  session_id: optional(pipe(Base64URL, title("Session identifier"), description("HTTP-only cookie."))),
-});
+const Cookie = optional(
+  object({ session_id: optional(pipe(Base64URL, title("Session identifier"), description("HTTP-only cookie."))) }),
+  {},
+);
 
 const RegistrationOptions = variant("method", [
   pipe(
@@ -182,12 +183,11 @@ export default function route({
             description:
               "WebAuthn registration options containing challenge, relying party info, and credential parameters for client-side credential creation",
             content: {
-              "application/json": { schema: resolver(RegistrationOptions, { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(RegistrationOptions) },
             },
           },
         },
         tags: ["Credential"],
-        validateResponse: true,
       }),
       vValidator(
         "query",
@@ -270,18 +270,13 @@ export default function route({
         responses: {
           200: {
             description: "WebAuthn registration response containing credential identifier and factory address.",
-            content: { "application/json": { schema: resolver(Authentication, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(Authentication) } },
           },
         },
         tags: ["Credential"],
-        validateResponse: true,
       }),
       // http-only cookie
-      vValidator<typeof Cookie, "cookie", Env, "/", undefined, InferOutput<typeof Cookie>>(
-        "cookie",
-        Cookie,
-        validatorHook({ code: "bad session" }),
-      ),
+      vValidator("cookie", Cookie, validatorHook({ code: "bad session" })),
       vValidator(
         "header",
         optional(

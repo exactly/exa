@@ -116,7 +116,7 @@ describe.concurrent("validation", () => {
 
   it("fails with validation error", async () => {
     const response = await appClient.index.$get(
-      { query: { include: "bad-include" } },
+      { query: { include: "bad-include" as never } },
       { headers: { "test-credential-id": "activity" } },
     );
 

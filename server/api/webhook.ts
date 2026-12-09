@@ -1,8 +1,7 @@
 import { Mutex } from "async-mutex";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { describeRoute } from "hono-openapi";
-import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import ipaddr from "ipaddr.js";
 import { randomBytes } from "node:crypto";
 import { resolve4, resolve6 } from "node:dns/promises";
@@ -26,6 +25,7 @@ import {
 } from "valibot";
 
 import { sources } from "../database/schema";
+import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
@@ -100,13 +100,12 @@ export default function route({
         description: `Retrieve the organization's webhook information. Without a name, returns all webhooks as a map keyed by name, or an empty object when the organization has no webhooks configured. With a name, returns the matching webhook, or 404 when the organization has no webhooks configured or no webhook with that name exists. Signing secrets are never returned. Only owner and admin roles can read the webhook information.`,
         tags: ["Webhook"],
         security: [{ siweAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Webhook information",
             content: {
               "application/json": {
-                schema: resolver(union([record(string(), BaseWebhook), BaseWebhook]), { errorMode: "ignore" }),
+                schema: resolver(union([record(string(), BaseWebhook), BaseWebhook])),
               },
             },
           },
@@ -119,7 +118,6 @@ export default function route({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
                     message: optional(array(string())),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -130,7 +128,6 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({ code: pipe(literal("unauthorized"), metadata({ examples: ["unauthorized"] })) }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -144,7 +141,6 @@ export default function route({
                     object({ code: pipe(literal("no organization"), metadata({ examples: ["no organization"] })) }),
                     object({ code: pipe(literal("no permission"), metadata({ examples: ["no permission"] })) }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -153,9 +149,7 @@ export default function route({
             description: "Webhook not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) })),
               },
             },
           },
@@ -203,11 +197,10 @@ export default function route({
         description: `Creates a new webhook with the given name and generates its signing secret. The name may be provided either as a path parameter (\`POST /webhook/:name\`) or as a \`name\` field in the request body for backwards compatibility; the path parameter takes precedence when both are present. Returns 400 when neither is provided, when the path name fails the slug pattern, when the body fails validation (e.g. missing or malformed \`url\`, body \`name\` not matching the slug pattern), or when any URL uses a non-\`https\` scheme, fails to resolve, or resolves to a private/loopback address. Returns 409 when a webhook with that name already exists for the organization. Only owner and admin roles can create a webhook.`,
         tags: ["Webhook"],
         security: [{ siweAuth: [] }],
-        validateResponse: true,
         responses: {
           201: {
             description: "Webhook created",
-            content: { "application/json": { schema: resolver(CreateResponse, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(CreateResponse) } },
           },
           400: {
             description: "Invalid webhook name, body, or URL",
@@ -218,7 +211,6 @@ export default function route({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
                     message: optional(array(string())),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -229,7 +221,6 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({ code: pipe(literal("unauthorized"), metadata({ examples: ["unauthorized"] })) }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -243,7 +234,6 @@ export default function route({
                     object({ code: pipe(literal("no organization"), metadata({ examples: ["no organization"] })) }),
                     object({ code: pipe(literal("no permission"), metadata({ examples: ["no permission"] })) }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -254,7 +244,6 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({ code: pipe(literal("name conflict"), metadata({ examples: ["name conflict"] })) }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -317,11 +306,10 @@ export default function route({
         description: `Partially updates an existing webhook by name. Only fields included in the request body are modified; omitted fields (including the top-level \`url\` and any nested per-event URLs) keep their stored value. Passing \`null\` for a per-event URL clears it; the parent group is dropped when it has no per-event URLs left. Returns 400 when the path name fails the slug pattern, the body fails validation, or any URL uses a non-\`https\` scheme, fails to resolve, or resolves to a private/loopback address. Returns 404 when the organization has no source configured or no webhook with that name exists. The signing secret is preserved and is not returned in the response. Only owner and admin roles can update a webhook.`,
         tags: ["Webhook"],
         security: [{ siweAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Webhook updated",
-            content: { "application/json": { schema: resolver(PatchResponse, { errorMode: "ignore" }) } },
+            content: { "application/json": { schema: resolver(PatchResponse) } },
           },
           400: {
             description: "Invalid webhook name, body, or URL",
@@ -332,7 +320,6 @@ export default function route({
                     code: pipe(string(), metadata({ examples: ["invalid name", "bad request", "invalid url"] })),
                     message: optional(array(string())),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -343,7 +330,6 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({ code: pipe(literal("unauthorized"), metadata({ examples: ["unauthorized"] })) }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -357,7 +343,6 @@ export default function route({
                     object({ code: pipe(literal("no organization"), metadata({ examples: ["no organization"] })) }),
                     object({ code: pipe(literal("no permission"), metadata({ examples: ["no permission"] })) }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -366,9 +351,7 @@ export default function route({
             description: "Webhook not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) })),
               },
             },
           },
@@ -433,12 +416,11 @@ export default function route({
         description: `Deletes a webhook by name. When the deleted webhook is the last one in the organization's source, the source row is removed entirely; otherwise the remaining webhooks are kept. Returns 404 when the organization has no source configured or no webhook with that name exists. Only owner and admin roles can delete a webhook.`,
         tags: ["Webhook"],
         security: [{ siweAuth: [] }],
-        validateResponse: true,
         responses: {
           200: {
             description: "Webhook deleted",
             content: {
-              "application/json": { schema: resolver(object({ code: literal("ok") }), { errorMode: "ignore" }) },
+              "application/json": { schema: resolver(object({ code: literal("ok") })) },
             },
           },
           400: {
@@ -450,7 +432,6 @@ export default function route({
                     code: pipe(literal("invalid name"), metadata({ examples: ["invalid name"] })),
                     message: optional(array(string())),
                   }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -461,7 +442,6 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({ code: pipe(literal("unauthorized"), metadata({ examples: ["unauthorized"] })) }),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -475,7 +455,6 @@ export default function route({
                     object({ code: pipe(literal("no organization"), metadata({ examples: ["no organization"] })) }),
                     object({ code: pipe(literal("no permission"), metadata({ examples: ["no permission"] })) }),
                   ]),
-                  { errorMode: "ignore" },
                 ),
               },
             },
@@ -484,9 +463,7 @@ export default function route({
             description: "Webhook not found",
             content: {
               "application/json": {
-                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(object({ code: pipe(literal("not found"), metadata({ examples: ["not found"] })) })),
               },
             },
           },

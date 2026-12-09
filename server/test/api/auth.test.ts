@@ -315,12 +315,12 @@ describe("authentication", () => {
   ])("stores the bare $name challenge, ignoring the origin", async ({ query }) => {
     const response = await appClient.index.$get({ query }, { headers: { origin: business } });
     const sessionId = response.headers.get("X-Session-Id") ?? "";
+    assert.ok(response.status === 200);
     const body = await response.json();
     onTestFinished(async () => {
       await redis.del(`session:${sessionId}`);
     });
 
-    expect(response.status).toBe(200);
     expect(sessionId).not.toBe("");
     await expect(redis.get(`session:${sessionId}`)).resolves.toBe(
       body.method === "siwe" ? body.message : body.challenge,
@@ -1744,12 +1744,12 @@ describe("registration", () => {
   ])("stores the bare $name challenge, ignoring the origin", async ({ query }) => {
     const response = await registrationAppClient.index.$get({ query }, { headers: { origin: business } });
     const sessionId = response.headers.get("X-Session-Id") ?? "";
+    assert.ok(response.status === 200);
     const body = await response.json();
     onTestFinished(async () => {
       await redis.del(`session:${sessionId}`);
     });
 
-    expect(response.status).toBe(200);
     expect(sessionId).not.toBe("");
     await expect(redis.get(`session:${sessionId}`)).resolves.toBe(
       body.method === "siwe" ? body.message : body.challenge,
@@ -1793,7 +1793,7 @@ describe("registration", () => {
     });
     const after = new Date().toISOString().slice(0, 16);
 
-    expect(response.status).toBe(200);
+    assert.ok(response.status === 200);
     const body = await response.json();
     assert.ok(body.method === "webauthn");
     expect([`${prefix}${before}`, `${prefix}${after}`]).toContain(body.user.name);

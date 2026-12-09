@@ -1,8 +1,7 @@
 import { setUser } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { describeRoute } from "hono-openapi";
-import { resolver } from "hono-openapi/valibot";
+import { describeRoute, resolver } from "hono-openapi";
 import { parse, type InferOutput } from "valibot";
 
 import { Address, Credential } from "@exactly/common/validation";
@@ -24,10 +23,9 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       responses: {
         200: {
           description: "Passkey metadata",
-          content: { "application/json": { schema: resolver(Credential, { errorMode: "ignore" }) } },
+          content: { "application/json": { schema: resolver(Credential) } },
         },
       },
-      validateResponse: true,
     }),
     auth,
     async (c) => {
