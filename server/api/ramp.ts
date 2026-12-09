@@ -1027,8 +1027,9 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
         if (!code) return c.json({ code: ErrorCodes.PAYMENT_NOT_FOUND }, 404);
         if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
-        const lock = await manteca.getPaymentLock(code);
-        const synthetic = await manteca.getSynthetic(userOpHash);
+        const executed = await manteca.getSynthetic(userOpHash);
+        const lock = executed ? undefined : await manteca.getPaymentLock(code);
+        const synthetic = executed ?? (lock ? null : await manteca.getSynthetic(userOpHash));
         if (synthetic && synthetic.status !== "CANCELLED") {
           return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
         }
