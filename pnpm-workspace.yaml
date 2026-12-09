@@ -71,7 +71,7 @@ catalog:
   react: &react "19.2.0"
   react-dom: *react
   typescript: ^5.9.3
-  valibot: ^1.4.2
+  valibot: ^1.6.0
   viem: ^2.58.8
   wagmi: ^3.7.8
 ignoreWorkspaceRootCheck: true
