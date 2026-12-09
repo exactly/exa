@@ -33,14 +33,7 @@ export default define({
       shared: ["redis-url", "sardine-api-url"],
     },
     block: {
-      secrets: [
-        "alchemy-block-key",
-        "alchemy-webhooks-key",
-        "manteca-api-key",
-        "onesignal-api-key",
-        "persona-api-key",
-        "postgres-url",
-      ],
+      secrets: ["alchemy-webhooks-key", "manteca-api-key", "onesignal-api-key", "persona-api-key", "postgres-url"],
       shared: ["manteca-api-url", "persona-api-url", "redis-url"],
       signers: ["executor"],
     },
