@@ -58,7 +58,7 @@ import deploy from "@exactly/plugin/deploy.json";
 import database, { credentials } from "../../database";
 import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
-import createAlchemy, { activityChain, activityUrl, type Webhook } from "../../utils/alchemy";
+import createAlchemy, { activityChain, activityName, type Webhook } from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
@@ -139,7 +139,11 @@ describe("address activity", () => {
 
   it("reports activity on networks without a factory", async () => {
     const current = api();
-    current.getWebhooks.mockResolvedValue([webhook("zora", "ZORA_MAINNET")]); // cspell:ignore zora
+    current.getWebhooks.mockResolvedValue([
+      webhook("activity"),
+      webhook("second", "ANVIL2"),
+      webhook("zora", "ZORA_MAINNET"),
+    ]); // cspell:ignore zora
     const hook = createHook(current);
     await hook.ready;
 
@@ -1482,19 +1486,52 @@ describe("webhook authentication", () => {
     current.getWebhooks.mockResolvedValue([
       webhook("inactive", "ANVIL", false),
       { ...webhook("graphql"), webhook_type: "GRAPHQL" },
-      { ...webhook("other-url"), webhook_url: "https://example.com" },
+      { ...webhook("other-name"), name: "activity:10" },
+      { ...webhook("unnamed"), name: "" },
       webhook("other-network", "OTHER"),
       webhook("activity"),
     ]);
     const hook = createHook(current);
     await hook.ready;
 
-    const rejected = await deliver(hook.app, payload("inactive", "ANVIL"), "inactive-key");
+    const rejected = await Promise.all(
+      ["inactive", "other-name", "unnamed"].map((id) => deliver(hook.app, payload(id, "ANVIL"), `${id}-key`)),
+    );
     const accepted = await deliver(hook.app, payload("activity", "ANVIL"), "activity-key");
 
-    expect(rejected.status).toBe(401);
+    expect(rejected.map(({ status }) => status)).toStrictEqual([401, 401, 401]);
     expect(accepted.status).toBe(200);
     expect(current.getWebhooks).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports networks without a named webhook at startup", async () => {
+    const current = api();
+    current.getWebhooks.mockResolvedValue([webhook("activity"), { ...webhook("unnamed", "ANVIL2"), name: "" }]);
+    const hook = createHook(current);
+    await hook.ready;
+
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("missing activity webhook"), {
+      level: "warning",
+      contexts: { activity: { name: activityName, missing: ["ANVIL2"] } },
+    });
+  });
+
+  it("reports nothing when every network has a named webhook", async () => {
+    const current = api();
+    current.getWebhooks.mockResolvedValue([webhook("activity"), webhook("second", "ANVIL2")]);
+    const hook = createHook(current);
+    await hook.ready;
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing when a named webhook is only inactive", async () => {
+    const current = api();
+    current.getWebhooks.mockResolvedValue([webhook("activity"), webhook("idle", "ANVIL2", false)]);
+    const hook = createHook(current);
+    await hook.ready;
+
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("refreshes once and accepts a newly discovered webhook", async () => {
@@ -1778,10 +1815,11 @@ function webhook(id: string, network = "ANVIL", active = true): Webhook {
   return {
     id,
     is_active: active,
+    name: activityName,
     network,
     signing_key: `${id}-key`,
     webhook_type: "ADDRESS_ACTIVITY",
-    webhook_url: activityUrl,
+    webhook_url: "https://exa.test/hooks/activity",
   };
 }
 
