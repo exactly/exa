@@ -5,12 +5,6 @@
 - **single source of truth**: all documentation content resides within the `docs/` directory and is versioned in git.
 - **linting**: all markdown files must adhere to `.markdownlint.json`. always run `pnpm nx test:markdown mobile` to verify.
 
-## linting
-
-the documentation's eslint configuration enforces:
-
-- **`plugin:astro/recommended`**: best practices for `.astro` files and components.
-
 ## content authoring
 
 ### file structure
