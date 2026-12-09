@@ -51,6 +51,10 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       { query: { credentialId: owner, ...(chainId && { chainId: String(chainId) }) } },
       { init: { signal: deadline(signal) } },
     );
+    if (!get.ok) {
+      const { code } = await get.json();
+      throw new APIError("GET", get, code);
+    }
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
     const json: InferRequestType<typeof api.auth.authentication.$post>["json"] =
@@ -350,7 +354,10 @@ export async function getKYCStatus(
   includeCountryCode?: boolean,
 ) {
   await auth();
-  const query = { scope, countryCode: includeCountryCode ? "true" : undefined };
+  const query: InferRequestType<typeof api.kyc.$get>["query"] = {
+    scope,
+    countryCode: includeCountryCode ? "true" : undefined,
+  };
   const response = await api.kyc.$get({ query });
   if (!response.ok) {
     const { code } = await response.json();
@@ -455,6 +462,10 @@ export async function createCredential(hints?: string[]) {
     { query: { credentialId, ...(chainId && { chainId: String(chainId) }) } },
     { init: { signal: deadline() } },
   );
+  if (!get.ok) {
+    const { code } = await get.json();
+    throw new APIError("GET", get, code);
+  }
   const sessionId = get.headers.get("x-session-id");
   const options = await get.json();
   const json: InferRequestType<typeof api.auth.registration.$post>["json"] =
