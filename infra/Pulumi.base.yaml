@@ -1,8 +1,9 @@
 encryptionsalt: v1::v1:AAAAAAAAAAAAAAAb:rYjVO7/uF2+Qv1LhWq5c2S0ZR4rZaQ==
 config:
   gcp:project: eexxxaa
+  exa:activityMinimum: 1
   exa:appOrigins: https://business.exactly.app
   exa:blockMinimum: 1
-  exa:disabled: [activity, api, block, bridge, chat, manteca, panda, pax, pay]
+  exa:disabled: [api, block, bridge, chat, manteca, panda, pax, pay]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
