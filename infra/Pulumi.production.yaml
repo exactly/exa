@@ -4,7 +4,7 @@ config:
   exa:activityMinimum: 1
   exa:blockMinimum: 1
   exa:bridgeMinimum: 1
-  exa:disabled: [api, block, business, chat, panda, pax, pay]
+  exa:disabled: [api, business, chat, panda, pax, pay]
   exa:domain: web.exactly.app
   exa:mantecaMinimum: 1
   exa:personaMinimum: 1
