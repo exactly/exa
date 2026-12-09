@@ -2860,7 +2860,7 @@ describe("ramp api", () => {
 
       it("returns the synthetic of a payment of the account", async () => {
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
-        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
 
         const response = await appClient.pay[":userOpHash"].$get(
@@ -2874,7 +2874,7 @@ describe("ramp api", () => {
           { method: "eth_getUserOperationReceipt", params: [userOpHash] },
           { dedupe: true },
         );
-        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+        expect(getPaymentLock).not.toHaveBeenCalled();
         expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -2884,6 +2884,7 @@ describe("ramp api", () => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi
           .spyOn(manteca, "getSynthetic")
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ ...synthetic, status: "COMPLETED" });
         const getRefund = vi.spyOn(manteca, "getRefund");
 
@@ -2894,7 +2895,10 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ id: "synthetic", status: "COMPLETED" });
-        expect(getPaymentLock.mock.invocationCallOrder[0]).toBeLessThan(getSynthetic.mock.invocationCallOrder[0] ?? 0);
+        expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+        expect(getSynthetic.mock.invocationCallOrder[0]).toBeLessThan(getPaymentLock.mock.invocationCallOrder[0] ?? 0);
+        expect(getPaymentLock.mock.invocationCallOrder[0]).toBeLessThan(getSynthetic.mock.invocationCallOrder[1] ?? 0);
         expect(getRefund).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -2910,7 +2914,7 @@ describe("ramp api", () => {
             ReturnType<typeof publicClient.getBlock>
           >);
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
 
         const response = await appClient.pay[":userOpHash"].$get(
@@ -2922,7 +2926,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
         expect(getBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: 42n });
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
-        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
@@ -2937,7 +2941,7 @@ describe("ramp api", () => {
           timestamp: BigInt(Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60),
         } as Awaited<ReturnType<typeof publicClient.getBlock>>);
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
 
         const response = await appClient.pay[":userOpHash"].$get(
@@ -2973,7 +2977,7 @@ describe("ramp api", () => {
       ] as const)("returns the refund of an expired payment with a %s withdraw", async (withdraw, status) => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi
           .spyOn(manteca, "getRefund")
           .mockResolvedValueOnce({ id: "refund", numberId: "100069658", amount: "2.449218", status: withdraw });
@@ -3017,7 +3021,7 @@ describe("ramp api", () => {
       it("returns expired for a cancelled refund", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({
           id: "refund",
           numberId: "100069658",
@@ -3101,8 +3105,8 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
         const getSettlements = vi.spyOn(manteca, "getSettlements");
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
-        vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(current);
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(current);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
 
         const response = await appClient.pay[":userOpHash"]
@@ -3111,6 +3115,8 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual(payment);
+        expect(getSynthetic.mock.calls).toStrictEqual(current ? [[userOpHash]] : [[userOpHash], [userOpHash]]);
+        expect(getPaymentLock.mock.calls).toStrictEqual(current ? [] : [[code]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(getSettlements).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
@@ -3126,7 +3132,7 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
 
         const response = await appClient.pay[":userOpHash"]
@@ -3142,7 +3148,7 @@ describe("ramp api", () => {
           { method: "eth_getUserOperationReceipt", params: [userOpHash] },
           { dedupe: true },
         );
-        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -3150,7 +3156,7 @@ describe("ramp api", () => {
       it("returns the refund of a payment whose lock is not found", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unknown lock
-        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi
           .spyOn(manteca, "getRefund")
           .mockResolvedValueOnce({ id: "refund", numberId: "100069658", amount: "2.449218", status: "PENDING" });
@@ -3163,16 +3169,18 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ status: "REFUNDING" });
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
-        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
       });
 
-      it("fails when the lock lookup fails", async () => {
+      it("fails when the synthetic lookup fails", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
-        vi.spyOn(manteca, "getPaymentLock").mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
-        const getSynthetic = vi.spyOn(manteca, "getSynthetic");
+        const getSynthetic = vi
+          .spyOn(manteca, "getSynthetic")
+          .mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getRefund = vi.spyOn(manteca, "getRefund");
 
         const response = await appClient.pay[":userOpHash"].$get(
@@ -3181,14 +3189,63 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(500);
-        expect(getSynthetic).not.toHaveBeenCalled();
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getPaymentLock).not.toHaveBeenCalled();
         expect(getRefund).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+      });
+
+      it("fails when the synthetic lookup after a missing lock fails", async () => {
+        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        const getSynthetic = vi
+          .spyOn(manteca, "getSynthetic")
+          .mockResolvedValueOnce(null)
+          .mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
+        const getRefund = vi.spyOn(manteca, "getRefund");
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+        expect(getRefund).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
+      });
+
+      it("fails when the lock lookup fails", async () => {
+        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        const getPaymentLock = vi
+          .spyOn(manteca, "getPaymentLock")
+          .mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
+        const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        const getRefund = vi.spyOn(manteca, "getRefund");
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(getSynthetic.mock.invocationCallOrder[0]).toBeLessThan(getPaymentLock.mock.invocationCallOrder[0] ?? 0);
+        expect(getRefund).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(captureEvent).not.toHaveBeenCalled();
       });
 
       it("fails when the refund lookup fails", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
-        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
 
         const response = await appClient.pay[":userOpHash"].$get(
@@ -3201,7 +3258,7 @@ describe("ramp api", () => {
 
       it("returns 404 for a payment not executed", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
-        vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
         const getRefund = vi.spyOn(manteca, "getRefund");
 
@@ -3212,6 +3269,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(404);
         await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
+        expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
         expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(getRefund).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
