@@ -40,6 +40,7 @@ export default define({
         "onesignal-api-key",
         "persona-api-key",
         "postgres-url",
+        "segment-write-key",
       ],
       shared: ["manteca-api-url", "persona-api-url", "redis-url"],
       signers: ["executor"],
