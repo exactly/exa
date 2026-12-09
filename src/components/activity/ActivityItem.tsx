@@ -22,6 +22,7 @@ import { Import } from "../../generated/icons/Import";
 import { ShoppingCart } from "../../generated/icons/ShoppingCart";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
 import isProcessing from "../../utils/isProcessing";
+import overcharge from "../../utils/overcharge";
 import Image from "../shared/Image";
 import Text from "../shared/Text";
 
@@ -51,6 +52,10 @@ export default function ActivityItem({
     t,
     i18n: { language },
   } = useTranslation();
+  const extra =
+    !declined && item.usdAmount > 0 && "markup" in item && item.markup
+      ? overcharge(item.usdAmount, item.markup, language)
+      : undefined;
   return (
     <XStack
       height={height}
@@ -88,7 +93,14 @@ export default function ActivityItem({
               secondary
               caption
               numberOfLines={1}
-              color={processing ? "interactiveOnBaseWarningSoft" : declined ? "uiErrorSecondary" : "uiNeutralSecondary"}
+              sensitive={!!extra && !processing}
+              color={
+                processing || extra
+                  ? "interactiveOnBaseWarningSoft"
+                  : declined
+                    ? "uiErrorSecondary"
+                    : "uiNeutralSecondary"
+              }
             >
               {declined
                 ? t("Payment failed")
@@ -96,17 +108,21 @@ export default function ActivityItem({
                   ? t("Refund")
                   : processing
                     ? t("Processing...")
-                    : (item.type === "card" || item.type === "panda") &&
-                      titleCase(
-                        [
-                          item.merchant.city,
-                          item.merchant.state,
-                          item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
-                        ]
-                          .filter((field) => field && field !== "null")
-                          .join(", ")
-                          .toLowerCase(),
-                      )}
+                    : extra
+                      ? extra.exact
+                        ? t("Likely {{extra}} extra", { extra: extra.low })
+                        : t("Likely {{low}} to {{high}} extra", { low: extra.low, high: extra.high })
+                      : (item.type === "card" || item.type === "panda") &&
+                        titleCase(
+                          [
+                            item.merchant.city,
+                            item.merchant.state,
+                            item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
+                          ]
+                            .filter((field) => field && field !== "null")
+                            .join(", ")
+                            .toLowerCase(),
+                        )}
               {item.type !== "card" &&
                 item.type !== "panda" &&
                 "timestamp" in item &&

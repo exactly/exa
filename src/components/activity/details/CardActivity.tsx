@@ -11,7 +11,9 @@ import TransactionDetails from "./TransactionDetails";
 import { ClockAlert } from "../../../generated/icons/ClockAlert";
 import { Import } from "../../../generated/icons/Import";
 import isProcessing from "../../../utils/isProcessing";
+import overcharge from "../../../utils/overcharge";
 import Image from "../../shared/Image";
+import InfoAlert from "../../shared/InfoAlert";
 import Text from "../../shared/Text";
 import CategoryIcon from "../CategoryIcon";
 
@@ -29,6 +31,10 @@ export default function CardActivity({
   } = useTranslation();
   const processing = country === "US" && isProcessing(item.timestamp);
   const refund = item.usdAmount < 0;
+  const extra =
+    item.usdAmount > 0 && "markup" in item && item.markup && !("status" in item && item.status === "declined")
+      ? overcharge(item.usdAmount, item.markup, language)
+      : undefined;
   return (
     <>
       <YStack gap="s7" paddingBottom="s9">
@@ -67,6 +73,23 @@ export default function CardActivity({
         </YStack>
       </YStack>
       <YStack gap="s7">
+        {extra && (
+          <InfoAlert
+            exiting={null}
+            variant="warning"
+            title={
+              extra.exact
+                ? t(
+                    "Looks like you paid about {{extra}} extra. The merchant charged this purchase in dollars at its own exchange rate. Next time the terminal asks, choose the local currency.",
+                    { extra: extra.low },
+                  )
+                : t(
+                    "Looks like you paid {{low}} to {{high}} extra. The merchant charged this purchase in dollars at its own exchange rate. Next time the terminal asks, choose the local currency.",
+                    { low: extra.low, high: extra.high },
+                  )
+            }
+          />
+        )}
         {item.type === "panda" ? (
           <>
             {item.operations.map((operation) => (
