@@ -6,7 +6,7 @@ import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, inWindow, name, type Job } from "./job";
+import { attempts, inWindow, name, summarize, type Job } from "./job";
 import {
   decodeNonceKey,
   entityOf,
@@ -91,9 +91,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
       if (await settled(await manteca.getSynthetic(userOpHash))) return;
       if (expireAt === undefined) {
+        const lock = await manteca.getPaymentLock(code);
         await job.updateData({
           ...job.data,
-          expireAt: await manteca.getPaymentLock(code).then((lock) => lock?.expireAt ?? new Date().toISOString()),
+          expireAt: lock?.expireAt ?? new Date().toISOString(),
+          ...(lock && { payment: summarize(lock) }),
         });
         return later("pay lock valid");
       }
@@ -181,6 +183,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             contexts: { refund: { account, userOpHash, amount: String(amount), min } },
           });
         } else {
+          const reason = job.data.rejected ?? (synthetic ? "synthetic cancelled" : ErrorCodes.EXPIRED_LOCK);
+          await job.updateData({ ...job.data, refundReason: reason });
           const withdraw = await manteca
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
@@ -258,7 +262,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
                 userOpHash,
                 amount: String(amount),
                 created: withdraw.created,
-                reason: synthetic ? "synthetic cancelled" : ErrorCodes.EXPIRED_LOCK,
+                reason,
                 withdraw: withdraw.id,
                 withdrawn: withdraw.amount,
               },

@@ -31,8 +31,10 @@ import {
   number,
   object,
   optional,
+  parse,
   picklist,
   pipe,
+  record,
   safeParse,
   string,
   transform,
@@ -68,7 +70,7 @@ import { eventTime, ramp } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { refunding } from "../workers/pay/job";
+import { describe, refunding, type Job } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
@@ -137,6 +139,7 @@ const Payload = variant("event", [
       network: nullish(string()),
       userExternalId: string(),
       status: picklist(WithdrawStatus),
+      updatedAt: optional(unknown()),
       userNumberId: string(),
       destination: Address,
     }),
@@ -155,6 +158,7 @@ const Payload = variant("event", [
         ),
       ),
       status: picklist(WithdrawStatus),
+      updatedAt: optional(unknown()),
     }),
   }),
   object({
@@ -166,6 +170,7 @@ const Payload = variant("event", [
       amount: string(),
       userExternalId: string(),
       status: picklist(WithdrawStatus),
+      updatedAt: optional(unknown()),
       userNumberId: string(),
       network: literal("BANK_TRANSFER"),
     }),
@@ -246,7 +251,23 @@ const Payload = variant("event", [
       externalId: optional(string()),
       status: SyntheticState,
       type: string(),
+      updatedAt: optional(unknown()),
       userExternalId: fallback(nullish(string()), null),
+      details: fallback(nullish(object({ refundedByRecipient: fallback(nullish(boolean()), null) })), null),
+      stages: fallback(
+        nullish(
+          record(
+            string(),
+            object({
+              stageType: fallback(nullish(string()), null),
+              internalRefund: fallback(nullish(boolean()), null),
+              errors: fallback(nullish(array(string())), null),
+              refundReason: fallback(nullish(string()), null),
+            }),
+          ),
+        ),
+        null,
+      ),
     }),
   }),
   object({
@@ -456,6 +477,34 @@ export default function hook({
             })),
         ]);
         if (operation && operation !== unavailable) setUser({ id: operation.sender });
+        trackPayment(
+          checks.get(c),
+          userOpHash,
+          (userId, properties) =>
+            segment.track({
+              userId,
+              event: "PayRefund",
+              messageId: v5(
+                `https://exact.ly/pay-refund/${payload.data.refundId ?? `${properties.id}/${payload.data.refundedAt}`}`,
+                v5.URL,
+              ),
+              timestamp: occurred(payload.data.refundedAt),
+              properties: {
+                ...properties,
+                amount: Number(payload.data.amount),
+                currency: payload.data.asset,
+                partial: payload.data.partial,
+                reason: payload.data.refundReason,
+                type: "merchant",
+                usdAmount:
+                  payload.data.amountToRefund !== undefined &&
+                  ["USD", "USDC", "USDT"].includes(payload.data.assetToRefund ?? "")
+                    ? Number(payload.data.amountToRefund)
+                    : undefined,
+              },
+            }),
+          operation && operation !== unavailable ? operation.sender : undefined,
+        );
         captureEvent({
           message: "MantecaPaymentRefund",
           level: "error",
@@ -480,7 +529,7 @@ export default function hook({
       }
 
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
-        const { userExternalId, ...details } = payload.data;
+        const { details: recipient, stages: phases, updatedAt, userExternalId, ...details } = payload.data;
         await identify(details.externalId);
         const isOfframp = details.externalId?.startsWith(offramp);
         if (isOfframp) {
@@ -488,6 +537,39 @@ export default function hook({
           if (account.success) setUser({ id: account.output });
         }
         captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } });
+        if (details.status === "COMPLETED") {
+          trackPayment(checks.get(c), details.externalId, (userId, properties) =>
+            segment.track({
+              userId,
+              event: "PayCompleted",
+              messageId: v5(`https://exact.ly/pay-completed/${properties.id}`, v5.URL),
+              timestamp: occurred(updatedAt),
+              properties,
+            }),
+          );
+        }
+        const steps = Object.values(phases ?? {});
+        if (
+          details.status === "CANCELLED" &&
+          !recipient?.refundedByRecipient &&
+          !steps.some(({ stageType, internalRefund }) => stageType === "REFUND" && internalRefund === false)
+        ) {
+          trackPayment(checks.get(c), details.externalId, (userId, properties) =>
+            segment.track({
+              userId,
+              event: "PayRejected",
+              messageId: v5(`https://exact.ly/pay-rejected/${properties.id}`, v5.URL),
+              timestamp: occurred(updatedAt),
+              properties: {
+                ...properties,
+                reason:
+                  steps.flatMap(({ errors }) => errors ?? []).at(-1) ??
+                  steps.find(({ refundReason }) => refundReason)?.refundReason ??
+                  undefined,
+              },
+            }),
+          );
+        }
         if (!isOfframp || details.status !== "CANCELLED") return c.json({ code: "ok" }, 200);
         const synthetic = await manteca.getRampSynthetic(details.id);
         const stages = Object.values(synthetic.stages);
@@ -566,6 +648,28 @@ export default function hook({
               },
             },
           });
+        }
+        if (payload.data.status === "EXECUTED") {
+          trackPayment(
+            checks.get(c),
+            payload.data.externalId.slice("refund-".length),
+            (userId, properties, { refundReason }) =>
+              segment.track({
+                userId,
+                event: "PayRefund",
+                messageId: v5(`https://exact.ly/pay-refund/${properties.id}/automatic`, v5.URL),
+                timestamp: occurred(payload.data.updatedAt),
+                properties: {
+                  ...properties,
+                  amount: undefined,
+                  currency: undefined,
+                  partial: false,
+                  reason: refundReason,
+                  type: "automatic",
+                  usdAmount: Number(payload.data.amount),
+                },
+              }),
+          );
         }
         return c.json({ code: "ok" }, 200);
       }
@@ -791,6 +895,31 @@ export default function hook({
     },
   );
   return { app, ready: Promise.resolve() };
+
+  function trackPayment(
+    check: ReturnType<typeof pay.getJob> | undefined,
+    externalId: string | undefined,
+    send: (
+      userId: Address,
+      properties: Extract<Parameters<typeof segment.track>[0], { event: "PayCompleted" }>["properties"],
+      data: Pick<Job, "refundReason">,
+    ) => void,
+    sender?: string,
+  ) {
+    const id = externalId?.toLowerCase();
+    if (!id || !isHash(id)) return;
+    Promise.resolve(check)
+      .then(async (job) => {
+        const account = job?.data.account ?? (sender && parse(Address, sender));
+        if (!account) return;
+        const credential = await database.query.credentials.findFirst({
+          columns: { source: true },
+          where: eq(credentials.account, account),
+        });
+        send(account, describe(id, credential?.source ?? null, job?.data.payment), job?.data ?? {});
+      })
+      .catch((error: unknown) => captureException(error, { level: "warning" }));
+  }
 }
 
 async function handleDepositDetected(
@@ -861,6 +990,11 @@ function rampDirection(asset: string): "offramp" | "onramp" {
     default:
       return "onramp";
   }
+}
+
+function occurred(value: unknown) {
+  const time = eventTime(value);
+  return time === undefined ? undefined : new Date(time);
 }
 
 async function identify(hash: string | undefined) {

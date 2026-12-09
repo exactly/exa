@@ -3,7 +3,7 @@ import { captureException } from "@sentry/node";
 
 import { business } from "@exactly/common/tenants";
 
-import type { Address } from "@exactly/common/validation";
+import type { Address, Hash } from "@exactly/common/validation";
 import type { Prettify } from "viem";
 
 export default function segment(key: string) {
@@ -74,6 +74,14 @@ export default function segment(key: string) {
             webhookId: string;
           };
         }
+      | { event: "PayCompleted"; messageId: string; properties: PayProperties; timestamp?: Date }
+      | {
+          event: "PayRefund";
+          messageId: string;
+          properties: PayProperties & { partial: boolean; reason?: string; type: "automatic" | "merchant" };
+          timestamp?: Date;
+        }
+      | { event: "PayRejected"; messageId: string; properties: PayProperties & { reason?: string }; timestamp?: Date }
       | { event: "RampAccount"; properties: { provider: "bridge" | "manteca"; source: null | string } }
       | {
           event: "TransactionAuthorized";
@@ -120,6 +128,14 @@ type MerchantProperties = {
   city?: null | string;
   country?: null | string;
   name: string;
+};
+
+type PayProperties = SourceProperty & {
+  amount?: number;
+  currency?: string;
+  id: Hash;
+  merchant: Partial<Pick<MerchantProperties, "country" | "name">>;
+  usdAmount?: number;
 };
 
 type SourceProperty = { source: null | string };

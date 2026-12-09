@@ -1336,7 +1336,10 @@ export async function pay(
       });
     }
     outcome(lock === null ? "expired" : "lock", code);
-    return { code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT };
+    return {
+      code: lock === null ? ErrorCodes.EXPIRED_LOCK : ErrorCodes.INVALID_PAYMENT,
+      cause: lock === null ? "expired" : "lock",
+    };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
   const payer = lock.sender;
@@ -1363,7 +1366,7 @@ export async function pay(
         },
       });
     }
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: ErrorCodes.INVALID_PAYMENT, cause: "payer" };
   }
   const { [entityOf(lock.paymentAsset)]: receivers } = settlements;
   if (!receivers) throw new Error(ErrorCodes.NOT_SUPPORTED_CURRENCY);
@@ -1389,7 +1392,7 @@ export async function pay(
         },
       });
     }
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: ErrorCodes.INVALID_PAYMENT, cause: "amount" };
   }
   return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
     if (
@@ -1412,7 +1415,7 @@ export async function pay(
       tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },
       contexts: { payment: { ...contexts.payment, code, status: error.status } },
     });
-    return { code: ErrorCodes.INVALID_PAYMENT };
+    return { code: ErrorCodes.INVALID_PAYMENT, cause: "rejected" };
   });
 }
 

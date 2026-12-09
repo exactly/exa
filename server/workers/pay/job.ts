@@ -1,8 +1,10 @@
-import { digits, is, object, pipe, string } from "valibot";
+import { digits, is, object, pipe, string, type InferOutput } from "valibot";
 import { parseUnits } from "viem";
 
-import type createManteca from "../../utils/ramps/manteca";
-import type { Address } from "@exactly/common/validation";
+import { PayCurrency } from "../../utils/ramps/manteca";
+
+import type { default as createManteca, PaymentLockResponse } from "../../utils/ramps/manteca";
+import type { Address, Hash } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
 
 export const name = "pay";
@@ -15,7 +17,10 @@ export type Job = {
   currency?: string;
   expireAt?: null | string;
   missing?: boolean;
+  payment?: { amount: string; currency: string; merchant?: string; usd: string };
   refunded?: boolean;
+  refundReason?: string;
+  rejected?: string;
   reported?: string[];
   sentryBaggage?: string;
   sentryTrace?: string;
@@ -27,6 +32,27 @@ export type Job = {
 
 export function inWindow(queued: number, timestamp: number) {
   return queued - timestamp * 1000 <= 24 * 60 * 60_000 && timestamp * 1000 >= Date.parse("2026-12-01T00:00:00Z");
+}
+
+export function summarize(lock: InferOutput<typeof PaymentLockResponse>) {
+  if (!is(PayCurrency, lock.paymentAsset)) return;
+  return {
+    amount: lock.paymentAssetAmount,
+    currency: lock.paymentAsset,
+    merchant: lock.paymentRecipientName,
+    usd: lock.paymentAgainstAmount,
+  };
+}
+
+export function describe(id: Hash, source: null | string, payment: Job["payment"]) {
+  return {
+    id,
+    source,
+    merchant: { name: payment?.merchant, country: payment && countries[payment.currency] },
+    amount: payment && Number(payment.amount),
+    currency: payment?.currency,
+    usdAmount: payment && Number(payment.usd),
+  };
 }
 
 export async function refunding(
@@ -42,3 +68,5 @@ export async function refunding(
   if (min === undefined) return "unavailable";
   return amount >= parseUnits(min, 6) ? "pending" : "none";
 }
+
+const countries: Partial<Record<string, string>> = { ARS: "AR", BRL: "BR" };

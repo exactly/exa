@@ -10,6 +10,7 @@ import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import createManteca from "../../utils/ramps/manteca";
 import secret from "../../utils/secret";
+import createSegment from "../../utils/segment";
 import { signer } from "../../utils/wallet";
 import createPay from "../../workers/pay/queue";
 import block from "../block";
@@ -32,15 +33,28 @@ supervise(
       createPersona(key, url),
     ),
     secret("redis-url", secrets).then((url) => new Redis(url)),
-  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis]) => {
+    secret("block-segment-write-key", secrets).then((key) => createSegment(key)),
+  ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis, segment]) => {
     const pay = createPay(redis);
-    const hook = block({ alchemy, blockKey, database, executor, manteca, onesignal, persona, checks: pay, redis });
+    const hook = block({
+      alchemy,
+      blockKey,
+      database,
+      executor,
+      manteca,
+      onesignal,
+      persona,
+      checks: pay,
+      redis,
+      segment,
+    });
     return own(
       { ...hook, ready: Promise.all([hook.ready, pay.ready()]) },
       () => database.$client.end(),
       () => kms.close(),
       () => pay.close().finally(() => redis.quit()),
       () => secrets.close(),
+      () => segment.close(),
     );
   }),
 );
