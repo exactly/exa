@@ -133,13 +133,6 @@ export default function bridge(key: string, url: string) {
     }).catch((error: unknown) => {
       if (error instanceof ServiceError && typeof error.cause === "string") {
         if (error.cause.includes("A customer with this email already exists")) {
-          withScope((scope) => {
-            scope.addEventProcessor(exceptionType("email already exists"));
-            captureException(error, {
-              level: "error",
-              fingerprint: ["{{ default }}", "email already exists"],
-            });
-          });
           throw new Error("email already exists", { cause: error });
         }
         if (error.cause.includes("invalid_parameters") && error.cause.includes("residential_address")) {
@@ -155,6 +148,16 @@ export default function bridge(key: string, url: string) {
       }
       throw error;
     });
+  }
+  async function claimCustomer(error: unknown, address: string, credentialId: string) {
+    if (!(error instanceof Error) || error.message !== "email already exists") throw error;
+    const { data } = await request(
+      object({ data: array(ListedCustomer) }),
+      `/customers?${String(new URLSearchParams({ email: address }))}`,
+    );
+    const customer = data.find((candidate) => candidate.client_reference_id === credentialId);
+    if (!customer) throw error;
+    return customer;
   }
   async function createExternalAccount(
     customer: InferOutput<typeof CustomerResponse>,
@@ -1421,7 +1424,7 @@ export default function bridge(key: string, url: string) {
             type: "business",
           },
           crypto.randomUUID(),
-        );
+        ).catch((error: unknown) => claimCustomer(error, profile["primary-contact-email"], params.credentialId));
         await database
           .update(credentials)
           .set({ bridgeId: customer.id })
@@ -1532,6 +1535,7 @@ export default function bridge(key: string, url: string) {
         const customer = await createCustomer(
           {
             type: "individual",
+            client_reference_id: params.credentialId,
             first_name: personaAccount.attributes.fields.name.value.first.value,
             last_name: personaAccount.attributes.fields.name.value.last.value,
             transliterated_first_name: romanizedName?.first,
@@ -1561,6 +1565,8 @@ export default function bridge(key: string, url: string) {
             identifying_information: identifyingInformation,
           },
           idempotencyKey,
+        ).catch((error: unknown) =>
+          claimCustomer(error, personaAccount.attributes["email-address"], params.credentialId),
         );
         await database
           .update(credentials)
@@ -2022,6 +2028,7 @@ const TIN = object({
 const CreateCustomer = variant("type", [
   object({
     type: literal("individual"),
+    client_reference_id: string(),
     first_name: string(),
     middle_name: optional(string()),
     last_name: string(),
@@ -2065,6 +2072,8 @@ const CreateCustomer = variant("type", [
 ]);
 
 const NewCustomer = object({ status: picklist(customerStatuses), id: string() });
+
+const ListedCustomer = object({ id: string(), client_reference_id: nullish(string()) });
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const CreateVirtualAccount = object({

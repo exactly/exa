@@ -186,10 +186,6 @@ describe("bridge utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(409, "A customer with this email already exists"));
 
       await expect(create()).rejects.toThrow("email already exists");
-      expect(captureException).toHaveBeenLastCalledWith(
-        expect.objectContaining({ message: "A customer with this email already exists" }),
-        expect.objectContaining({ level: "error" }),
-      );
     });
 
     it("throws invalid address when residential_address is invalid", async () => {
@@ -261,6 +257,46 @@ describe("bridge utils", () => {
       await expect(
         database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
       ).resolves.toStrictEqual({ bridgeId: "customer-1" });
+    });
+
+    it.each([
+      ["claims the customer the credential created", "cred-1", "customer-1"],
+      ["keeps the conflict when another credential created the customer", "cred-2", undefined],
+    ])("%s when the email exists", async (_name, reference, claimed) => {
+      vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(businessInquiry);
+      vi.mocked(captureException).mockClear();
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchError(400, '{"message":"A customer with this email already exists"}'))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [
+              { id: "customer-1", email: "business@example.com", type: "business", client_reference_id: reference },
+            ],
+          }),
+        );
+
+      const onboarding = bridge.onboarding({
+        accountType: "business",
+        acceptedTermsId: "agreement-1",
+        credentialId: "cred-1",
+        customerId: null,
+      });
+      await expect(
+        onboarding.then(
+          () => "claimed",
+          (error: unknown) => (error instanceof Error ? error.message : error),
+        ),
+      ).resolves.toBe(claimed ? "claimed" : "email already exists");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        "https://bridge.test/customers?email=business%40example.com",
+        expect.objectContaining({ method: "GET" }),
+      );
+      await expect(
+        database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+      ).resolves.toStrictEqual({ bridgeId: claimed ?? null });
     });
 
     it("trims a padded required field", async () => {
@@ -4164,7 +4200,8 @@ describe("bridge utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(blobResponse())
         .mockResolvedValueOnce(blobResponse())
-        .mockResolvedValueOnce(fetchError(400, '{"message":"A customer with this email already exists"}'));
+        .mockResolvedValueOnce(fetchError(400, '{"message":"A customer with this email already exists"}'))
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
 
       await expect(
         bridge.onboarding({
@@ -4174,7 +4211,83 @@ describe("bridge utils", () => {
           acceptedTermsId: "terms-1",
         }),
       ).rejects.toThrow("email already exists");
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps a non-error rejection from customer creation", async () => {
+      const { bridgeId } = (await database.query.credentials.findFirst({
+        columns: { bridgeId: true },
+        where: eq(credentials.id, "cred-1"),
+      })) ?? { bridgeId: null };
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(blobResponse())
+        .mockRejectedValueOnce("offline");
+
+      await expect(
+        bridge.onboarding({
+          accountType: "consumer",
+          credentialId: "cred-1",
+          customerId: null,
+          acceptedTermsId: "terms-1",
+        }),
+      ).rejects.toBe("offline");
       expect(fetchSpy).toHaveBeenCalledTimes(3);
+      await expect(
+        database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+      ).resolves.toStrictEqual({ bridgeId });
+    });
+
+    it.each([
+      ["claims the customer the credential created", "cred-1", "orphan-1"],
+      ["keeps the conflict when the customer has no credential", null, undefined],
+      ["keeps the conflict when another credential created the customer", "cred-2", undefined],
+    ])("%s when the email exists", async (_name, reference, claimed) => {
+      const { bridgeId } = (await database.query.credentials.findFirst({
+        columns: { bridgeId: true },
+        where: eq(credentials.id, "cred-1"),
+      })) ?? { bridgeId: null };
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
+      vi.mocked(captureException).mockClear();
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(fetchError(400, '{"message":"A customer with this email already exists"}'))
+        .mockResolvedValueOnce(
+          fetchResponse({
+            count: 1,
+            data: [{ id: "orphan-1", email: "test@example.com", type: "individual", client_reference_id: reference }],
+          }),
+        );
+      try {
+        const onboarding = bridge.onboarding({
+          accountType: "consumer",
+          credentialId: "cred-1",
+          customerId: null,
+          acceptedTermsId: "terms-1",
+        });
+        await expect(
+          onboarding.then(
+            () => "claimed",
+            (error: unknown) => (error instanceof Error ? error.message : error),
+          ),
+        ).resolves.toBe(claimed ? "claimed" : "email already exists");
+        expect(captureException).not.toHaveBeenCalled();
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          "https://bridge.test/customers?email=test%40example.com",
+          expect.objectContaining({ method: "GET" }),
+        );
+        await expect(
+          database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+        ).resolves.toStrictEqual({ bridgeId: claimed ?? bridgeId });
+      } finally {
+        await database.update(credentials).set({ bridgeId }).where(eq(credentials.id, "cred-1"));
+      }
     });
 
     it("rejects duplicate bridgeId on customer creation", async () => {
@@ -7380,6 +7493,7 @@ function blobResponse() {
 
 const createCustomerPayload = {
   type: "individual" as const,
+  client_reference_id: "cred-1",
   first_name: "John",
   last_name: "Doe",
   email: "john@example.com",
