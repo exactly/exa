@@ -34,7 +34,6 @@ export default define({
     },
     block: {
       secrets: [
-        "alchemy-block-key",
         "alchemy-webhooks-key",
         "manteca-api-key",
         "onesignal-api-key",
