@@ -143,4 +143,9 @@ appId: ${APP_ID ?? "app.exactly"}
           env: { credentialId: "${output.credential}" }
 - tapOn: Home
 - assertNotVisible: Getting Started
-- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- runFlow:
+    when: { true: "${maestro.platform != 'web'}" }
+    commands: [{ tapOn: { text: Close, above: Invest in companies you know } }]
+- runFlow:
+    when: { platform: web }
+    commands: [{ tapOn: { id: Close, above: Invest in companies you know } }]
