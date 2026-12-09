@@ -447,17 +447,12 @@ function LimitPaginator({
     maximumFractionDigits: 2,
   });
   return (
-    <View
-      height="s8"
-      overflow="hidden"
-      marginVertical="s4"
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-    >
+    <View height="s10" overflow="hidden" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       {width > 0 && (
         <XStack width={width * 2} x={mode > 0 ? -width : 0} transition={{ preset: "default", properties: "transform" }}>
           <XStack
             width={width}
-            height="s8"
+            height="s10"
             alignItems="center"
             gap="s3"
             paddingHorizontal="s4"
@@ -483,7 +478,7 @@ function LimitPaginator({
           </XStack>
           <XStack
             width={width}
-            height="s8"
+            height="s10"
             alignItems="center"
             gap="s3"
             paddingHorizontal="s4"
