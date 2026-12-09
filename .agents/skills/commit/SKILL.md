@@ -305,7 +305,7 @@ when the developer reviews before committing, present the options using whatever
 - **question text**: only if at least one option label ends with `*`, append `(* may display as two emojis — it's one)` to the question. if no option has `*`, do NOT include this footnote
 - **scannable formatting** — one option per line, consistent alignment, no walls of text. the developer should be able to scan all options in under 5 seconds
 
-the developer picks 1 or 2 gitmojis. **wait for their response.**
+when the developer reviews before committing, they pick 1 or 2 gitmojis. **wait for their response.**
 
 ### message
 
