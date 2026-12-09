@@ -69,6 +69,32 @@ describe("decline reasons", () => {
   });
 });
 
+describe("markup", () => {
+  const measured = { low: 0.133, high: 0.133 };
+  const unknown = { low: 0.029, high: 0.179 };
+  it.each([
+    [{ authorizationMethod: "00", localCurrency: "usd", merchantCountry: "BR" }, measured],
+    [{ authorizationMethod: "04", localCurrency: "usd", merchantCountry: "BR" }, measured],
+    [
+      { authorizationMethod: "Normal presentment", localCurrency: "USD", merchantCountry: "es" },
+      { low: 0.039, high: 0.039 },
+    ],
+    [
+      { authorizationMethod: "Electronic Cash Register interface", localCurrency: "usd", merchantCountry: "IT" },
+      unknown,
+    ],
+    [{ authorizationMethod: "00", localCurrency: "brl", merchantCountry: "BR" }, undefined],
+    [{ authorizationMethod: "00", localCurrency: "usd", merchantCountry: "UY" }, undefined],
+    [{ authorizationMethod: "59", localCurrency: "usd", merchantCountry: "BR" }, undefined],
+    [{ localCurrency: "usd", merchantCountry: "BR" }, undefined],
+    [{ authorizationMethod: "00", localCurrency: "usd", merchantCountry: null }, undefined],
+    [{ authorizationMethod: "00", localCurrency: "usd", merchantCountry: "US" }, undefined],
+    [{ authorizationMethod: "00", localCurrency: "usd", merchantCountry: "ec" }, undefined],
+  ])("returns %o as %o", (spend, expected) => {
+    expect(Panda.markup(spend)).toStrictEqual(expected);
+  });
+});
+
 describe("panda request", () => {
   afterEach(() => vi.clearAllMocks());
 

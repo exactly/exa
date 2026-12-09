@@ -75,6 +75,7 @@ import {
   declineMutex,
   E_DECLINED,
   getMutex,
+  markup,
   Payload,
   signIssuerOp,
   TransactionPayload,
@@ -915,15 +916,34 @@ export default function hook({
                   payload.body.spend.amount > 0 &&
                   !payload.body.spend.authorizedAmount) // force capture
               ) {
+                const charged = markup(payload.body.spend);
+                const price = (rate: number) => payload.body.spend.amount / (1 + rate) / 100;
                 onesignal
                   .sendPushNotification({
                     userId: account,
-                    headings: t("Card purchase"),
-                    contents: t("{{amount}} at {{merchantName}}. Paid in {{count}} installments", {
-                      count: authorized.mode,
-                      amount: f(payload.body.spend.localAmount / 100, payload.body.spend.localCurrency),
-                      merchantName: payload.body.spend.merchantName.trim(),
-                    }),
+                    headings: charged
+                      ? charged.low === charged.high
+                        ? t("You paid about {{extra}} extra", {
+                            extra: f(payload.body.spend.amount / 100 - price(charged.low), "USD"),
+                          })
+                        : t("You paid {{low}} to {{high}} extra", {
+                            low: f(payload.body.spend.amount / 100 - price(charged.low), "USD"),
+                            high: f(payload.body.spend.amount / 100 - price(charged.high), "USD"),
+                          })
+                      : t("Card purchase"),
+                    contents: t(
+                      charged
+                        ? charged.low === charged.high
+                          ? "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about {{price}}"
+                          : "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less"
+                        : "{{amount}} at {{merchantName}}. Paid in {{count}} installments",
+                      {
+                        count: authorized.mode,
+                        amount: f(payload.body.spend.localAmount / 100, payload.body.spend.localCurrency),
+                        merchantName: payload.body.spend.merchantName.trim(),
+                        price: charged && f(price(charged.low), "USD"),
+                      },
+                    ),
                     idempotencyKey: v5(`https://exact.ly/card-purchase/${payload.id}`, v5.URL),
                     topic: `card-purchase/${payload.body.id}`,
                   })

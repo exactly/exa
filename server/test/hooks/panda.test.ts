@@ -2221,6 +2221,73 @@ describe("card operations", () => {
         });
       });
 
+      it.each([
+        [
+          "BR",
+          t("You paid about {{extra}} extra", { extra: f(9 - 9 / 1.133, "USD") }),
+          "You paid about $1.06 extra",
+          t(
+            "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about {{price}}",
+            { count: 0, amount: f(9, "USD"), merchantName: "99999", price: f(9 / 1.133, "USD") },
+          ),
+          "$9.00 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about $7.94",
+        ],
+        [
+          "IT",
+          t("You paid {{low}} to {{high}} extra", { low: f(9 - 9 / 1.029, "USD"), high: f(9 - 9 / 1.179, "USD") }),
+          "You paid $0.25 to $1.37 extra",
+          t(
+            "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less",
+            { count: 0, amount: f(9, "USD"), merchantName: "99999", price: undefined },
+          ),
+          "$9.00 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less",
+        ],
+      ])("warns when a merchant in %s charges in dollars", async (country, headings, heading, contents, content) => {
+        // @ts-expect-error mock implementation
+        vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
+          await args[2]?.onHash?.(zeroHash as Hash);
+        });
+        const cardId = `converted-notify-${country}`;
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                cardId,
+                authorizationMethod: "Normal presentment",
+                merchantCountry: country,
+              },
+            },
+          },
+        });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        expect(transaction?.payload).toMatchObject({
+          bodies: [{ body: { spend: { authorizationMethod: "Normal presentment", merchantCountry: country } } }],
+        });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          headings,
+          contents,
+          idempotencyKey: v5(`https://exact.ly/card-purchase/${authorization.json.id}`, v5.URL),
+          topic: `card-purchase/${cardId}`,
+        });
+        expect(sendPushNotificationMock.mock.calls[0]?.[0].headings.en).toBe(heading);
+        expect(sendPushNotificationMock.mock.calls[0]?.[0].contents.en).toBe(content);
+      });
+
       it("captures card purchase notification errors", async () => {
         const error = new Error("push failed");
         sendPushNotificationMock.mockRejectedValueOnce(error);

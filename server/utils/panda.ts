@@ -844,6 +844,60 @@ export function declineMessage(reason?: null | string) {
     : undefined;
 }
 
+export function markup(spend: {
+  authorizationMethod?: null | string;
+  localCurrency: string;
+  merchantCountry?: null | string;
+}) {
+  if (
+    spend.localCurrency.toLowerCase() !== "usd" ||
+    !presentments.has(spend.authorizationMethod ?? "") ||
+    !spend.merchantCountry
+  )
+    return;
+  const country = spend.merchantCountry.toUpperCase();
+  if (usdCountries.has(country)) return;
+  return markups.get(country) ?? { low: 0.029, high: 0.179 };
+}
+
+const markups = new Map([
+  ["BR", { low: 0.133, high: 0.133 }],
+  ["ES", { low: 0.039, high: 0.039 }],
+]);
+
+const presentments = new Set(["00", "04", "Electronic Cash Register interface", "Normal presentment"]);
+
+const usdCountries = new Set([
+  "AS",
+  "AW",
+  "BQ",
+  "CL",
+  "CR",
+  "CW",
+  "DO",
+  "EC",
+  "FM",
+  "GU",
+  "IO",
+  "KH",
+  "LR",
+  "MH",
+  "MP",
+  "PA",
+  "PE",
+  "PR",
+  "PW",
+  "SV",
+  "TC",
+  "TL",
+  "UM",
+  "US",
+  "UY",
+  "VG",
+  "VI",
+  "ZW",
+]);
+
 // TODO remove code below
 export function signIssuerOp(
   { account, amount, timestamp }: { account: Address; amount: bigint; timestamp: number },
