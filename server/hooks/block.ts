@@ -74,13 +74,14 @@ import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
-import { checkDelay } from "../workers/pay/job";
+import { checkDelay, describe, summarize } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
 import type createOnesignal from "../utils/onesignal";
 import type createPersona from "../utils/persona";
 import type createManteca from "../utils/ramps/manteca";
+import type createSegment from "../utils/segment";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -99,6 +100,7 @@ export default function hook({
   persona,
   checks,
   redis,
+  segment,
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   blockKey?: string;
@@ -110,6 +112,7 @@ export default function hook({
   onesignal: ReturnType<typeof createOnesignal>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
+  segment: ReturnType<typeof createSegment>;
 }) {
   const wallet = createWallet(executor);
   const mutexes = new Map<Address, Mutex>();
@@ -356,7 +359,7 @@ export default function hook({
                   const sender = v.parse(Address, args.sender);
                   const credential = await database.query.credentials.findFirst({
                     where: eq(credentials.account, sender),
-                    columns: { id: true },
+                    columns: { id: true, source: true },
                   });
                   if (!credential) continue;
                   payers.add(args.sender);
@@ -424,6 +427,7 @@ export default function hook({
                                 ...(lock.status === "fulfilled" && {
                                   expireAt: lock.value?.expireAt ?? null,
                                   lockedAt: lock.value?.creationTime,
+                                  ...(lock.value && { payment: summarize(lock.value) }),
                                 }),
                                 ...(refundCurrencies.some((asset) => settlements?.[entityOf(asset)]) && {
                                   amount: String(
@@ -557,11 +561,39 @@ export default function hook({
                             }),
                           )
                           .then(async (result) => {
-                            if (!("id" in result)) return;
+                            if (!("id" in result)) {
+                              if (!("cause" in result)) return;
+                              const current = lock?.status === "fulfilled" ? lock.value : undefined;
+                              const job = await checks.getJob(args.userOpHash);
+                              const payment = job?.data.payment ?? (current ? summarize(current) : undefined);
+                              if (job && !job.data.rejected) {
+                                await job.updateData({
+                                  ...job.data,
+                                  ...(payment && { payment }),
+                                  rejected: result.cause,
+                                });
+                              }
+                              segment.track({
+                                userId: sender,
+                                event: "PayRejected",
+                                messageId: v5(`https://exact.ly/pay-rejected/${args.userOpHash}`, v5.URL),
+                                timestamp: new Date(timestamp * 1000),
+                                properties: {
+                                  ...describe(args.userOpHash, credential.source, payment),
+                                  reason: job?.data.rejected ?? result.cause,
+                                },
+                              });
+                              return;
+                            }
                             span.setAttributes({ "pay.outcome": "executed", "pay.synthetic": result.id });
                             logger.info("pay executed", { "pay.code": code, "pay.userOpHash": args.userOpHash });
+                            const current = lock?.status === "fulfilled" ? lock.value : undefined;
                             const job = await checks.getJob(args.userOpHash);
-                            await job?.updateData({ ...job.data, synthetic: result.id });
+                            await job?.updateData({
+                              ...job.data,
+                              ...(!job.data.payment && current && { payment: summarize(current) }),
+                              synthetic: result.id,
+                            });
                             await record({ synthetic: result.id }).catch(report);
                           })
                           .catch((error: unknown) => {

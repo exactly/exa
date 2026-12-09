@@ -139,6 +139,7 @@ describe("hook bin", () => {
         checks: queue,
         persona,
         redis: expect.any(Redis) as Redis,
+        segment,
       },
       load: () => import("../../hooks/bin/block"),
       name: "block",
@@ -152,6 +153,7 @@ describe("hook bin", () => {
         "block-persona-api-key",
         "persona-api-url",
         "redis-url",
+        "block-segment-write-key",
       ],
     },
     {

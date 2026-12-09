@@ -16,7 +16,7 @@ import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, inWindow, name, type Job } from "./job";
+import { attempts, inWindow, name, summarize, type Job } from "./job";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
 import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
@@ -134,6 +134,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           ...job.data,
           expireAt: lock?.expireAt ?? new Date().toISOString(),
           ...(lock && { lockedAt: lock.creationTime }),
+          ...(lock && { payment: summarize(lock) }),
         });
         return later("pay lock valid");
       }
@@ -211,6 +212,14 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
       if (currency && amount > 0n) {
         if (inWindow(job.timestamp, timestamp)) {
+          const reason = job.data.rejected ?? (synthetic ? "synthetic cancelled" : "expired");
+          await job.updateData({ ...job.data, refundReason: reason }).catch((error: unknown) => {
+            captureException(new Error("pay refund reason not saved", { cause: error }), {
+              level: "warning",
+              fingerprint: ["pay-refund-reason-not-saved"],
+              contexts: { refund: { account, userOpHash, reason } },
+            });
+          });
           const withdraw = await manteca
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
@@ -288,7 +297,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
                 userOpHash,
                 amount: String(amount),
                 created: withdraw.created,
-                reason: synthetic ? "synthetic cancelled" : "expired lock",
+                reason,
                 withdraw: withdraw.id,
                 withdrawn: withdraw.amount,
               },
