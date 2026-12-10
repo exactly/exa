@@ -19,8 +19,9 @@ import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { v5 } from "uuid";
-import { hexToBytes, keccak256, padHex, toBytes, zeroAddress, zeroHash, type Hex } from "viem";
+import { hexToBytes, keccak256, numberToHex, padHex, toBytes, zeroAddress, zeroHash, type Hash, type Hex } from "viem";
 import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -615,7 +616,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(ended.map((span) => spanToJSON(span).description)).not.toContain("pay webhook");
       expect(logger.info).not.toHaveBeenCalledWith("pay webhook", expect.anything());
-      expect(captureException).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("redis down"), { level: "warning" });
     });
 
     it("handles a webhook of a payment without a check outside any payment trace", async () => {
@@ -2823,6 +2824,330 @@ describe("manteca hook", () => {
         expect(sardineCustomer).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("when a pay is tracked", () => {
+    const payer = deriveAddress(factory, { x: padHex("0x5e9"), y: zeroHash });
+    const payment = { amount: "4128.09", currency: "ARS" as const, merchant: "Ricardo Fort", usd: "5.92562980" };
+    const at = "2026-11-11T14:16:04.288-03:00";
+    let count = 0;
+    let id: Hash;
+
+    beforeAll(async () => {
+      await database.insert(credentials).values({
+        id: "manteca-pay",
+        publicKey: new Uint8Array(hexToBytes(payer)),
+        account: payer,
+        factory,
+        source: "pay-source",
+      });
+    });
+
+    beforeEach(() => {
+      count += 1;
+      id = padHex(numberToHex(0x5e_90_00 + count), { size: 32 });
+      vi.spyOn(segment, "track").mockReturnValue();
+      vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+    });
+
+    afterEach(() =>
+      Promise.all([
+        pay.getJob(id).then((job) => job?.remove()),
+        database.delete(transactions).where(eq(transactions.id, id)),
+      ]),
+    );
+
+    const methodNotFound: unknown = expect.objectContaining({ name: "MethodNotFoundRpcError" });
+    const expectSilence = () => expect(captureException).not.toHaveBeenCalled();
+    const expectUnbundled = () =>
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+
+    const record = () =>
+      database
+        .insert(transactions)
+        .values({ id, credentialId: "manteca-pay", hashes: [id], payload: { type: "pay", bodies: [] } });
+
+    async function enqueue(data?: Partial<Parameters<typeof pay.enqueue>[0]>) {
+      await record();
+      return pay.enqueue({ account: payer, code: "code", timestamp: 0, payment, ...data }, id, 3_600_000);
+    }
+
+    const synthetic = (data: object) => ({
+      event: "SYNTHETIC_STATUS_UPDATE",
+      data: { id: "synthetic", externalId: id, status: "COMPLETED", type: "QR3_PAYMENT", updatedAt: at, ...data },
+    });
+
+    const withdraw = (data: object) => ({
+      event: "WITHDRAW_STATUS_UPDATE",
+      data: {
+        id: "withdraw",
+        externalId: `refund-${id}`,
+        asset: "USDC",
+        amount: "5.925629",
+        userExternalId: "Exactly-argentina",
+        userNumberId: "100114168",
+        destination: payer,
+        status: "EXECUTED",
+        updatedAt: at,
+        ...data,
+      },
+    });
+
+    const refund = (data: object) => ({
+      event: "PAYMENT_REFUND",
+      data: {
+        amount: "1000.00",
+        amountToRefund: "1.43",
+        asset: "ARS",
+        assetToRefund: "USDT",
+        partial: true,
+        paymentExternalId: id,
+        paymentNumberId: "70516",
+        refundReason: "User initiated refund",
+        refundedAt: at,
+        userId: "6adff39f0ee31861fc20cdaf",
+        userNumberId: "100114168",
+        ...data,
+      },
+    });
+
+    const properties = () => ({
+      id,
+      source: "pay-source",
+      merchant: { name: "Ricardo Fort", country: "AR" },
+      amount: 4128.09,
+      currency: "ARS",
+      usdAmount: 5.925_629_8,
+    });
+
+    function expectTracked(event: string, path: string, expected: object) {
+      return vi.waitFor(() =>
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: payer,
+          event,
+          messageId: messageId(path),
+          timestamp: new Date(at),
+          properties: expected,
+        }),
+      );
+    }
+
+    it("tracks a completed payment", async () => {
+      await enqueue();
+      await post(synthetic({ externalId: `0x${id.slice(2).toUpperCase()}` }));
+
+      await expectTracked("PayCompleted", `pay-completed/${id}`, properties());
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+    });
+
+    it("takes the country from the currency", async () => {
+      await enqueue({ payment: { ...payment, currency: "BRL" } });
+      await post(synthetic({}));
+
+      await expectTracked("PayCompleted", `pay-completed/${id}`, {
+        ...properties(),
+        currency: "BRL",
+        merchant: { name: "Ricardo Fort", country: "BR" },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+    });
+
+    it("tracks a payment whose job has no lock data nor a known credential", async () => {
+      const unknown = deriveAddress(factory, { x: padHex("0x5ea"), y: zeroHash });
+      await enqueue({ account: unknown, payment: undefined });
+      await post(synthetic({ updatedAt: undefined }));
+
+      await vi.waitFor(() =>
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: unknown,
+          event: "PayCompleted",
+          messageId: messageId(`pay-completed/${id}`),
+          properties: { id, source: null, merchant: {} },
+        }),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+    });
+
+    it.each([
+      [
+        "the error of the failed stage",
+        {
+          "1": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+          "2": { stageType: "REFUND", internalRefund: true, refundReason: "Refund" },
+        },
+        "P4: Payment blocked by receiver",
+      ],
+      ["the refund reason", { "1": { stageType: "ORDER" }, "2": { refundReason: "Refund" } }, "Refund"],
+      ["no reason", undefined, undefined],
+    ])("tracks a rejected payment with %s", async (_, stages, reason) => {
+      await enqueue();
+      await post(synthetic({ status: "CANCELLED", stages }));
+
+      await expectTracked("PayRejected", `pay-rejected/${id}`, { ...properties(), reason });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+    });
+
+    it.each([
+      ["a cancelled synthetic", { refundReason: "synthetic cancelled" }, "synthetic cancelled"],
+      ["an expired lock", { refundReason: "expired" }, "expired"],
+      ["a job without a reason", {}, undefined],
+    ])("tracks an executed automatic refund of %s", async (_, data, reason) => {
+      await enqueue(data);
+      await post(withdraw({}));
+
+      await expectTracked("PayRefund", `pay-refund/${id}/automatic`, {
+        ...properties(),
+        amount: undefined,
+        currency: undefined,
+        partial: false,
+        reason,
+        type: "automatic",
+        usdAmount: 5.925_629,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["", {}, 1.43, (): string => `pay-refund/${id}/2026-11-11T14:16:04.288-03:00`],
+      [" with a refund id", { refundId: "AAA:refund:1000.00" }, 1.43, (): string => "pay-refund/AAA:refund:1000.00"],
+      [
+        " without the amount in usd",
+        { amountToRefund: undefined },
+        undefined,
+        (): string => `pay-refund/${id}/2026-11-11T14:16:04.288-03:00`,
+      ],
+      [
+        " without the asset to refund",
+        { assetToRefund: undefined },
+        undefined,
+        (): string => `pay-refund/${id}/2026-11-11T14:16:04.288-03:00`,
+      ],
+      [
+        " in an asset other than the dollar",
+        { assetToRefund: "ARS" },
+        undefined,
+        (): string => `pay-refund/${id}/2026-11-11T14:16:04.288-03:00`,
+      ],
+    ])("tracks a merchant refund%s", async (_, data, usdAmount, path) => {
+      await enqueue();
+      await post(refund(data));
+
+      await expectTracked("PayRefund", path(), {
+        ...properties(),
+        amount: 1000,
+        partial: true,
+        reason: "User initiated refund",
+        type: "merchant",
+        usdAmount,
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+    });
+
+    it("tracks a merchant refund without a payment job", async () => {
+      vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(payer));
+      await post(refund({}));
+
+      await expectTracked("PayRefund", `pay-refund/${id}/${at}`, {
+        id,
+        source: "pay-source",
+        merchant: {},
+        amount: 1000,
+        currency: "ARS",
+        partial: true,
+        reason: "User initiated refund",
+        type: "merchant",
+        usdAmount: 1.43,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "synthetic",
+        () => synthetic({}),
+        () =>
+          expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+            [methodNotFound, { level: "warning" }],
+            [
+              new Error("pay transaction not found"),
+              {
+                level: "warning",
+                tags: { userOpHash: id },
+                contexts: { synthetic: { userOpHash: id, status: "COMPLETED" } },
+              },
+            ],
+          ]),
+      ],
+      [
+        "refund withdraw",
+        () => withdraw({}),
+        () =>
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
+            level: "warning",
+            tags: { userOpHash: id },
+            contexts: { refund: { userOpHash: id, refund: "EXECUTED", withdraw: "withdraw", amount: "5.925629" } },
+          }),
+      ],
+      ["merchant refund", () => refund({}), expectUnbundled],
+    ])("doesn't track a %s without a payment job nor an operation", async (_, payload, expectCaptures) => {
+      const getJob = vi.spyOn(pay, "getJob");
+      const findCredential = vi.spyOn(database.query.credentials, "findFirst");
+      await post(payload());
+
+      await Promise.all(getJob.mock.results.map(({ value }) => value as Promise<unknown>));
+      await setImmediate();
+      expect(findCredential).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(getJob).toHaveBeenCalledWith(id);
+      expectCaptures();
+    });
+
+    it.each([
+      ["a running synthetic", () => synthetic({ status: "ACTIVE" }), expectUnbundled],
+      ["an offramp synthetic", () => synthetic({ externalId: `offramp-${id}` }), expectSilence],
+      ["a synthetic without an external id", () => synthetic({ externalId: undefined }), expectSilence],
+      ["a pending refund", () => withdraw({ status: "PENDING" }), expectSilence],
+      ["a manual refund", () => withdraw({ externalId: `refund-${id}-manual` }), expectSilence],
+      ["a top up", () => withdraw({ externalId: `topup-${id}` }), expectSilence],
+      [
+        "a merchant refunded synthetic",
+        () => synthetic({ status: "CANCELLED", stages: refundedSynthetic.stages }),
+        expectUnbundled,
+      ],
+      [
+        "a cancelled synthetic refunded by the recipient without stages",
+        () => synthetic({ status: "CANCELLED", details: refundedSynthetic.details }),
+        expectUnbundled,
+      ],
+    ])("doesn't track %s", async (_, payload, expectCaptures) => {
+      const getJob = vi.spyOn(pay, "getJob");
+      const findCredential = vi.spyOn(database.query.credentials, "findFirst");
+      await enqueue();
+      await post(payload());
+
+      await Promise.all(getJob.mock.results.map(({ value }) => value as Promise<unknown>));
+      await setImmediate();
+      expect(findCredential).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expectCaptures();
+    });
+
+    it("answers when the job lookup fails", async () => {
+      await record();
+      await redis.set(`bull:pay:${id}`, "corrupt");
+      await post(synthetic({}));
+
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
+      expect(captureException).toHaveBeenNthCalledWith(1, methodNotFound, { level: "warning" });
+      expect(captureException).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ message: expect.stringContaining("WRONGTYPE") as unknown }), // cspell:ignore WRONGTYPE
+        { level: "warning" },
+      );
+      expect(segment.track).not.toHaveBeenCalled();
+      await redis.del(`bull:pay:${id}`);
     });
   });
 
@@ -5279,6 +5604,10 @@ function interceptJobRead(id: string, intercept: (read: () => Promise<unknown>) 
     }).catch((error: unknown) => command.reject(error as Error));
     return command.promise;
   });
+}
+
+function messageId(path: string) {
+  return v5(`https://exact.ly/${path}`, v5.URL);
 }
 
 function unknownStatus(status: unknown, fingerprint: string) {
