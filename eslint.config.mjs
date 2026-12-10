@@ -42,6 +42,11 @@ export default defineConfig([
         "error",
         {
           selector:
+            ':matches(ExpressionStatement, VariableDeclarator) > CallExpression[callee.property.name="catch"] > ArrowFunctionExpression:matches([body.type="Identifier"][body.name="undefined"], [body.type="Literal"], [body.type="ObjectExpression"][body.properties.length=0])',
+          message: "Await work started early where its result is read, or report its errors, instead of silencing it.",
+        },
+        {
+          selector:
             'Property[key.name="gcTime"]:not([value.type="ConditionalExpression"]):not([value.name="Infinity"]):not([value.value=0])',
           message: "`gcTime` must be `Infinity` or `isServer ? Infinity : <ms>`.",
         },

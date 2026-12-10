@@ -22,7 +22,7 @@ export default function useSingleMutation<
   );
   const mutate = useCallback<UseMutationResult<TData, TError, TVariables, TContext>["mutate"]>(
     (variables, callbacks) => {
-      mutateAsync(variables, callbacks).catch(() => undefined);
+      mutateAsync(variables, callbacks).catch(() => undefined); // eslint-disable-line no-restricted-syntax -- mutation state carries the error
     },
     [mutateAsync],
   );

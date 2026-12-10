@@ -51,6 +51,14 @@ export default defineConfig([
       "import/order": "off", // handled by perfectionist
       "import/prefer-default-export": "error",
       "no-console": "warn",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            ':matches(ExpressionStatement, VariableDeclarator) > CallExpression[callee.property.name="catch"] > ArrowFunctionExpression:matches([body.type="Identifier"][body.name="undefined"], [body.type="Literal"], [body.type="ObjectExpression"][body.properties.length=0])',
+          message: "Await work started early where its result is read, or report its errors, instead of silencing it.",
+        },
+      ],
       "perfectionist/sort-imports": [
         "error",
         {
@@ -124,6 +132,7 @@ export default defineConfig([
       },
     },
   },
+  { files: ["**/test/**"], rules: { "no-restricted-syntax": "off" } }, // tests attach handlers early to assert rejections later
   {
     files: ["**/*.js", "**/*.cjs"],
     languageOptions: { globals: { ...globals.commonjs, process: globals.node.process } },
