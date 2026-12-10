@@ -13,14 +13,14 @@ env:
 - pressKey: Enter
 - tapOn: .*edit address manually
 - tapOn: Street address
-- inputText: "Rua 1\t\tNatal\tRN\t59000000\tSoftware\thttps://exa.app"
+- inputText: "Rua 1\t\tCentro\tNatal\tRN\t59000000\tSoftware\thttps://exa.app" # cspell:ignore centro
 - pressKey: Enter
 - tapOn: UBO's name
 - inputText: "Ana\tLee\tJan\t1\t1990\tBrazil\t12345678909\tBrazil\t"
 - pressKey: Enter
 - tapOn: .*edit address manually
 - tapOn: Street address
-- inputText: "Rua 1\t\tNatal\tRN\t59000000\ta@e2e.exa\t\t+5584987654321"
+- inputText: "Rua 1\t\tCentro\tNatal\tRN\t59000000\ta@e2e.exa\t\t+5584987654321"
 - pressKey: Enter
 - tapOn: { text: Done, below: Congratulations.* }
 - assertVisible: { text: In review, above: Business profile }

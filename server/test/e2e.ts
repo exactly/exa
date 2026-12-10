@@ -1408,6 +1408,7 @@ function widget(templateId: string) {
       <button type="button" onclick="manual(this)">+ or edit address manually</button>
       <div hidden>
         <input name="${line2}" placeholder="Apt / Suite" />
+        <input name="neighborhood_${index}" placeholder="Neighborhood" />
         <input name="city_${index}" placeholder="City" />
         <input name="subdivision_${index}" placeholder="Province" />
         <input name="postal_code_${index}" placeholder="Postal code" />
