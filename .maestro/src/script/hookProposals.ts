@@ -1,4 +1,5 @@
 import {
+  encodeAbiParameters,
   encodeEventTopics,
   erc20Abi,
   erc4626Abi,
@@ -8,6 +9,7 @@ import {
   slice,
   toBytes,
   toFunctionSelector,
+  toHex,
   zeroAddress,
   type Address,
 } from "viem";
@@ -72,7 +74,21 @@ const deposit = max
 const accrual = max ? 86_400 : 0;
 anvil("anvil_mine", [1, Number(proposalDelay) + accrual]);
 const fromBlock = anvil("eth_blockNumber", []);
-block(account, proposals, proposalManager);
+block(
+  proposals.map((proposal) => ({
+    topics: [
+      "0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7", // Proposed
+      pad(account),
+      pad(toHex(proposal.nonce)),
+      pad(proposal.market),
+    ],
+    data: encodeAbiParameters(
+      [{ type: "uint8" }, { type: "uint256" }, { type: "bytes" }, { type: "uint256" }],
+      [proposal.proposalType, proposal.amount, proposal.data, proposal.unlock],
+    ),
+    account: { address: proposalManager },
+  })),
+);
 
 const nonceSet = encodeEventTopics({
   abi: proposalManagerAbi,

@@ -83,5 +83,6 @@ env:
         "reference": "exa" }
 - tapOn: Close
 - tapOn: Home
+- runFlow: { file: ../subflows/payQR.yaml, env: { amount: "50" } }
 - runFlow: ../subflows/assertBenefits.yaml
 - runFlow: ../subflows/storeCoverage.yaml
