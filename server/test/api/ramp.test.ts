@@ -2027,7 +2027,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-        expect(manteca.onboarding).toHaveBeenCalledWith(account, "ramp-test", persona);
+        expect(manteca.onboarding).toHaveBeenCalledWith(account, "ramp-test", persona, redis);
       });
 
       it("returns pending while the manteca wallet is not active", async () => {
@@ -2040,6 +2040,34 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns the liveness link of a brazilian wallet", async () => {
+        const url = "https://liveness.manteca.dev/session/9f2c1b7a3d";
+        vi.spyOn(manteca, "onboarding").mockResolvedValueOnce({ url });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "liveness required", url });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns liveness pending while the liveness link is not ready", async () => {
+        vi.spyOn(manteca, "onboarding").mockResolvedValueOnce("not ready");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "liveness pending" });
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 when manteca refuses onboarding for an inactive user", async () => {
@@ -2053,7 +2081,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
-        expect(onboarding).toHaveBeenCalledExactlyOnceWith(account, "ramp-test", persona);
+        expect(onboarding).toHaveBeenCalledExactlyOnceWith(account, "ramp-test", persona, redis);
         expect(inquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
