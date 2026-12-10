@@ -1,7 +1,7 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
 - tapOn: Payments
-- runFlow: { file: scrollTo.yaml, env: { element: See all } }
+- runFlow: { file: scrollTo.yaml, env: { element: See all, center: true } }
 - tapOn: See all
 - assertVisible: Payment history
 - tapOn: { text: '[A-Z][a-z]+ \d{1,2}, \d{4}', below: Payment history, index: 0 }
