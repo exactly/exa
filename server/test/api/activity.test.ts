@@ -2983,6 +2983,17 @@ describe.concurrent("authenticated", () => {
       expect((pay as Item & { status?: string }).status).toBe(status);
     });
 
+    it("leaves out an empty merchant name", async () => {
+      await payer("bob-pay-unnamed", () => [
+        { withdraws: [{ id: `${chain.id}:1:0:0`, assets: "1" }], createdAt },
+        { ...accepted, paymentRecipientName: "" },
+      ]);
+
+      const items = await list("bob", ["pay"]);
+
+      expect(items.find(({ id }) => id === "bob-pay-unnamed-payment")).not.toHaveProperty("merchant");
+    });
+
     describe("without a stored payment", () => {
       const owner = createWalletClient({
         chain,
