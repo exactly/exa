@@ -416,6 +416,20 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns 400 for a pay currency without a quote", async () => {
+        vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("not supported currency"));
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "XYZ", direction: "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns 503 when the pay quote fails", async () => {
         const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
@@ -2778,7 +2792,7 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("leaves out a live country without a settled currency", async () => {
+      it("lists the currency of every live country", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR", "PE"]);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
 
@@ -2788,7 +2802,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [ar, br] });
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: [ar, br, "PEN"] });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -2968,21 +2982,96 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns 400 for a live country without a settled currency without reading providers", async () => {
-        const getAccount = vi.spyOn(persona, "getAccount");
+      it("locks a destination in any live country", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR", "PE"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "PEN" });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "yape" } }, // cspell:ignore yape
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "PEN",
+          price: "696.70000000",
+        });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks a destination with a code in a new currency against its entity settlement", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR", "PE"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "PEN" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
+        const getSettlement = vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "yape" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "PEN",
+          assetAmount: "1706.37",
+        });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(getSettlement).toHaveBeenCalledWith("PEN");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("answers not available before reading the persona account result in a zone where pay is not live", async () => {
+        vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
         const lockPayment = vi.spyOn(manteca, "lockPayment");
 
         const response = await appClient.pay.$post(
-          { json: { pay: "qr3" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
         );
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
-        expect(getAccount).not.toHaveBeenCalled();
-        expect(manteca.getPayCountries).not.toHaveBeenCalled();
         expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("answers not available to a user without persona account in a zone where pay is not live", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pix" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Sao_Paulo" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+      });
+
+      it("returns 400 for a destination in a country where manteca has payments disabled", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error("not supported currency"));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -3063,7 +3152,11 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(206);
-          await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+          await expect(response.json()).resolves.toStrictEqual({
+            recipient: "Ricardo Fort",
+            asset: "BRL",
+            price: "696.70000000",
+          });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
@@ -3083,7 +3176,7 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL" });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
@@ -3146,7 +3239,11 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(206);
-          await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+          await expect(response.json()).resolves.toStrictEqual({
+            recipient: "Ricardo Fort",
+            asset: "ARS",
+            price: "696.70000000",
+          });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "qr3",
             against: "USDC",
@@ -3183,7 +3280,11 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(206);
-        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "BRL",
+          price: "696.70000000",
+        });
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
@@ -3203,7 +3304,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL" });
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
@@ -3317,7 +3418,11 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(206);
-        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "ARS",
+          price: "696.70000000",
+        });
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
@@ -3338,7 +3443,11 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(206);
-        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "BRL",
+          price: "696.70000000",
+        });
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -3376,7 +3485,11 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(206);
-        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "BRL" });
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "BRL",
+          price: "696.70000000",
+        });
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "pix",
           against: "USDC",
@@ -3680,9 +3793,9 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns 400 for a destination without settlement currency", async () => {
+      it("returns 400 for a destination without a currency code", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USD" });
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USDC" });
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
         const response = await appClient.pay.$post(
@@ -3695,9 +3808,23 @@ describe("ramp api", () => {
         expect(getSettlement).not.toHaveBeenCalled();
       });
 
-      it("returns 400 for a destination without amount in a currency without settlement", async () => {
+      it("fails without payment instructions when the settlement is missing", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USD" });
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(manteca, "getSettlement").mockRejectedValueOnce(new Error("missing settlement"));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+
+      it("returns 400 for a destination without amount or a currency code", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USDC" });
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3manualamount" } },
@@ -3774,6 +3901,24 @@ describe("ramp api", () => {
         expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
       });
 
+      it.each([
+        ["longer than 512 characters", "0".repeat(513)],
+        ["with a lone surrogate", "qr3\uD800"],
+      ])("returns 400 with a destination %s", async (_, destination) => {
+        const getAccount = vi.spyOn(persona, "getAccount");
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: destination } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
+      });
+
       it("returns 400 with an empty amount", async () => {
         const getAccount = vi.spyOn(persona, "getAccount");
         const lockPayment = vi.spyOn(manteca, "lockPayment");
@@ -3813,7 +3958,11 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(206);
-        await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "ARS",
+          price: "696.70000000",
+        });
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",

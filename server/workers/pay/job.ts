@@ -1,6 +1,5 @@
 import { digits, is, object, pipe, string } from "valibot";
 
-import type { payCurrencies } from "../../utils/ramps/manteca";
 import type { Address } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
 
@@ -12,7 +11,7 @@ export type Job = {
   account: Address;
   amount?: string;
   code: string;
-  currency?: (typeof payCurrencies)[number];
+  currency?: string;
   expireAt?: null | string;
   missing?: boolean;
   refunded?: boolean;

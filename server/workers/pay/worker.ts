@@ -17,7 +17,7 @@ import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, inWindow, name, type Job } from "./job";
 import { emit } from "../../utils/events";
-import { decodeNonceKey, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
+import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -145,12 +145,10 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
       const currency = refundCurrencies.find((asset) =>
-        withdraws.some(({ receiver }) => settlements[asset]?.includes(receiver)),
+        withdraws.some(({ receiver }) => settlements[entityOf(asset)]?.includes(receiver)),
       );
-      const refundable = currency && settlements[currency];
-      const foreign = new Set(
-        Object.entries(settlements).flatMap(([asset, listed]) => (asset === currency ? [] : listed)),
-      );
+      const refundable = currency ? settlements[entityOf(currency)] : undefined;
+      const foreign = new Set(Object.values(settlements).flatMap((listed) => (listed === refundable ? [] : listed)));
       const amount = withdraws
         .filter(({ receiver }) => refundable?.includes(receiver))
         .reduce((total, { assets }) => total + assets, 0n);
@@ -278,7 +276,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
       if (job.data.refunded && job.data.toppedUp === false) return later("pay top up not sent");
 
-      async function topUp(value: bigint, asset: (typeof payCurrencies)[number]) {
+      async function topUp(value: bigint, asset: string) {
         if (job.data.toppedUp) return;
         await manteca.topUp(userOpHash, value, asset).then(
           () => {
@@ -346,7 +344,7 @@ function kind(error: unknown) {
 const Check = v.object({
   account: Address,
   code: v.string(),
-  currency: v.optional(v.picklist(payCurrencies), "ARS"),
+  currency: v.optional(payCurrencies, "ARS"),
   expireAt: v.nullish(v.pipe(v.string(), v.isoTimestamp())),
   refunded: v.optional(v.boolean()),
   timestamp: v.number(),
