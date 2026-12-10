@@ -2,18 +2,24 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { hashKey } from "@tanstack/react-query";
+import { createParser } from "eventsource-parser";
+import { fetch } from "expo/fetch";
 
 import { base } from "./connectivity";
-import queryClient, { isServer } from "./queryClient";
+import queryClient, { isServer, type EventKind } from "./queryClient";
 import reportError from "./reportError";
 
 export default function useEvents() {
   useEffect(() => {
     if (isServer) return;
-    let request: undefined | XMLHttpRequest;
+    let request: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let flush: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
     let rejected: number | undefined;
+    let opened = false;
+    let live = false;
+    const pending = new Set<EventKind>();
 
     const appState = AppState.addEventListener("change", update);
     const unsubscribe = queryClient.getQueryCache().subscribe(({ query: { queryHash } }) => {
@@ -24,6 +30,7 @@ export default function useEvents() {
       appState.remove();
       unsubscribe();
       disconnect();
+      clearTimeout(flush);
     };
 
     function update() {
@@ -39,61 +46,73 @@ export default function useEvents() {
       return expires !== undefined && expires !== rejected && Date.now() < expires;
     }
 
+    function schedule(events: readonly EventKind[]) {
+      for (const kind of events) pending.add(kind);
+      flush ??= setTimeout(() => {
+        flush = undefined;
+        invalidate([...pending]);
+        pending.clear();
+      }, 250);
+    }
+
     function drop() {
       if (!live) return;
       live = false;
-      invalidate(everything, authenticated());
+      invalidate(kinds, false);
     }
 
     function connect() {
-      const current = new XMLHttpRequest();
+      const controller = new AbortController();
       const auth = queryClient.getQueryData<number>(["auth"]);
-      let offset = 0;
-      let buffer = "";
-      let stall: ReturnType<typeof setTimeout> | undefined;
-      request = current;
-      watch();
-      // eslint-disable-next-line @eslint-react/web-api/no-leaked-event-listener -- dropped with its request
-      current.addEventListener("progress", () => {
-        watch();
-        buffer += current.responseText.slice(offset);
-        offset = current.responseText.length;
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          const event = /^event: (.+)$/m.exec(block)?.[1];
+      const parser = createParser({
+        onEvent: ({ event }) => {
           if (event === "ready") {
             live = true;
             attempts = 0;
-            invalidate(everything);
-          } else if (event && targets[event]) {
-            invalidate(targets[event]);
+            if (opened) schedule(kinds);
+            opened = true;
+            return;
           }
-        }
+          const kind = kinds.find((candidate) => candidate === event);
+          if (kind) schedule([kind]);
+        },
+        onComment: () => {
+          queryClient
+            .refetchQueries({
+              predicate: ({ meta, state }) => state.status === "error" && !!meta?.events,
+              type: "active",
+            })
+            .catch(reportError);
+        },
       });
-      // eslint-disable-next-line @eslint-react/web-api/no-leaked-event-listener -- dropped with its request
-      current.addEventListener("loadend", () => {
+      let stall: ReturnType<typeof setTimeout> | undefined;
+      request = controller;
+      watch();
+      stream(`${base}/events`, controller.signal, (chunk) => {
+        watch();
+        parser.feed(chunk);
+      }).then(end, () => end(0));
+
+      function watch() {
         clearTimeout(stall);
-        if (request !== current) return;
+        stall = setTimeout(() => controller.abort(), 70_000);
+      }
+
+      function end(status: number) {
+        clearTimeout(stall);
+        if (request !== controller) return;
         request = undefined;
-        if (current.status === 401) rejected = auth;
+        if (status === 401) rejected = auth;
         drop();
-        if (current.status === 401) return;
+        if (status === 401) return;
         retry = setTimeout(
           () => {
             retry = undefined;
+            if (authenticated()) schedule(kinds);
             update();
           },
           Math.min(1000 * 2 ** attempts++, 30_000),
         );
-      });
-      current.open("GET", `${base}/events`);
-      current.withCredentials = true;
-      current.send();
-
-      function watch() {
-        clearTimeout(stall);
-        stall = setTimeout(() => current.abort(), 70_000);
       }
     }
 
@@ -108,22 +127,26 @@ export default function useEvents() {
   }, []);
 }
 
-export function streaming() {
-  return live;
+async function stream(url: string, signal: AbortSignal, feed: (chunk: string) => void) {
+  const response = await fetch(url, { credentials: "include", headers: { Accept: "text/event-stream" }, signal });
+  if (!response.ok || !response.body) return response.status;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return response.status;
+    feed(decoder.decode(value, { stream: true }));
+  }
 }
 
-function invalidate(prefixes: readonly (readonly string[])[], refetch = true) {
+function invalidate(events: readonly EventKind[], refetch = true) {
   queryClient
     .invalidateQueries({
-      predicate: ({ queryKey }) => prefixes.some((prefix) => prefix.every((part, index) => queryKey[index] === part)),
+      predicate: ({ meta }) => !!meta?.events?.some((kind) => events.includes(kind)),
       refetchType: refetch ? "active" : "none",
     })
     .catch(reportError);
 }
 
-const targets: Record<string, readonly (readonly string[])[]> = {
-  pay: [["activity"], ["ramp", "pay", "payment"]],
-};
-const everything = [...new Set(Object.values(targets).flat())];
+const kinds: readonly EventKind[] = ["pay"];
 const authHash = hashKey(["auth"]);
-let live = false;

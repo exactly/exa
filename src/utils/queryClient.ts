@@ -480,6 +480,8 @@ export class NetworkError extends Error {
   }
 }
 
+export type EventKind = "pay";
+
 declare module "@tanstack/react-query" {
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- module augmentation requires interface merging
   interface Register {
@@ -488,6 +490,7 @@ declare module "@tanstack/react-query" {
     };
     queryMeta: {
       dropError?: (error: unknown) => boolean | undefined;
+      events?: readonly EventKind[];
       persist?: (data: never) => unknown;
       reportOnce?: boolean;
       warnError?: (error: unknown) => boolean | undefined;

@@ -52,7 +52,6 @@ import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
-import { streaming } from "../../utils/useEvents";
 import useMarkets from "../../utils/useMarkets";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -378,19 +377,7 @@ export default function Pay() {
       return getPayment(hash, trace?.settle ?? trace?.span);
     },
     enabled: !!hash,
-    refetchInterval: ({ state }) => {
-      if (
-        !tracked ||
-        (state.data && terminal.has(state.data.status)) ||
-        (state.data?.status === "NOT_FOUND" && lapsed(state.dataUpdatedAt))
-      ) {
-        return false;
-      }
-      const left =
-        tracked.landed || tracked.validUntil === undefined ? undefined : tracked.validUntil + 60_001 - Date.now();
-      if (left !== undefined && left > 0) return Math.max(2000, streaming() ? left : Math.min(30_000, left));
-      return streaming() ? false : 30_000;
-    },
+    meta: { events: ["pay"] },
   });
   const settled =
     tracked &&
@@ -407,6 +394,17 @@ export default function Pay() {
   const completed = active?.status === "COMPLETED";
   const refunding = active?.status === "REFUNDING";
   const refunded = active?.status === "REFUNDED";
+  const deadline = tracked?.hash && !tracked.landed ? tracked.validUntil : undefined;
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const timer = setTimeout(
+      () => {
+        queryClient.refetchQueries({ queryKey: ["ramp", "pay", "payment"], type: "active" }).catch(reportError);
+      },
+      Math.max(0, deadline + 60_001 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [deadline]);
   const refreshedRef = useRef(false);
   useEffect(() => {
     if (!(completed || refunded) || refreshedRef.current) return;
