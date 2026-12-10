@@ -52,7 +52,6 @@ import reportError, { classifyError } from "../../utils/reportError";
 import { APIError, getPayment, lockPayment } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
-import { streaming } from "../../utils/useEvents";
 import useMarkets from "../../utils/useMarkets";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
@@ -221,10 +220,6 @@ export default function Pay() {
       if (status === "failure") throw new Error("payment failed");
       if (status === "success") setSubmission((current) => current && { ...current, landed: true });
     },
-    onSuccess() {
-      queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
-      queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
-    },
     onError(error, target) {
       if (target.code) {
         const cancelled = classifyError(error instanceof UnsentError ? error.cause : error).authKnown;
@@ -370,7 +365,7 @@ export default function Pay() {
   const lapsed = (at: number) =>
     !tracked?.landed && tracked?.validUntil !== undefined && at > tracked.validUntil + 60_000;
   const hash = tracked?.hash;
-  const { data: synthetic, dataUpdatedAt } = useQuery({
+  const { data: synthetic } = useQuery({
     queryKey: ["ramp", "pay", "payment", account, code, hash],
     queryFn: () => {
       if (!hash) return null;
@@ -378,24 +373,10 @@ export default function Pay() {
       return getPayment(hash, trace?.settle ?? trace?.span);
     },
     enabled: !!hash,
-    refetchInterval: ({ state }) => {
-      if (
-        !tracked ||
-        (state.data && terminal.has(state.data.status)) ||
-        (state.data?.status === "NOT_FOUND" && lapsed(state.dataUpdatedAt))
-      ) {
-        return false;
-      }
-      const left =
-        tracked.landed || tracked.validUntil === undefined ? undefined : tracked.validUntil + 60_001 - Date.now();
-      if (left !== undefined && left > 0) return Math.max(2000, streaming() ? left : Math.min(30_000, left));
-      return streaming() ? false : 30_000;
-    },
+    meta: { events: ["pay"] },
   });
   const settled =
-    tracked &&
-    synthetic &&
-    (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed(dataUpdatedAt)))
+    tracked && synthetic && (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed(now)))
       ? synthetic.status
       : undefined;
   const sentKey = payment.variables?.code ? payment.variables.nonceKey : undefined;
@@ -407,16 +388,20 @@ export default function Pay() {
   const completed = active?.status === "COMPLETED";
   const refunding = active?.status === "REFUNDING";
   const refunded = active?.status === "REFUNDED";
+  const deadline = tracked?.hash && !tracked.landed ? tracked.validUntil : undefined;
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, deadline + 60_001 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline]);
   const refreshedRef = useRef(false);
   useEffect(() => {
     if (!(completed || refunded) || refreshedRef.current) return;
     refreshedRef.current = true;
     if (completed && Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
-    queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
-  }, [completed, refunded, marketsQueryKey]);
+  }, [completed, refunded]);
 
-  const missing = active?.status === "NOT_FOUND" && lapsed(dataUpdatedAt);
+  const missing = active?.status === "NOT_FOUND" && lapsed(now);
   const onchain = useQuery({
     queryKey: ["ramp", "pay", "landed", account, sentKey],
     queryFn: () => (account && sentKey ? sent(account, sentKey) : null),
