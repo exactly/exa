@@ -46,6 +46,7 @@ import {
   exaPreviewerAddress,
   issuerCheckerAbi,
   marketAbi,
+  marketUSDCAddress,
   proposalManagerAbi,
   upgradeableModularAccountAbi,
   usdcAddress,
@@ -461,6 +462,25 @@ export default function hook({
                   contractError.cause instanceof ContractFunctionRevertedError
                 ) {
                   switch (contractError.cause.data?.errorName) {
+                    case "Panic":
+                      if (
+                        call.functionName !== "collectDebit" ||
+                        contractError.cause.data.args?.[0] !== 0x11n ||
+                        (await startSpan({ name: "query deposit", op: "exa.deposit" }, () =>
+                          publicClient.readContract({
+                            address: marketUSDCAddress,
+                            abi: marketAbi,
+                            functionName: "maxWithdraw",
+                            args: [account],
+                          }),
+                        ).catch((error: unknown) => {
+                          captureException(error, { level: "error" });
+                          return maxUint256;
+                        })) >= amount
+                      ) {
+                        break;
+                      }
+                    // falls through
                     case "InsufficientAccountLiquidity":
                       throw new PandaError(
                         "InsufficientAccountLiquidity",

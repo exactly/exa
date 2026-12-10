@@ -47,9 +47,11 @@ import chain, {
   issuerCheckerAbi,
   marketAbi,
   marketUSDCAddress,
+  marketWETHAddress,
   refunderAddress,
   upgradeableModularAccountAbi,
   usdcAddress,
+  wethAddress,
 } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address, type Hash } from "@exactly/common/validation";
@@ -1389,6 +1391,317 @@ describe("card operations", () => {
             expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
           );
         });
+      });
+    });
+
+    describe("with deposit outside collateral", () => {
+      const holder = privateKeyToAccount(generatePrivateKey());
+      const outsider = deriveAddress(exaAccountFactoryAddress, { x: padHex(holder.address), y: zeroHash });
+
+      beforeAll(async () => {
+        await database.transaction(async (tx) => {
+          await tx
+            .insert(credentials)
+            .values([
+              { id: "outsider", publicKey: new Uint8Array(), account: outsider, factory: exaAccountFactoryAddress },
+            ]);
+          await tx
+            .insert(cards)
+            .values([{ id: "outsider", credentialId: "outsider", tenant: "OP", lastFour: "4321", mode: 0 }]);
+        });
+        await keeper.exaSend(
+          { name: "create account", op: "exa.account" },
+          {
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(holder.address), y: 0n }]],
+          },
+        );
+        await keeper.exaSend(
+          { name: "mint usdc", op: "tx.mint" },
+          {
+            address: usdcAddress,
+            abi: mockERC20Abi,
+            functionName: "mint",
+            args: [keeper.account.address, 10_000_000n],
+          },
+        );
+        await keeper.exaSend(
+          { name: "approve usdc", op: "tx.approve" },
+          { address: usdcAddress, abi: erc20Abi, functionName: "approve", args: [marketUSDCAddress, 10_000_000n] },
+        );
+        await keeper.exaSend(
+          { name: "deposit usdc", op: "tx.deposit" },
+          { address: marketUSDCAddress, abi: marketAbi, functionName: "deposit", args: [10_000_000n, outsider] },
+        );
+      });
+
+      afterEach(() => Panda.getMutex(outsider)?.release());
+
+      it("declines debit above deposit with insufficient funds", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        const transactionId = crypto.randomUUID();
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              id: transactionId,
+              spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 1500 },
+            },
+          },
+        });
+
+        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "ok" }),
+        ]);
+        expect(response.status).toBe(557);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "InsufficientAccountLiquidity",
+          rejectionCode: "INSUFFICIENT_FUNDS",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, transactionId) }),
+        ).resolves.toMatchObject({
+          cardId: "outsider",
+          payload: {
+            type: "panda",
+            bodies: [
+              {
+                action: "requested",
+                status: "declined",
+                body: { spend: { declinedReason: "InsufficientAccountLiquidity" } },
+              },
+            ],
+          },
+        });
+      });
+
+      it("reports debit underflow within deposit as reverted", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        const trace = vi.spyOn(traceClient, "traceCall").mockResolvedValueOnce({
+          ...callFrame,
+          output: encodeErrorResult({
+            abi: [{ type: "error", name: "Panic", inputs: [{ type: "uint256", name: "reason" }] }],
+            errorName: "Panic",
+            args: [0x11n],
+          }),
+        });
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 500 },
+            },
+          },
+        });
+
+        expect(trace).toHaveBeenCalledOnce();
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
+        );
+        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "ok" }),
+        ]);
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+
+      it("reports debit underflow as reverted when the deposit is unavailable", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        const trace = vi.spyOn(traceClient, "traceCall").mockResolvedValueOnce({
+          ...callFrame,
+          output: encodeErrorResult({
+            abi: [{ type: "error", name: "Panic", inputs: [{ type: "uint256", name: "reason" }] }],
+            errorName: "Panic",
+            args: [0x11n],
+          }),
+        });
+        const read = vi.spyOn(publicClient, "readContract").mockRejectedValueOnce(new Error("unavailable"));
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 1500 },
+            },
+          },
+        });
+
+        expect(trace).toHaveBeenCalledOnce();
+        expect(read).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ address: marketUSDCAddress, functionName: "maxWithdraw", args: [outsider] }),
+        );
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ message: "unavailable" }),
+          expect.objectContaining({ level: "error" }),
+        );
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
+        );
+        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "internal_error" }),
+        ]);
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+
+      it("reports other debit panics as reverted", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        const trace = vi.spyOn(traceClient, "traceCall").mockResolvedValueOnce({
+          ...callFrame,
+          output: encodeErrorResult({
+            abi: [{ type: "error", name: "Panic", inputs: [{ type: "uint256", name: "reason" }] }],
+            errorName: "Panic",
+            args: [0x12n],
+          }),
+        });
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 500 },
+            },
+          },
+        });
+
+        expect(trace).toHaveBeenCalledOnce();
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
+        );
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ message: "tx reverted" }),
+          expect.objectContaining({ level: "error", tags: { unhandled: true } }),
+        );
+        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([]);
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+
+      it("reports credit underflow as reverted", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+        await database.update(cards).set({ mode: 1 }).where(eq(cards.id, "outsider"));
+        onTestFinished(async () => {
+          await database.update(cards).set({ mode: 0 }).where(eq(cards.id, "outsider"));
+        });
+        const trace = vi.spyOn(traceClient, "traceCall").mockResolvedValueOnce({
+          ...callFrame,
+          output: encodeErrorResult({
+            abi: [{ type: "error", name: "Panic", inputs: [{ type: "uint256", name: "reason" }] }],
+            errorName: "Panic",
+            args: [0x11n],
+          }),
+        });
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 500 },
+            },
+          },
+        });
+
+        expect(trace).toHaveBeenCalledOnce();
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectCredit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
+        );
+        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([]);
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+    });
+
+    describe("with usdc deposit covered by other collateral", () => {
+      const holder = privateKeyToAccount(generatePrivateKey());
+      const covered = deriveAddress(exaAccountFactoryAddress, { x: padHex(holder.address), y: zeroHash });
+
+      beforeAll(async () => {
+        await database.transaction(async (tx) => {
+          await tx
+            .insert(credentials)
+            .values([
+              { id: "covered", publicKey: new Uint8Array(), account: covered, factory: exaAccountFactoryAddress },
+            ]);
+          await tx
+            .insert(cards)
+            .values([{ id: "covered", credentialId: "covered", tenant: "OP", lastFour: "4322", mode: 0 }]);
+        });
+        await keeper.exaSend(
+          { name: "create account", op: "exa.account" },
+          {
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(holder.address), y: 0n }]],
+          },
+        );
+        await keeper.exaSend(
+          { name: "mint usdc", op: "tx.mint" },
+          { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [covered, 10_000_000n] },
+        );
+        await keeper.exaSend(
+          { name: "poke", op: "exa.poke" },
+          { address: covered, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+        );
+        await keeper.exaSend(
+          { name: "mint weth", op: "tx.mint" },
+          { address: wethAddress, abi: mockERC20Abi, functionName: "mint", args: [covered, 10n ** 18n] },
+        );
+        await keeper.exaSend(
+          { name: "poke", op: "exa.poke" },
+          { address: covered, abi: exaPluginAbi, functionName: "poke", args: [marketWETHAddress] },
+        );
+      });
+
+      afterEach(() => Panda.getMutex(covered)?.release());
+
+      it("declines debit above deposit with insufficient funds", async () => {
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "covered", amount: 1500 },
+            },
+          },
+        });
+
+        expect(response.status).toBe(557);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "InsufficientAccountLiquidity",
+          rejectionCode: "INSUFFICIENT_FUNDS",
+        });
+        expect(captureException).not.toHaveBeenCalled();
       });
     });
   });
