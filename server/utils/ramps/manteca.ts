@@ -782,21 +782,15 @@ export default function manteca(key: string, url: string) {
       });
     }
     await balances(user)
-      .then(
-        ({
-          balances: {
-            [entity]: { USDC: balance },
-          },
-        }) => {
-          // TODO size the refund cash with the team
-          if (parseUnits(balance, 6) < 1_000_000_000n) {
-            captureException(new Error("pay refund balance low"), {
-              level: "warning",
-              contexts: { refund: { balance, userOpHash, withdraw: withdraw.id } },
-            });
-          }
-        },
-      )
+      .then(({ balances: { [entity]: { USDC: balance = "0" } = {} } }) => {
+        // TODO size the refund cash with the team
+        if (parseUnits(balance, 6) < 1_000_000_000n) {
+          captureException(new Error("pay refund balance low"), {
+            level: "warning",
+            contexts: { refund: { balance, userOpHash, withdraw: withdraw.id } },
+          });
+        }
+      })
       .catch((error: unknown) => {
         captureException(error, { level: "error", contexts: { refund: { userOpHash, withdraw: withdraw.id } } });
       });
@@ -929,7 +923,10 @@ export default function manteca(key: string, url: string) {
   ) {
     if (parseUnits(amount, 18) <= 0n) return;
     const userBalances = await balances(userNumberId);
-    const assetBalance = userBalances.balance[asset as keyof typeof userBalances.balance] ?? "0";
+    const assetBalance =
+      (legalEntity
+        ? userBalances.balances[legalEntity]?.[asset]
+        : userBalances.balance[asset as keyof typeof userBalances.balance]) ?? "0";
     const short = parseUnits(assetBalance, 18) < parseUnits(amount, 18);
     if (short) {
       if (await getWithdraw(externalId)) return;
@@ -1415,13 +1412,7 @@ export const BalancesResponse = object({
 
     USDC: optional(string()),
   }),
-  balances: optional(
-    object({
-      WALLET_ARG: optional(object({ USDC: optional(string(), "0") }), {}),
-      CRYPTO_GLOBAL: optional(object({ USDC: optional(string(), "0") }), {}),
-    }),
-    {},
-  ),
+  balances: optional(record(string(), record(string(), string())), {}),
   updatedAt: string(),
 });
 
