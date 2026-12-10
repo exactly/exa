@@ -9,6 +9,13 @@
 - **http codes**: use http to the fullest. non-200 codes for expected cases. 500 is fine for situations that shouldn't happen (type guards, etc.).
 - **legacy field**: the `{ code, legacy }` error response pattern is deprecated. new code should omit `legacy`.
 
+## latency
+
+- **round trips are the cost**: every request, hook and worker path makes as few round trips (database, provider, chain) as it can. count them on every branch, fallbacks and cache misses included. a path users wait on takes a new one only when the answer needs data the server can't derive.
+- **derive before fetching**: use what the server already has (the request, stored rows, chain state already read) before asking a provider again. derive from existing data instead of adding state (tables, redis keys, queues), since every new piece of state is one more thing to keep in sync.
+- **independent reads run together**: reads that don't need each other's results start at the same time and are awaited together. io runs in sequence only when one step needs another's result, a side effect must not happen after an earlier failure, or a provider's limits call for it.
+- **overlap, don't hide**: work started early to overlap other io is awaited where its result is read, instead of being silenced. fire-and-forget is only for work the answer doesn't need, and it reports its own errors instead of silencing them.
+
 ## api design (hono)
 
 - **routes as functions**: treat each route as a self-contained unit. handlers may delegate to utility/service functions but should remain the single entry point for their endpoint.
