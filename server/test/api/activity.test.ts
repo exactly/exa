@@ -3157,6 +3157,28 @@ describe.concurrent("authenticated", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("marks the pay row completed when it was mined before pay rows were recorded", async () => {
+        const paid = receipts[0];
+        if (!paid) throw new Error("missing receipt");
+        const { blockNumber } = await anvilClient.getTransactionReceipt({ hash: paid.transactionHash });
+        const { getBlock } = publicClient;
+        const blocks = vi.spyOn(publicClient, "getBlock").mockImplementation((parameters) =>
+          parameters?.blockNumber === blockNumber
+            ? getBlock(parameters).then((block) => ({
+                ...block,
+                timestamp: BigInt(Date.parse("2026-12-09T12:00:00Z") / 1000),
+              }))
+            : getBlock(parameters),
+        );
+
+        const items = await list(owner.account.address, ["pay"]).finally(() => blocks.mockRestore());
+
+        expect(items).toStrictEqual([
+          expect.objectContaining({ id: paid.operations[0]?.userOpHash, status: "COMPLETED" }),
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("keeps the payment as sent when user operations are unavailable", async () => {
         const error = new Error("logs unavailable");
         const { getContractEvents } = publicClient;

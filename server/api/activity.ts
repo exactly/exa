@@ -470,9 +470,10 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         if (funding.length === 0) continue;
         for (const send of funding) sends.delete(send.id);
         const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
+        const mined = Number(timestamps.get(blockNumber));
         pays.push({
           ...pending,
-          status: inWindow(Date.now(), Number(timestamps.get(blockNumber))) ? undefined : "UNKNOWN",
+          status: mined * 1000 < payRecordedSince ? "COMPLETED" : inWindow(Date.now(), mined) ? undefined : "UNKNOWN",
           id: userOpHash,
           hash,
           funding,
@@ -1155,6 +1156,8 @@ export const WithdrawActivity = pipe(
     type: "sent" as const,
   })),
 );
+
+const payRecordedSince = Date.parse("2026-12-10T18:00:00Z");
 
 const PayActivity = pipe(
   object({
