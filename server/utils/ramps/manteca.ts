@@ -570,7 +570,27 @@ export default function manteca(key: string, url: string) {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           const { cause } = error;
           if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
-          if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          if (error.status < 500) {
+            const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), cause);
+            switch (refusal.success && refusal.output.internalStatus) {
+              case "PAYMENT_DESTINATION_MISSING_AMOUNT":
+                throw new Error("missing amount", { cause: error });
+              case "PAYMENT_DESTINATION_EXPIRED":
+                throw new Error("expired pay", { cause: error });
+              case "PAYMENT_DESTINATION":
+              case "PAYMENT_DESTINATION_AMOUNT":
+              case "PAYMENT_DESTINATION_DECODING_ERROR":
+              case "PAYMENT_DESTINATION_NOT_FOUND":
+                throw new Error("invalid pay", { cause: error });
+            }
+            if (cause.includes("PAYMENT_DESTINATION")) {
+              captureException(error, {
+                level: "warning",
+                fingerprint: ["pay-destination-unknown", refusal.success ? refusal.output.internalStatus : "unknown"],
+              });
+              throw new Error("invalid pay", { cause: error });
+            }
+          }
           if (cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
           if (error.status === 403 && cause.includes("PERMISSIONS") && /not enabled for qr payments/i.test(cause)) {
             captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });
