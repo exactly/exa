@@ -103,23 +103,27 @@ function ProposalBanner() {
           <>
             {bridges.length > 0 && (
               <XStack alignItems="center">
-                {strip.slice(0, 3).map(({ id, toToken, toChain }, index) => (
-                  <View
-                    key={id}
-                    marginLeft={index ? -5 : 0}
-                    borderRadius="r_0"
-                    borderWidth={1.5}
-                    borderColor={background}
-                  >
-                    <AssetLogo
-                      uri={toToken.logoURI}
-                      symbol={toToken.symbol}
-                      chainId={toToken.chainId ?? toChain}
-                      width={size}
-                      height={size}
-                    />
-                  </View>
-                ))}
+                {strip
+                  .toReversed()
+                  .slice(0, 3)
+                  .map(({ id, toToken, toChain }, index, logos) => (
+                    <View
+                      key={id}
+                      marginLeft={index ? "-s2" : "s0"}
+                      zIndex={logos.length - index}
+                      borderRadius="r_0"
+                      borderWidth={1.5}
+                      borderColor={background}
+                    >
+                      <AssetLogo
+                        uri={toToken.logoURI}
+                        symbol={toToken.symbol}
+                        chainId={toToken.chainId ?? toChain}
+                        width={size}
+                        height={size}
+                      />
+                    </View>
+                  ))}
                 {strip.length > 3 && (
                   <Text caption2 emphasized color={color} marginLeft="s2">
                     {`+${strip.length - 3}`}

@@ -23,6 +23,10 @@ const space = {
   s14: 208,
 };
 
+const negativeSpace = Object.fromEntries(Object.entries(space).map(([k, v]) => [`-${k}`, -v])) as {
+  [K in keyof typeof space as `-${K}`]: number;
+};
+
 const tokens = createTokens({
   color: {
     baseBlue: "#0000FF",
@@ -221,7 +225,7 @@ const tokens = createTokens({
     primaryLight9: "#12A594",
     shadow: "#000000",
   },
-  space,
+  space: { ...space, ...negativeSpace },
   radius: { 0: 0, r0: 0, r1: 2, r2: 4, r2_5: 5.5, r3: 8, r4: 12, r5: 16, r6: 20, r_0: 9999 },
   size: {
     ...space,
