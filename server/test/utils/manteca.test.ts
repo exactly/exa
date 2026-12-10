@@ -585,7 +585,13 @@ describe("manteca utils", () => {
     it("throws for an offramp refund that is not in the balance yet", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "0.25" } }))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockBalanceBase,
+            balance: { USDC: "0.25" },
+            balances: { CRYPTO_ARG: { USDC: "0.25" } },
+          }),
+        )
         .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
 
       await expect(
@@ -601,6 +607,33 @@ describe("manteca utils", () => {
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
         contexts: { withdraw: { externalId: "return-synthetic123", amount: "1", balance: "0.25" } },
+      });
+    });
+
+    it.each([
+      ["another entity", { CRYPTO_ARG: { USDC: "40" }, CRYPTO_GLOBAL: { USDC: "60" } }, "40"],
+      ["an empty entity", { CRYPTO_ARG: {}, CRYPTO_GLOBAL: { USDC: "100" } }, "0"],
+      ["a missing entity", { CRYPTO_GLOBAL: { USDC: "100" } }, "0"],
+      ["a scalar entity", { CRYPTO_ARG: "40", CRYPTO_GLOBAL: { USDC: "100" } }, "0"],
+    ])("checks the legal entity's own balance when %s holds the rest", async (_, balances, balance) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100" }, balances }))
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
+
+      await expect(
+        manteca.withdrawBalance("456", "USDC", address, {
+          amount: "60",
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+        }),
+      ).rejects.toThrow(new Error("asset balance not found"));
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId: "return-synthetic123-CRYPTO_ARG", amount: "60", balance } },
       });
     });
 
@@ -659,7 +692,17 @@ describe("manteca utils", () => {
       chainMock.id = base.id;
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockBalanceBase,
+            balance: { USDC: "100.00" },
+            balances: {
+              CRYPTO_ARG: { USDC: "100.00", locked: { USDC: "0" } },
+              CRYPTO_BRL: null,
+              WALLET_ARG: { USDC: "0", ARS: null },
+            },
+          }),
+        )
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
       await manteca.withdrawBalance("456", "USDC", address, { ...sweep, legalEntity: "CRYPTO_ARG", network: "BASE" });
@@ -672,6 +715,27 @@ describe("manteca utils", () => {
         amount: "100.00",
         destination: { address, network: "BASE" },
       });
+    });
+
+    it("withdraws another asset from a typed group", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockBalanceBase, balance: {}, balances: { WALLET_ARG: { USDT: "10" } } }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
+
+      await manteca.withdrawBalance("456", "USDT", address, { ...sweep, amount: "10", legalEntity: "WALLET_ARG" });
+
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        externalId: "onramp-order123",
+        userAnyId: "456",
+        legalEntity: "WALLET_ARG",
+        asset: "USDT",
+        amount: "10",
+        destination: { address, network: "OPTIMISM" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each(["0", "0.00000000"])("ignores an amount of %s", async (amount) => {
