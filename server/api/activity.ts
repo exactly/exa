@@ -75,7 +75,6 @@ import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ra
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
-import { inWindow } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -424,11 +423,10 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       );
       const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
-      const pays: (Omit<InferOutput<typeof PayActivity>, "ids" | "status"> & {
+      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
         funding: WithdrawActivity[];
         hash: string;
         id: string;
-        status: "UNKNOWN" | InferOutput<typeof PayActivity>["status"];
       })[] = [];
       for (const { id, hashes, payload } of credential.transactions) {
         const pay = safeParse(PayActivity, payload);
@@ -457,7 +455,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
           .filter(([, operations]) => operations.length > 1)
           .map(([hash]) => hash),
       );
-      for (const { args, blockNumber, transactionHash: hash } of userOperations) {
+      for (const { args, transactionHash: hash } of userOperations) {
         const { nonce, userOpHash } = args;
         if (batched.has(hash) || stored.has(userOpHash) || decodeNonceKey(nonce) === undefined) continue;
         const funding = sends
@@ -472,7 +470,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
         pays.push({
           ...pending,
-          status: inWindow(Date.now(), Number(timestamps.get(blockNumber))) ? undefined : "UNKNOWN",
+          status: "COMPLETED",
           id: userOpHash,
           hash,
           funding,

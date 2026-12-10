@@ -3114,7 +3114,7 @@ describe.concurrent("authenticated", () => {
         );
       });
 
-      it("returns a pending pay row only for a lone funded pay operation", async () => {
+      it("returns a completed pay row only for a lone funded pay operation", async () => {
         const [paid, plain, reverted, empty, batched] = receipts;
         if (!paid || !plain || !reverted || !empty || !batched) throw new Error("missing receipts");
 
@@ -3136,6 +3136,7 @@ describe.concurrent("authenticated", () => {
           {
             type: "pay",
             id: paid.operations[0]?.userOpHash,
+            status: "COMPLETED",
             timestamp: expect.any(String), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
             transactionHash: paid.transactionHash,
             usdAmount: 1,
@@ -3143,16 +3144,6 @@ describe.concurrent("authenticated", () => {
               expect.objectContaining({ currency: "USDC", amount: 1, mode: 0, transactionHash: paid.transactionHash }),
             ],
           },
-        ]);
-        expect(captureException).not.toHaveBeenCalled();
-      });
-
-      it("marks the pay row unconfirmed after its window", async () => {
-        vi.useFakeTimers({ now: Date.now() + 25 * 3_600_000, toFake: ["Date"] });
-        const items = await list(owner.account.address, ["pay"]).finally(() => vi.useRealTimers());
-
-        expect(items).toStrictEqual([
-          expect.objectContaining({ id: receipts[0]?.operations[0]?.userOpHash, status: "UNKNOWN" }),
         ]);
         expect(captureException).not.toHaveBeenCalled();
       });
