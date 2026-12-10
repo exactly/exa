@@ -4,7 +4,9 @@ import { captureException, continueTrace, getClient, setUser, startSpan } from "
 import { Queue, QueueEvents } from "bullmq";
 import { createHmac, randomBytes } from "node:crypto";
 import { lookup } from "node:dns";
+import { Socket } from "node:net";
 import { env } from "node:process";
+import tls from "node:tls";
 import { Agent } from "undici";
 import { instance, nonEmpty, object, parse, pipe, string } from "valibot";
 import { padHex, zeroAddress, zeroHash } from "viem";
@@ -230,13 +232,20 @@ describe("hook worker", () => {
     await expect(deliver("https://[::ffff:127.0.0.1]", { dispatcher })).rejects.toMatchObject({
       cause: { message: "::ffff:7f00:1 is not public" },
     });
+    vi.spyOn(tls, "connect").mockImplementation(((parameters: tls.ConnectionOptions) => {
+      const socket = new Socket();
+      parameters.lookup?.(String(parameters.host), { all: true }, (error, addresses) =>
+        socket.destroy(error ?? Object.assign(new Error("dialed"), { addresses })),
+      );
+      return socket;
+    }) as typeof tls.connect);
     vi.mocked(lookup).mockImplementationOnce(((_, __, callback: (error: null, addresses: D.LookupAddress[]) => void) =>
       callback(null, [{ address: "8.8.8.8", family: 4 }])) as typeof lookup);
-    await expect(deliver("https://exa.test:0", { dispatcher })).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED", address: "8.8.8.8" },
+    await expect(deliver("https://exa.test", { dispatcher })).rejects.toMatchObject({
+      cause: { message: "dialed", addresses: [{ address: "8.8.8.8", family: 4 }] },
     });
-    await expect(deliver("https://8.8.8.8:0", { dispatcher })).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED", address: "8.8.8.8" },
+    await expect(deliver("https://8.8.8.8", { dispatcher })).rejects.toMatchObject({
+      cause: { message: "dialed", addresses: [{ address: "8.8.8.8", family: 4 }] },
     });
     vi.mocked(lookup).mockImplementationOnce(((_, __, callback: (error: Error) => void) =>
       callback(Object.assign(new Error("not found"), { code: "ENOTFOUND" }))) as typeof lookup);
