@@ -1,6 +1,6 @@
 {
   "name": "@exactly/server",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "private": true,
   "scripts": {
     "build": "pkgroll --clean-dist --sourcemap --src . && sentry-cli sourcemaps inject -o exactly -p server dist",
@@ -90,7 +90,7 @@
     "@account-kit/infra": "catalog:",
     "@eslint/compat": "^2.0.3",
     "@exactly/common": "workspace:^0.0.35",
-    "@exactly/infra": "workspace:^0.6.2",
+    "@exactly/infra": "workspace:^0.6.3",
     "@exactly/plugin": "workspace:^1.1.0",
     "@mastra/evals": "^1.9.0",
     "@peculiar/x509": "^1.14.3",

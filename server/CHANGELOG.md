@@ -1,5 +1,25 @@
 # @exactly/server
 
+## 0.15.0
+
+### Minor Changes
+
+- [#2449](https://github.com/exactly/exa/pull/2449) [`36e6958`](https://github.com/exactly/exa/commit/36e695851c7daa208e608bd0f8795a53fa40585e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦖 show unrecorded payments in activity
+
+### Patch Changes
+
+- [#2442](https://github.com/exactly/exa/pull/2442) [`130f7d5`](https://github.com/exactly/exa/commit/130f7d524ec18948e8089a9d210cc60462252fa7) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 extend secret read deadline
+
+- [#2434](https://github.com/exactly/exa/pull/2434) [`cdca058`](https://github.com/exactly/exa/commit/cdca058b8ef466f15e3fb6347a3570b6fc0f38b0) Thanks [@franm91](https://github.com/franm91)! - 🐛 recover manteca onboarding after timeout
+
+- [#2433](https://github.com/exactly/exa/pull/2433) [`d77226a`](https://github.com/exactly/exa/commit/d77226ac549969dc212bdafa874d7183fab6ada2) Thanks [@franm91](https://github.com/franm91)! - 🥅 stop capturing manteca on base
+
+- [#2433](https://github.com/exactly/exa/pull/2433) [`ec2354d`](https://github.com/exactly/exa/commit/ec2354d5aa671f39f768e4fa9ad00676a4a60352) Thanks [@franm91](https://github.com/franm91)! - 🐛 recover from missing bridge customers
+
+- [#2431](https://github.com/exactly/exa/pull/2431) [`2072f90`](https://github.com/exactly/exa/commit/2072f904d1cd17d3e9d20206cc1a2d2b3bf7ec4d) Thanks [@franm91](https://github.com/franm91)! - 🐛 decline debits above usdc deposit
+
+- [#2405](https://github.com/exactly/exa/pull/2405) [`b5eb1cd`](https://github.com/exactly/exa/commit/b5eb1cd6e2527ee3d3f495e179475027a655c4b5) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ prefetch pay minimum and settlements
+
 ## 0.14.1
 
 ### Patch Changes

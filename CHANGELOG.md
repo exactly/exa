@@ -1,5 +1,22 @@
 # @exactly/mobile
 
+## 1.2.77
+
+### Patch Changes
+
+- [#2444](https://github.com/exactly/exa/pull/2444) [`0be3d58`](https://github.com/exactly/exa/commit/0be3d58e2f7b40501a27d1264ddd0cb99ac8be47) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🩹 time out stalled auth requests
+
+- [#2410](https://github.com/exactly/exa/pull/2410) [`a9132be`](https://github.com/exactly/exa/commit/a9132be69cd079b204b04e3b8b374e8168322e0c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 reserve network fees on max
+
+- [#2444](https://github.com/exactly/exa/pull/2444) [`a983bac`](https://github.com/exactly/exa/commit/a983bacb1379a810f4933fa47281c521333a4ff9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 prevent concurrent sign-ups
+
+- [#2448](https://github.com/exactly/exa/pull/2448) [`96d13a7`](https://github.com/exactly/exa/commit/96d13a7a2b8a7dc4c86343978e1ed8742098c375) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 trace server requests outside spans
+
+- [#2445](https://github.com/exactly/exa/pull/2445) [`2c420e0`](https://github.com/exactly/exa/commit/2c420e09b0a48ad08e2f48be01e9a29727e599fa) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 scroll address copied sheet
+
+- Updated dependencies [[`130f7d5`](https://github.com/exactly/exa/commit/130f7d524ec18948e8089a9d210cc60462252fa7), [`cdca058`](https://github.com/exactly/exa/commit/cdca058b8ef466f15e3fb6347a3570b6fc0f38b0), [`d77226a`](https://github.com/exactly/exa/commit/d77226ac549969dc212bdafa874d7183fab6ada2), [`36e6958`](https://github.com/exactly/exa/commit/36e695851c7daa208e608bd0f8795a53fa40585e), [`ec2354d`](https://github.com/exactly/exa/commit/ec2354d5aa671f39f768e4fa9ad00676a4a60352), [`2072f90`](https://github.com/exactly/exa/commit/2072f904d1cd17d3e9d20206cc1a2d2b3bf7ec4d), [`b5eb1cd`](https://github.com/exactly/exa/commit/b5eb1cd6e2527ee3d3f495e179475027a655c4b5)]:
+  - @exactly/server@0.15.0
+
 ## 1.2.76
 
 ### Patch Changes

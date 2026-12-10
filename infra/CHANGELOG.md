@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.3
+
+### Patch Changes
+
+- [#2442](https://github.com/exactly/exa/pull/2442) [`b79dd55`](https://github.com/exactly/exa/commit/b79dd55e6f8b2544fdcb8a10d0fca78a400427c7) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 extend worker check timeout
+
 ## 0.6.2
 
 ### Patch Changes
