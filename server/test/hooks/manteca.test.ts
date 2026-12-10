@@ -14,19 +14,20 @@ import {
   startSpan,
   type Span,
 } from "@sentry/core";
+import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
 import { v5 } from "uuid";
-import { hexToBytes, keccak256, padHex, toBytes, zeroAddress, zeroHash } from "viem";
+import { hexToBytes, keccak256, padHex, toBytes, zeroAddress, zeroHash, type Hex } from "viem";
 import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 
-import database, { credentials } from "../../database";
+import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
@@ -73,6 +74,12 @@ describe("manteca hook", () => {
         pandaId: "mantecaPandaId",
       },
     ]);
+    await database.insert(transactions).values({
+      id: userOpHash,
+      credentialId: "manteca-test",
+      hashes: [zeroHash],
+      payload: { type: "pay", bodies: [] },
+    });
   });
 
   afterEach(() => {
@@ -231,6 +238,17 @@ describe("manteca hook", () => {
       },
     };
 
+    beforeEach(() =>
+      database
+        .insert(transactions)
+        .values({
+          id: reference,
+          credentialId: "manteca-test",
+          hashes: [reference],
+          payload: { type: "pay", bodies: [] },
+        })
+        .onConflictDoNothing(),
+    );
     afterEach(() => pay.getJob(reference).then((job) => job?.remove()));
 
     it("sends a webhook of a payment in the trace of its lock code", async () => {
@@ -1646,11 +1664,14 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["PAUSED", "PAUSED", []],
-      ["REVIEWING", "WAITING", [unknownStatus("REVIEWING", "REVIEWING")]],
-      [7, "WAITING", [unknownStatus(7, "number")]],
-      [{ toString: 1 }, "WAITING", [unknownStatus({ toString: 1 }, "object")]],
-    ])("reads a %s synthetic as %s", async (status, read, reports) => {
+      ["PAUSED", "PAUSED", "paused", []],
+      ["REVIEWING", undefined, "unknown", [unknownStatus("REVIEWING", "REVIEWING")]],
+      [7, undefined, "unknown", [unknownStatus(7, "number")]],
+      [{ toString: 1 }, undefined, "unknown", [unknownStatus({ toString: 1 }, "object")]],
+    ])("reads a %s synthetic as %s", async (status, read, name, reports) => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...offrampSynthetic, status } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -1674,6 +1695,9 @@ describe("manteca hook", () => {
           }),
         }),
       );
+      expect(spans.filter(({ op }) => op?.startsWith("manteca.")).map(({ op }) => op)).toStrictEqual([
+        `manteca.synthetic.${name}`,
+      ]);
       expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
     });
   });
@@ -2597,6 +2621,7 @@ describe("manteca hook", () => {
     });
 
     it.each(["PENDING", "EXECUTED"] as const)("doesn't report a %s pay refund", async (status) => {
+      const request = vi.spyOn(publicClient, "request");
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
         data: {
@@ -2617,6 +2642,8 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(request).not.toHaveBeenCalled();
+      expect(setUser).not.toHaveBeenCalled();
       expect(captureEvent).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -2663,13 +2690,18 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
-      const request = vi.spyOn(publicClient, "request").mockReturnValueOnce(new Promise(() => undefined));
+      const called = Promise.withResolvers<boolean>();
+      const request = vi.spyOn(publicClient, "request").mockImplementationOnce(() => {
+        called.resolve(true);
+        return new Promise(() => undefined);
+      });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const payload = { event, data };
       const pending = appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
       });
+      await called.promise;
       await vi.advanceTimersByTimeAsync(5000);
       const response = await pending;
       vi.useRealTimers();
@@ -2854,6 +2886,281 @@ describe("manteca hook", () => {
       });
       expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when a pay transaction is updated", () => {
+    beforeEach(() => {
+      vi.setSystemTime(new Date(createdAt));
+      vi.mocked(captureEvent).mockReturnValue("");
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.mocked(captureEvent).mockReset();
+    });
+
+    it("appends each new status once and keeps the final one", async () => {
+      const id = padHex("0xa1", { size: 32 });
+      await seed(id);
+
+      await transition(id, "ACTIVE");
+      await transition(id, "ACTIVE");
+      await transition(id, "WAITING");
+      await transition(id.toUpperCase().replace("0X", "0x"), "COMPLETED");
+      await transition(id, "WAITING");
+      await transition(id, "CANCELLED");
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash, zeroHash, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: appended([{ status: "ACTIVE" }, { status: "WAITING" }, { status: "COMPLETED" }]),
+        },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+        updated(id, "ACTIVE"),
+        updated(id, "ACTIVE"),
+        updated(id, "WAITING"),
+        updated(id.toUpperCase().replace("0X", "0x"), "COMPLETED"),
+        updated(id, "WAITING"),
+        updated(id, "CANCELLED"),
+      ]);
+    });
+
+    it.each(["CANCELLED", "EXECUTED"])("keeps a %s refund after a late pending update", async (status) => {
+      const id = padHex(status === "CANCELLED" ? "0xa2" : "0xa3", { size: 32 });
+      await seed(id);
+
+      await transition(id, "CANCELLED");
+      await reimburse(id, "PENDING");
+      await reimburse(id, "PENDING");
+      await reimburse(id, status);
+      await reimburse(id, "PENDING");
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash, zeroHash, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: appended([
+            { status: "CANCELLED" },
+            { refund: "PENDING", withdraw: "withdraw", amount: "1.0" },
+            { refund: status, withdraw: "withdraw", amount: "1.0" },
+          ]),
+        },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+        updated(id, "CANCELLED"),
+        ...(status === "CANCELLED"
+          ? [
+              [
+                {
+                  message: "pay refund cancelled",
+                  level: "error",
+                  tags: { userOpHash: id },
+                  contexts: { refund: { userOpHash: id, withdraw: "withdraw", amount: "1.0" } },
+                },
+              ],
+            ]
+          : []),
+      ]);
+    });
+
+    it.each([
+      ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }, [[{ id: account }]]],
+      ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }, []],
+    ] as const)("asks for a %s again until its transaction exists", async (_, send, status, context, body, users) => {
+      vi.spyOn(publicClient, "request").mockResolvedValue(operation(account));
+      const id = padHex(send === transition ? "0xa4" : "0xa5", { size: 32 });
+      vi.useRealTimers();
+      await pay.enqueue({ account, code: randomUUID(), timestamp: Math.floor(Date.now() / 1000) }, id, 3_600_000);
+      vi.setSystemTime(new Date(Date.now() + 300_000));
+
+      const missed = await send(id, status, 503);
+
+      await expect(missed.json()).resolves.toStrictEqual({ code: "no transaction" });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
+        level: "warning",
+        tags: { userOpHash: id },
+        contexts: { [context]: { userOpHash: id, ...body } },
+      });
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual(users);
+      expect(captureEvent).not.toHaveBeenCalled();
+      await expect(read(id)).resolves.toBeUndefined();
+
+      vi.setSystemTime(new Date(createdAt));
+      await seed(id);
+      await send(id, status);
+
+      await expect(read(id)).resolves.toMatchObject({ payload: { type: "pay", bodies: appended([body]) } });
+      expect(captureException).toHaveBeenCalledOnce();
+      await pay.getJob(id).then((job) => job?.remove());
+    });
+
+    it.each([
+      ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
+      ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
+    ] as const)("acknowledges a %s of a payment without a job", async (_, send, status, context, body) => {
+      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+      const id = padHex(send === transition ? "0xac" : "0xad", { size: 32 });
+
+      await send(id, status);
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
+        level: "warning",
+        tags: { userOpHash: id },
+        contexts: { [context]: { userOpHash: id, ...body } },
+      });
+      await expect(read(id)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
+      ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
+    ] as const)("acknowledges a %s of a payment whose job is an hour old", async (_, send, status, context, body) => {
+      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+      const id = padHex(send === transition ? "0xb0" : "0xb1", { size: 32 });
+      vi.useRealTimers();
+      await pay.enqueue({ account, code: randomUUID(), timestamp: Math.floor(Date.now() / 1000) }, id, 3_600_000);
+      vi.setSystemTime(new Date(Date.now() + 3_600_000));
+
+      await send(id, status);
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
+        level: "warning",
+        tags: { userOpHash: id },
+        contexts: { [context]: { userOpHash: id, ...body } },
+      });
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual(send === transition ? [updated(id, status)] : []);
+      await expect(read(id)).resolves.toBeUndefined();
+      await pay.getJob(id).then((job) => job?.remove());
+    });
+
+    it.each([
+      ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
+      ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
+    ] as const)("asks for a %s again when its job read fails", async (_, send, status, context, body) => {
+      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+      const id = padHex(send === transition ? "0xae" : "0xaf", { size: 32 });
+      interceptJobRead(id, () => Promise.reject(new Error("redis down")));
+
+      const missed = await send(id, status, 503);
+
+      await expect(missed.json()).resolves.toStrictEqual({ code: "no transaction" });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
+        level: "warning",
+        tags: { userOpHash: id },
+        contexts: { [context]: { userOpHash: id, ...body } },
+      });
+      await expect(read(id)).resolves.toBeUndefined();
+    });
+
+    it("alerts a cancelled refund without a transaction", async () => {
+      vi.spyOn(publicClient, "request").mockResolvedValue(operation(account));
+      const id = padHex("0xab", { size: 32 });
+      const body = { refund: "CANCELLED", withdraw: "withdraw", amount: "1.0" };
+
+      await reimburse(id, "CANCELLED");
+
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [
+          new Error("pay transaction not found"),
+          { level: "warning", tags: { userOpHash: id }, contexts: { refund: { userOpHash: id, ...body } } },
+        ],
+      ]);
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+        [
+          {
+            message: "pay refund cancelled",
+            level: "error",
+            tags: { userOpHash: id },
+            contexts: { refund: { userOpHash: id, withdraw: "withdraw", amount: "1.0" } },
+          },
+        ],
+      ]);
+      await expect(read(id)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ["status", transition, "MantecaSyntheticStatusUpdate"],
+      ["refund", reimburse, "pay refund cancelled"],
+    ] as const)("fails a %s whose write fails before it alerts", async (_, send, message) => {
+      const id = padHex(send === transition ? "0xa6" : "0xa7", { size: 32 });
+      await seed(id);
+      vi.spyOn(database, "update").mockReturnValueOnce({
+        set: () => ({ where: () => Promise.reject(new Error("database down")) }),
+      } as never);
+
+      await send(id, "CANCELLED", 500);
+      await send(id, "CANCELLED");
+
+      expect(vi.mocked(captureEvent).mock.calls.filter(([event]) => event.message === message)).toHaveLength(1);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the last known status when manteca sends an unknown one", async () => {
+      const id = padHex("0xa8", { size: 32 });
+      await seed(id);
+
+      await transition(id, "ACTIVE");
+      await transition(id, "REVIEWING");
+
+      await expect(read(id)).resolves.toMatchObject({ payload: { bodies: appended([{ status: "ACTIVE" }]) } });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([unknownStatus("REVIEWING", "REVIEWING")]);
+    });
+
+    it("leaves a card transaction with a user operation hash id alone", async () => {
+      const id = padHex("0xa9", { size: 32 });
+      await database
+        .insert(cards)
+        .values({ id: "manteca-card", credentialId: "manteca-test", tenant: "BASE", lastFour: "1234" });
+      await database
+        .insert(transactions)
+        .values({ id, cardId: "manteca-card", hashes: [id], payload: { type: "panda", bodies: [] } });
+      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+
+      await transition(id, "COMPLETED");
+      await reimburse(id, "EXECUTED");
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: "manteca-card",
+        credentialId: null,
+        hashes: [id],
+        payload: { type: "panda", bodies: [] },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("starts the bodies of a transaction without them", async () => {
+      const id = padHex("0xaa", { size: 32 });
+      vi.spyOn(publicClient, "request").mockResolvedValue(null);
+      await database
+        .insert(transactions)
+        .values({ id, credentialId: "manteca-test", hashes: [id], payload: { type: "pay" } });
+
+      await transition(id, "COMPLETED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        hashes: [id, zeroHash],
+        payload: { type: "pay", bodies: appended([{ status: "COMPLETED" }]) },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("ignores a refund whose id is not a user operation hash", async () => {
+      await reimburse("manual", "PENDING");
+
+      expect(captureException).not.toHaveBeenCalled();
       expect(captureEvent).not.toHaveBeenCalled();
     });
   });
@@ -3363,14 +3670,20 @@ const refundedSynthetic = {
   userNumberId: "100114168",
 };
 
-function interceptJobRead(id: string, intercept: (read: () => Promise<Record<string, string>>) => Promise<unknown>) {
+function interceptJobRead(id: string, intercept: (read: () => Promise<unknown>) => Promise<unknown>) {
   let pending = true;
-  vi.spyOn(Redis.prototype, "hgetall").mockImplementation(function (this: Redis, key: string) {
-    const read = () => this.call("hgetall", key) as Promise<Record<string, string>>;
-    if (!pending || !key.endsWith(`:${id}`)) return read();
+  const sendCommand = Object.getOwnPropertyDescriptor(Redis.prototype, "sendCommand")?.value as Redis["sendCommand"];
+  vi.spyOn(Redis.prototype, "sendCommand").mockImplementation(function (this: Redis, command, stream) {
+    if (!pending || command.name !== "hgetall" || !String(command.args[0]).endsWith(`:${id}`)) {
+      return sendCommand.call(this, command, stream);
+    }
     pending = false;
-    return intercept(read) as ReturnType<typeof read>;
-  } as Redis["hgetall"]);
+    intercept(() => {
+      sendCommand.call(this, command, stream);
+      return command.promise as Promise<unknown>;
+    }).catch((error: unknown) => command.reject(error as Error));
+    return command.promise;
+  });
 }
 
 function unknownStatus(status: unknown, fingerprint: string) {
@@ -3383,3 +3696,50 @@ function unknownStatus(status: unknown, fingerprint: string) {
     },
   ];
 }
+
+async function post(payload: object, status = 200) {
+  const response = await appClient.index.$post({
+    header: { "md-webhook-signature": createSignature(payload) },
+    json: payload as never,
+  });
+  expect(response.status).toBe(status);
+  if (status === 200) await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+  return response;
+}
+function transition(externalId: string, status: string, code?: number) {
+  return post({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...refundedSynthetic, externalId, status } }, code);
+}
+function reimburse(externalId: string, status: string, code?: number) {
+  return post(
+    {
+      event: "WITHDRAW_STATUS_UPDATE",
+      data: { id: "withdraw", externalId: `refund-${externalId}`, asset: "USDC", amount: "1.0", status },
+    },
+    code,
+  );
+}
+
+async function seed(id: Hex) {
+  const { request } = publicClient;
+  vi.spyOn(publicClient, "request").mockImplementation(((query: { method: string; params?: unknown }, options) =>
+    query.method === "eth_getUserOperationReceipt" &&
+    Array.isArray(query.params) &&
+    String(query.params[0]).toLowerCase() === id
+      ? Promise.resolve(null)
+      : request(query as never, options)) as typeof request);
+  await database
+    .insert(transactions)
+    .values({ id, credentialId: "manteca-test", hashes: [id], payload: { type: "pay", bodies: [] } });
+}
+
+const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
+
+function updated(externalId: string, status: string) {
+  const { id, type } = refundedSynthetic;
+  return [
+    { message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: { id, externalId, status, type } } },
+  ];
+}
+
+const createdAt = "2026-12-07T12:00:00.000Z";
+const appended = (bodies: object[]) => bodies.map((body) => ({ ...body, createdAt }));

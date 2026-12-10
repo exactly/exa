@@ -16,7 +16,7 @@ import {
   startSpan,
 } from "@sentry/core";
 import createDebug from "debug";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,6 +37,7 @@ import {
   safeParse,
   string,
   transform,
+  union,
   unknown,
   variant,
   type InferInput,
@@ -45,15 +46,17 @@ import { isHash, keccak256, toBytes } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   CompanyUser,
+  extend,
   findOperation,
   offramp,
   orderStatuses,
   SyntheticState,
+  syntheticStatuses,
   UserOnboardingTasks,
   userStatuses,
   withdrawStatuses,
@@ -210,7 +213,13 @@ const Payload = variant("event", [
     data: object({
       id: string(),
       externalId: optional(string()),
-      status: SyntheticState,
+      status: union([
+        picklist(syntheticStatuses),
+        pipe(
+          SyntheticState,
+          transform(() => undefined),
+        ),
+      ]),
       type: string(),
       userExternalId: fallback(nullish(string()), null),
       stages: fallback(
@@ -263,7 +272,12 @@ export default function hook({
             : payload.event === "WITHDRAW_STATUS_UPDATE"
               ? ["withdraw", payload.data.externalId, payload.data.id, payload.data.status.toLowerCase()]
               : payload.event === "SYNTHETIC_STATUS_UPDATE"
-                ? ["synthetic", payload.data.externalId, payload.data.id, payload.data.status.toLowerCase()]
+                ? [
+                    "synthetic",
+                    payload.data.externalId,
+                    payload.data.id,
+                    payload.data.status?.toLowerCase() ?? "unknown",
+                  ]
                 : [];
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
@@ -428,6 +442,13 @@ export default function hook({
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
         const { stages, userExternalId, ...details } = payload.data;
         await identify(details.externalId);
+        if (
+          details.status &&
+          !(await append(database, details.externalId, "status", { status: details.status })) &&
+          (await paying(c))
+        ) {
+          return c.json({ code: "no transaction" }, 503);
+        }
         const isOfframp = details.externalId?.startsWith(offramp);
         if (isOfframp) {
           const account = safeParse(Address, `0x${userExternalId}`);
@@ -457,8 +478,13 @@ export default function hook({
       }
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
+        const userOpHash = payload.data.externalId.slice("refund-".length);
+        const body = { refund: payload.data.status, withdraw: payload.data.id, amount: payload.data.amount };
+        const saved = await append(database, userOpHash, "refund", body);
+        if (!saved && payload.data.status !== "CANCELLED" && (await paying(c))) {
+          return c.json({ code: "no transaction" }, 503);
+        }
         if (payload.data.status === "CANCELLED") {
-          const userOpHash = payload.data.externalId.slice("refund-".length);
           await identify(userOpHash);
           captureEvent({
             message: "pay refund cancelled",
@@ -625,6 +651,13 @@ export default function hook({
     },
   );
   return { app, ready: Promise.resolve() };
+
+  function paying(c: object) {
+    return Promise.resolve(checks.get(c)).then(
+      (job) => !!job && Date.now() - job.timestamp < 3_600_000,
+      () => true,
+    );
+  }
 }
 
 async function handleDepositDetected(
@@ -667,6 +700,39 @@ function rampDirection(asset: string): "offramp" | "onramp" {
     default:
       return "onramp";
   }
+}
+
+async function append(
+  database: NodePgDatabase<typeof schema>,
+  externalId: string | undefined,
+  key: "refund" | "status",
+  body: { amount?: string; refund?: string; status?: string; withdraw?: string },
+) {
+  const userOpHash = externalId?.toLowerCase();
+  if (!userOpHash || !isHash(userOpHash)) return true;
+  if (
+    !(await database.query.transactions.findFirst({ columns: { id: true }, where: eq(transactions.id, userOpHash) }))
+  ) {
+    captureException(new Error("pay transaction not found"), {
+      level: "warning",
+      tags: { userOpHash },
+      contexts: { [key === "refund" ? "refund" : "synthetic"]: { userOpHash, ...body } },
+    });
+    return false;
+  }
+  const bodies = sql`jsonb_array_elements(${transactions.payload}->'bodies') WITH ORDINALITY AS entry(body, position)`; // cspell:ignore ORDINALITY
+  await database
+    .update(transactions)
+    .set(extend(body))
+    .where(
+      and(
+        eq(transactions.id, userOpHash),
+        isNotNull(transactions.credentialId),
+        sql`NOT EXISTS (SELECT 1 FROM ${bodies} WHERE body->>${key}::text IN ('CANCELLED', 'COMPLETED', 'EXECUTED'))`,
+        sql`${body[key]}::text IS DISTINCT FROM (SELECT body->>${key}::text FROM ${bodies} WHERE body->>${key}::text IS NOT NULL ORDER BY position DESC LIMIT 1)`,
+      ),
+    );
+  return true;
 }
 
 async function identify(hash: string | undefined) {
