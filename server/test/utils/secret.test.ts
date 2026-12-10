@@ -6,7 +6,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 const require = createRequire(import.meta.url);
 
 const mocks = vi.hoisted(() => ({
-  accessSecretVersion: vi.fn<(request: { name: string }) => Promise<[{ payload?: { data?: Buffer } }]>>(),
+  accessSecretVersion:
+    vi.fn<(request: { name: string }, options: { timeout: number }) => Promise<[{ payload?: { data?: Buffer } }]>>(),
   close: vi.fn<() => Promise<void>>(),
   getProjectId: vi.fn<() => Promise<string>>(),
   instances: [] as object[],
@@ -47,9 +48,10 @@ describe("secret", () => {
 
     expect(mocks.getProjectId).toHaveBeenCalledTimes(1);
     expect(mocks.instances).toStrictEqual([secrets]);
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/sandbox-redis-url/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/sandbox-redis-url/versions/latest" },
+      { timeout: 240_000 },
+    );
     expect(mocks.close).not.toHaveBeenCalled();
   });
 
@@ -59,9 +61,10 @@ describe("secret", () => {
     const secret = await load();
     await secret("account-alchemy-webhooks-key");
 
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/production-account-alchemy-webhooks-key/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/production-account-alchemy-webhooks-key/versions/latest" },
+      { timeout: 240_000 },
+    );
   });
 
   it("loads preview stack secrets", async () => {
@@ -70,9 +73,10 @@ describe("secret", () => {
     const secret = await load();
     await secret("redis-url");
 
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/preview-redis-url/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/preview-redis-url/versions/latest" },
+      { timeout: 240_000 },
+    );
   });
 
   it("loads public stack secrets before app stack secrets", async () => {
@@ -82,9 +86,10 @@ describe("secret", () => {
     const secret = await load();
     await secret("redis-url");
 
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/preview-redis-url/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/preview-redis-url/versions/latest" },
+      { timeout: 240_000 },
+    );
   });
 
   it("loads legacy domain fallback secrets", async () => {
@@ -94,9 +99,10 @@ describe("secret", () => {
     const secret = await load();
     await secret("redis-url");
 
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/production-redis-url/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/production-redis-url/versions/latest" },
+      { timeout: 240_000 },
+    );
   });
 
   it("loads domain stack secrets", async () => {
@@ -106,9 +112,10 @@ describe("secret", () => {
     const secret = await load();
     await secret("redis-url");
 
-    expect(mocks.accessSecretVersion).toHaveBeenCalledWith({
-      name: "projects/exa-test/secrets/base-redis-url/versions/latest",
-    });
+    expect(mocks.accessSecretVersion).toHaveBeenCalledWith(
+      { name: "projects/exa-test/secrets/base-redis-url/versions/latest" },
+      { timeout: 240_000 },
+    );
   });
 
   it("fails on missing secret payloads", async () => {
