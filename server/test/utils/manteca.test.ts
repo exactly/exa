@@ -1476,7 +1476,10 @@ describe("manteca utils", () => {
         },
       ],
       ["invalid pay", { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" }],
+      ["missing amount", { internalStatus: "PAYMENT_DESTINATION_MISSING_AMOUNT" }],
     ])("throws %s when manteca rejects the user input", async (code, body) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
 
       await expect(
@@ -1487,6 +1490,7 @@ describe("manteca utils", () => {
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
       ).rejects.toThrow(new Error(code));
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.status": body.internalStatus });
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -1500,7 +1504,7 @@ describe("manteca utils", () => {
       ],
     ])("records the %s payer rejection", async (rejection, body) => {
       const setAttributes = vi.fn<Span["setAttributes"]>();
-      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+      vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
 
       await expect(
@@ -1510,7 +1514,10 @@ describe("manteca utils", () => {
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
       ).rejects.toThrow(new Error("payer rejected", { cause: rejection }));
-      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
+      expect(setAttributes.mock.calls).toStrictEqual([
+        [{ "pay.status": body.internalStatus }],
+        [{ "pay.rejection": rejection }],
+      ]);
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([
         [new Error(rejection), { level: "warning", fingerprint: ["pay-payer-rejected", rejection] }],
       ]);
@@ -1629,6 +1636,15 @@ describe("manteca utils", () => {
       );
 
       await expect(manteca.getPaymentDestination("hello")).rejects.toThrow(new Error("invalid pay"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws missing amount for a destination without its amount yet", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, JSON.stringify({ internalStatus: "PAYMENT_DESTINATION_MISSING_AMOUNT" })),
+      );
+
+      await expect(manteca.getPaymentDestination("qr3")).rejects.toThrow(new Error("missing amount"));
       expect(captureException).not.toHaveBeenCalled();
     });
 

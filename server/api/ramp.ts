@@ -588,7 +588,7 @@ export default function route({
         description: `
 Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. The currency of the destination comes from the provider. A destination in ARS takes an Argentine national id, then a national id of any other country. A destination in BRL takes a national id of any country but Brazil, then an Argentine passport. Any other destination takes a national id of any country, then an Argentine passport. Each document is tried in that order, newest first, while the provider rejects the document itself, for an invalid id or a restricted nationality. Without such a document for the currency of the destination, it returns \`400\` with \`no document\` and the currency of the destination as \`asset\`, and when the provider rejects the payer, or every document, \`400\` with \`payer rejected\`. A destination without such a document returns \`no document\` before the provider is asked whether payments are enabled in its country.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when the provider quotes it. A destination in a country without payments enabled returns \`400\` with \`not supported currency\`.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when the provider quotes it. A destination whose amount the merchant has not entered yet returns \`400\` with \`missing amount\`: scanning it again once the amount is in locks it. A destination in a country without payments enabled returns \`400\` with \`not supported currency\`.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
@@ -628,6 +628,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "invalid amount",
                       "invalid order size",
                       "invalid pay",
+                      "missing amount",
                       "no document",
                       "no persona account",
                       "not supported currency",
@@ -821,6 +822,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             error instanceof Error &&
             (error.message === "invalid amount" ||
               error.message === "invalid pay" ||
+              error.message === "missing amount" ||
               error.message === "not supported currency" ||
               error.message === "payer rejected")
           ) {

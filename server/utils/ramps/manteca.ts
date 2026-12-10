@@ -277,7 +277,9 @@ export default function manteca(key: string, url: string) {
         typeof error.cause === "string" &&
         error.cause.includes("PAYMENT_DESTINATION")
       ) {
-        throw new Error("invalid pay", { cause: error });
+        throw new Error(error.cause.includes("PAYMENT_DESTINATION_MISSING_AMOUNT") ? "missing amount" : "invalid pay", {
+          cause: error,
+        });
       }
       throw error;
     });
@@ -538,7 +540,10 @@ export default function manteca(key: string, url: string) {
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           const { cause } = error;
+          const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), cause);
+          if (response.success) getActiveSpan()?.setAttributes({ "pay.status": response.output.internalStatus });
           if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          if (cause.includes("PAYMENT_DESTINATION_MISSING_AMOUNT")) throw new Error("missing amount", { cause: error });
           if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
           if (error.status === 403 && cause.includes("PERMISSIONS") && /not enabled for qr payments/i.test(cause)) {
             captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });

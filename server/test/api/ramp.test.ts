@@ -3109,7 +3109,7 @@ describe("ramp api", () => {
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it.each(["invalid amount", "invalid pay", "not supported currency", "payer rejected"])(
+      it.each(["invalid amount", "invalid pay", "missing amount", "not supported currency", "payer rejected"])(
         "returns 400 with %s",
         async (error) => {
           const setAttributes = vi.fn<Span["setAttributes"]>();
