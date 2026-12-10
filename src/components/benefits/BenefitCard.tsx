@@ -33,6 +33,13 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
         justifyContent="space-between"
         cursor="pointer"
         overflow="hidden"
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          onPress();
+        }}
       >
         <benefit.Background />
         <YStack gap="s3_5" maxWidth="60%">
