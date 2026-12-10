@@ -408,7 +408,7 @@ export default function hook({
               within("withdraw", manteca.getRefund(userOpHash)),
               within("synthetic", manteca.getSynthetic(userOpHash)),
               within("check", Promise.resolve(checks.get(c))),
-            ]).then(async ([withdraw, synthetic, check]) => ({
+            ]).then(([withdraw, synthetic, check]) => ({
               withdraw,
               synthetic,
               automatic:
@@ -417,7 +417,7 @@ export default function hook({
                   ? "none"
                   : withdraw === unavailable || synthetic === unavailable || check === unavailable
                     ? unavailable
-                    : await within("minimum", refunding(check, manteca)),
+                    : refunding(check),
             })),
         ]);
         if (operation && operation !== unavailable) setUser({ id: operation.sender });

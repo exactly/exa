@@ -3713,7 +3713,6 @@ describe("pay", () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(lock);
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
-      vi.spyOn(manteca, "getMinimum").mockResolvedValue("1");
 
       const failed = await deliver(receipt, withdraw);
 
@@ -3783,75 +3782,6 @@ describe("pay", () => {
                 payload: { type: "pay", bodies: [born(receipt, withdraws), { synthetic: synthetic.id, createdAt }] },
               },
         );
-      },
-    );
-
-    it.each(["insert", "update"] as const)(
-      "pays a payment below the refund minimum when its transaction %s fails",
-      async (method) => {
-        const { receipt, operation, withdraw } = await payOnchain(`block-pay-minimum-${method}`, code);
-        const error = new Error("database down");
-        const rejected = () => Promise.reject(error);
-        vi.spyOn(database, method).mockReturnValueOnce({
-          values: () => ({ onConflictDoUpdate: rejected }),
-          set: () => ({ where: rejected }),
-        } as never);
-        const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValue("100");
-        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
-        vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(lock);
-        vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
-        const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
-
-        const response = await deliver(receipt, withdraw);
-
-        expect(response.status).toBe(500);
-        expect(getMinimum).toHaveBeenCalledOnce();
-        expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
-        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-          tags: { userOpHash: operation.args.userOpHash },
-          level: "error",
-          contexts: { payment: { account: operation.args.sender, userOpHash: operation.args.userOpHash, code } },
-        });
-        expect(core.captureException).not.toHaveBeenCalled();
-      },
-    );
-
-    it.each([
-      { method: "insert", minimum: "resolves undefined" },
-      { method: "update", minimum: "resolves undefined" },
-      { method: "insert", minimum: "rejects" },
-      { method: "update", minimum: "rejects" },
-    ] as const)(
-      "holds a payment when its transaction $method fails and the refund minimum $minimum",
-      async ({ method, minimum }) => {
-        const { receipt, operation, withdraw } = await payOnchain(
-          `block-pay-unknown-minimum-${method}-${minimum === "rejects" ? "rejects" : "undefined"}`,
-          code,
-        );
-        const error = new Error("database down");
-        const rejected = () => Promise.reject(error);
-        vi.spyOn(database, method).mockReturnValueOnce({
-          values: () => ({ onConflictDoUpdate: rejected }),
-          set: () => ({ where: rejected }),
-        } as never);
-        const getMinimum = vi.spyOn(manteca, "getMinimum");
-        if (minimum === "rejects") getMinimum.mockRejectedValue(new Error("manteca down"));
-        else getMinimum.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no minimum
-        vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
-        vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(lock);
-        vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
-        const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
-
-        const response = await deliver(receipt, withdraw);
-
-        expect(response.status).toBe(500);
-        expect(getMinimum).toHaveBeenCalledOnce();
-        expect(executePayment).not.toHaveBeenCalled();
-        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-          tags: { userOpHash: operation.args.userOpHash },
-          level: "error",
-          contexts: { payment: { account: operation.args.sender, userOpHash: operation.args.userOpHash, code } },
-        });
       },
     );
   });
@@ -5883,7 +5813,7 @@ describe("pay", () => {
       expect(captureEvent).toHaveBeenCalledOnce();
     });
 
-    it("owes no top-up when the refund that never went out is skipped", async () => {
+    it("owes no top-up when the payment executes after its refund failed", async () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const failure = new ServiceError(
@@ -5900,7 +5830,7 @@ describe("pay", () => {
 
       await appClient.index.$post(withLogs([payment]));
       await retry();
-      vi.spyOn(manteca, "getMinimum").mockResolvedValue("100");
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "COMPLETED" });
       await run();
 
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
@@ -5921,7 +5851,6 @@ describe("pay", () => {
             contexts: { refund: { ...refund, attempts: 1 } },
           },
         ],
-        [new Error("pay refund below minimum"), { level: "warning", contexts: { refund: { ...refund, min: "100" } } }],
       ]);
     });
 
@@ -6401,11 +6330,9 @@ describe("pay", () => {
       expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
     });
 
-    it.each([
-      ["below", "2.449219", false],
-      ["at", "2.449218", true],
-    ])("refunds a payment %s the minimum order only", async (_, min, refunds) => {
-      vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
+    it("refunds a payment below the minimum order", async () => {
+      mockReceipt([receiptLog({ receiver: settlement, owner: payer, assets: 1n })]);
+      const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
@@ -6414,36 +6341,9 @@ describe("pay", () => {
       await run();
 
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
-      expect(refundPayment).toHaveBeenCalledTimes(refunds ? 1 : 0);
-      expect(manteca.topUp).toHaveBeenCalledTimes(refunds ? 1 : 0);
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
-        refunds
-          ? []
-          : [
-              [
-                new Error("pay refund below minimum"),
-                {
-                  level: "warning",
-                  contexts: { refund: { account: payer, userOpHash: opHash, amount: "2449218", min } },
-                },
-              ],
-            ],
-      );
-    });
-
-    it("checks again while the minimum order is unavailable", async () => {
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no minimum
-      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
-      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
-      const refundPayment = vi.spyOn(manteca, "refundPayment");
-
-      await appClient.index.$post(withLogs([payment]));
-      const job = await retry();
-
-      expect(job?.failedReason).toBeUndefined();
-      expect(job?.delay).toBe(600_000);
-      expect(getMinimum).toHaveBeenCalledOnce();
-      expect(refundPayment).not.toHaveBeenCalled();
+      expect(getMinimum).not.toHaveBeenCalled();
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 1n, "ARS");
+      expect(manteca.topUp).toHaveBeenCalledOnce();
       expect(captureException).not.toHaveBeenCalled();
     });
 

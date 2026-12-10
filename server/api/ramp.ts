@@ -865,7 +865,7 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement or one below the minimum order, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -935,7 +935,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
               ? c.json({ code: "payment not executed" }, 404)
               : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
           }
-          const automatic = await refunding(check, manteca);
+          const automatic = refunding(check);
           if (synthetic && automatic === "none") {
             return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
           }

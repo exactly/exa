@@ -402,7 +402,6 @@ describe("manteca hook", () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
       const error = new Error("log down");
       vi.mocked(logger.info).mockImplementationOnce(() => {
         throw error;
@@ -466,7 +465,6 @@ describe("manteca hook", () => {
       const getJob = vi.spyOn(pay, "getJob");
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
       const ended: Span[] = [];
       const off = getClient()?.on("spanEnd", (span) => ended.push(span));
@@ -783,7 +781,7 @@ describe("manteca hook", () => {
       );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
@@ -797,7 +795,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(getMinimum).toHaveBeenCalledOnce();
+      expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
@@ -819,7 +817,7 @@ describe("manteca hook", () => {
         status: "CANCELLED",
         type: "QR3_PAYMENT",
       });
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
@@ -833,7 +831,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(getMinimum).toHaveBeenCalledOnce();
+      expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
@@ -960,7 +958,7 @@ describe("manteca hook", () => {
         status: "PENDING",
       });
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+      const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
@@ -1151,68 +1149,6 @@ describe("manteca hook", () => {
         level: "error",
         tags: { automatic: "none", synthetic: "COMPLETED", withdraw: "unavailable" },
         contexts: { details: payload.data },
-      });
-    });
-
-    it("tags it unavailable when the minimum fails", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
-      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
-      vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
-      vi.mocked(captureEvent).mockReturnValueOnce("");
-      await pay.enqueue(
-        { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
-        3_600_000,
-      );
-
-      const response = await appClient.index
-        .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(getMinimum).toHaveBeenCalledOnce();
-      expect(setUser).not.toHaveBeenCalled();
-      expect(captureException).not.toHaveBeenCalled();
-      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
-        message: "MantecaPaymentRefund",
-        level: "error",
-        tags: { automatic: "unavailable", synthetic: "none", withdraw: "none" },
-        contexts: { details: payload.data },
-      });
-    });
-
-    it("tags it unavailable when the minimum misses the deadline", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
-      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
-      vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
-      const getMinimum = vi.spyOn(manteca, "getMinimum").mockReturnValueOnce(new Promise<never>(() => undefined));
-      vi.mocked(captureEvent).mockReturnValueOnce("");
-      await pay.enqueue(
-        { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
-        3_600_000,
-      );
-
-      const response = await appClient.index
-        .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(getMinimum).toHaveBeenCalledOnce();
-      expect(setUser).not.toHaveBeenCalled();
-      expect(captureException).not.toHaveBeenCalled();
-      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
-        message: "MantecaPaymentRefund",
-        level: "error",
-        tags: { automatic: "unavailable", synthetic: "none", withdraw: "none" },
-        contexts: { details: payload.data, deadline: { missed: ["minimum"] } },
       });
     });
 

@@ -168,19 +168,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
       }
       if (currency && amount > 0n) {
-        const min = await manteca.getMinimum();
-        if (min === undefined) return later("pay minimum unavailable");
-        if (!inWindow(job.timestamp, timestamp)) {
-          captureException(new Error("pay refund out of window"), {
-            level: "error",
-            contexts: { refund: { account, userOpHash, amount: String(amount), queued: job.timestamp, timestamp } },
-          });
-        } else if (amount < parseUnits(min, 6)) {
-          captureException(new Error("pay refund below minimum"), {
-            level: "warning",
-            contexts: { refund: { account, userOpHash, amount: String(amount), min } },
-          });
-        } else {
+        if (inWindow(job.timestamp, timestamp)) {
           const withdraw = await manteca
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
@@ -265,6 +253,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             },
           });
           await topUp(parseUnits(withdraw.amount, 6), currency);
+        } else {
+          captureException(new Error("pay refund out of window"), {
+            level: "error",
+            contexts: { refund: { account, userOpHash, amount: String(amount), queued: job.timestamp, timestamp } },
+          });
         }
       }
       if (unsupported > 0n) {

@@ -34,7 +34,6 @@ import {
   getAbiItem,
   isAddressEqual,
   parseEventLogs,
-  parseUnits,
   toEventSelector,
   type LocalAccount,
 } from "viem";
@@ -460,20 +459,8 @@ export default function hook({
                           assets: String(withdraw.args.assets),
                         }));
                         function write(pending: PromiseLike<unknown>) {
-                          return Promise.resolve(pending).catch(async (error: unknown) => {
-                            if (
-                              refund &&
-                              (await manteca.getMinimum().then(
-                                (min) =>
-                                  min === undefined ||
-                                  sent
-                                    .filter(({ receiver }) => refundable.includes(receiver))
-                                    .reduce((total, { assets }) => total + BigInt(assets), 0n) >= parseUnits(min, 6),
-                                () => true,
-                              ))
-                            ) {
-                              throw error;
-                            }
+                          return Promise.resolve(pending).catch((error: unknown) => {
+                            if (refund) throw error;
                             report(error);
                           });
                         }

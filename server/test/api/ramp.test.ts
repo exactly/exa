@@ -3854,30 +3854,10 @@ describe("ramp api", () => {
           { id: "synthetic", status: "CANCELLED" },
         ],
         [
-          "expired while the refund check of a payment below the minimum order is pending",
-          null,
-          "99999",
-          { status: "EXPIRED" },
-        ],
-        [
-          "refunding while the refund check of a payment at the minimum order is pending",
-          null,
-          "100000",
-          { status: "REFUNDING" },
-        ],
-        [
-          "expired while the refund check of a payment to another settlement is pending and the minimum order is unavailable",
-          null,
-          "0",
-          { status: "EXPIRED" },
-          { min: undefined },
-        ],
-        [
-          "refunding while the refund check is pending and the minimum order is unavailable",
+          "refunding while the refund check of a payment below the minimum order is pending",
           null,
           "99999",
           { status: "REFUNDING" },
-          { min: undefined },
         ],
         [
           "expired while the refund check of a payment outside the refund window is pending",
@@ -3886,10 +3866,10 @@ describe("ramp api", () => {
           { status: "EXPIRED" },
           { timestamp: 0 },
         ],
-      ] as const)("returns %s", async (_, current, amount, payment, options?: { min?: string; timestamp?: number }) => {
-        const { min, timestamp } = { min: "0.1", timestamp: Math.floor(Date.now() / 1000), ...options };
+      ] as const)("returns %s", async (_, current, amount, payment, options?: { timestamp?: number }) => {
+        const { timestamp } = { timestamp: Math.floor(Date.now() / 1000), ...options };
         await pay.enqueue({ account, amount, code, timestamp }, userOpHash, 3_600_000);
-        vi.spyOn(manteca, "getMinimum").mockResolvedValue(min);
+        const getMinimum = vi.spyOn(manteca, "getMinimum");
         const getSettlements = vi.spyOn(manteca, "getSettlements");
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
@@ -3906,6 +3886,7 @@ describe("ramp api", () => {
         expect(getPaymentLock.mock.calls).toStrictEqual(current ? [] : [[code]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(getSettlements).not.toHaveBeenCalled();
+        expect(getMinimum).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -3916,7 +3897,6 @@ describe("ramp api", () => {
           userOpHash,
           3_600_000,
         );
-        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
