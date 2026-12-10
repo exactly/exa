@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
+  nullish,
   object,
   optional,
   parse,
@@ -50,6 +51,7 @@ import type createPersona from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
+export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -64,11 +66,13 @@ export default function manteca(key: string, url: string) {
     convertBalanceToUsdc,
     createOrder,
     executePayment,
+    getDeposit,
     getDepositDetails,
     getLimits,
     getMinimum,
     getPaymentLock,
     getProvider,
+    getRampSynthetic,
     getRefund,
     getQuote,
     getSettlement,
@@ -120,10 +124,13 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(userNumberId: string, against: string) {
+  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
-    if (!assetBalance) throw new Error("asset balance not found");
+    if (!assetBalance || Number(assetBalance) <= 0) {
+      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
+      throw new Error("asset balance not found");
+    }
 
     await createOrder({
       userAnyId: userNumberId,
@@ -204,6 +211,9 @@ export default function manteca(key: string, url: string) {
     const result = safeParse(picklist(mantecaCountries), countryCode);
     if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
     return exchangeByCountry[result.output];
+  }
+  async function getDeposit(id: string) {
+    return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
   }
   async function getLimits(userNumberId: string) {
     return await request(LimitsResponse, `/crypto/v2/limits/${userNumberId}`, {}, undefined, "GET", 10_000);
@@ -321,6 +331,9 @@ export default function manteca(key: string, url: string) {
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
+  }
+  async function getRampSynthetic(id: string) {
+    return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
   }
   async function getRefund(userOpHash: string) {
     return await getWithdraw(`refund-${userOpHash}`);
@@ -715,21 +728,56 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  async function withdrawBalance(userNumberId: string, asset: string, address: Address) {
+  async function withdrawBalance(
+    userNumberId: string,
+    asset: string,
+    address: Address,
+    {
+      amount,
+      cap = false,
+      externalId,
+      legalEntity,
+      network,
+    }: {
+      amount: string;
+      cap?: boolean;
+      externalId: string;
+      legalEntity?: string;
+      network?: (typeof networks)[number];
+    },
+  ) {
+    if (parseUnits(amount, 18) <= 0n) return;
     const userBalances = await balances(userNumberId);
-    const assetBalance = userBalances.balance[asset as keyof typeof userBalances.balance];
-    if (!assetBalance) throw new Error("asset balance not found");
+    const assetBalance = userBalances.balance[asset as keyof typeof userBalances.balance] ?? "0";
+    const short = parseUnits(assetBalance, 18) < parseUnits(amount, 18);
+    if (short) {
+      if (await getWithdraw(externalId)) return;
+      captureException(new Error("manteca withdraw above balance"), {
+        level: "warning",
+        contexts: { withdraw: { externalId, amount, balance: assetBalance } },
+      });
+      if (!cap || parseUnits(assetBalance, 18) * 100n < parseUnits(amount, 18) * 99n) {
+        throw new Error("asset balance not found");
+      }
+    }
 
-    if (supportedChains[chain.id] !== "OPTIMISM") {
+    if (!network && supportedChains[chain.id] !== "OPTIMISM") {
       captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       throw new Error("not supported chain id");
     }
 
     await withdrawOrder({
+      externalId,
       userAnyId: userNumberId,
+      legalEntity,
       asset,
-      amount: assetBalance,
-      destination: { address, network: "OPTIMISM" },
+      amount: short ? assetBalance : amount,
+      destination: { address, network: network ?? "OPTIMISM" },
+    }).catch((error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("WITHDRAW_EXISTS")) {
+        return;
+      }
+      throw error;
     });
   }
   async function withdrawOrder(withdraw: InferInput<typeof Withdraw>) {
@@ -788,7 +836,7 @@ export default function manteca(key: string, url: string) {
 
 export const currencies = ["ARS", "BRL", "USD"] as const;
 const developmentChainIds = [baseSepolia.id, optimismSepolia.id] as const;
-const networks = ["BASE", "OPTIMISM"] as const;
+export const networks = ["BASE", "OPTIMISM"] as const;
 
 const supportedChains: Record<number, (typeof networks)[number] | undefined> = {
   [base.id]: "BASE",
@@ -896,6 +944,25 @@ export const SyntheticResponse = object({
   status: SyntheticState,
   type: string(),
 });
+
+export const RampSyntheticResponse = object({
+  id: string(),
+  userExternalId: string(),
+  userNumberId: string(),
+  stages: record(
+    string(),
+    object({
+      stageType: string(),
+      legalEntity: nullish(string()),
+      assetToRefund: nullish(string()),
+      amountToRefund: nullish(string()),
+      internalRefund: nullish(boolean()),
+      depositIds: nullish(array(string())),
+    }),
+  ),
+});
+
+export const DepositResponse = object({ network: nullish(string()) });
 
 const CompanyResponse = object({
   banking: object({
