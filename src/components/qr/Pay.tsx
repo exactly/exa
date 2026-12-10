@@ -49,7 +49,7 @@ import { startPaySpan } from "../../utils/payTrace";
 import publicClient from "../../utils/publicClient";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
-import { APIError, getPayment, lockPayment } from "../../utils/server";
+import { APIError, getPayment, lockPayment, refreshActivity } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
 import useMarkets from "../../utils/useMarkets";
@@ -220,7 +220,7 @@ export default function Pay() {
       if (status === "success") setSubmission((current) => current && { ...current, landed: true });
     },
     onSuccess() {
-      queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+      refreshActivity().catch(reportError);
       queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
     },
     onError(error, target) {
@@ -400,7 +400,7 @@ export default function Pay() {
     if (!(completed || refunded) || refreshedRef.current) return;
     refreshedRef.current = true;
     if (completed && Platform.OS !== "web") notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+    refreshActivity().catch(reportError);
     queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
   }, [completed, refunded, marketsQueryKey]);
 
