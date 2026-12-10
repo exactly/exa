@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import modules from "@exactly/infra/utils/modules";
 
 import type * as Supervise from "../../supervise";
+import type * as Chain from "@exactly/common/generated/chain";
 
 const account = privateKeyToAccount(padHex("0x69"));
 const issuer = privateKeyToAccount(padHex("0x420"));
@@ -85,6 +86,7 @@ beforeEach(() => {
   vi.doMock("../../hooks/bridge", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/chat", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/manteca", () => ({ default: mocks.hook }));
+  vi.doMock("../../hooks/mockfi", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/panda", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/persona", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/sponsor", () => ({ default: mocks.hook }));
@@ -141,6 +143,7 @@ describe("hook bin", () => {
         persona,
         redis: expect.any(Redis) as Redis,
         segment,
+        source: "indexer",
       },
       load: () => import("../../hooks/bin/block"),
       name: "block",
@@ -191,6 +194,13 @@ describe("hook bin", () => {
         "sardine-api-url",
         "manteca-segment-write-key",
       ],
+    },
+    {
+      accounts: [],
+      config: { database },
+      load: () => import("../../hooks/bin/mockfi"),
+      name: "mockfi",
+      secrets: ["mockfi-postgres-url"],
     },
     {
       accounts: ["issuer", "settler"],
@@ -342,6 +352,23 @@ describe("hook bin", () => {
 
     await handle.ready;
     await handle.close();
+  });
+
+  it("reads the block hook from alchemy on mainnet", async () => {
+    vi.doMock("@exactly/common/generated/chain", async (importOriginal) => {
+      const original = await importOriginal<typeof Chain>();
+      return { ...original, default: { ...original.default, testnet: false } };
+    });
+
+    await import("../../hooks/bin/block");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing block hook");
+
+    expect(mocks.hook).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: "alchemy" }));
+
+    await handle.ready;
+    await handle.close();
+    vi.doUnmock("@exactly/common/generated/chain");
   });
 
   it("releases the database and secrets when the sponsor hook closes", async () => {
