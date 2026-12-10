@@ -7,6 +7,7 @@ import {
   getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
+  getIsolationScope,
   getRootSpan,
   getSpanStatusFromHttpCode,
   logger,
@@ -41,7 +42,7 @@ import {
   variant,
   type InferInput,
 } from "valibot";
-import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
+import { formatUnits, isAddress, isHash, keccak256, parseUnits, toBytes } from "viem";
 
 import { Address } from "@exactly/common/validation";
 
@@ -297,6 +298,29 @@ export default function hook({
   const checks = new WeakMap<object, ReturnType<typeof pay.getJob>>();
   const app = new Hono().post(
     "/",
+    async (_, next) => {
+      getIsolationScope().addEventProcessor((event) => {
+        if (typeof event.request?.data === "string") {
+          try {
+            event.request.data = JSON.stringify(redact(JSON.parse(event.request.data)));
+          } catch {
+            delete event.request.data;
+          }
+        }
+        if (event.contexts) {
+          event.contexts = Object.fromEntries(
+            Object.entries(event.contexts).map(([key, context]) => [
+              key,
+              ["app", "cloud_resource", "culture", "device", "os", "otel", "runtime", "trace"].includes(key)
+                ? context
+                : redact(context),
+            ]),
+          ) as typeof event.contexts;
+        }
+        return event;
+      });
+      await next();
+    },
     headerValidator(mantecaWebhookKey),
     vValidator("json", Payload, validatorHook({ code: "bad manteca", status: 200, debug })),
     (c, next) => {
@@ -954,6 +978,141 @@ async function identify(hash: string | undefined) {
     .finally(() => clearTimeout(timer));
   if (operation) setUser({ id: operation.sender });
 }
+
+function redact(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => redact(item));
+  if (typeof value !== "object" || value === null) return value;
+  const leak =
+    "path" in value && Array.isArray(value.path)
+      ? value.path.findIndex(
+          (item: unknown) =>
+            typeof item === "object" &&
+            item !== null &&
+            "key" in item &&
+            typeof item.key === "string" &&
+            sensitive(item.key, "value" in item ? item.value : undefined),
+        )
+      : -1;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [
+      key,
+      sensitive(key, field) || (leak !== -1 && ["input", "received", "message"].includes(key))
+        ? redacted
+        : key === "message" && typeof field === "string"
+          ? field
+              .replaceAll(/(?<![^\s@])[^\s@]+@[^\s@]+\.\w+/g, redacted)
+              .replaceAll(/\+\d[\d\s().-]{6,}\d/g, redacted)
+              .replaceAll(/\b(?:[A-Z]{4}\d{6}[HM][A-Z]{5}[\dA-Z]\d|[&A-ZÑ]{3,4}\d{6}[\dA-Z]{3})\b/g, redacted)
+              .replaceAll(
+                /(?<!\d[,.]?)\(?\d{1,5}\)?\s+\d[\d\s]*\d(?:-\d\d\d\d)?(?!\d|[,.-]\d)/g,
+                (run, offset: number, input: string) =>
+                  run.replaceAll(/\D/g, "").length < 7 ||
+                  currencies.has(/(\S+)\s?$/.exec(input.slice(Math.max(0, offset - 6), offset))?.[1] ?? "")
+                    ? run
+                    : redacted,
+              )
+              .replaceAll(/[^\s():;]+/g, (word, offset: number, input: string) => {
+                const token = word.replace(/[,.]$/, "");
+                const digits = token.replaceAll(/\D/g, "").length;
+                // cspell:ignore cedula cédula cuil cuit nacimiento nascimento pasaporte
+                if (
+                  /(?:^|[^a-z])(?:born|birth|birth[\s_]?date|cbu|cc|ce|cedula|cédula|ci|cnpj|cpf|cuil|cuit|cvu|dni|nac|nacimiento|nascimento|nit|pasaporte|passport|rut)\W*$/i.test(
+                    input.slice(Math.max(0, offset - 12), offset),
+                  )
+                )
+                  return digits < 4 ? word : word.replace(/\d.*\d(?:-k)?/i, redacted);
+                return digits < (/[a-z]/i.test(token) ? 6 : 7) ||
+                  (/^\d[\d,.]*[,.]\d{1,2}$/.test(token) &&
+                    token
+                      .split(/[,.]/)
+                      .slice(1, -1)
+                      .every((group) => group.length === 3)) ||
+                  /^\d{1,6}\.\d+$/.test(token) ||
+                  /^(?:\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}T\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(token) ||
+                  /^0x[\da-f]+$/i.test(token) ||
+                  (/^[\da-f]{16,}$/i.test(token) && /[a-f]/i.test(token)) ||
+                  /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(token) ||
+                  currencies.has(token.replace(/[\d,.].*/, "")) ||
+                  currencies.has(/(\S+)\s$/.exec(input.slice(Math.max(0, offset - 6), offset))?.[1] ?? "") ||
+                  (/[,.]/.test(token) &&
+                    currencies.has(/^\s?([^\s),.:;]+)(?!\s?\d)/.exec(input.slice(offset + word.length))?.[1] ?? ""))
+                  ? word
+                  : word.replace(/\d.*\d(?:-k)?/i, redacted);
+              })
+          : leak !== -1 && key === "path" && Array.isArray(field)
+            ? field.map((item: unknown, index) =>
+                redact(index < leak || typeof item !== "object" || item === null ? item : { ...item, value: redacted }),
+              )
+            : redact(field),
+    ]),
+  );
+}
+
+function sensitive(key: string, value: unknown) {
+  if (key.includes(".")) return key.split(".").some((segment) => personal.has(segment) || locations.has(segment));
+  if (key === "message") return typeof value !== "string";
+  if (!locations.has(key)) return personal.has(key);
+  if (typeof value === "string") return !isAddress(value, { strict: false });
+  return (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    Object.keys(value).some((field) => field !== "address" && field !== "network")
+  );
+}
+
+const redacted = "[redacted]";
+
+const currencies = new Set([
+  "$",
+  "ARS",
+  "BOB",
+  "BRL",
+  "BTC",
+  "CLP",
+  "COP",
+  "CRC",
+  "ETH",
+  "EUR",
+  "GTQ",
+  "MXN",
+  "PAB",
+  "PEN",
+  "PHP",
+  "R$",
+  "S/",
+  "USD",
+  "USDC",
+  "USDT",
+]);
+
+const locations = new Set(["address", "destination", "source"]);
+
+const personal = new Set([
+  "banking",
+  "birthDate",
+  "cbu",
+  "cvu",
+  "depositAddress",
+  "depositAlias",
+  "email",
+  "fromLegalId",
+  "fromName",
+  "knownAddresses",
+  "legalId",
+  "name",
+  "nationalId",
+  "paymentDestination",
+  "paymentRecipientLegalId",
+  "paymentRecipientName",
+  "personalData",
+  "phoneNumber",
+  "refundReason",
+  "surname",
+  "toLegalId",
+  "toName",
+  "userLegalId",
+]);
 
 function headerValidator(signingKey: string) {
   return validator("header", async ({ "md-webhook-signature": signature }, c) => {

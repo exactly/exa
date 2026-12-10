@@ -4,21 +4,35 @@ import sardineCustomer from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
+import { serve } from "@hono/node-server";
 import {
   captureEvent,
   captureException,
   getClient,
   logger,
+  parseEnvelope,
   setUser,
   spanToJSON,
   startSpan,
   type Span,
 } from "@sentry/core";
-import { captureException as captureRejection } from "@sentry/node";
+import {
+  captureException as captureRejection,
+  createTransport,
+  getClient as getNodeClient,
+  httpServerSpansIntegration,
+  NodeClient,
+  nodeContextIntegration,
+  requestDataIntegration,
+  setCurrentClient,
+  startNewTrace,
+} from "@sentry/node";
 import { eq } from "drizzle-orm";
+import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { v5 } from "uuid";
 import { hexToBytes, keccak256, padHex, toBytes, zeroAddress, zeroHash, type Hex } from "viem";
 import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
@@ -40,6 +54,9 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
+
+import type { Event } from "@sentry/node";
+import type { AddressInfo } from "node:net";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
@@ -4328,6 +4345,455 @@ describe("manteca hook", () => {
     });
   });
 });
+
+describe("manteca hook sentry events", () => {
+  it("redacts personal fields of an accepted notice and keeps the rest", async () => {
+    const payload = {
+      event: "SYSTEM_NOTICE",
+      data: {
+        type: "FLAGGED_AS_RISKY",
+        entityType: "DEPOSIT",
+        message: "deposit of 20111222333 flagged",
+        entity: {
+          id: "6b142acd2b7fa66fd89303bd",
+          amount: "1000",
+          statusMessage: "deposit held for review",
+          userLegalId: "20111222333",
+          paymentRecipientName: "Juan Perez",
+          paymentRecipientLegalId: "20111222333",
+          paymentDestination: "ARS-.-1000-.-Juan Perez-.-20111222333",
+          source: zeroAddress,
+          destination: ["0000003100000000000001"],
+          address: 31_000_000_000_001,
+          stages: [
+            { stageType: "DEPOSIT", destination: null },
+            {
+              stageType: "WITHDRAW",
+              destination: { address: "ARS-.-1000-.-Juan Perez-.-20111222333", network: "QR3" },
+            },
+            { stageType: "WITHDRAW", destination: { address: zeroAddress, network: "OPTIMISM" } },
+          ],
+          user: {
+            id: "6b142acd2b7fa66fd89303be",
+            personalData: { name: "Juan", surname: "Perez", birthDate: "1990-01-01" },
+            phoneNumber: "+5491100000000",
+            address: { street: "Fake Street 123", postalCode: "1000" },
+            account: { cbu: "0000003100000000000001", cvu: "0000003100000000000002" },
+          },
+        },
+      },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "SYSTEM_NOTICE",
+        data: {
+          type: "FLAGGED_AS_RISKY",
+          entityType: "DEPOSIT",
+          message: "deposit of [redacted] flagged",
+          entity: {
+            id: "6b142acd2b7fa66fd89303bd",
+            amount: "1000",
+            statusMessage: "deposit held for review",
+            userLegalId: "[redacted]",
+            paymentRecipientName: "[redacted]",
+            paymentRecipientLegalId: "[redacted]",
+            paymentDestination: "[redacted]",
+            source: zeroAddress,
+            destination: "[redacted]",
+            address: "[redacted]",
+            stages: [
+              { stageType: "DEPOSIT", destination: "[redacted]" },
+              { stageType: "WITHDRAW", destination: { address: "[redacted]", network: "QR3" } },
+              { stageType: "WITHDRAW", destination: { address: zeroAddress, network: "OPTIMISM" } },
+            ],
+            user: {
+              id: "6b142acd2b7fa66fd89303be",
+              personalData: "[redacted]",
+              phoneNumber: "[redacted]",
+              address: "[redacted]",
+              account: { cbu: "[redacted]", cvu: "[redacted]" },
+            },
+          },
+        },
+      });
+    }
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it.each([
+    [
+      "legal id 20-11122233-3, DNI 27333444, dni27333444, 27.333.444, ids 27333444,20111222333, cpf 123.456.789-09",
+      "legal id [redacted], DNI [redacted], dni[redacted], [redacted], ids [redacted], cpf [redacted]",
+    ],
+    [
+      "cedula CC1023456789, ci 1234567-1E, passport AAA123456, cedula 123456, dni 27333 444, born 1990-05-12, payer 20111222333 ARS, cvu 0000003100012345678901 USD",
+      "cedula CC[redacted], ci [redacted]E, passport AAA[redacted], cedula [redacted], dni [redacted], born [redacted], payer [redacted] ARS, cvu [redacted] USD",
+    ],
+    [
+      "birthdate 12/05/1990, birth date: 1990-05-12, payer 27.333.444 USD 1500, sent 1.500.000,00 USD",
+      "birthdate [redacted], birth date: [redacted], payer [redacted] USD 1500, sent 1.500.000,00 USD",
+    ],
+    [
+      "from 2026-12-01 2026-12-31, order 123 2026-12-11, ref 12.34.567,89",
+      "from 2026-12-01 2026-12-31, order 123 2026-12-11, ref [redacted]",
+    ],
+    [
+      "cnpj 12.345.678/0001-90 or 12345678000190, rut 12.345.678-5 or 12345678-K, cbu 0000003100012345678901",
+      "cnpj [redacted] or [redacted], rut [redacted] or [redacted], cbu [redacted]",
+    ],
+    // cspell:ignore cedula cuit curp GODE HDFRRN
+    [
+      "curp GODE561231HDFRRN09, rfc GODE561231AB1, juan.perez@example.com, +54 9 11 2345-6789 or +5491123456789, tel 11 2345 6789 or (011) 4567 8901 or 11\t2345  6789 or (011) 4567-8901 or 11 2345-6789, dni 27\u00A0333\u00A0444 or 1 234 567, tel 4 567 890, cuit 20.11122233.3",
+      "curp [redacted], rfc [redacted], [redacted], [redacted] or [redacted], tel [redacted] or [redacted] or [redacted] or [redacted] or [redacted], dni [redacted] or [redacted], tel [redacted], cuit [redacted]",
+    ],
+    [
+      "close to limit of ARS 5000000, at ARS4900000, $ 2000000, ARS 15 000 000, ARS 1 500 000, PHP 1500000, R$1500000, 5.000.000 ARS, 0.12345678 ETH, 1500000.00, 1.500.000,00, 1234567.89 or 10000000",
+      "close to limit of ARS 5000000, at ARS4900000, $ 2000000, ARS 15 000 000, ARS 1 500 000, PHP 1500000, R$1500000, 5.000.000 ARS, 0.12345678 ETH, 1500000.00, 1.500.000,00, 1234567.89 or [redacted]",
+    ],
+    [
+      "operation 12345 of 100 on 2026-12-11 or 11/12/2026, expired at 2026-12-10T10:11:12Z, order 6b142acd2b7fa66fd89303bd, 550e8400-e29b-41d4-a716-446655440000, 0x1234567890abcdef, dni 123",
+      "operation 12345 of 100 on 2026-12-11 or 11/12/2026, expired at 2026-12-10T10:11:12Z, order 6b142acd2b7fa66fd89303bd, 550e8400-e29b-41d4-a716-446655440000, 0x1234567890abcdef, dni 123",
+    ],
+  ])("keeps the text of a notice message and redacts only the personal data in it: %s", async (message, expected) => {
+    const payload = { event: "SYSTEM_NOTICE", data: { type: "CLOSE_TO_LIMIT", message } };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "SYSTEM_NOTICE",
+        data: { type: "CLOSE_TO_LIMIT", message: expected },
+      });
+    }
+  });
+
+  it.each([[27_333_444], [["dni 27333444"]], [{ text: "dni 27333444" }]])(
+    "redacts a notice message that is not a string: %j",
+    async (message) => {
+      const payload = { event: "SYSTEM_NOTICE", data: { type: "CLOSE_TO_LIMIT", message, limit: { message } } };
+
+      const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+      expect(status).toBe(200);
+      const [event, span] = picked(events);
+      for (const item of [event, span]) {
+        expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+          event: "SYSTEM_NOTICE",
+          data: { type: "CLOSE_TO_LIMIT", message: "[redacted]", limit: { message: "[redacted]" } },
+        });
+      }
+      expect(JSON.stringify(events)).not.toContain("27333444");
+    },
+  );
+
+  it("redacts a compliance notice message of the wrong shape", async () => {
+    const payload = {
+      event: "COMPLIANCE_NOTICE",
+      data: {
+        type: "CLOSE_TO_OPERATION_LIMIT",
+        exchange: "ARGENTINA",
+        legalId: "20111222333",
+        message: 27_333_444,
+        payload: { limit: 1000, operatedAmount: 900, timeframe: "MONTHLY" },
+      },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "COMPLIANCE_NOTICE",
+        data: { ...payload.data, legalId: "[redacted]", message: "[redacted]" },
+      });
+    }
+    expect(JSON.stringify(events)).not.toContain("27333444");
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+  });
+
+  it("redacts personal fields of a rejected deposit in the body and the validation context", async () => {
+    const payload = {
+      event: "DEPOSIT_DETECTED",
+      data: {
+        id: "6b142acd2b7fa66fd89303bd",
+        asset: "ARS",
+        amount: 1000,
+        userNumberId: "456",
+        userLegalId: "27333444",
+        network: "ARG_FIAT_TRANSFER",
+        fromLegalId: "20111222333",
+        fromName: "Juan Perez",
+      },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "DEPOSIT_DETECTED",
+        data: { ...payload.data, userLegalId: "[redacted]", fromLegalId: "[redacted]", fromName: "[redacted]" },
+      });
+    }
+    const { fromLegalId, fromName, ...parsed } = payload.data;
+    expect(event?.contexts?.validation).toMatchObject({
+      output: { event: "DEPOSIT_DETECTED", data: { ...parsed, userLegalId: "[redacted]" } },
+    });
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it("redacts a personal field of the wrong shape in the validation issues and flatten", async () => {
+    const payload = {
+      event: "DEPOSIT_DETECTED",
+      data: {
+        id: "6b142acd2b7fa66fd89303bd",
+        asset: "ARS",
+        amount: "1000",
+        userNumberId: "456",
+        userLegalId: 27_333_444,
+        network: "ARG_FIAT_TRANSFER",
+      },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event] = picked(events);
+    const validation = event?.contexts?.validation as
+      | undefined
+      | {
+          flatten: { nested: Record<string, unknown> };
+          issues: { input: unknown; message: unknown; path: { key: unknown; value: unknown }[]; received: unknown }[];
+        };
+    const issue = validation?.issues.find(({ path }) => path.at(-1)?.key === "userLegalId");
+    expect(issue).toMatchObject({ input: "[redacted]", received: "[redacted]", message: "[redacted]" });
+    expect(issue?.path.at(-1)).toMatchObject({ key: "userLegalId", value: "[redacted]" });
+    expect(validation?.flatten.nested["data.userLegalId"]).toBe("[redacted]");
+    expect(JSON.stringify(events)).not.toContain("27333444");
+  });
+
+  it("redacts personal fields of a notice shaped like a validation result", async () => {
+    const payload = {
+      event: "SYSTEM_NOTICE",
+      data: { issues: [], output: null, userLegalId: "20111222333", email: "juan@example.com" },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "SYSTEM_NOTICE",
+        data: { issues: [], output: null, userLegalId: "[redacted]", email: "[redacted]" },
+      });
+    }
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+    expect(JSON.stringify(events)).not.toContain("juan@example.com");
+  });
+
+  it("redacts the values of a path that crosses a personal key and skips path items without a string key or paths that are not arrays", async () => {
+    const payload = {
+      event: "SYSTEM_NOTICE",
+      data: {
+        leaky: { path: [null, "data", { key: 1 }, { type: "object" }, { key: "userLegalId" }], input: "20111222333" },
+        clean: { path: [null, { key: 1 }, { key: "id", value: "abc" }], input: "kept" },
+        flat: { path: "data.userLegalId", input: "kept", email: "juan@example.com" },
+      },
+    };
+
+    const { status, events } = await exported(JSON.stringify(payload), createSignature(payload), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual({
+        event: "SYSTEM_NOTICE",
+        data: {
+          leaky: {
+            path: [null, "data", { key: 1 }, { type: "object" }, { key: "userLegalId", value: "[redacted]" }],
+            input: "[redacted]",
+          },
+          clean: payload.data.clean,
+          flat: { path: "data.userLegalId", input: "kept", email: "[redacted]" },
+        },
+      });
+    }
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+    expect(JSON.stringify(events)).not.toContain("juan@example.com");
+  });
+
+  it("redacts the contexts of an event raised by the hook and keeps the sdk ones", async () => {
+    const payload = {
+      event: "PAYMENT_REFUND",
+      data: {
+        amount: "2.44",
+        asset: "USDC",
+        partial: false,
+        paymentAgainst: "ARS",
+        paymentAmount: "2950",
+        paymentExternalId: "my-external-ref-001",
+        paymentNumberId: "98765",
+        refundId: "9b1c8e7a-2f4d-4a6b-8c3e-1d5f7a9b0c2d",
+        refundReason: "refund for 20111222333",
+        refundedAt: "2026-02-21T15:35:00.000Z",
+        userId: "64a1b2c3d4e5f6a7b8c9d0e2",
+        userNumberId: "12345",
+      },
+    };
+
+    const { status, events } = await exported(
+      JSON.stringify(payload),
+      createSignature(payload),
+      2,
+      (event) => event.message === "MantecaPaymentRefund",
+    );
+
+    expect(status).toBe(200);
+    const event = events.find(({ message }) => message === "MantecaPaymentRefund");
+    const { paymentAgainst, paymentAmount, ...details } = payload.data;
+    expect(event?.contexts?.details).toStrictEqual({ ...details, refundReason: "[redacted]" });
+    expect(event?.contexts?.runtime).toMatchObject({ name: "node" });
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+  });
+
+  it.each([{ root: ["payer"] }, { root: "payer" }, { root: null }])(
+    "keeps a signed body that is not an object, which has no fields to redact",
+    async ({ root }) => {
+      const body = JSON.stringify(root);
+
+      const { status, events } = await exported(body, sign(body), 2);
+
+      expect(status).toBe(200);
+      const [event, span] = picked(events);
+      for (const item of [event, span]) expect(JSON.parse(String(item?.request?.data))).toStrictEqual(root);
+      expect(event?.contexts?.validation).toMatchObject({ output: root });
+    },
+  );
+
+  it("redacts the items of a signed body that is an array", async () => {
+    const body = JSON.stringify([{ userLegalId: "20111222333", amount: "1" }]);
+
+    const { status, events } = await exported(body, sign(body), 2);
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    for (const item of [event, span]) {
+      expect(JSON.parse(String(item?.request?.data))).toStrictEqual([{ userLegalId: "[redacted]", amount: "1" }]);
+    }
+    expect(event?.contexts?.validation).toMatchObject({ output: [{ userLegalId: "[redacted]", amount: "1" }] });
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+  });
+
+  it("exports no body of a request that is not json", async () => {
+    const body = "payer 20111222333";
+
+    const { status, events } = await exported(body, sign(body), 2, undefined, "text/plain");
+
+    expect(status).toBe(200);
+    const [event, span] = picked(events);
+    expect(event?.exception?.values?.[0]?.value).toBe("bad manteca");
+    for (const item of [event, span]) expect(item?.request).not.toHaveProperty("data");
+  });
+
+  it("redacts the body of a request with a bad signature", async () => {
+    const { status, events } = await exported(
+      JSON.stringify({ event: "DEPOSIT_DETECTED", data: { id: "deposit123", fromLegalId: "20111222333" } }),
+      "bad",
+      1,
+    );
+
+    expect(status).toBe(401);
+    expect(JSON.parse(String(picked(events)[1]?.request?.data))).toStrictEqual({
+      event: "DEPOSIT_DETECTED",
+      data: { id: "deposit123", fromLegalId: "[redacted]" },
+    });
+    expect(JSON.stringify(events)).not.toContain("20111222333");
+  });
+});
+
+const personal = [
+  "20111222333",
+  "Fake Street 123",
+  "31000000000001",
+  "27333444",
+  "Juan",
+  "Perez",
+  "1990-01-01",
+  "+5491100000000",
+  "0000003100000000000001",
+  "0000003100000000000002",
+];
+
+function sign(body: string) {
+  return createHmac("sha256", "manteca").update(body).digest("hex");
+}
+
+function picked(events: Event[]) {
+  return [
+    events.find(({ type }) => type === undefined),
+    events.find(({ contexts }) => contexts?.trace?.op === "http.server"),
+  ];
+}
+
+async function exported(
+  raw: string,
+  signature: string,
+  count: number,
+  match?: (event: Event) => boolean,
+  type = "application/json",
+) {
+  const events: Event[] = [];
+  const previous = getNodeClient();
+  if (!previous) throw new Error("no client");
+  const client = new NodeClient({
+    ...previous.getOptions(),
+    integrations: [
+      requestDataIntegration(),
+      nodeContextIntegration(),
+      httpServerSpansIntegration({ ignoreStatusCodes: [] }),
+    ],
+    dsn: "https://key@sentry.test/1",
+    transport: (options) =>
+      createTransport(options, ({ body }) => {
+        for (const [{ type: kind }, item] of parseEnvelope(body)[1]) {
+          if (kind === "event" || kind === "transaction") events.push(item as Event);
+        }
+        return Promise.resolve({});
+      }),
+  });
+  client.init();
+  setCurrentClient(client);
+  const server = serve({ fetch: new Hono().route("/hooks/manteca", mantecaHook.app).fetch, port: 0 });
+  onTestFinished(async () => {
+    setCurrentClient(previous);
+    server.close();
+    await client.close();
+  });
+  await once(server, "listening");
+  const response = await startNewTrace(() =>
+    fetch(`http://localhost:${(server.address() as AddressInfo).port}/hooks/manteca`, {
+      method: "POST",
+      headers: { "content-type": type, "md-webhook-signature": signature },
+      body: raw,
+    }),
+  );
+  await vi.waitFor(() => {
+    if (match ? !events.some((event) => match(event)) : picked(events).filter(Boolean).length < count) {
+      throw new Error("not exported");
+    }
+  });
+  return { status: response.status, events };
+}
 
 vi.mock("@sentry/core", { spy: true });
 
