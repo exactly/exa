@@ -1672,7 +1672,13 @@ describe("manteca hook", () => {
         .mockResolvedValueOnce(Response.json(ramp))
         .mockResolvedValueOnce(Response.json({ network: "OPTIMISM" }))
         .mockResolvedValueOnce(
-          Response.json({ userId: "user", userNumberId: "100117212", balance: { USDC: "1" }, updatedAt: "2026-12-08" }),
+          Response.json({
+            userId: "user",
+            userNumberId: "100117212",
+            balance: { USDC: "1" },
+            balances: { CRYPTO_ARG: { USDC: "1" } },
+            updatedAt: "2026-12-08",
+          }),
         )
         .mockResolvedValueOnce(Response.json({ id: "withdraw", numberId: "1", amount: "1", status: "PENDING" }));
       vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
