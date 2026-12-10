@@ -61,7 +61,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setTOSLink(undefined)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onClose={() => setTOSLink(undefined)} />
         </View>
         <RampWebView
           uri={tosLink}
@@ -87,7 +87,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 if (router.canGoBack()) {
                   router.back();
                 } else {

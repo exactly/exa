@@ -22,6 +22,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
 import Checkbox from "../shared/Checkbox";
@@ -44,9 +45,12 @@ export default function Amount() {
   const { market, amount: preset } = parse(Loan, useLocalSearchParams());
   const { market: asset, borrowAvailable } = useAsset(market);
 
-  const [acknowledged, setAcknowledged] = useState(false);
-
-  const [amount, setAmount] = useState(preset ?? 0n);
+  const restored = useDraft(`loan/amount/${String(market)}`, (): { acknowledged: boolean; amount: bigint } => ({
+    acknowledged,
+    amount,
+  }));
+  const [acknowledged, setAcknowledged] = useState(restored?.acknowledged ?? false);
+  const [amount, setAmount] = useState(restored?.amount ?? preset ?? 0n);
 
   const warning = amount > 0n && amount >= (borrowAvailable * 75n) / 100n;
   const insufficient = amount > borrowAvailable;
@@ -59,7 +63,7 @@ export default function Amount() {
         <IconButton
           icon={ArrowLeft}
           aria-label={t("Back")}
-          onPress={() => {
+          onBack={() => {
             if (router.canGoBack()) {
               router.back();
               return;

@@ -162,7 +162,7 @@ export default function Asset() {
         <IconButton
           icon={ArrowLeft}
           aria-label={t("Back")}
-          onPress={() => {
+          onBack={() => {
             if (router.canGoBack()) {
               router.back();
             } else {

@@ -1,6 +1,8 @@
 import type { ComponentPropsWithoutRef, ComponentType } from "react";
-import React from "react";
-import { Platform } from "react-native";
+import React, { useCallback, useRef } from "react";
+import { BackHandler, Platform } from "react-native";
+
+import { useFocusEffect, useRouter } from "expo-router";
 
 import { styled, View } from "tamagui";
 
@@ -10,11 +12,15 @@ export default function IconButton({
   icon: Icon,
   color = "uiNeutralPrimary",
   size = 24,
+  onBack,
+  onClose,
   ...properties
 }: ComponentPropsWithoutRef<typeof Frame> & {
   color?: string;
   disabled?: boolean;
   icon: ComponentType<ComponentPropsWithoutRef<typeof ArrowRight>>;
+  onBack?: () => void;
+  onClose?: () => void;
   size?: ComponentPropsWithoutRef<typeof ArrowRight>["size"];
 }) {
   return (
@@ -24,13 +30,43 @@ export default function IconButton({
       hitSlop={Platform.OS === "web" ? undefined : 12}
       {...(Platform.OS === "web" ? { type: "button" as const } : {})}
       {...properties}
+      {...((onBack ?? onClose) && { onPress: onBack ?? onClose })}
       className={
         Platform.OS === "web" ? [properties.className, "icon-slop"].filter(Boolean).join(" ") : properties.className
       }
     >
       <Icon size={size} color={color} />
+      {Platform.OS === "android" && onBack && <HardwareBack onBack={onBack} />}
+      {Platform.OS === "android" && onClose && <HardwareBack onBack={onClose} local />}
     </Frame>
   );
+}
+
+let handlers = 0;
+
+export function handlesBack() {
+  return handlers > 0;
+}
+
+function HardwareBack({ onBack, local = false }: { local?: boolean; onBack: () => void }) {
+  const router = useRouter();
+  const backRef = useRef(onBack);
+  backRef.current = onBack;
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (!local && router.canGoBack()) return false;
+        backRef.current();
+        return true;
+      });
+      handlers += 1;
+      return () => {
+        handlers -= 1;
+        subscription.remove();
+      };
+    }, [local, router]),
+  );
+  return null;
 }
 
 const Frame = styled(View, {

@@ -49,7 +49,7 @@ export default function RampOnboard({ direction }: { direction: "offramp" | "onr
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 if (router.canGoBack()) router.back();
                 else router.dismissTo(offramp ? "/send-funds" : "/(main)/(home)");
               }}

@@ -12,7 +12,7 @@ import {
 import { scheduleOnRN } from "react-native-worklets";
 
 import { impactAsync, ImpactFeedbackStyle, notificationAsync, NotificationFeedbackType } from "expo-haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
 import { AnimatePresence, ScrollView, Separator, Square, XStack, YStack } from "tamagui";
 
@@ -75,6 +75,7 @@ import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import { bundleId, fail, track } from "../../utils/useBridges";
+import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
@@ -117,6 +118,7 @@ export default function Confirm() {
     receiver: receiverParameter,
     ens: ensParameter,
     chainType,
+    display,
   } = useLocalSearchParams();
   const payParse = safeParse(Address, assetParameter);
   const pay = payParse.success ? payParse.output : undefined;
@@ -936,6 +938,9 @@ export default function Confirm() {
     send();
   }
 
+  const focused = useIsFocused();
+  useCover(focused && (pending || success || sendError));
+
   const invalidReceiver = !receiver || receiverHex === zeroAddress || (!routed && !receiverHex);
   if (invalidReceiver || !pay) {
     return (
@@ -970,13 +975,33 @@ export default function Confirm() {
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
-                if (router.canGoBack()) router.back();
-                else
-                  router.replace({
-                    pathname: "/send-funds/asset",
-                    params: { receiver: receiverParameter, ens: ensParameter, chainType },
+              onBack={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                  return;
+                }
+                const [kind, units, places = String(destination?.decimals ?? 18)] =
+                  typeof entry === "string" ? entry.split(":") : [];
+                if (kind === "max") queryClient.setQueryData(["draft", "send-funds/amount"], { mode: "max", text: "" });
+                else if ((kind === "usd" || kind === "token") && units && /^\d+$/.test(units) && /^\d+$/.test(places)) {
+                  queryClient.setQueryData(["draft", "send-funds/amount"], {
+                    mode: kind,
+                    text: formatUnits(BigInt(units), kind === "usd" ? 18 : Number(places)),
                   });
+                }
+                router.replace({
+                  pathname: "/send-funds/amount",
+                  params: {
+                    receiver: receiverParameter,
+                    ens: ensParameter,
+                    chainType,
+                    asset: assetParameter,
+                    fromChain,
+                    toChain,
+                    toToken,
+                    ...((display === undefined ? kind === "token" : display === "token") && { mode: "token" }),
+                  },
+                });
               }}
             />
             {!failure && (

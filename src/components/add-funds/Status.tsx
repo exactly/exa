@@ -184,7 +184,7 @@ export default function Status() {
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setVerificationURI(undefined)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onClose={() => setVerificationURI(undefined)} />
         </View>
         <RampWebView
           uri={verificationURI}
@@ -212,7 +212,7 @@ export default function Status() {
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 if (router.canGoBack()) router.back();
                 else router.dismissTo("/(main)/(home)");
               }}

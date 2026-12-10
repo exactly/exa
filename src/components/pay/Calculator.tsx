@@ -13,6 +13,7 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
+import useDraft from "../../utils/useDraft";
 import useInstallmentRates from "../../utils/useInstallmentRates";
 import AmountInput from "../shared/AmountInput";
 import SafeView from "../shared/SafeView";
@@ -26,7 +27,8 @@ export default function Calculator() {
     t,
     i18n: { language },
   } = useTranslation();
-  const [input, setInput] = useState("100");
+  const restored = useDraft("calculator", (): string => input);
+  const [input, setInput] = useState(restored ?? "100");
   const assets = useMemo(() => parseAmount(input, 6), [input]);
   const rates = useInstallmentRates(assets);
 

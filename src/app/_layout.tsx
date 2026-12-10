@@ -3,7 +3,7 @@ import "../utils/subdivisions";
 
 import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useRef, useState } from "react";
 import { initReactI18next } from "react-i18next";
-import { AppState, Platform } from "react-native";
+import { AppState, BackHandler, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -19,6 +19,7 @@ import {
   useGlobalSearchParams,
   useNavigationContainerRef,
   useRouter,
+  useSegments,
   useUnstableGlobalHref,
 } from "expo-router";
 import type { Href } from "expo-router";
@@ -49,6 +50,7 @@ import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
+import { handlesBack } from "../components/shared/IconButton";
 import OfflineBanner from "../components/shared/OfflineBanner";
 import WalletSwitchSheet from "../components/shared/WalletSwitchSheet";
 import release from "../generated/release";
@@ -62,7 +64,7 @@ import queryClient, { hydrated, isServer } from "../utils/queryClient";
 import reportError, { classifyError } from "../utils/reportError";
 import { page } from "../utils/segment";
 import { isOffboarded, origin } from "../utils/server";
-import { check, launch, reload, track, unmounted } from "../utils/update";
+import { check, launch, reload, resume, track, unmounted } from "../utils/update";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
@@ -297,6 +299,7 @@ export default wrap(function RootLayout() {
     if (__DEV__) return;
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") check().catch(reportError);
+      else if (state === "background") reload(undefined, { boot: true, background: true }).catch(reportError);
     });
     return () => {
       subscription.remove();
@@ -393,6 +396,23 @@ function Navigator() {
       .finally(() => router.setParams({ support: undefined }))
       .catch(reportError);
   }, [authenticated, intercom, router, support]);
+  useEffect(() => {
+    const route = resume();
+    if (route && route !== href) router.replace(route as Href);
+  }, [href, router]);
+  const segments = useSegments();
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const [group, child] = segmentsRef.current;
+      if (handlesBack() || router.canGoBack() || group !== "(main)" || child === "(home)") return false;
+      router.dismissTo("/(main)/(home)");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [router]);
   useEffect(() => {
     if (!href) return;
     track(href);

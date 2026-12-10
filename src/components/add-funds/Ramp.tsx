@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Pressable, Share } from "react-native";
+import { PixelRatio, Pressable } from "react-native";
 import { LinearTransition } from "react-native-reanimated";
 
 import { setStringAsync } from "expo-clipboard";
@@ -26,6 +26,7 @@ import { QrCode } from "../../generated/icons/QrCode";
 import { Repeat } from "../../generated/icons/Repeat";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { isValidCurrency, fees as rampFees } from "../../utils/currencies";
+import openShare from "../../utils/openShare";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
@@ -156,7 +157,7 @@ export default function Ramp() {
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setRequirementURI(undefined)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onClose={() => setRequirementURI(undefined)} />
         </View>
         <RampWebView
           uri={requirementURI}
@@ -226,7 +227,7 @@ export default function Ramp() {
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 if (router.canGoBack()) {
                   router.back();
                 } else {
@@ -317,7 +318,7 @@ export default function Ramp() {
               disabled={isPending || !deposit}
               onPress={async () => {
                 if (!message) return;
-                await Share.share({ message, title: t("Share account details") });
+                await openShare({ message, title: t("Share account details") });
               }}
             />
             <Button

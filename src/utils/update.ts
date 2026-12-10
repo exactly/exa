@@ -14,7 +14,7 @@ import type { UpdatesNativeStateMachineContext } from "expo-updates";
 
 import { startInactiveSpan } from "@sentry/react-native";
 
-import queryClient, { persist } from "./queryClient";
+import queryClient, { freeze, thaw } from "./queryClient";
 import reportError from "./reportError";
 import { forget, remember } from "../app/+native-intent";
 import splashDark from "../assets/splash-dark.png";
@@ -37,9 +37,11 @@ const attempt = new Promise<void>((resolve) => {
 let checking: Promise<void> | undefined;
 let reloading: Promise<boolean> | undefined;
 let current: string | undefined;
+let resuming: string | undefined;
 let idle = false;
 let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
+const drafts = new Map<string, () => unknown>();
 
 export function check() {
   if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
@@ -89,12 +91,25 @@ export function cover({ native = false } = {}) {
   return uncover;
 }
 
+export function draft(key: string, snapshot: () => unknown) {
+  drafts.set(key, snapshot);
+  return () => {
+    if (drafts.get(key) === snapshot) drafts.delete(key);
+  };
+}
+
 function busy() {
   return covers.size > 0 || queryClient.isMutating() > 0 || queryClient.isFetching({ queryKey: ["auth"] }) > 0;
 }
 
 export function track(route: string) {
   current = route;
+}
+
+export function resume() {
+  const route = resuming;
+  resuming = undefined;
+  return route;
 }
 
 export function unmounted() {
@@ -182,13 +197,25 @@ export function launch() {
 async function restart(route: string | undefined, fixed: boolean, boot: boolean, background: boolean) {
   const at = current;
   const away = () => !background || AppState.currentState === "background";
+  const written: string[] = [];
+  let hidden = false;
   try {
     if (route) await remember(route);
-    await persist().catch(reportError);
+    for (const [key, snapshot] of drafts) {
+      const value = snapshot();
+      if (value === undefined) continue;
+      queryClient.setQueryData(["draft", key], value);
+      written.push(key);
+    }
+    await freeze().catch((error: unknown) => {
+      if (written.length > 0) throw error;
+      reportError(error);
+    });
     const held = boot && Platform.OS === "ios";
     if ((fixed || !route || current === at) && !busy() && away()) {
       if (held) {
         hold(true);
+        hidden = true;
         if (!idle) {
           await new Promise<void>((resolve) => {
             quieted = resolve;
@@ -212,6 +239,9 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
   } catch (error: unknown) {
     reportError(error);
   }
+  if (hidden && route) resuming = route;
+  else for (const key of written) queryClient.removeQueries({ queryKey: ["draft", key], exact: true });
+  await thaw().catch(reportError);
   if (route) await forget().catch(reportError);
   if (boot) hold(false);
   return false;

@@ -16,6 +16,7 @@ import { Flashlight } from "../../generated/icons/Flashlight";
 import { FlashlightOff } from "../../generated/icons/FlashlightOff";
 import { X } from "../../generated/icons/X";
 import reportError from "../../utils/reportError";
+import { cover } from "../../utils/update";
 import useInsets from "../../utils/useInsets";
 import zxing from "../../utils/zxing";
 import IconButton from "../shared/IconButton";
@@ -65,9 +66,11 @@ export default function Scanner({
 
   useEffect(() => {
     if (!ask) return;
+    const uncover = cover();
     requestPermission()
       .catch(reportError)
       .finally(() => {
+        uncover();
         setAsked(true);
       });
   }, [ask, requestPermission]);
@@ -102,8 +105,10 @@ export default function Scanner({
       <Denied
         onClose={onClose}
         onSettings={() => {
-          if (Platform.OS === "web" || permission.canAskAgain) requestPermission().catch(reportError);
-          else Linking.openSettings().catch(reportError);
+          if (Platform.OS === "web" || permission.canAskAgain) {
+            const uncover = cover();
+            requestPermission().catch(reportError).finally(uncover);
+          } else Linking.openSettings().catch(reportError);
         }}
       />
     );
@@ -199,7 +204,7 @@ function Back({ onClose }: { onClose: () => void }) {
         icon={ArrowLeft}
         color={getTokens().color.grayscaleLight1.val}
         aria-label={t("Back")}
-        onPress={onClose}
+        onBack={onClose}
       />
     </View>
   );

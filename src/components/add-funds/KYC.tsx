@@ -114,7 +114,7 @@ export default function KYC() {
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
                 if (router.canGoBack()) {
                   router.back();

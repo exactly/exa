@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Pressable, Share } from "react-native";
+import { PixelRatio, Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 import { selectionAsync } from "expo-haptics";
@@ -22,6 +22,7 @@ import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { X } from "../../generated/icons/X";
 import { lifiChainsOptions } from "../../utils/lifi";
 import networkLogos from "../../utils/networkLogos";
+import openShare from "../../utils/openShare";
 import reportError from "../../utils/reportError";
 import { getRampQuote } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
@@ -118,7 +119,7 @@ export default function AddCrypto() {
 
   async function share() {
     if (!address) return;
-    await Share.share({
+    await openShare({
       message: [
         assets.length === 1
           ? t("Here are my {{currency}} account details 👇", { currency: assets[0] })

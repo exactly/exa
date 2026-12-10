@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, Share } from "react-native";
+import { Pressable } from "react-native";
 
 import { setStringAsync } from "expo-clipboard";
 import { useRouter } from "expo-router";
@@ -17,6 +17,7 @@ import { ClockArrowUp } from "../../generated/icons/ClockArrowUp";
 import { Eye } from "../../generated/icons/Eye";
 import { EyeOff } from "../../generated/icons/EyeOff";
 import { Settings } from "../../generated/icons/Settings";
+import openShare from "../../utils/openShare";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
@@ -73,7 +74,7 @@ export default function ProfileHeader() {
               })
               .catch(async (error: unknown) => {
                 reportError(error);
-                await Share.share({ message: address });
+                await openShare({ message: address });
               })
               .catch(reportError);
           }}

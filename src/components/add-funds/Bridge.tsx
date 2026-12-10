@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
@@ -72,7 +72,9 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
 import { fail, track } from "../../utils/useBridges";
+import useCover from "../../utils/useCover";
 import useDeployments from "../../utils/useDeployments";
+import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
 import useReserve from "../../utils/useReserve";
@@ -101,6 +103,15 @@ export default function Bridge() {
     sender: Array.isArray(rawParameters.sender) ? rawParameters.sender[0] : rawParameters.sender,
     sourceChain: Array.isArray(rawParameters.sourceChain) ? rawParameters.sourceChain[0] : rawParameters.sourceChain,
     sourceToken: Array.isArray(rawParameters.sourceToken) ? rawParameters.sourceToken[0] : rawParameters.sourceToken,
+    destinationChain: Array.isArray(rawParameters.destinationChain)
+      ? rawParameters.destinationChain[0]
+      : rawParameters.destinationChain,
+    destinationToken: Array.isArray(rawParameters.destinationToken)
+      ? rawParameters.destinationToken[0]
+      : rawParameters.destinationToken,
+    destinationSource: Array.isArray(rawParameters.destinationSource)
+      ? rawParameters.destinationSource[0]
+      : rawParameters.destinationSource,
   };
   const {
     t,
@@ -117,15 +128,38 @@ export default function Bridge() {
 
   const { address: account } = useAccount();
 
-  const [selectedSource, setSelectedSource] = useState(() => {
+  const selectedSource = useMemo(() => {
     if (!params.sourceChain || !params.sourceToken) return;
     const chainId = Number(params.sourceChain);
     if (!Number.isInteger(chainId) || chainId <= 0) return;
     if (!isAddress(params.sourceToken)) return;
     return { chain: chainId, address: params.sourceToken.toLowerCase() };
-  });
-  const [selectedDestination, setSelectedDestination] = useState<{ address: string; chain: number; source: string }>();
-  const [requested, setRequested] = useState({ amount: 0n, whole: false });
+  }, [params.sourceChain, params.sourceToken]);
+  function setSelectedSource({ chain: chainId, address }: { address: string; chain: number }) {
+    if (chainId === selectedSource?.chain && address === selectedSource.address) return;
+    router.setParams({ sourceChain: String(chainId), sourceToken: address });
+  }
+  const selectedDestination = useMemo(() => {
+    const chainId = Number(params.destinationChain);
+    if (!params.destinationToken || !params.destinationSource || !Number.isInteger(chainId) || chainId <= 0) return;
+    return { address: params.destinationToken, chain: chainId, source: params.destinationSource };
+  }, [params.destinationChain, params.destinationToken, params.destinationSource]);
+  function setSelectedDestination({
+    address,
+    chain: chainId,
+    source,
+  }: {
+    address: string;
+    chain: number;
+    source: string;
+  }) {
+    router.setParams({ destinationChain: String(chainId), destinationToken: address, destinationSource: source });
+  }
+  const restored = useDraft(
+    "add-funds/bridge",
+    (): { amount: bigint; source?: { address: string; chain: number }; whole: boolean } => requested,
+  );
+  const [requested, setRequested] = useState(restored ?? { amount: 0n, whole: false });
 
   const [bridgeStatus, setBridgeStatus] = useState<string | undefined>();
   const [refreshed, setRefreshed] = useState<string>();
@@ -196,6 +230,7 @@ export default function Bridge() {
   const {
     data: balances,
     isError: isBalancesError,
+    isFetching: isBalancesFetching,
     refetch: refetchBalances,
   } = useQuery({
     ...balancesOptions(senderAddress),
@@ -211,7 +246,8 @@ export default function Bridge() {
         : undefined,
     [balances, lifiChains, lifiTokens, isTokensPending, protocolSymbols.length],
   );
-  const isSourcesPending = !bridge && !isBalancesError && !isChainsError;
+  const [streamed, setStreamed] = useState(false);
+  if (!streamed && !!balances && !isBalancesFetching) setStreamed(true);
   async function refresh() {
     if (!senderAddress) return;
     await refetchTokens();
@@ -253,6 +289,7 @@ export default function Bridge() {
         .find((group) => group.chain.id === selectedSource.chain)
         ?.assets.find((asset) => asset.token.address.toLowerCase() === selectedSource.address);
       if (matched) return { chain: selectedSource.chain, address: matched.token.address };
+      if ((!bridge && !isChainsError) || (!streamed && !isBalancesError)) return;
     }
     const defaultGroup = bridge?.defaultChainId
       ? assetGroups.find((group) => group.chain.id === bridge.defaultChainId)
@@ -261,11 +298,18 @@ export default function Bridge() {
     const group = defaultAsset ? defaultGroup : assetGroups[0];
     const asset = defaultAsset ?? assetGroups[0]?.assets[0];
     if (group && asset) return { chain: group.chain.id, address: asset.token.address };
-  }, [assetGroups, selectedSource, bridge?.defaultChainId, bridge?.defaultTokenAddress]);
+  }, [assetGroups, selectedSource, streamed, isBalancesError, bridge, isChainsError]);
+  const isSourcesPending =
+    (!bridge || (!!selectedSource && !source && !streamed)) && !isBalancesError && !isChainsError;
+  const entry =
+    requested.source?.chain === source?.chain && requested.source?.address === source?.address.toLowerCase()
+      ? requested
+      : { amount: 0n, whole: false };
 
   function changeAmount(amount: bigint, all = false) {
-    if (source) setSelectedSource({ chain: source.chain, address: source.address.toLowerCase() });
-    setRequested({ amount, whole: all && amount > 0n });
+    const picked = source && { chain: source.chain, address: source.address.toLowerCase() };
+    if (picked) setSelectedSource(picked);
+    setRequested({ amount, source: picked, whole: all && amount > 0n });
   }
 
   const selectedGroup = assetGroups.find((group) => group.chain.id === source?.chain);
@@ -384,7 +428,7 @@ export default function Bridge() {
     reserve,
     reserved: gasReserve,
     reset,
-  } = useReserve(sourceToken, sourceBalance, requested.amount, requested.whole, pair);
+  } = useReserve(sourceToken, sourceBalance, entry.amount, entry.whole, pair);
   function maximize(amount: bigint) {
     reset();
     changeAmount(amount, true);
@@ -936,6 +980,9 @@ export default function Bridge() {
           ? t("Fetching best route...")
           : undefined;
 
+  const focused = useIsFocused();
+  useCover(focused && processing);
+
   if (processing) {
     const status =
       isBridgeError || isTransferError ? "error" : isBridgeSuccess || isTransferSuccess ? "success" : "pending";
@@ -991,7 +1038,7 @@ export default function Bridge() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onBack={() => {
               if (router.canGoBack()) {
                 router.back();
               } else {
@@ -1062,8 +1109,9 @@ export default function Bridge() {
                   amount={sourceAmount}
                   balance={sourceBalance}
                   isLoading={isSourcesPending}
+                  disabled={!sourceToken}
                   isActive
-                  max={requested.whole}
+                  max={entry.whole}
                   onTokenSelect={() => {
                     if (assetGroups.length > 0) setAssetSheetOpen(true);
                   }}

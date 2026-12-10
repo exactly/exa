@@ -141,7 +141,7 @@ export default function SendFunds() {
             <IconButton
               icon={ArrowLeft}
               aria-label={t("Back")}
-              onPress={() => {
+              onBack={() => {
                 if (type === "fiat") {
                   if (router.canGoBack()) router.back();
                   else router.replace("/send-funds");

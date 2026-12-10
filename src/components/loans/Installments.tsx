@@ -38,7 +38,7 @@ export default function Installments() {
         <IconButton
           icon={ArrowLeft}
           aria-label={t("Back")}
-          onPress={() => {
+          onBack={() => {
             if (router.canGoBack()) {
               router.back();
               return;

@@ -6,7 +6,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { getTokens, ScrollView, Sheet, useWindowDimensions, View } from "tamagui";
 
 import queryClient from "../../utils/queryClient";
-import { cover } from "../../utils/update";
+import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 import SheetContext from "../context/SheetContext";
 
@@ -44,7 +44,7 @@ export default function ModalSheet({
     Keyboard.dismiss();
     return () => Keyboard.dismiss();
   }, [shown]);
-  useEffect(() => (shown ? cover() : undefined), [shown]);
+  useCover(shown);
   useLayoutEffect(() => {
     if (!open || queued) return;
     queryClient.setQueryData<number>(["sheets"], (count = 0) => count + 1);

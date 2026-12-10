@@ -4,7 +4,7 @@ import { Keyboard } from "react-native";
 import { LinearTransition } from "react-native-reanimated";
 
 import { selectionAsync } from "expo-haptics";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 
 import { ScrollView, Separator, Spinner, XStack, YStack } from "tamagui";
 
@@ -77,7 +77,9 @@ import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
 import useBeginKYC from "../../utils/useBeginKYC";
 import { bundleId, fail, track } from "../../utils/useBridges";
+import useCover from "../../utils/useCover";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
+import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
@@ -148,8 +150,16 @@ export default function Swaps() {
     isFetching: isBalancesFetching,
     refetch: refetchBalances,
   } = useQuery(balancesOptions(account));
-  const [acknowledged, setAcknowledged] = useState(false);
   const [flips, setFlips] = useState(0);
+  const typedRef = useRef<bigint>(undefined);
+  const restored = useDraft("swaps", (): undefined | { acknowledged: boolean; swap: Swap } => {
+    const current = queryClient.getQueryData<Swap>(["swap"]);
+    if (!current) return;
+    const swap = typedRef.current === undefined ? current : { ...current, fromAmount: typedRef.current, whole: false };
+    queryClient.setQueryData(["swap"], swap);
+    return { acknowledged, swap };
+  });
+  const [acknowledged, setAcknowledged] = useState(restored?.acknowledged ?? false);
   const { markets } = useMarkets();
   const beginKYC = useBeginKYC();
   const {
@@ -201,7 +211,12 @@ export default function Swaps() {
       tokenModalOpen,
       mode,
     },
-  } = useQuery<Swap>({ queryKey: ["swap"], queryFn: () => defaultSwap, initialData: defaultSwap, staleTime: Infinity });
+  } = useQuery<Swap>({
+    queryKey: ["swap"],
+    queryFn: () => defaultSwap,
+    initialData: restored?.swap ?? defaultSwap,
+    staleTime: Infinity,
+  });
   const { filter } = useLocalSearchParams();
   const fromChain = (fromToken?.token.chainId as number | undefined) ?? chain.id;
   const toChain = (toToken?.token.chainId as number | undefined) ?? chain.id;
@@ -468,14 +483,17 @@ export default function Swaps() {
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
   const handleAmountChange = (value: bigint) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    typedRef.current = value;
     updateSwap((old) => (old.whole ? { ...old, fromAmount: value, whole: false, denied: [] } : old));
     debounceRef.current = setTimeout(() => {
+      typedRef.current = undefined;
       if (!fromToken) return;
       updateSwap((old) => ({ ...old, fromAmount: value, whole: false, denied: [] }));
     }, 400);
   };
   function maximize() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    typedRef.current = undefined;
     setAcknowledged(false);
     reset();
     updateSwap((old) => ({ ...old, fromAmount: available, whole: available > 0n, denied: [] }));
@@ -1014,6 +1032,8 @@ export default function Swaps() {
     t,
   ]);
 
+  const focused = useIsFocused();
+  useCover(focused && (isSwapping || isSwapSuccess || !!writeContractError));
   if (!isSwapping && !isSwapSuccess && !writeContractError)
     return (
       <SafeView fullScreen backgroundColor="backgroundSoft">
@@ -1028,7 +1048,7 @@ export default function Swaps() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onBack={() => {
               if (router.canGoBack()) {
                 router.back();
               } else {
@@ -1243,6 +1263,7 @@ export default function Swaps() {
                                   onPress={() => {
                                     selectionAsync().catch(reportError);
                                     if (debounceRef.current) clearTimeout(debounceRef.current);
+                                    typedRef.current = undefined;
                                     setAcknowledged(false);
                                     setFlips((count) => count + 1);
                                     updateSwap((old) => ({

@@ -80,7 +80,7 @@ export default function Recipients() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onBack={() => {
               if (router.canGoBack()) router.back();
               else router.replace("/send-funds");
             }}

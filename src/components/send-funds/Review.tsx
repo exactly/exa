@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { LinearGradient } from "expo-linear-gradient";
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
@@ -30,6 +30,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useCover from "../../utils/useCover";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -125,14 +126,17 @@ export default function Review() {
     },
   });
 
+  const sending = transfer.isPending || status.isFetching;
+  const sent = transfer.isSuccess || status.data?.status === "success";
+  const focused = useIsFocused();
+  useCover(focused && (sending || sent || !!submitted));
+
   if (!ready) return <Redirect href="/send-funds" />;
 
   const recipientName = recipient?.ownerName ?? t("beneficiary");
   const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
   const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
 
-  const sending = transfer.isPending || status.isFetching;
-  const sent = transfer.isSuccess || status.data?.status === "success";
   const failed = !!status.data && !sent && !submitted && !transfer.isError;
   if (sending || sent || submitted) {
     const unconfirmed = !sending && !sent;
@@ -270,9 +274,19 @@ export default function Review() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onBack={() => {
               if (router.canGoBack()) router.back();
-              else router.replace("/send-funds");
+              else {
+                router.replace({
+                  pathname: "/send-funds/send-amount",
+                  params: {
+                    currency: currencyString,
+                    provider: providerString,
+                    contactId: contactString,
+                    amount: String(amountParameter),
+                  },
+                });
+              }
             }}
           />
           <Text emphasized subHeadline primary>

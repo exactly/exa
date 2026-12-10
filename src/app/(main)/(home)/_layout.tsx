@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AppState, Platform } from "react-native";
+import { Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
-import { useNavigation } from "expo-router";
 import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui";
 import Head from "expo-router/head";
 
@@ -74,16 +73,6 @@ export default function HomeLayout() {
   const [height, setHeight] = useState(0);
   const [width, setWidth] = useState(0);
   const focused = tabs.findIndex(({ name }) => name === state.routes[state.index]?.name);
-  const navigation = useNavigation();
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (status) => {
-      if (status === "background" && navigation.isFocused())
-        reload(undefined, { boot: true, background: true }).catch(reportError);
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [navigation]);
   return (
     <>
       {Platform.OS === "web" && (

@@ -27,6 +27,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
+import useDraft from "../../utils/useDraft";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -96,8 +97,9 @@ export default function EditRecipient() {
     },
   });
 
+  const restored = useDraft(`send-funds/edit-recipient/${String(id)}`, (): Record<string, string> => form.state.values);
   const form = useForm({
-    defaultValues,
+    defaultValues: { ...defaultValues, ...restored },
     onSubmit: ({ value }) => {
       if (typeof currency !== "string") return;
       const stripped = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ""));
@@ -105,6 +107,10 @@ export default function EditRecipient() {
       updateMutation.mutate(payload as Parameters<typeof updateExternalAccount>[1]);
     },
   });
+  function clear(path: string) {
+    form.resetField(path);
+    form.setFieldValue(path, defaultValues[path] ?? "", { dontUpdateMeta: true, dontValidate: true }); // cspell:ignore dont
+  }
 
   const currentCountry = useStore(form.store, ({ values }) => values.address_country ?? "");
 
@@ -140,7 +146,7 @@ export default function EditRecipient() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onBack={() => {
               if (router.canGoBack()) router.back();
               else router.replace("/send-funds");
             }}
@@ -237,7 +243,7 @@ export default function EditRecipient() {
             value={form.getFieldValue(openField.path)}
             onChange={(newValue) => {
               form.setFieldValue(openField.path, newValue);
-              if (openField.path === "address_country") form.resetField("address_state");
+              if (openField.path === "address_country") clear("address_state");
             }}
             heightPercent={openField.kind === "select" ? undefined : 70}
             searchable={openField.kind !== "select"}

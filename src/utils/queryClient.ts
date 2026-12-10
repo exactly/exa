@@ -76,8 +76,14 @@ function serializeClient(client: PersistedClient) {
   }
   return serialize(client);
 }
-const storage =
+const base =
   Platform.OS === "android" ? { getItem: getCache, setItem: setCache, removeItem: removeCache } : AsyncStorage;
+let frozen = false;
+const storage = {
+  getItem: (name: string) => base.getItem(name),
+  removeItem: (name: string) => base.removeItem(name),
+  setItem: (name: string, value: string) => (frozen ? Promise.resolve() : base.setItem(name, value)),
+};
 export const persister = createAsyncStoragePersister({
   key,
   serialize: serializeClient,
@@ -180,10 +186,22 @@ if (typeof window !== "undefined") {
 
 export function persist() {
   if (!restored) return Promise.resolve();
-  return storage.setItem(
+  return base.setItem(
     key,
     serializeClient({ timestamp: Date.now(), buster: release, clientState: dehydrate(queryClient, dehydrateOptions) }),
   );
+}
+
+export function freeze() {
+  const saved = persist();
+  frozen = restored;
+  return saved;
+}
+
+export function thaw() {
+  if (!frozen) return Promise.resolve();
+  frozen = false;
+  return persist();
 }
 
 queryClient.setQueryDefaults(["banner"], { gcTime: Infinity, queryFn: skipToken });
@@ -197,6 +215,7 @@ queryClient.setQueryDefaults(["credential"], {
   },
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
+queryClient.setQueryDefaults(["draft"], { gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["sheets"], { gcTime: Infinity, queryFn: skipToken });

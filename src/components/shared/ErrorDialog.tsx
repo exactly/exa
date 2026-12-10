@@ -9,6 +9,7 @@ import Text from "./Text";
 import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
 import useAspectRatio from "../../utils/useAspectRatio";
+import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 
 export default function ErrorDialog({
@@ -31,6 +32,7 @@ export default function ErrorDialog({
   const { t } = useTranslation();
   const aspectRatio = useAspectRatio();
   const { top, bottom } = useInsets();
+  useCover(open);
   return (
     <AlertDialog open={open}>
       <AlertDialog.Portal

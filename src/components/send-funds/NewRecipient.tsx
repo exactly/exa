@@ -48,6 +48,7 @@ import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix"
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
+import useDraft from "../../utils/useDraft";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -58,14 +59,21 @@ import View from "../shared/View";
 export default function NewRecipient() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { currency, provider, scan } = useLocalSearchParams();
+  const { currency, provider, scan, step: position } = useLocalSearchParams();
 
-  const [step, setStep] = useState(1);
+  const step = Number(position) || 1;
+  const scanning = scan === "1";
   const [openSelect, setOpenSelect] = useState<string | undefined>();
   const [openInfo, setOpenInfo] = useState(false);
-  const [scanning, setScanning] = useState(scan === "1");
   const [invalid, setInvalid] = useState(false);
-  const [amount, setAmount] = useState<string>();
+  const restored = useDraft(
+    `send-funds/new-recipient/${String(currency)}`,
+    (): { amount?: string; values: Record<string, string> } => ({
+      amount,
+      values: form.state.values,
+    }),
+  );
+  const [amount, setAmount] = useState(restored?.amount);
 
   useEffect(() => {
     if (!invalid) return;
@@ -113,7 +121,7 @@ export default function NewRecipient() {
   });
 
   const form = useForm({
-    defaultValues,
+    defaultValues: { ...defaultValues, ...restored?.values },
     onSubmit: ({ value }) => {
       if (!build) return;
       const fields = build({
@@ -135,6 +143,10 @@ export default function NewRecipient() {
       createMutation.mutate(payload as Parameters<typeof createExternalAccount>[0]);
     },
   });
+  function clear(path: string) {
+    form.resetField(path);
+    form.setFieldValue(path, defaultValues[path] ?? "", { dontUpdateMeta: true, dontValidate: true }); // cspell:ignore dont
+  }
 
   const currentOwnerType = useStore(form.store, ({ values }) => values.accountOwnerType ?? "");
   const currentVariant = useStore(form.store, ({ values }) => (variantField ? (values[variantField.path] ?? "") : ""));
@@ -149,7 +161,9 @@ export default function NewRecipient() {
   const canContinue = useStore(form.store, ({ values, fieldMeta }) => {
     if (!currentStep) return false;
     return currentStep.fields.every((field) => {
-      if (!field.optional && !values[field.path]) return false;
+      const value = values[field.path];
+      if (!field.optional && !value) return false;
+      if (value && validator(field)({ value })) return false;
       const meta = fieldMeta[field.path];
       if (meta?.errors.some((error) => !!error)) return false;
       return true;
@@ -173,7 +187,7 @@ export default function NewRecipient() {
       <Scanner
         onClose={() => {
           if (router.canGoBack()) router.back();
-          else setScanning(false);
+          else router.setParams({ scan: undefined });
         }}
         onScan={(data) => {
           const code = parseBRCode(data);
@@ -192,7 +206,7 @@ export default function NewRecipient() {
             fill(path, value);
           }
           setAmount(code.type === "static" && code.value ? code.value.toFixed(2) : undefined);
-          setScanning(false);
+          router.setParams({ scan: undefined });
           return true;
         }}
       >
@@ -211,9 +225,9 @@ export default function NewRecipient() {
           <IconButton
             icon={ArrowLeft}
             aria-label={t("Back")}
-            onPress={() => {
+            onClose={() => {
               if (step > 1) {
-                setStep(step - 1);
+                router.setParams({ step: step > 2 ? String(step - 1) : undefined });
                 return;
               }
               if (router.canGoBack()) router.back();
@@ -280,10 +294,11 @@ export default function NewRecipient() {
                     function change(next: string) {
                       handleChange(next);
                       if (next === value) return;
-                      if (field.kind === "option" || field.path === "account_pixKey") form.resetField("reference");
+                      if (field.kind === "option" || field.path === "account_pixKey") clear("reference");
                       if (field.path === "account_pixKey") setAmount(undefined);
                     }
                     const code = field.path === "account_pixKey" ? parseBRCode(value) : undefined;
+                    const error = meta.isTouched ? meta.errors[0] : value ? validator(field)({ value }) : undefined;
                     const input = code ? (
                       <BRCodeField value={value} name={code.ownerName} />
                     ) : (
@@ -303,7 +318,7 @@ export default function NewRecipient() {
                       <Field
                         label={t(field.label)}
                         optional={field.optional}
-                        error={meta.isTouched && typeof meta.errors[0] === "string" ? meta.errors[0] : undefined}
+                        error={typeof error === "string" ? error : undefined}
                       >
                         {input}
                         {field.path === "account_pixKey" && <AccountHint value={value} code={code} />}
@@ -322,7 +337,7 @@ export default function NewRecipient() {
           loading={createMutation.isPending}
           onPress={() => {
             if (!isLastStep) {
-              setStep(step + 1);
+              router.setParams({ step: String(step + 1) });
               return;
             }
             form.handleSubmit().catch(reportError);
@@ -347,7 +362,7 @@ export default function NewRecipient() {
             value={form.getFieldValue(openField.path)}
             onChange={(newValue) => {
               form.setFieldValue(openField.path, newValue);
-              if (openField.path === "address_country") form.resetField("address_state");
+              if (openField.path === "address_country") clear("address_state");
             }}
             heightPercent={openField.kind === "select" ? undefined : 70}
             searchable={openField.kind !== "select"}

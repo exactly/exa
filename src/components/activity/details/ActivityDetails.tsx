@@ -109,7 +109,7 @@ function Back() {
       alignSelf="flex-start"
       icon={ArrowLeft}
       aria-label={t("Back")}
-      onPress={() => {
+      onBack={() => {
         if (router.canGoBack()) {
           router.back();
         } else {
