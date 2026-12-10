@@ -3,6 +3,7 @@ import "../mocks/panda";
 import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
+import { enableTracing, failedTraces } from "../mocks/traceClient";
 import "../mocks/wallet";
 
 import { captureException, captureMessage, getClient, setTag, setUser, spanToJSON } from "@sentry/node";
@@ -31,28 +32,34 @@ import {
   InternalRpcError,
   keccak256,
   padHex,
+  parseEventLogs,
   toBytes,
   toFunctionSelector,
   toHex,
   zeroAddress,
   zeroHash,
+  type Chain,
   type Hex,
   type TransactionReceipt,
   type WalletClient,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { anvil } from "viem/chains";
+import { anvil, moonbeamDev } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
+  alchemyChains,
   auditorAbi,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
   exaPluginAddress,
+  exaPreviewerAbi,
   exaPreviewerAddress,
   factories,
+  firewallAbi,
   issuerCheckerAbi,
   issuerCheckerAddress,
   issuerCheckerPreviewerCode,
@@ -62,8 +69,10 @@ import chain, {
   upgradeableModularAccountAbi,
   usdcAddress,
 } from "@exactly/common/generated/chain";
+import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address, type Hash } from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import database, { cards, credentials, transactions } from "../../database";
@@ -210,6 +219,154 @@ describe("card operations", () => {
           rejectionCode: "INSUFFICIENT_FUNDS",
         });
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails when no issuer checker trusts the issuer", async () => {
+        const hook = createPandaHook({ ...dependencies, issuer: privateKeyToAccount(generatePrivateKey()) });
+        await hook.ready;
+
+        const response = await testClient(hook.app).index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "card", amount: 70 },
+            },
+          },
+        });
+
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", toFunctionSelector("InvalidSignature()")] }),
+        );
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+
+      it("does not resign when the network discovered no issuer checkers", async () => {
+        const { readContract } = publicClient;
+        const discover = vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
+          const result = await readContract(parameters);
+          return parameters.functionName === "discover" ? { ...(result as object), issuerCheckers: [] } : result;
+        });
+        const hook = createPandaHook(dependencies);
+        await hook.ready.finally(() => discover.mockRestore());
+        const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+        const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+        const impostor = privateKeyToAccount(padHex("0x421"));
+        signIssuerOp.mockClear();
+        signIssuerOp.mockImplementation((operation, _, verifyingContract, chainId) =>
+          original(operation, impostor, verifyingContract, chainId),
+        );
+
+        try {
+          const response = await testClient(hook.app).index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              action: "created",
+              body: {
+                ...authorization.json.body,
+                id: "no-checkers",
+                spend: { ...authorization.json.body.spend, cardId: "card", amount: 71 },
+              },
+            },
+          });
+
+          expect(response.status).toBe(569);
+        } finally {
+          signIssuerOp.mockImplementation(original);
+        }
+        expect(
+          signIssuerOp.mock.calls.filter((parameters) => parameters[3] === chain.id).map((parameters) => parameters[2]),
+        ).toStrictEqual([undefined]);
+        expect(captureException).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ level: "warning" }),
+        );
+      });
+
+      it("authorizes and collects with previous issuer inside its window", async () => {
+        await rotate();
+        const hook = createPandaHook(dependencies);
+        await hook.ready;
+        await database
+          .insert(cards)
+          .values([{ id: "previous", credentialId: "cred", tenant: "OP", lastFour: "4242", mode: 0 }]);
+
+        const authorized = await testClient(hook.app).index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "card", amount: 70 },
+            },
+          },
+        });
+        const collected = await testClient(hook.app).index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: "previous",
+              spend: { ...authorization.json.body.spend, cardId: "previous", amount: 63 },
+            },
+          },
+        });
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, "previous") });
+
+        expect(authorized.status).toBe(200);
+        expect(collected.status).toBe(200);
+        expect(
+          usdcToCollector(
+            await publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+          ),
+        ).toBe(630_000n);
+        await expect(
+          publicClient.readContract({
+            address: issuerCheckerAddress,
+            abi: issuerCheckerAbi,
+            functionName: "prevIssuer",
+          }),
+        ).resolves.toBe(issuer.address);
+      });
+
+      it("fails with previous issuer after its window", async () => {
+        const timestamp = await rotate();
+        const window = await publicClient.readContract({
+          address: issuerCheckerAddress,
+          abi: issuerCheckerAbi,
+          functionName: "prevIssuerWindow",
+        });
+        const hook = createPandaHook(dependencies);
+        await hook.ready;
+        const authorizedAt = new Date().toISOString();
+        vi.useFakeTimers({ now: Number(timestamp + window + 1n) * 1000, toFake: ["Date"] });
+        onTestFinished(() => {
+          vi.useRealTimers();
+        });
+
+        const response = await testClient(hook.app).index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, authorizedAt, cardId: "card", amount: 71 },
+            },
+          },
+        });
+
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", toFunctionSelector("InvalidSignature()")] }),
+        );
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
       });
 
       it("fails with replay", async () => {
@@ -375,7 +532,7 @@ describe("card operations", () => {
 
         expect(response.status).toBe(569);
         await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error", rejectionCode: "UNKNOWN" });
-        expect(captureException).toHaveBeenCalledWith(error, expect.anything());
+        expect(captureException).toHaveBeenCalledWith(error);
         expect(track).not.toHaveBeenCalledWith(expect.objectContaining({ event: "TransactionAuthorized" }));
         await expect(redis.get(`mode:${cardId}`)).resolves.toBeNull();
       });
@@ -398,7 +555,7 @@ describe("card operations", () => {
 
         expect(response.status).toBe(569);
         await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error", rejectionCode: "UNKNOWN" });
-        expect(captureException).toHaveBeenCalledWith(new Error("mode write timeout"), expect.anything());
+        expect(captureException).toHaveBeenCalledWith(new Error("mode write timeout"));
         expect(track).not.toHaveBeenCalledWith(expect.objectContaining({ event: "TransactionAuthorized" }));
         await expect(redis.get(`mode:${cardId}`)).resolves.toBeNull();
       });
@@ -1455,6 +1612,7 @@ describe("card operations", () => {
             account,
             receipt: {
               blockNumber: Number(purchaseReceipt.blockNumber),
+              chainId: chain.id,
               transactionHash: purchaseReceipt.transactionHash,
             },
           },
@@ -1866,6 +2024,72 @@ describe("card operations", () => {
         expect(response.status).toBe(200);
       });
 
+      it("collects installments", async () => {
+        const amount = 1200;
+        const cardId = "installments";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "6755", mode: 6 }]);
+        const authorizedAt = new Date().toISOString();
+        const authorized = Math.floor(new Date(authorizedAt).getTime() / 1000);
+        const next = authorized - (authorized % MATURITY_INTERVAL) + MATURITY_INTERVAL;
+        const first = next - authorized < MIN_BORROW_INTERVAL ? next + MATURITY_INTERVAL : next;
+        const maturities = Array.from({ length: 6 }, (_, index) => BigInt(first + index * MATURITY_INTERVAL));
+        const principals = () =>
+          Promise.all(
+            maturities.map((maturity) =>
+              publicClient
+                .readContract({
+                  address: marketUSDCAddress,
+                  abi: marketAbi,
+                  functionName: "fixedBorrowPositions",
+                  args: [maturity, account],
+                })
+                .then(([principal]) => principal),
+            ),
+          );
+        const before = await principals();
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, cardId, amount, authorizedAt },
+            },
+          },
+        });
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const purchaseReceipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+        const borrowed = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: purchaseReceipt.logs });
+        const after = await principals();
+
+        expect(usdcToCollector(purchaseReceipt)).toBe(BigInt(amount * 1e4));
+        expect(
+          borrowed.map(({ address, args }) => ({
+            address: parse(Address, address),
+            borrower: args.borrower,
+            maturity: args.maturity,
+          })),
+        ).toStrictEqual(
+          maturities.map((maturity) => ({ address: parse(Address, marketUSDCAddress), borrower: account, maturity })),
+        );
+        expect(borrowed.every(({ args }) => args.assets > 0n)).toBe(true);
+        expect(borrowed.reduce((total, { args }) => total + args.assets, 0n)).toBe(BigInt(amount * 1e4));
+        expect(after.map((principal, index) => principal - (before[index] ?? 0n))).toStrictEqual(
+          borrowed.map(({ args }) => args.assets),
+        );
+        expect(response.status).toBe(200);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("sends locale-aware card purchase notification", async () => {
         const sendPushNotification = sendPushNotificationMock;
         // @ts-expect-error mock implementation
@@ -2012,10 +2236,9 @@ describe("card operations", () => {
         const responses = await Promise.all(attempts.map((json) => appClient.index.$post({ ...authorization, json })));
         const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
         const bodies = new Map<string, unknown>(
-          [existing, ...attempts.map((json) => ({ ...json, createdAt: authorizedAt }))].map((body) => [
-            amountHash(BigInt(body.body.spend.amount) * 10_000n),
-            body,
-          ]),
+          [existing, ...attempts.map((json) => ({ ...json, createdAt: authorizedAt, chainId: chain.id }))].map(
+            (body) => [amountHash(BigInt(body.body.spend.amount) * 10_000n), body],
+          ),
         );
 
         expect(responses.map(({ status }) => status)).toStrictEqual([200, 200]);
@@ -2315,6 +2538,42 @@ describe("card operations", () => {
         const second = await appClient.index.$post({ ...authorization, json });
 
         expect(second.status).toBe(200);
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(
+          expect.any(BaseError),
+          expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "Replay"] }),
+        );
+      });
+
+      it("returns ok on replay of a collection stored without network", async () => {
+        const cardId = "replay-legacy";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9998", mode: 0 }]);
+
+        const json = {
+          ...authorization.json,
+          action: "created" as const,
+          body: {
+            ...authorization.json.body,
+            id: cardId,
+            spend: { ...authorization.json.body.spend, cardId, amount: 40, authorizedAt: new Date().toISOString() },
+          },
+        };
+
+        const first = await appClient.index.$post({ ...authorization, json });
+        expect(first.status).toBe(200);
+        const tx = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        await publicClient.waitForTransactionReceipt({ hash: tx?.hashes[0] as Hex, confirmations: 0 });
+        await database
+          .update(transactions)
+          .set({ payload: { type: "panda", bodies: [{ ...json, createdAt: new Date().toISOString() }] } })
+          .where(eq(transactions.id, cardId));
+        vi.mocked(Panda.signIssuerOp).mockClear();
+
+        const second = await appClient.index.$post({ ...authorization, json });
+
+        expect(second.status).toBe(200);
+        expect(vi.mocked(Panda.signIssuerOp).mock.calls.map((parameters) => parameters[3])).toStrictEqual([chain.id]);
         expect(captureException).toHaveBeenCalledExactlyOnceWith(
           expect.any(BaseError),
           expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "Replay"] }),
@@ -2990,6 +3249,7 @@ describe("card operations", () => {
       });
 
       it("suspects over-capture collection failures", async () => {
+        enableTracing();
         const hold = 100;
         const capture = 120;
 
@@ -3017,6 +3277,11 @@ describe("card operations", () => {
             },
           },
         });
+        expect(failedTraces).toStrictEqual([]);
+        expect(captureException).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ level: "fatal" }),
+        );
 
         vi.spyOn(keeper, "exaSend").mockRejectedValueOnce(
           new BaseError("execution reverted", {
@@ -3074,7 +3339,10 @@ describe("card operations", () => {
         const lookupError = new Error("transaction lookup failed");
         const track = vi.spyOn(segment, "track").mockReturnValue();
         vi.spyOn(keeper, "exaSend").mockRejectedValueOnce(collectionError);
-        vi.spyOn(database.query.transactions, "findFirst").mockRejectedValueOnce(lookupError);
+        const stored = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        vi.spyOn(database.query.transactions, "findFirst")
+          .mockResolvedValueOnce(stored)
+          .mockRejectedValueOnce(lookupError);
 
         const response = await appClient.index.$post({
           ...authorization,
@@ -3837,7 +4105,20 @@ describe("plugin 1.0.0", () => {
     expect(feedback).toHaveBeenCalledOnce();
     expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
       [keeper.account.address, account100],
+      [keeper.account.address, account100],
     ]);
+    const checkers = await Promise.all(
+      [exaPluginAddress, release].map((address) =>
+        publicClient.readContract({ address, abi: exaPluginAbi, functionName: "ISSUER_CHECKER" }),
+      ),
+    );
+    expect(checkers[0]).not.toBe(checkers[1]);
+    expect(
+      vi
+        .mocked(Panda.signIssuerOp)
+        .mock.calls.filter((parameters) => parameters[3] === chain.id)
+        .map((parameters) => parameters[2]),
+    ).toStrictEqual(checkers);
   });
 
   it("collects credit", async () => {
@@ -3851,24 +4132,148 @@ describe("plugin 1.0.0", () => {
     expect(feedback).toHaveBeenCalledOnce();
   });
 
-  it("fails collection when the trace has no issuer check", async () => {
-    async function setRole(functionName: "grantRole" | "revokeRole") {
-      await anvilClient.waitForTransactionReceipt({
-        hash: await anvilClient.writeContract({
-          address: release,
-          abi: exaPluginAbi,
-          functionName,
-          args: [keccak256(toHex("KEEPER_ROLE")), keeper.account.address],
-          account: null,
-        }),
-      });
-    }
-    onTestFinished(() => setRole("grantRole"));
-    const { traceCall: trace } = traceClient;
-    const traceCall = vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
-      await setRole("revokeRole");
-      return trace(parameters);
+  it("fails collection when the traced checker can't read its collections", async () => {
+    const checker = await publicClient.readContract({
+      address: release,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
     });
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "collections" &&
+      parameters.args?.[0] === account100 &&
+      parameters.address?.toLowerCase() === checker.toLowerCase()
+        ? Promise.reject(
+            new ContractFunctionExecutionError(
+              new ContractFunctionRevertedError({ abi: [], functionName: "collections" }),
+              { abi: [], functionName: "collections" },
+            ),
+          )
+        : readContract(parameters),
+    );
+    vi.mocked(Panda.signIssuerOp).mockClear();
+
+    await declineUnauthorized(`${account100}-unreadable-checker`, 917);
+
+    expect(
+      vi
+        .mocked(Panda.signIssuerOp)
+        .mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toStrictEqual([]);
+  });
+
+  it("skips spends collected on the home issuer checker missing from discovery", async () => {
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementationOnce(async (parameters) => {
+      const discovery = (await readContract(parameters)) as { issuerCheckers: readonly Hex[] };
+      return {
+        ...discovery,
+        issuerCheckers: discovery.issuerCheckers.filter((address) => address !== issuerCheckerAddress),
+      };
+    });
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+    const operation = keccak256(
+      encodeAbiParameters(
+        [{ type: "uint256" }, { type: "uint256" }],
+        [9_140_000n, BigInt(Math.floor(new Date(authorizedAt).getTime() / 1000))],
+      ),
+    );
+    await anvilClient.setStorageAt({
+      address: issuerCheckerAddress,
+      index: keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [operation, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [account100, 6n]))],
+        ),
+      ),
+      value: padHex("0x1", { size: 32 }),
+    });
+    const exaSend = vi.spyOn(keeper, "exaSend");
+    const id = `${account100}-undiscovered`;
+
+    const { status } = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id,
+          spend: { ...authorization.json.body.spend, amount: 914, cardId: `${account100}-debit`, authorizedAt },
+        },
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(exaSend).not.toHaveBeenCalled();
+    await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
+  });
+
+  it("fails collection when the traced checker read fails inside the node", async () => {
+    const checker = await publicClient.readContract({
+      address: release,
+      abi: exaPluginAbi,
+      functionName: "ISSUER_CHECKER",
+    });
+    const node = createPublicClient({
+      chain,
+      transport: custom(
+        { request: () => Promise.reject(Object.assign(new Error("internal error"), { code: -32_603 })) },
+        { retryCount: 0 },
+      ),
+    });
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
+      parameters.functionName === "collections" &&
+      parameters.args?.[0] === account100 &&
+      parameters.address?.toLowerCase() === checker.toLowerCase()
+        ? node.readContract(parameters)
+        : readContract(parameters),
+    );
+    const exaSend = vi.spyOn(keeper, "exaSend");
+    vi.mocked(Panda.signIssuerOp).mockClear();
+    sendPushNotificationMock.mockClear();
+    const id = `${account100}-internal-checker`;
+
+    const { status } = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id,
+          spend: { ...authorization.json.body.spend, amount: 918, cardId: `${account100}-debit` },
+        },
+      },
+    });
+
+    expect(status).toBe(569);
+    expect(exaSend).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ name: "ContractFunctionExecutionError" }), {
+      level: "warning",
+      tags: { chainId: chain.id },
+    });
+    expect(
+      vi
+        .mocked(Panda.signIssuerOp)
+        .mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
+    ).toStrictEqual([]);
+    await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
+  });
+
+  it("fails collection when the trace has no issuer check", async () => {
+    const checkIssuer = toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)");
+    const strip = (frame: CallFrame): CallFrame => ({
+      ...frame,
+      calls: frame.calls?.filter(({ input }) => !input.startsWith(checkIssuer)).map((call) => strip(call)),
+    });
+    const { traceCall: trace } = traceClient;
+    const traceCall = vi
+      .spyOn(traceClient, "traceCall")
+      .mockImplementationOnce(async (parameters) => strip(await trace(parameters)));
     const feedback = vi.spyOn(sardine, "feedback");
     const track = vi.spyOn(segment, "track").mockReturnValue();
     sendPushNotificationMock.mockClear();
@@ -3880,7 +4285,7 @@ describe("plugin 1.0.0", () => {
         action: "created",
         body: {
           ...authorization.json.body,
-          id: `${account100}-revoked`,
+          id: `${account100}-unchecked`,
           spend: { ...authorization.json.body.spend, amount: 902, cardId: `${account100}-debit` },
         },
       },
@@ -3901,9 +4306,9 @@ describe("plugin 1.0.0", () => {
       event: "TransactionRejected",
       properties: {
         cardMode: 0,
-        declinedReason: "collection:created:collectDebit:RuntimeValidationFunctionReverted",
-        id: `${account100}-revoked`,
-        reasonName: "RuntimeValidationFunctionReverted",
+        declinedReason: "collection:created:collectDebit:Unauthorized",
+        id: `${account100}-unchecked`,
+        reasonName: "Unauthorized",
         source: null,
         updated: false,
         usdAmount: 9.02,
@@ -3919,64 +4324,157 @@ describe("plugin 1.0.0", () => {
         authorizedAmount: authorization.json.body.spend.authorizedAmount,
         cardMode: 0,
         functionName: "collectDebit",
-        id: `${account100}-revoked`,
+        id: `${account100}-unchecked`,
         knownTransaction: false,
         merchant,
-        reason: "RuntimeValidationFunctionReverted",
-        reasonName: "RuntimeValidationFunctionReverted",
+        reason: "Unauthorized",
+        reasonName: "Unauthorized",
         settlement: false,
         source: null,
         usdAmount: 9.02,
         webhookId: authorization.json.id,
       },
     });
-    expect(captureException).toHaveBeenCalledTimes(2);
-    expect(captureException).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      { level: "error", fingerprint: ["{{ default }}", "RuntimeValidationFunctionReverted"] },
-    );
-    expect(captureException).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      {
-        level: "fatal",
-        fingerprint: [
-          "{{ default }}",
-          "panda.collection",
-          "created",
-          "collectDebit",
-          "RuntimeValidationFunctionReverted",
-        ],
-        tags: {
-          unhandled: true,
-          "panda.failure": "collection",
-          "panda.function": "collectDebit",
-          "panda.reason": "RuntimeValidationFunctionReverted",
-          "panda.reasonName": "RuntimeValidationFunctionReverted",
-          "panda.settlement": "false",
-        },
-        contexts: {
-          tx: { call: { functionName: "collectDebit", args: [9_020_000n, expect.any(BigInt), expect.any(String)] } },
-          pandaCollection: {
-            action: "created",
-            cardId: `${account100}-debit`,
-            transactionId: `${account100}-revoked`,
-            amount: 902,
-            authorizedAmount: authorization.json.body.spend.authorizedAmount,
-            authorizationMethod: null,
-            knownTransaction: false,
-            reason: "RuntimeValidationFunctionReverted",
-            reasonName: "RuntimeValidationFunctionReverted",
-            webhookId: authorization.json.id,
-          },
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "warning" }));
+    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ name: "ContractFunctionExecutionError" }), {
+      level: "fatal",
+      fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
+      tags: {
+        unhandled: true,
+        "panda.failure": "collection",
+        "panda.function": "collectDebit",
+        "panda.reason": "Unauthorized",
+        "panda.reasonName": "Unauthorized",
+        "panda.settlement": "false",
+      },
+      contexts: {
+        tx: { call: { functionName: "collectDebit", args: [9_020_000n, expect.any(BigInt), expect.any(String)] } },
+        pandaCollection: {
+          action: "created",
+          cardId: `${account100}-debit`,
+          transactionId: `${account100}-unchecked`,
+          amount: 902,
+          authorizedAmount: authorization.json.body.spend.authorizedAmount,
+          authorizationMethod: null,
+          knownTransaction: false,
+          reason: "Unauthorized",
+          reasonName: "Unauthorized",
+          webhookId: authorization.json.id,
         },
       },
-    );
+    });
     expect(sendPushNotificationMock).not.toHaveBeenCalled();
     expect(feedback).not.toHaveBeenCalled();
     await expect(
-      database.query.transactions.findFirst({ where: eq(transactions.id, `${account100}-revoked`) }),
+      database.query.transactions.findFirst({ where: eq(transactions.id, `${account100}-unchecked`) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("fails collection when the traced checker does not trust the issuer", async () => {
+    const checkIssuer = toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)");
+    const stranger = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
+    const strip = (frame: CallFrame): CallFrame => ({
+      ...frame,
+      to: frame.input.startsWith(checkIssuer) ? stranger : frame.to,
+      calls: frame.calls?.map((call) => strip(call)),
+    });
+    const { traceCall: trace } = traceClient;
+    const traceCall = vi
+      .spyOn(traceClient, "traceCall")
+      .mockImplementationOnce(async (parameters) => strip(await trace(parameters)));
+    const feedback = vi.spyOn(sardine, "feedback");
+    const track = vi.spyOn(segment, "track").mockReturnValue();
+    sendPushNotificationMock.mockClear();
+
+    const { status } = await appClient.index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        action: "created",
+        body: {
+          ...authorization.json.body,
+          id: `${account100}-untrusted`,
+          spend: { ...authorization.json.body.spend, amount: 903, cardId: `${account100}-debit` },
+        },
+      },
+    });
+
+    expect(status).toBe(569);
+    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+      [keeper.account.address, account100],
+    ]);
+    const merchant = {
+      name: authorization.json.body.spend.merchantName,
+      category: authorization.json.body.spend.merchantCategory,
+      city: authorization.json.body.spend.merchantCity,
+      country: authorization.json.body.spend.merchantCountry,
+    };
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "TransactionRejected",
+      properties: {
+        cardMode: 0,
+        declinedReason: "collection:created:collectDebit:Unauthorized",
+        id: `${account100}-untrusted`,
+        reasonName: "Unauthorized",
+        source: null,
+        updated: false,
+        usdAmount: 9.03,
+        merchant,
+      },
+    });
+    expect(track).toHaveBeenCalledWith({
+      userId: account100,
+      event: "PandaCollectionFailed",
+      properties: {
+        action: "created",
+        amount: 903,
+        authorizedAmount: authorization.json.body.spend.authorizedAmount,
+        cardMode: 0,
+        functionName: "collectDebit",
+        id: `${account100}-untrusted`,
+        knownTransaction: false,
+        merchant,
+        reason: "Unauthorized",
+        reasonName: "Unauthorized",
+        settlement: false,
+        source: null,
+        usdAmount: 9.03,
+        webhookId: authorization.json.id,
+      },
+    });
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "warning" }));
+    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ name: "ContractFunctionExecutionError" }), {
+      level: "fatal",
+      fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
+      tags: {
+        unhandled: true,
+        "panda.failure": "collection",
+        "panda.function": "collectDebit",
+        "panda.reason": "Unauthorized",
+        "panda.reasonName": "Unauthorized",
+        "panda.settlement": "false",
+      },
+      contexts: {
+        tx: { call: { functionName: "collectDebit", args: [9_030_000n, expect.any(BigInt), expect.any(String)] } },
+        pandaCollection: {
+          action: "created",
+          cardId: `${account100}-debit`,
+          transactionId: `${account100}-untrusted`,
+          amount: 903,
+          authorizedAmount: authorization.json.body.spend.authorizedAmount,
+          authorizationMethod: null,
+          knownTransaction: false,
+          reason: "Unauthorized",
+          reasonName: "Unauthorized",
+          webhookId: authorization.json.id,
+        },
+      },
+    });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(feedback).not.toHaveBeenCalled();
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, `${account100}-untrusted`) }),
     ).resolves.toBeUndefined();
   });
 
@@ -4021,9 +4519,7 @@ describe("plugin 1.0.0", () => {
     expect(captureException).not.toHaveBeenCalled();
     expect(sendPushNotificationMock).toHaveBeenCalledOnce();
     expect(feedback).toHaveBeenCalledOnce();
-    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
-      [keeper.account.address, account100],
-    ]);
+    expect(traceCall.mock.calls.filter(([{ to }]) => to === account100)).toHaveLength(2);
     expect(
       signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
     ).toHaveLength(1);
@@ -4034,75 +4530,53 @@ describe("plugin 1.0.0", () => {
       trust: "another issuer",
       id: "other-issuer",
       amount: 905,
-      previous: () => privateKeyToAccount(generatePrivateKey()).address,
+      issuers: () => [privateKeyToAccount(generatePrivateKey()).address, 0n, 0n] as const,
     },
     {
       trust: "the issuer after its rotation window",
       id: "expired-issuer",
       amount: 906,
-      previous: () => issuer.address,
+      issuers: () => [issuer.address, 0n, 0n] as const,
     },
-  ])("fails collection when the traced checker trusts $trust", async ({ id, amount, previous }) => {
+    {
+      trust: "the issuer past its window on chain but not on the server clock",
+      id: "chain-expired-issuer",
+      amount: 907,
+      issuers: async () => {
+        const { timestamp } = await anvilClient.getBlock();
+        vi.useFakeTimers({ now: Number(timestamp - 3600n) * 1000, toFake: ["Date"] });
+        onTestFinished(() => {
+          vi.useRealTimers();
+        });
+        return [issuer.address, timestamp - 86_400n - 60n, 86_400n] as const;
+      },
+    },
+  ])("fails collection when the traced checker trusts $trust", async ({ id, amount, issuers }) => {
     const read = vi.spyOn(publicClient, "readContract");
-    const traceCall = vi.spyOn(traceClient, "traceCall");
     const signer = vi.spyOn(Panda, "signIssuerOp");
+    const [previous, timestamp, window] = await issuers();
 
     const checker = await withIssuers(
       {
         issuer: padHex(privateKeyToAccount(generatePrivateKey()).address, { size: 32 }),
-        prevIssuer: padHex(previous(), { size: 32 }),
-        prevIssuerTimestamp: zeroHash,
-        prevIssuerWindow: zeroHash,
+        prevIssuer: padHex(previous, { size: 32 }),
+        prevIssuerTimestamp: toHex(timestamp, { size: 32 }),
+        prevIssuerWindow: toHex(window, { size: 32 }),
       },
-      () => expect(declineUnauthorized(`${account100}-${id}`, amount)).resolves.toBe(2),
+      () => declineUnauthorized(`${account100}-${id}`, amount),
     );
 
-    expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
-      [keeper.account.address, account100],
-    ]);
     expect(
-      read.mock.calls.filter(([{ address }]) => address === checker).map(([{ functionName }]) => functionName),
-    ).toStrictEqual(["collections", "issuer", "prevIssuer", "prevIssuerTimestamp", "prevIssuerWindow"]);
+      read.mock.calls
+        .filter(([{ address, functionName }]) => address === checker && functionName !== "collections")
+        .map(([{ functionName }]) => functionName),
+    ).toStrictEqual(["issuer", "prevIssuer", "prevIssuerTimestamp", "prevIssuerWindow"]);
     expect(
       signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
     ).toStrictEqual([]);
-    expect(captureException).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
-    );
   });
 
-  it("fails collection when the traced checker is not a known checker", async () => {
-    const unknown = privateKeyToAccount(generatePrivateKey()).address;
-    const selector = toFunctionSelector("checkIssuer(address,uint256,uint256,bytes)");
-    const { traceCall: trace } = traceClient;
-    const traceCall = vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
-      function replace(frame: CallFrame): CallFrame {
-        return {
-          ...frame,
-          ...(frame.input.startsWith(selector) && { to: unknown }),
-          ...(frame.calls && { calls: frame.calls.map((call) => replace(call)) }),
-        };
-      }
-      return replace(await trace(parameters));
-    });
-    const read = vi.spyOn(publicClient, "readContract");
-    const signer = vi.spyOn(Panda, "signIssuerOp");
-
-    await expect(declineUnauthorized(`${account100}-unknown-checker`, 912)).resolves.toBe(2);
-
-    expect(traceCall).toHaveBeenCalledOnce();
-    expect(read.mock.calls.filter(([{ address }]) => address === unknown)).toStrictEqual([]);
-    expect(signer.mock.calls.filter((parameters) => parameters[2] === unknown)).toStrictEqual([]);
-    expect(captureException).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
-    );
-  });
-
-  it("fails collection when the traced checker can't read its collections", async () => {
+  it("keeps the unauthorized decline when the issuer lookup fails", async () => {
     const checker = await publicClient.readContract({
       address: release,
       abi: exaPluginAbi,
@@ -4110,111 +4584,22 @@ describe("plugin 1.0.0", () => {
     });
     const { readContract } = publicClient;
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
-      parameters.functionName === "collections" &&
-      parameters.args?.[0] === account100 &&
-      parameters.address?.toLowerCase() === checker.toLowerCase()
-        ? Promise.reject(
-            new ContractFunctionExecutionError(
-              new ContractFunctionRevertedError({ abi: [], functionName: "collections" }),
-              { abi: [], functionName: "collections" },
-            ),
-          )
+      parameters.functionName === "issuer" && parameters.address?.toLowerCase() === checker.toLowerCase()
+        ? Promise.reject(new Error("lookup failed"))
         : readContract(parameters),
     );
     const signer = vi.spyOn(Panda, "signIssuerOp");
 
-    await expect(declineUnauthorized(`${account100}-unreadable-checker`, 917)).resolves.toBe(2);
+    await declineUnauthorized(`${account100}-issuer-lookup`, 908, [
+      [expect.objectContaining({ message: "lookup failed" }), { level: "error", tags: { chainId: chain.id } }],
+    ]);
 
     expect(
       signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
     ).toStrictEqual([]);
-    expect(captureException).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
-    );
   });
 
-  it("collects debit when another known checker can't read its collections", async () => {
-    const unreadable = privateKeyToAccount(generatePrivateKey()).address;
-    const { readContract } = publicClient;
-    vi.spyOn(publicClient, "readContract").mockImplementationOnce(async (parameters) => {
-      const discovery = (await readContract(parameters)) as { issuerCheckers: readonly Hex[] };
-      return { ...discovery, issuerCheckers: [...discovery.issuerCheckers, unreadable] };
-    });
-    const hook = createPandaHook(dependencies);
-    await hook.ready;
-    const read = vi.spyOn(publicClient, "readContract");
-    const signer = vi.spyOn(Panda, "signIssuerOp");
-    const feedback = vi.spyOn(sardine, "feedback");
-    sendPushNotificationMock.mockClear();
-    const checker = await publicClient.readContract({
-      address: release,
-      abi: exaPluginAbi,
-      functionName: "ISSUER_CHECKER",
-    });
-
-    const { status } = await testClient(hook.app).index.$post({
-      ...authorization,
-      json: {
-        ...authorization.json,
-        action: "created",
-        body: {
-          ...authorization.json.body,
-          id: `${account100}-unreadable-neighbor`,
-          spend: { ...authorization.json.body.spend, amount: 913, cardId: `${account100}-debit`, authorizedAt },
-        },
-      },
-    });
-
-    expect(status).toBe(200);
-    await expect(
-      database.query.transactions
-        .findFirst({ where: eq(transactions.id, `${account100}-unreadable-neighbor`) })
-        .then((transaction) =>
-          publicClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
-        )
-        .then(usdcToCollector),
-    ).resolves.toBe(9_130_000n);
-    expect(
-      read.mock.calls.filter(([{ functionName }]) => functionName === "collections").map(([{ address }]) => address),
-    ).toStrictEqual([checker, unreadable, issuerCheckerAddress]);
-    expect(
-      signer.mock.calls.filter((parameters) => parameters[2]?.toLowerCase() === checker.toLowerCase()),
-    ).toHaveLength(1);
-    expect(captureException).not.toHaveBeenCalled();
-    expect(sendPushNotificationMock).toHaveBeenCalledOnce();
-    expect(feedback).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    ["trace", () => vi.spyOn(traceClient, "traceCall").mockRejectedValueOnce(new Error("lookup failed"))],
-    [
-      "issuer",
-      async () => {
-        const checker = await publicClient.readContract({
-          address: release,
-          abi: exaPluginAbi,
-          functionName: "ISSUER_CHECKER",
-        });
-        const { readContract } = publicClient;
-        vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
-          parameters.functionName === "issuer" && parameters.address?.toLowerCase() === checker.toLowerCase()
-            ? Promise.reject(new Error("lookup failed"))
-            : readContract(parameters),
-        );
-      },
-    ],
-  ] as const)("keeps the unauthorized decline when the %s lookup fails", async (lookup, mock) => {
-    await mock();
-
-    await expect(declineUnauthorized(`${account100}-${lookup}-lookup`, 911)).resolves.toBe(3);
-    expect(captureException).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: "lookup failed" }), {
-      level: "error",
-    });
-  });
-
-  async function declineUnauthorized(id: string, amount: number, client = appClient) {
+  async function declineUnauthorized(id: string, amount: number, captures: unknown[][] = [], client = appClient) {
     const feedback = vi.spyOn(sardine, "feedback");
     const track = vi.spyOn(segment, "track").mockReturnValue();
     sendPushNotificationMock.mockClear();
@@ -4241,20 +4626,6 @@ describe("plugin 1.0.0", () => {
     };
     expect(track).toHaveBeenCalledWith({
       userId: account100,
-      event: "TransactionRejected",
-      properties: {
-        cardMode: 0,
-        declinedReason: "collection:created:collectDebit:Unauthorized",
-        id,
-        reasonName: "Unauthorized",
-        source: null,
-        updated: false,
-        usdAmount: amount / 100,
-        merchant,
-      },
-    });
-    expect(track).toHaveBeenCalledWith({
-      userId: account100,
       event: "PandaCollectionFailed",
       properties: {
         action: "created",
@@ -4273,45 +4644,50 @@ describe("plugin 1.0.0", () => {
         webhookId: authorization.json.id,
       },
     });
-    expect(captureException).toHaveBeenLastCalledWith(
-      expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-      {
-        level: "fatal",
-        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
-        tags: {
-          unhandled: true,
-          "panda.failure": "collection",
-          "panda.function": "collectDebit",
-          "panda.reason": "Unauthorized",
-          "panda.reasonName": "Unauthorized",
-          "panda.settlement": "false",
+    expect(
+      vi.mocked(captureException).mock.calls.filter(([, hint]) => (hint as { level?: string }).level !== "fatal"),
+    ).toStrictEqual([
+      ...captures,
+      [
+        expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+        expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "Unauthorized"] }),
+      ],
+    ]);
+    expect(captureException).toHaveBeenCalledWith(expect.objectContaining({ name: "ContractFunctionExecutionError" }), {
+      level: "fatal",
+      fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
+      tags: {
+        unhandled: true,
+        "panda.failure": "collection",
+        "panda.function": "collectDebit",
+        "panda.reason": "Unauthorized",
+        "panda.reasonName": "Unauthorized",
+        "panda.settlement": "false",
+      },
+      contexts: {
+        tx: {
+          call: {
+            functionName: "collectDebit",
+            args: [BigInt(amount) * 10_000n, expect.any(BigInt), expect.any(String)],
+          },
         },
-        contexts: {
-          tx: {
-            call: {
-              functionName: "collectDebit",
-              args: [BigInt(amount) * 10_000n, expect.any(BigInt), expect.any(String)],
-            },
-          },
-          pandaCollection: {
-            action: "created",
-            cardId: `${account100}-debit`,
-            transactionId: id,
-            amount,
-            authorizedAmount: authorization.json.body.spend.authorizedAmount,
-            authorizationMethod: null,
-            knownTransaction: false,
-            reason: "Unauthorized",
-            reasonName: "Unauthorized",
-            webhookId: authorization.json.id,
-          },
+        pandaCollection: {
+          action: "created",
+          cardId: `${account100}-debit`,
+          transactionId: id,
+          amount,
+          authorizedAmount: authorization.json.body.spend.authorizedAmount,
+          authorizationMethod: null,
+          knownTransaction: false,
+          reason: "Unauthorized",
+          reasonName: "Unauthorized",
+          webhookId: authorization.json.id,
         },
       },
-    );
+    });
     expect(sendPushNotificationMock).not.toHaveBeenCalled();
     expect(feedback).not.toHaveBeenCalled();
     await expect(database.query.transactions.findFirst({ where: eq(transactions.id, id) })).resolves.toBeUndefined();
-    return vi.mocked(captureException).mock.calls.length;
   }
 
   async function withIssuers(
@@ -4623,7 +4999,9 @@ describe("plugin 1.0.0", () => {
       expect(captureException).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).toHaveBeenCalledOnce();
       expect(feedback).toHaveBeenCalledOnce();
-      expect(traceCall).not.toHaveBeenCalled();
+      expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
+        [keeper.account.address, account100],
+      ]);
     });
 
     it("fails collection when the current checker distrusts the issuer", async () => {
@@ -4633,7 +5011,7 @@ describe("plugin 1.0.0", () => {
       const traceCall = vi.spyOn(traceClient, "traceCall");
       const signer = vi.spyOn(Panda, "signIssuerOp");
 
-      await expect(declineUnauthorized(`${account100}-current-checker`, 907, testClient(hook.app))).resolves.toBe(2);
+      await declineUnauthorized(`${account100}-current-checker`, 907, [], testClient(hook.app));
 
       expect(traceCall.mock.calls.map(([{ from, to }]) => [from, to])).toStrictEqual([
         [keeper.account.address, account100],
@@ -4642,13 +5020,10 @@ describe("plugin 1.0.0", () => {
         read.mock.calls
           .filter(([{ address }]) => address === issuerCheckerAddress)
           .map(([{ functionName }]) => functionName),
-      ).toStrictEqual(["collections"]);
-      expect(signer.mock.calls.filter((parameters) => parameters[2] !== undefined)).toStrictEqual([]);
-      expect(captureException).toHaveBeenNthCalledWith(
-        1,
-        expect.objectContaining({ name: "ContractFunctionExecutionError" }),
-        { level: "error", fingerprint: ["{{ default }}", "Unauthorized"] },
-      );
+      ).toStrictEqual([]);
+      expect(
+        signer.mock.calls.filter((parameters) => parameters[3] === chain.id).map((parameters) => parameters[2]),
+      ).toStrictEqual([issuerCheckerAddress]);
     });
 
     it("authorizes with one trace", async () => {
@@ -5161,6 +5536,765 @@ describe("plugin 1.0.0", () => {
       ).resolves.toHaveLength(1);
     });
   });
+});
+
+describe("multi-chain", () => {
+  const ownerMulti = createWalletClient({
+    chain,
+    transport: http(),
+    account: privateKeyToAccount(generatePrivateKey()),
+  });
+  const accountMulti = deriveAddress(exaAccountFactoryAddress, { x: padHex(ownerMulti.account.address), y: zeroHash });
+  const remote = alchemyChains.get(moonbeamDev.id) as Chain;
+  const remoteClient = createPublicClient({ chain: remote, transport: http() });
+
+  beforeAll(async () => {
+    const remoteKeeper = wallet(privateKeyToAccount(padHex("0x69")), remote);
+    await database.transaction(async (tx) => {
+      await tx
+        .insert(credentials)
+        .values([
+          { id: accountMulti, publicKey: new Uint8Array(), account: accountMulti, factory: exaAccountFactoryAddress },
+        ]);
+      await tx.insert(cards).values([
+        { id: `${accountMulti}-debit`, credentialId: accountMulti, tenant: "OP", lastFour: "2000", mode: 0 },
+        { id: `${accountMulti}-credit`, credentialId: accountMulti, tenant: "OP", lastFour: "2001", mode: 1 },
+        { id: `${accountMulti}-retry`, credentialId: accountMulti, tenant: "OP", lastFour: "2002", mode: 0 },
+        { id: `${accountMulti}-uncovered`, credentialId: accountMulti, tenant: "OP", lastFour: "2003", mode: 0 },
+        { id: `${accountMulti}-failure`, credentialId: accountMulti, tenant: "OP", lastFour: "2004", mode: 0 },
+        { id: `${accountMulti}-unauthorized`, credentialId: accountMulti, tenant: "OP", lastFour: "2005", mode: 0 },
+        { id: `${accountMulti}-moved`, credentialId: accountMulti, tenant: "OP", lastFour: "2006", mode: 0 },
+        { id: `${accountMulti}-stranded`, credentialId: accountMulti, tenant: "OP", lastFour: "2008", mode: 1 },
+        { id: `${accountMulti}-collected`, credentialId: accountMulti, tenant: "OP", lastFour: "2009", mode: 0 },
+        { id: `${accountMulti}-redelivered`, credentialId: accountMulti, tenant: "OP", lastFour: "2010", mode: 0 },
+        { id: `${accountMulti}-liquidity`, credentialId: accountMulti, tenant: "OP", lastFour: "2011", mode: 1 },
+        {
+          id: `${accountMulti}-recorded-liquidity`,
+          credentialId: accountMulti,
+          tenant: "OP",
+          lastFour: "2012",
+          mode: 1,
+        },
+        { id: `${accountMulti}-unrecorded`, credentialId: accountMulti, tenant: "OP", lastFour: "2013", mode: 0 },
+      ]);
+    });
+    const create = {
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(ownerMulti.account.address), y: 0n }]],
+    } as const;
+    await Promise.all([
+      keeper.exaSend({ name: "create account", op: "exa.account" }, create),
+      remoteKeeper.exaSend(
+        { name: "allow", op: "exa.firewall" },
+        {
+          address: await remoteKeeper
+            .readContract({
+              address: parse(Address, chains.get(remote.id)?.exaPreviewer),
+              abi: exaPreviewerAbi,
+              functionName: "discover",
+              args: [[]],
+            })
+            .then(({ firewall }) => firewall),
+          abi: firewallAbi,
+          functionName: "allow",
+          args: [accountMulti, true],
+        },
+      ),
+    ]);
+    await Promise.all([
+      remoteKeeper.exaSend({ name: "create account", op: "exa.account" }, create),
+      remoteKeeper.exaSend(
+        { name: "mint usdc", op: "tx.mint" },
+        { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [accountMulti, 420_000_000n] },
+      ),
+    ]);
+    await remoteKeeper.exaSend(
+      { name: "poke", op: "exa.poke" },
+      { address: accountMulti, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+    );
+  });
+
+  afterEach(() => Panda.getMutex(accountMulti)?.release());
+
+  it("collects debit from the network that covers it", async () => {
+    const cardId = `${accountMulti}-debit`;
+    const authorizedAt = new Date().toISOString();
+    await expect(remotePurchase(cardId, 900, authorizedAt)).resolves.toStrictEqual([200, 200, 9_000_000n]);
+
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+
+    expect(transaction?.payload).toStrictEqual({
+      type: "panda",
+      bodies: [
+        {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: cardId,
+            spend: { ...authorization.json.body.spend, amount: 900, cardId, authorizedAt },
+          },
+          createdAt: authorizedAt,
+          chainId: remote.id,
+        },
+      ],
+    });
+    await expect(
+      remoteClient.getTransaction({ hash: transaction?.hashes[0] as Hex }).then(({ gas }) => gas),
+    ).resolves.toBe(5_000_000n);
+    expect(segment.track).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "TransactionAuthorized", userId: accountMulti }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("collects credit from the network that covers it", async () => {
+    const authorizedAt = new Date().toISOString();
+
+    await expect(remotePurchase(`${accountMulti}-credit`, 10, authorizedAt)).resolves.toStrictEqual([
+      200,
+      200,
+      100_000n,
+    ]);
+
+    const authorized = Math.floor(new Date(authorizedAt).getTime() / 1000);
+    const next = authorized - (authorized % MATURITY_INTERVAL) + MATURITY_INTERVAL;
+    const maturity = BigInt(next - authorized < MIN_BORROW_INTERVAL ? next + MATURITY_INTERVAL : next);
+    const { logs } = await database.query.transactions
+      .findFirst({ where: eq(transactions.id, `${accountMulti}-credit`) })
+      .then((transaction) => remoteClient.getTransactionReceipt({ hash: transaction?.hashes[0] as Hex }));
+    expect(
+      parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs }).map(({ address, args }) => ({
+        address: parse(Address, address),
+        borrower: args.borrower,
+        assets: args.assets,
+        maturity: args.maturity,
+      })),
+    ).toStrictEqual([
+      { address: parse(Address, marketUSDCAddress), borrower: accountMulti, assets: 100_000n, maturity },
+    ]);
+    await expect(
+      remoteClient
+        .readContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "fixedBorrowPositions",
+          args: [maturity, accountMulti],
+        })
+        .then(([principal]) => principal),
+    ).resolves.toBe(100_000n);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("keeps retried collection on the same network", async () => {
+    const cardId = `${accountMulti}-retry`;
+    const authorizedAt = new Date().toISOString();
+
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 300, cardId, authorizedAt },
+    };
+
+    await expect(remotePurchase(cardId, 300, authorizedAt)).resolves.toStrictEqual([200, 200, 3_000_000n]);
+    vi.mocked(Panda.signIssuerOp).mockClear();
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(vi.mocked(Panda.signIssuerOp).mock.calls.map((parameters) => parameters[3])).toStrictEqual([remote.id]);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+    expect(transaction?.hashes).toHaveLength(1);
+    expect(transaction?.payload).toStrictEqual({
+      type: "panda",
+      bodies: [
+        {
+          ...authorization.json,
+          action: "created",
+          body,
+          createdAt: authorizedAt,
+          chainId: remote.id,
+        },
+      ],
+    });
+    expect(vi.mocked(captureException).mock.calls.map(([, hint]) => hint)).toStrictEqual([
+      { level: "error", fingerprint: ["{{ default }}", "Replay"] },
+    ]);
+  });
+
+  it("collects on another network when the stored one no longer covers", async () => {
+    enableTracing();
+    const cardId = `${accountMulti}-moved`;
+    const authorizedAt = new Date().toISOString();
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 200, cardId, authorizedAt },
+    };
+    await database.insert(transactions).values([
+      {
+        id: cardId,
+        cardId,
+        hashes: [zeroHash],
+        payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id }] },
+      },
+    ]);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body },
+    });
+
+    expect(failedTraces).toStrictEqual([]);
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "fatal" }));
+    expect(response.status).toBe(200);
+    const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+    expect(transaction?.payload).toStrictEqual({
+      type: "panda",
+      bodies: [
+        { ...authorization.json, action: "created", body, chainId: chain.id },
+        { ...authorization.json, action: "created", body, createdAt: authorizedAt, chainId: remote.id },
+      ],
+    });
+    expect(
+      usdcToAddress(
+        await remoteClient.waitForTransactionReceipt({ hash: transaction?.hashes[1] as Hex, confirmations: 0 }),
+        Panda.collectors(remote.id)[0],
+      ),
+    ).toBe(2_000_000n);
+    await vi.waitUntil(() => hookQueue.enqueue.mock.calls.length > 0);
+    expect(hookQueue.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        receipt: {
+          blockNumber: expect.any(Number) as number,
+          chainId: remote.id,
+          transactionHash: transaction?.hashes[1],
+        },
+      }),
+      authorization.json.id,
+    );
+  });
+
+  it("skips spends collected by an older issuer checker on the stored network", async () => {
+    const cardId = `${accountMulti}-collected`;
+    const authorizedAt = new Date();
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 500, cardId, authorizedAt: authorizedAt.toISOString() },
+    };
+    const operation = keccak256(
+      encodeAbiParameters(
+        [{ type: "uint256" }, { type: "uint256" }],
+        [5_000_000n, BigInt(Math.floor(authorizedAt.getTime() / 1000))],
+      ),
+    );
+    const checker = await publicClient
+      .readContract({
+        address: parse(Address, chains.get(chain.id)?.exaPreviewer),
+        abi: exaPreviewerAbi,
+        functionName: "discover",
+        args: [factories.versions],
+      })
+      .then(({ issuerCheckers }) =>
+        parse(
+          Address,
+          issuerCheckers.find((address) => address.toLowerCase() !== issuerCheckerAddress.toLowerCase()),
+        ),
+      );
+    await Promise.all([
+      anvilClient.setStorageAt({
+        address: checker,
+        index: keccak256(
+          encodeAbiParameters(
+            [{ type: "bytes32" }, { type: "bytes32" }],
+            [operation, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [accountMulti, 6n]))],
+          ),
+        ),
+        value: padHex("0x1", { size: 32 }),
+      }),
+      database.insert(transactions).values([
+        {
+          id: cardId,
+          cardId,
+          hashes: [zeroHash],
+          payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id }] },
+        },
+      ]),
+    ]);
+    await expect(
+      publicClient.readContract({
+        address: checker,
+        abi: issuerCheckerAbi,
+        functionName: "collections",
+        args: [accountMulti, operation],
+      }),
+    ).resolves.toBe(true);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, cardId) })
+        .then((transaction) => transaction?.hashes),
+    ).resolves.toStrictEqual([zeroHash]);
+  });
+
+  it("skips redelivered spends collected on the stored network", async () => {
+    const cardId = `${accountMulti}-redelivered`;
+    const authorizedAt = new Date();
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 600, cardId, authorizedAt: authorizedAt.toISOString() },
+    };
+    const operation = keccak256(
+      encodeAbiParameters(
+        [{ type: "uint256" }, { type: "uint256" }],
+        [6_000_000n, BigInt(Math.floor(authorizedAt.getTime() / 1000))],
+      ),
+    );
+    await Promise.all([
+      anvilClient.setStorageAt({
+        address: issuerCheckerAddress,
+        index: keccak256(
+          encodeAbiParameters(
+            [{ type: "bytes32" }, { type: "bytes32" }],
+            [operation, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [accountMulti, 6n]))],
+          ),
+        ),
+        value: padHex("0x1", { size: 32 }),
+      }),
+      database.insert(transactions).values([
+        {
+          id: cardId,
+          cardId,
+          hashes: [zeroHash],
+          payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id }] },
+        },
+      ]),
+    ]);
+    const { traceCall: trace } = traceClient;
+    const { promise: answered, resolve } = Promise.withResolvers<unknown>();
+    vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
+      await answered;
+      return trace(parameters);
+    });
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, id: `${authorization.json.id}-redelivered`, action: "created", body },
+    });
+    resolve(null);
+
+    expect(response.status).toBe(200);
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, cardId) })
+        .then((transaction) => transaction?.hashes),
+    ).resolves.toStrictEqual([zeroHash]);
+  });
+
+  it("skips redelivered spends collected on a network missing from the stored row", async () => {
+    const cardId = `${accountMulti}-unrecorded`;
+    const authorizedAt = new Date();
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 700, cardId, authorizedAt: authorizedAt.toISOString() },
+    };
+    const operation = keccak256(
+      encodeAbiParameters(
+        [{ type: "uint256" }, { type: "uint256" }],
+        [7_000_000n, BigInt(Math.floor(authorizedAt.getTime() / 1000))],
+      ),
+    );
+    await anvilClient.setStorageAt({
+      address: issuerCheckerAddress,
+      index: keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [operation, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [accountMulti, 6n]))],
+        ),
+      ),
+      value: padHex("0x1", { size: 32 }),
+    });
+    const { traceCall: trace } = traceClient;
+    const { promise: answered, resolve } = Promise.withResolvers<unknown>();
+    vi.spyOn(traceClient, "traceCall").mockImplementationOnce(async (parameters) => {
+      await answered;
+      return trace(parameters);
+    });
+    const exaSend = vi.spyOn(keeper, "exaSend");
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, id: `${authorization.json.id}-unrecorded`, action: "created", body },
+    });
+    resolve(null);
+
+    expect(response.status).toBe(200);
+    expect(exaSend).not.toHaveBeenCalled();
+    expect(vi.mocked(Panda.signIssuerOp).mock.calls.map((parameters) => parameters[3])).toContain(remote.id);
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("fails collection when no network can collect", async () => {
+    const empty = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x404"), y: zeroHash });
+    const cardId = `${empty}-empty`;
+    await database
+      .insert(credentials)
+      .values([{ id: empty, publicKey: new Uint8Array(), account: empty, factory: exaAccountFactoryAddress }]);
+    await database.insert(cards).values([{ id: cardId, credentialId: empty, tenant: "OP", lastFour: "2007", mode: 0 }]);
+    const body = { ...authorization.json.body, id: cardId, spend: { ...authorization.json.body.spend, cardId } };
+    await database.insert(transactions).values([
+      {
+        id: cardId,
+        cardId,
+        hashes: [zeroHash],
+        payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: remote.id }] },
+      },
+    ]);
+
+    const response = await appClient.index.$post({
+      ...authorization,
+      json: { ...authorization.json, action: "created", body },
+    });
+
+    expect(response.status).toBe(569);
+    await expect(response.text()).resolves.toBe("bad collection");
+    Panda.getMutex(empty)?.release();
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, cardId) })
+        .then((transaction) => transaction && { hashes: transaction.hashes, payload: transaction.payload }),
+    ).resolves.toStrictEqual({
+      hashes: [zeroHash],
+      payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: remote.id }] },
+    });
+    expect(captureException).toHaveBeenCalledWith(
+      new Error("bad collection"),
+      expect.objectContaining({
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "unknown"],
+      }),
+    );
+  });
+
+  it("fails when no network covers the amount", async () => {
+    const cardId = `${accountMulti}-uncovered`;
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount: 1_000_000, cardId },
+    };
+    const response = await appClient.index.$post({ ...authorization, json: { ...authorization.json, body } });
+
+    expect(response.status).toBe(557);
+    expect(segment.track).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "AuthorizationRejected", userId: accountMulti }),
+    );
+    await expect(
+      database.query.transactions
+        .findFirst({ where: eq(transactions.id, cardId) })
+        .then((transaction) => transaction && { hashes: transaction.hashes, payload: transaction.payload }),
+    ).resolves.toStrictEqual({
+      hashes: [zeroHash],
+      payload: {
+        type: "panda",
+        bodies: [
+          {
+            ...authorization.json,
+            body: { ...body, spend: { ...body.spend, declinedReason: "InsufficientAccountLiquidity" } },
+            createdAt: expect.any(String) as string,
+            status: "declined",
+          },
+        ],
+      },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports failures on other networks", async () => {
+    const failure = new Error("remote failure");
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    signIssuerOp.mockImplementation((operation, signer, verifyingContract, chainId) =>
+      chainId === remote.id ? Promise.reject(failure) : original(operation, signer, verifyingContract, chainId),
+    );
+    const body = {
+      ...authorization.json.body,
+      id: `${accountMulti}-failure`,
+      spend: { ...authorization.json.body.spend, amount: 100, cardId: `${accountMulti}-failure` },
+    };
+
+    try {
+      await expect(
+        appClient.index.$post({ ...authorization, json: { ...authorization.json, body } }).then(({ status }) => status),
+      ).resolves.toBe(200);
+      await expect(
+        appClient.index
+          .$post({ ...authorization, json: { ...authorization.json, action: "created", body } })
+          .then(({ status }) => status),
+      ).resolves.toBe(569);
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    const warning = { level: "warning", tags: { chainId: remote.id } };
+    expect(vi.mocked(captureException).mock.calls.filter(([error]) => error === failure)).toStrictEqual([
+      [failure, warning],
+    ]);
+  });
+
+  it("keeps the cardholder active when another network fails a stored settlement", async () => {
+    const cardId = `${accountMulti}-stranded`;
+    const failure = new Error("remote failure");
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    signIssuerOp.mockImplementation((operation, signer, verifyingContract, chainId) =>
+      chainId === remote.id ? Promise.reject(failure) : original(operation, signer, verifyingContract, chainId),
+    );
+    const updateUser = vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
+    const authorizedAt = new Date().toISOString();
+    const spend = { ...authorization.json.body.spend, amount: 100, authorizedAt, cardId, userId: accountMulti };
+    const body = { ...authorization.json.body, id: cardId, spend };
+    await database.insert(transactions).values([
+      {
+        id: cardId,
+        cardId,
+        hashes: [zeroHash],
+        payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id }] },
+      },
+    ]);
+
+    try {
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          body: {
+            ...body,
+            spend: {
+              ...spend,
+              amount: 120,
+              authorizedAmount: 100,
+              postedAt: new Date().toISOString(),
+              status: "completed",
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(569);
+      await expect(response.text()).resolves.toBe("network failure");
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("keeps the unauthorized decline over insufficient liquidity on another network", async () => {
+    const cardId = `${accountMulti}-liquidity`;
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    const impostor = privateKeyToAccount(padHex("0x422"));
+    signIssuerOp.mockImplementation((operation, signer, verifyingContract, chainId) =>
+      original(operation, chainId === remote.id ? impostor : signer, verifyingContract, chainId),
+    );
+    const updateUser = vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
+
+    try {
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          body: {
+            ...authorization.json.body,
+            id: cardId,
+            spend: {
+              ...authorization.json.body.spend,
+              amount: 1000,
+              cardId,
+              authorizedAt: new Date().toISOString(),
+              postedAt: new Date().toISOString(),
+              status: "completed",
+              userId: accountMulti,
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(569);
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "completed", "collectCredit", "Unauthorized"],
+      }),
+    );
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps the unauthorized decline over insufficient liquidity on the recorded network", async () => {
+    const cardId = `${accountMulti}-recorded-liquidity`;
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    const impostor = privateKeyToAccount(padHex("0x423"));
+    signIssuerOp.mockImplementation((operation, signer, verifyingContract, chainId) =>
+      original(operation, chainId === remote.id ? impostor : signer, verifyingContract, chainId),
+    );
+    const updateUser = vi.spyOn(panda, "updateUser").mockResolvedValue(userResponseTemplate);
+    const spend = {
+      ...authorization.json.body.spend,
+      amount: 1000,
+      authorizedAt: new Date().toISOString(),
+      cardId,
+      userId: accountMulti,
+    };
+    const body = { ...authorization.json.body, id: cardId, spend };
+    await database.insert(transactions).values([
+      {
+        id: cardId,
+        cardId,
+        hashes: [zeroHash],
+        payload: { type: "panda", bodies: [{ ...authorization.json, action: "created", body, chainId: chain.id }] },
+      },
+    ]);
+
+    try {
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "completed",
+          body: { ...body, spend: { ...spend, postedAt: new Date().toISOString(), status: "completed" } },
+        },
+      });
+
+      expect(response.status).toBe(569);
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "completed", "collectCredit", "Unauthorized"],
+      }),
+    );
+    await expect(database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).resolves.toMatchObject({
+      hashes: [zeroHash],
+      payload: { bodies: [{ action: "created" }] },
+    });
+  });
+
+  it("does not resign for the checker already signed for on other networks", async () => {
+    const signIssuerOp = vi.mocked(Panda.signIssuerOp);
+    const original = signIssuerOp.getMockImplementation()!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    const impostor = privateKeyToAccount(padHex("0x421"));
+    signIssuerOp.mockImplementation((operation, signer, verifyingContract, chainId) =>
+      original(operation, chainId === remote.id ? impostor : signer, verifyingContract, chainId),
+    );
+
+    try {
+      const response = await appClient.index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          action: "created",
+          body: {
+            ...authorization.json.body,
+            id: `${accountMulti}-unauthorized`,
+            spend: { ...authorization.json.body.spend, amount: 100, cardId: `${accountMulti}-unauthorized` },
+          },
+        },
+      });
+
+      expect(response.status).toBe(569);
+      await expect(response.text()).resolves.toMatch(
+        /^The contract function "collectDebit" reverted\.\n\nError: Unauthorized\(\)\n/,
+      );
+    } finally {
+      signIssuerOp.mockImplementation(original);
+    }
+
+    const checker = await remoteClient
+      .readContract({ address: accountMulti, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) =>
+        remoteClient.readContract({
+          address: parse(Address, plugin),
+          abi: exaPluginAbi,
+          functionName: "ISSUER_CHECKER",
+        }),
+      );
+    expect(
+      signIssuerOp.mock.calls.filter((parameters) => parameters[3] === remote.id).map((parameters) => parameters[2]),
+    ).toStrictEqual([checker]);
+    await expect(
+      database.query.transactions.findFirst({ where: eq(transactions.id, `${accountMulti}-unauthorized`) }),
+    ).resolves.toBeUndefined();
+    expect(captureException).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        level: "fatal",
+        fingerprint: ["{{ default }}", "panda.collection", "created", "collectDebit", "Unauthorized"],
+      }),
+    );
+  });
+
+  async function remotePurchase(cardId: string, amount: number, authorizedAt = new Date().toISOString()) {
+    const body = {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, amount, cardId, authorizedAt },
+    };
+    enableTracing();
+    const requested = await appClient.index
+      .$post({ ...authorization, json: { ...authorization.json, body } })
+      .then(({ status }) => status);
+    const created = await appClient.index
+      .$post({ ...authorization, json: { ...authorization.json, action: "created", body } })
+      .then(({ status }) => status);
+    expect(failedTraces).toStrictEqual([]);
+    expect(captureException).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ level: "fatal" }));
+    return [
+      requested,
+      created,
+      usdcToAddress(
+        await database.query.transactions
+          .findFirst({ where: eq(transactions.id, cardId) })
+          .then((transaction) =>
+            remoteClient.waitForTransactionReceipt({ hash: transaction?.hashes[0] as Hex, confirmations: 0 }),
+          ),
+        Panda.collectors(remote.id)[0],
+      ),
+    ];
+  }
 });
 
 describe("card notification", () => {
@@ -7771,14 +8905,20 @@ describe("concurrency", () => {
         },
       });
       const { promise: signing, resolve: sign } = Promise.withResolvers<boolean>();
-      const signIssuerOp = Panda.signIssuerOp;
-      const signer = vi
-        .spyOn(Panda, "signIssuerOp")
-        .mockImplementationOnce(async (...parameters) => {
+      const { signIssuerOp } = await vi.importActual<typeof Panda>("../../utils/panda");
+      const signs: (typeof signIssuerOp)[] = [
+        async (...parameters) => {
           await signing;
           return signIssuerOp(...parameters);
-        })
-        .mockRejectedValueOnce(new Error("sign failed"));
+        },
+        () => Promise.reject(new Error("sign failed")),
+      ];
+      onTestFinished(() => {
+        vi.mocked(Panda.signIssuerOp).mockImplementation(signIssuerOp);
+      });
+      vi.mocked(Panda.signIssuerOp).mockImplementation((...parameters) =>
+        ((parameters[3] ?? chain.id) === chain.id ? (signs.shift() ?? signIssuerOp) : signIssuerOp)(...parameters),
+      );
       const created = {
         ...authorization,
         json: {
@@ -7792,7 +8932,7 @@ describe("concurrency", () => {
         },
       } as const;
       const first = appClient.index.$post(created);
-      await vi.waitUntil(() => signer.mock.calls.length > 0, 26_666);
+      await vi.waitUntil(() => signs.length < 2, 26_666);
       const reversed = await appClient.index.$post({
         ...authorization,
         json: {
@@ -7845,17 +8985,23 @@ describe("concurrency", () => {
       });
       const { promise: failing, resolve: fail } = Promise.withResolvers<boolean>();
       const { promise: signing, resolve: sign } = Promise.withResolvers<boolean>();
-      const signIssuerOp = Panda.signIssuerOp;
-      const signer = vi
-        .spyOn(Panda, "signIssuerOp")
-        .mockImplementationOnce(async () => {
+      const { signIssuerOp } = await vi.importActual<typeof Panda>("../../utils/panda");
+      const signs: (typeof signIssuerOp)[] = [
+        async () => {
           await failing;
           throw new Error("sign failed");
-        })
-        .mockImplementationOnce(async (...parameters) => {
+        },
+        async (...parameters) => {
           await signing;
           return signIssuerOp(...parameters);
-        });
+        },
+      ];
+      onTestFinished(() => {
+        vi.mocked(Panda.signIssuerOp).mockImplementation(signIssuerOp);
+      });
+      vi.mocked(Panda.signIssuerOp).mockImplementation((...parameters) =>
+        ((parameters[3] ?? chain.id) === chain.id ? (signs.shift() ?? signIssuerOp) : signIssuerOp)(...parameters),
+      );
       const created = {
         ...authorization,
         json: {
@@ -7869,12 +9015,12 @@ describe("concurrency", () => {
         },
       } as const;
       const first = appClient.index.$post(created);
-      await vi.waitUntil(() => signer.mock.calls.length > 0, 26_666);
+      await vi.waitUntil(() => signs.length < 2, 26_666);
       const redelivered = appClient.index.$post({
         ...created,
         json: { ...created.json, id: `${cardId}-redelivered` },
       });
-      await vi.waitUntil(() => signer.mock.calls.length > 1, 26_666);
+      await vi.waitUntil(() => signs.length === 0, 26_666);
       fail(true);
       const failed = await first;
       const reversed = await appClient.index.$post({
@@ -9291,7 +10437,7 @@ describe("webhooks", () => {
 
     expect(response.status).toBe(200);
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith(
-      { account, receipt: { blockNumber: 69, transactionHash: zeroHash } },
+      { account, receipt: { blockNumber: 69, chainId: chain.id, transactionHash: zeroHash } },
       authorization.json.id,
     );
     await vi.waitFor(() =>
@@ -9507,6 +10653,30 @@ async function authorize(cardId: string, amount: number) {
     },
   });
   return status;
+}
+
+async function rotate() {
+  const [admin] = await anvilClient.getAddresses();
+  if (!admin) throw new Error("no admin");
+  const setIssuer = async (address: Hex) => {
+    const { blockNumber } = await anvilClient.waitForTransactionReceipt({
+      hash: await anvilClient.writeContract({
+        account: admin,
+        chain: anvilClient.chain,
+        address: issuerCheckerAddress,
+        abi: issuerCheckerAbi,
+        functionName: "setIssuer",
+        args: [address],
+        gas: 100_000n,
+      }),
+    });
+    return anvilClient.getBlock({ blockNumber }).then(({ timestamp }) => timestamp);
+  };
+  const timestamp = await setIssuer(privateKeyToAccount(generatePrivateKey()).address);
+  onTestFinished(async () => {
+    await setIssuer(issuer.address);
+  });
+  return timestamp;
 }
 
 async function execute(calldata: Hex) {
