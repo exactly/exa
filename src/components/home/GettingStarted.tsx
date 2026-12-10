@@ -15,18 +15,25 @@ import { ChevronRight } from "../../generated/icons/ChevronRight";
 import { IdCard } from "../../generated/icons/IdCard";
 import errorToast from "../../utils/errorToast";
 import reportError from "../../utils/reportError";
-import useBeginKYC from "../../utils/useBeginKYC";
 import useOnboardingSteps from "../../utils/useOnboardingSteps";
 import AnimatedView from "../shared/AnimatedView";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
+import type useBeginKYC from "../../utils/useBeginKYC";
 import type { KYCState } from "../../utils/useKYC";
 
-export default function GettingStarted({ isDeployed, kyc }: { isDeployed: boolean; kyc: KYCState }) {
+export default function GettingStarted({
+  beginKYC: { mutate: beginKYC, isPending },
+  isDeployed,
+  kyc,
+}: {
+  beginKYC: ReturnType<typeof useBeginKYC>;
+  isDeployed: boolean;
+  kyc: KYCState;
+}) {
   const router = useRouter();
   const { t } = useTranslation();
-  const { mutate: beginKYC, isPending } = useBeginKYC();
   const step = useOnboardingSteps({ kyc, isDeployed }).find(({ status }) => status !== "completed");
   function handleStepPress() {
     if (isPending) return;

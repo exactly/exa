@@ -11,9 +11,10 @@ const app = new Hono().get("/", createAuth(authSecret), (c) => c.json(c.req.vali
 
 describe("auth middleware", () => {
   it("accepts unexpired cookie", async () => {
-    const response = await request(`credential.${Date.now() + 60_000}`);
+    const expires = Date.now() + 60_000;
+    const response = await request(`credential.${expires}`);
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: "credential" });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: "credential", expires });
   });
 
   it("rejects expired cookie", async () => {
@@ -53,9 +54,10 @@ describe("auth middleware", () => {
   });
 
   it("takes credential up to last separator", async () => {
-    const response = await request(`a.1.${Date.now() + 60_000}`);
+    const expires = Date.now() + 60_000;
+    const response = await request(`a.1.${expires}`);
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ credentialId: "a.1" });
+    await expect(response.json()).resolves.toStrictEqual({ credentialId: "a.1", expires });
   });
 
   it("rejects non-numeric expiry", async () => {

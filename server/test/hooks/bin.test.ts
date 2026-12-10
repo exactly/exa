@@ -174,6 +174,7 @@ describe("hook bin", () => {
         "persona-api-url",
         "bridge-sardine-api-key",
         "sardine-api-url",
+        "redis-url",
         "bridge-segment-write-key",
         "bridge-webhook-public-key",
       ],

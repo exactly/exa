@@ -16,7 +16,7 @@ export default function auth(secret: string): Auth {
     if (!credentialId || !(remaining > 0 && remaining <= AUTH_EXPIRY + 60_000)) {
       return c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
     }
-    c.req.addValidatedData("cookie", { credentialId });
+    c.req.addValidatedData("cookie", { credentialId, expires: Number(expires) });
     await next();
   };
 }
@@ -27,4 +27,4 @@ export type Auth = (<E extends Env = Env, P extends string = string, I extends I
 ) => Promise<Response | undefined>) &
   MiddlewareHandler<Env, string, AuthInput>;
 
-type AuthInput = { out: { cookie: { credentialId: string } } };
+type AuthInput = { out: { cookie: { credentialId: string; expires: number } } };

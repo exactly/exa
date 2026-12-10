@@ -8,6 +8,7 @@ import chain from "@exactly/common/generated/chain";
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
+import { publisher } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import createManteca from "../../utils/ramps/manteca";
@@ -34,7 +35,7 @@ supervise(
     Promise.all([secret("block-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
       createPersona(key, url),
     ),
-    secret("redis-url", secrets).then((url) => new Redis(url)),
+    secret("redis-url", secrets).then((url) => publisher(new Redis(url))),
     secret("block-segment-write-key", secrets).then((key) => createSegment(key)),
   ]).then(([alchemy, blockKey, database, executor, manteca, onesignal, persona, redis, segment]) => {
     const pay = createPay(redis);

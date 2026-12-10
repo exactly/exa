@@ -36,6 +36,7 @@ import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
 import { name as allowName, type Job as Allow } from "../../workers/allow/job";
 import createAllow from "../../workers/allow/queue";
+import listen from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
@@ -103,6 +104,7 @@ describe("with reference", () => {
   });
 
   it("creates a panda account", async () => {
+    const events = listen(account);
     vi.spyOn(panda, "createUser").mockResolvedValueOnce({ id: "pandaId" });
     vi.spyOn(sardine, "customer").mockResolvedValueOnce({ sessionKey: "test", status: "Success", level: "low" });
     vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_123" } });
@@ -154,6 +156,7 @@ describe("with reference", () => {
         },
       ]),
     );
+    expect(events).toHaveBeenCalledExactlyOnceWith("kyc");
     expect(response.status).toBe(200);
   });
 

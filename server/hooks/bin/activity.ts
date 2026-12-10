@@ -5,6 +5,7 @@ import { Redis } from "ioredis";
 import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
+import { publisher } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
@@ -20,7 +21,7 @@ supervise(
     secret("activity-postgres-url", secrets).then((url) => drizzle(url, { schema })),
     secret("activity-onesignal-api-keys", secrets).then(createOnesignal),
     secret("redis-url", secrets)
-      .then((url) => new Redis(url))
+      .then((url) => publisher(new Redis(url)))
       .then((redis) => [redis, createPoke(redis)] as const),
     Promise.all([secret("activity-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
