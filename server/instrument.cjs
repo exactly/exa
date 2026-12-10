@@ -203,7 +203,8 @@ function omitAbi(object) {
 /** @param {Record<string, unknown>} data */
 function scrub(data) {
   for (const [key, value] of Object.entries(data)) {
-    if (typeof value === "string") data[key] = value.replaceAll(/(email=)[^&#]*/g, "$1[Filtered]");
+    if (typeof value === "string")
+      data[key] = value.replaceAll(/((?:email|paymentDestination)=)[^&#]*/g, "$1[Filtered]");
   }
 }
 

@@ -24,7 +24,7 @@ import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
 import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash } from "viem";
 import { entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -358,6 +358,71 @@ describe("ramp api", () => {
         });
       });
 
+      it("returns the pay quote of any currency code", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValueOnce({ buyRate: "839", sellRate: "830" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "VES", direction: "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "839", sellRate: "830" },
+          depositInfo: [],
+          min: "0.1",
+        });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_VES");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("rejects a pay quote without a currency code", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "../company", direction: "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "bad request",
+          legacy: "bad request",
+          message: [expect.stringMatching(/^currency Invalid format/)],
+        });
+        expect(getQuote).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a pay quote of a currency without a price", async () => {
+        vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("not supported currency"));
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "XYZ", direction: "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 500 when the pay quote fails unexpectedly", async () => {
+        vi.spyOn(manteca, "getQuote").mockResolvedValueOnce({ buyRate: "839", sellRate: "830" });
+        vi.spyOn(manteca, "getMinimum").mockRejectedValueOnce(new Error("manteca down"));
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "VES", direction: "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns quote and deposit info for manteca BRL with pix details", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, exchange: "BRAZIL" as const });
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.50", sellRate: "5.60" });
@@ -383,6 +448,35 @@ describe("ramp api", () => {
             },
           ],
         });
+      });
+
+      it("returns deposit info without quote when manteca has no price for the onramp", async () => {
+        const error = new Error("not supported currency");
+        vi.spyOn(manteca, "getUser").mockResolvedValueOnce({ ...mantecaUser, exchange: "BRAZIL" as const });
+        const getQuote = vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(error);
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "BRL" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          depositInfo: [
+            {
+              beneficiaryName: "JUST PAGAMENTOS LTDA", // cspell:ignore PAGAMENTOS LTDA
+              displayName: "PIX KEY",
+              estimatedProcessingTime: "300",
+              fee: "0.0",
+              merchantCity: "São Paulo",
+              network: "PIX",
+              pixKey: "100d6f24-c507-43a1-935c-ba3fb9d1c16d",
+              postalCode: "09751-000",
+            },
+          ],
+        });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_BRL");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
       });
 
       it("returns the pay quote and minimum without manteca user", async () => {
@@ -2536,6 +2630,79 @@ describe("ramp api", () => {
     });
 
     describe("lock", () => {
+      beforeEach(() => {
+        vi.spyOn(manteca, "getPaymentDestination").mockImplementation((destination) =>
+          Promise.resolve({ paymentAsset: destination === brazilian ? "BRL" : "ARS" }),
+        );
+      });
+
+      it("locks a currency only manteca knows about", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({
+          paymentAsset: "VES",
+          paymentExchange: "VENEZUELA",
+        });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(holder([["id", "BR", "123456789"]]));
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({
+          ...lock,
+          userExternalId: "Exactly-venezuela",
+          paymentAsset: "VES",
+          sender: { legalId: "123456789" },
+        });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getSettlement = vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pagomovil" } }, // cspell:ignore pagomovil
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "VES",
+          assetAmount: "1706.37",
+        });
+        expect(manteca.getPaymentDestination).toHaveBeenCalledExactlyOnceWith("pagomovil");
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "pagomovil",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "123456789", name: "Jane", surname: "Doe" },
+        });
+        expect(getSettlement).toHaveBeenCalledExactlyOnceWith("VES");
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+          "pay.input": undefined,
+          "pay.asset": "VES",
+          "pay.exchange": "VENEZUELA",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [400, '{"code":"invalid pay"}', new Error("invalid pay")],
+        [500, "Internal Server Error", new Error("manteca down")],
+      ])("returns %i without locking when the destination read fails", async (status, body, error) => {
+        vi.mocked(manteca.getPaymentDestination).mockRejectedValueOnce(error);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(status);
+        await expect(response.text()).resolves.toBe(body);
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns 400 for a business account", async () => {
         await setBridgeCredential({ salt: business });
         const getAccount = vi.spyOn(persona, "getAccount");
@@ -2587,8 +2754,13 @@ describe("ramp api", () => {
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.asset": "ARS",
+          "pay.exchange": undefined,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
+          "pay.attempts": 1,
           "pay.code": code,
           "pay.asset": "ARS",
           "pay.amount": "1706.37",
@@ -2696,8 +2868,13 @@ describe("ramp api", () => {
         expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
         expect(captureException).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.asset": "ARS",
+          "pay.exchange": undefined,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
+          "pay.attempts": 1,
           "pay.code": code,
           "pay.asset": "ARS",
           "pay.amount": "1706.37",
@@ -2747,8 +2924,13 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
         expect(getMinimum).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.asset": "ARS",
+          "pay.exchange": undefined,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
+          "pay.attempts": 1,
           "pay.code": "",
           "pay.asset": "ARS",
           "pay.amount": "0",
@@ -2758,9 +2940,46 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns 400 for a destination without settlement currency", async () => {
+      it("fails without payment instructions when the settlement is missing", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USD" });
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(manteca, "getSettlement").mockRejectedValueOnce(new Error("missing settlement"));
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+
+      it("returns 206 with the price when the destination has no amount", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({
+          ...lock,
+          code: "",
+          paymentAssetAmount: "0",
+          paymentAgainstAmount: "0",
+        });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3manualamount" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "ARS",
+          price: "696.70000000",
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a lock without a currency code", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAsset: "USDC" });
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
         const response = await appClient.pay.$post(
@@ -2771,11 +2990,12 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
         expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns 400 for a destination without amount in a currency without settlement", async () => {
+      it("returns 400 for a destination without amount nor currency code", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USD" });
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: "", paymentAsset: "USDC" });
 
         const response = await appClient.pay.$post(
           { json: { pay: "qr3manualamount" } },
@@ -2784,11 +3004,30 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns 400 for a destination in a currency without settlement before locking", async () => {
-        const getAccount = vi.spyOn(persona, "getAccount");
+      it("returns 400 for a destination in a currency that isn't a code before picking a document", async () => {
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ paymentAsset: "USDC" });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(holder([]));
         const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a destination in a country manteca has not enabled", async () => {
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ paymentAsset: "PEN" });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(holder([["id", "AR", "30123456"]]));
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error("not supported currency"));
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
 
         const response = await appClient.pay.$post(
           { json: { pay: peruvian } },
@@ -2797,7 +3036,29 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
-        expect(getAccount).not.toHaveBeenCalled();
+        expect(manteca.getPaymentDestination).toHaveBeenCalledExactlyOnceWith(peruvian);
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: peruvian,
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 without a persona account before reading the destination", async () => {
+        const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "hello" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+        expect(getAccount).toHaveBeenCalledExactlyOnceWith("ramp-test", "basic");
+        expect(manteca.getPaymentDestination).not.toHaveBeenCalled();
         expect(lockPayment).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -2848,24 +3109,63 @@ describe("ramp api", () => {
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it.each(["invalid amount", "invalid pay", "payer rejected"])("returns 400 with %s", async (error) => {
-        const setAttributes = vi.fn<Span["setAttributes"]>();
-        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
-        const getSettlement = vi.spyOn(manteca, "getSettlement");
+      it.each(["invalid amount", "invalid pay", "not supported currency", "payer rejected"])(
+        "returns 400 with %s",
+        async (error) => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
+          const getSettlement = vi.spyOn(manteca, "getSettlement");
+
+          const response = await appClient.pay.$post(
+            { json: { pay: "qr3", amount: "0" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: error });
+          expect(lockPayment).toHaveBeenCalledOnce();
+          expect(getSettlement).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
+          expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+            "pay.input": "0",
+            "pay.asset": "ARS",
+            "pay.exchange": undefined,
+          });
+        },
+      );
+
+      it("returns 400 with a pay longer than 512 characters", async () => {
+        const getAccount = vi.spyOn(persona, "getAccount");
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
 
         const response = await appClient.pay.$post(
-          { json: { pay: "qr3", amount: "0" } },
+          { json: { pay: "0".repeat(513) } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: error });
-        expect(lockPayment).toHaveBeenCalledOnce();
-        expect(getSettlement).not.toHaveBeenCalled();
-        expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
+        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(manteca.getPaymentDestination).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 with a pay that is not a well formed string", async () => {
+        const getAccount = vi.spyOn(persona, "getAccount");
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3\uD800" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ code: "bad pay" });
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(manteca.getPaymentDestination).not.toHaveBeenCalled();
+        expect(lockPayment).not.toHaveBeenCalled();
       });
 
       it("returns 400 with an empty amount", async () => {
@@ -2893,22 +3193,147 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "ARS" });
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it("returns 400 with a national id issued outside argentina", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
-        const lockPayment = vi.spyOn(manteca, "lockPayment");
+      it.each([
+        ["a national id issued outside argentina", [["id", "BR", "30123456"]], "BR"],
+        [
+          "an argentine national id over a newer one of another country",
+          [
+            ["id", "AR", "30123456"],
+            ["id", "UY", "41234567"],
+          ],
+          "AR",
+        ],
+      ] as const)("locks an argentine destination with %s", async (_, documents, nationality) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(holder(documents));
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getSettlement = vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
         const response = await appClient.pay.$post(
-          { json: { pay: "qr3" } },
+          { json: { pay: argentine } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
-        expect(lockPayment).not.toHaveBeenCalled();
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: argentine,
+          against: "USDC",
+          sender: { legalIdNationality: nationality, legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(getSettlement).toHaveBeenCalledExactlyOnceWith("ARS");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks with the next document when manteca rejects the payer", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span);
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ paymentAsset: "PEN" });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          holder([
+            ["pp", "AR", "AAA123456"],
+            ["id", "AR", "30123456"],
+            ["id", "PE", "41234567"],
+          ]),
+        );
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockRejectedValueOnce(new Error("payer rejected", { cause: "RESTRICTED_NATIONALITY" }))
+          .mockResolvedValueOnce({ ...lock, paymentAsset: "PEN" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getSettlement = vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pe" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "PEN",
+          assetAmount: "1706.37",
+        });
+        expect(lockPayment.mock.calls).toStrictEqual([
+          [
+            {
+              paymentDestination: "pe",
+              amount: undefined,
+              against: "USDC",
+              sender: { legalIdNationality: "PE", legalId: "41234567", name: "Jane", surname: "Doe" },
+            },
+          ],
+          [
+            {
+              paymentDestination: "pe",
+              amount: undefined,
+              against: "USDC",
+              sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            },
+          ],
+        ]);
+        expect(setAttributes).toHaveBeenCalledWith(expect.objectContaining({ "pay.attempts": 2, "pay.code": code }));
+        expect(getSettlement).toHaveBeenCalledExactlyOnceWith("PEN");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [400, '{"code":"payer rejected"}', new Error("payer rejected", { cause: "INVALID_LEGAL_ID" }), 3],
+        [400, '{"code":"payer rejected"}', new Error("payer rejected", { cause: "PAYER_BLOCKED" }), 1],
+        [400, '{"code":"payer rejected"}', new Error("payer rejected", { cause: "PAYER_NAME_MISMATCH" }), 1],
+        [500, "Internal Server Error", new Error("manteca down"), 1],
+      ])("returns %i when manteca fails the lock with %s", async (status, body, error, attempts) => {
+        vi.mocked(manteca.getPaymentDestination).mockResolvedValueOnce({ paymentAsset: "PEN" });
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
+          holder([
+            ["pp", "AR", "AAA123456"],
+            ["id", "AR", "30123456"],
+            ["id", "PE", "41234567"],
+          ]),
+        );
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValue(error);
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "pe" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(status);
+        await expect(response.text()).resolves.toBe(body);
+        expect(lockPayment).toHaveBeenCalledTimes(attempts);
+        expect(lockPayment).toHaveBeenLastCalledWith({
+          paymentDestination: "pe",
+          against: "USDC",
+          sender: {
+            legalIdNationality: attempts === 1 ? "PE" : "AR",
+            legalId: attempts === 1 ? "41234567" : "AAA123456",
+            name: "Jane",
+            surname: "Doe",
+          },
+        });
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it.each([
@@ -2970,12 +3395,17 @@ describe("ramp api", () => {
       });
 
       it.each([
-        ["an argentine destination without an argentine national id", argentine, [["pp", "AR", "AAA123456"]]],
-        ["a destination outside argentina without a valid document", brazilian, [["visa", "UY", "V123456"]]],
-        ["a brazilian destination with only a passport of another country", brazilian, [["pp", "UY", "FZ123456"]]],
-        ["a brazilian destination with only an argentine driver license", brazilian, [["dl", "AR", "30123456"]]],
-        ["a brazilian destination with only a brazilian national id", brazilian, [["id", "BR", "123456789"]]],
-      ] as const)("returns 400 for %s", async (_, destination, documents) => {
+        ["an argentine destination without a national id", argentine, "ARS", [["pp", "AR", "AAA123456"]]],
+        ["a destination outside argentina without a valid document", brazilian, "BRL", [["visa", "UY", "V123456"]]],
+        [
+          "a brazilian destination with only a passport of another country",
+          brazilian,
+          "BRL",
+          [["pp", "UY", "FZ123456"]],
+        ],
+        ["a brazilian destination with only an argentine driver license", brazilian, "BRL", [["dl", "AR", "30123456"]]],
+        ["a brazilian destination with only a brazilian national id", brazilian, "BRL", [["id", "BR", "123456789"]]],
+      ] as const)("returns 400 for %s", async (_, destination, asset, documents) => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(holder(documents));
         const lockPayment = vi.spyOn(manteca, "lockPayment");
 
@@ -2985,7 +3415,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset });
         expect(lockPayment).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -3005,41 +3435,48 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "ARS" });
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getMinimum).not.toHaveBeenCalled();
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it.each([
-        ["another number", "30123456"],
-        ["the same number of another country", "41234567"],
-      ])("returns 400 when manteca locks an argentine currency and the argentine id has %s", async (_, number) => {
+      it("locks when manteca locks an argentine currency for a national id of another country", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(
           holder([
-            ["id", "AR", number],
+            ["id", "AR", "30123456"],
             ["id", "UY", "41234567"],
           ]),
         );
-        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
-        const getMinimum = vi.spyOn(manteca, "getMinimum");
-        const getSettlement = vi.spyOn(manteca, "getSettlement");
+        const lockPayment = vi
+          .spyOn(manteca, "lockPayment")
+          .mockResolvedValueOnce({ ...lock, sender: { legalId: "41234567" } });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getSettlement = vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
         const response = await appClient.pay.$post(
           { json: { pay: brazilian } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          code,
+          nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
+          amount: "2.44921774",
+          expireAt: lock.expireAt,
+          recipient: "Ricardo Fort",
+          receiver: settlement,
+          asset: "ARS",
+          assetAmount: "1706.37",
+        });
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: brazilian,
           against: "USDC",
           sender: { legalIdNationality: "UY", legalId: "41234567", name: "Jane", surname: "Doe" },
         });
-        expect(getMinimum).not.toHaveBeenCalled();
-        expect(getSettlement).not.toHaveBeenCalled();
+        expect(getSettlement).toHaveBeenCalledExactlyOnceWith("ARS");
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -3163,10 +3600,10 @@ describe("ramp api", () => {
         it.each([
           [409, [accepted]],
           [200, []],
-        ])("answers %i with manteca calls to lock, minimum and settlement only", async (status, bodies) => {
+        ])("answers %i with manteca calls to destination, lock, minimum and settlement", async (status, bodies) => {
           await save(bodies);
           const others = (Object.keys(manteca) as (keyof typeof manteca)[])
-            .filter((key) => key !== "lockPayment" && key !== "getMinimum" && key !== "getSettlement")
+            .filter((key) => !["getPaymentDestination", "lockPayment", "getMinimum", "getSettlement"].includes(key))
             .map((key) => vi.spyOn(manteca, key));
 
           const response = await post();
@@ -4737,28 +5174,6 @@ const passportAccount = {
   attributes: {
     ...basicAccount.attributes,
     fields: { ...basicAccount.attributes.fields, documents: { value: [passport] } },
-  },
-};
-
-const foreignAccount = {
-  ...basicAccount,
-  attributes: {
-    ...basicAccount.attributes,
-    fields: {
-      ...basicAccount.attributes.fields,
-      documents: {
-        value: [
-          {
-            value: {
-              id_class: { value: "id" },
-              id_number: { value: "30123456" },
-              id_issuing_country: { value: "BR" },
-              id_document_id: { value: "doc_id" },
-            },
-          },
-        ],
-      },
-    },
   },
 };
 

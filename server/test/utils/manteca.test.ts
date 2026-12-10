@@ -4,17 +4,12 @@ import { captureException, getActiveSpan, type Span } from "@sentry/core";
 import { parse, ValiError } from "valibot";
 import { hexToBigInt, padHex } from "viem";
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Address } from "@exactly/common/validation";
 
 import createPersona from "../../utils/persona";
-import createManteca, {
-  decodeNonceKey,
-  encodeNonceKey,
-  payerDocuments,
-  refundCurrencies,
-} from "../../utils/ramps/manteca";
+import createManteca, { decodeNonceKey, encodeNonceKey, payerDocuments } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -358,6 +353,18 @@ describe("manteca utils", () => {
       const result = await manteca.getQuote("USDC_ARS");
 
       expect(result).toBeUndefined();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new ServiceError("Manteca", 500, "error"), {
+        level: "error",
+      });
+    });
+
+    it("throws not supported currency for a pair without a price", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(404, JSON.stringify({ internalStatus: "PRICE_NF", message: "Price not found." })),
+      );
+
+      await expect(manteca.getQuote("USDC_XYZ")).rejects.toThrow(new Error("not supported currency"));
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
@@ -1502,7 +1509,7 @@ describe("manteca utils", () => {
           against: "USDC",
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
-      ).rejects.toThrow(new Error("payer rejected"));
+      ).rejects.toThrow(new Error("payer rejected", { cause: rejection }));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([
         [new Error(rejection), { level: "warning", fingerprint: ["pay-payer-rejected", rejection] }],
@@ -1542,6 +1549,97 @@ describe("manteca utils", () => {
         contexts: { chain: { id: 1 } },
       });
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  it("throws not supported currency when the company isn't enabled in the country", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockFetchError(
+        403,
+        JSON.stringify({
+          internalStatus: "PERMISSIONS",
+          message: "Company not enabled for QR payments in this country",
+        }),
+      ),
+    );
+
+    await expect(
+      manteca.lockPayment({
+        paymentDestination: "qr3",
+        against: "USDC",
+        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+      }),
+    ).rejects.toThrow(new Error("not supported currency"));
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      new ServiceError(
+        "Manteca",
+        403,
+        '{"internalStatus":"PERMISSIONS","message":"Company not enabled for QR payments in this country"}',
+        "Permissions",
+        "Company not enabled for QR payments in this country",
+      ),
+      { level: "warning", fingerprint: ["pay-country-not-enabled"] },
+    );
+  });
+
+  it.each([
+    ["generic permission", '{"internalStatus":"PERMISSIONS","message":"Invalid API key"}'],
+    ["unknown", "forbidden"],
+  ])("throws on %s forbidden locks", async (_, body) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(403, body));
+
+    await expect(
+      manteca.lockPayment({
+        paymentDestination: "qr3",
+        against: "USDC",
+        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+      }),
+    ).rejects.toSatisfy((error) => error instanceof ServiceError && error.status === 403 && error.cause === body);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  describe("getPaymentDestination", () => {
+    it("reads the currency with the destination url-encoded", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ paymentExchange: "VENEZUELA", paymentAsset: "VES" }));
+
+      await expect(manteca.getPaymentDestination("a/b+c=&d")).resolves.toStrictEqual({
+        paymentAsset: "VES",
+        paymentExchange: "VENEZUELA",
+      });
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+        "https://manteca.test/crypto/v2/info/payment-destination?paymentDestination=a%2Fb%2Bc%3D%26d",
+        {
+          method: "GET",
+          headers: { "md-api-key": "manteca", accept: "application/json", "content-type": "application/json" },
+          body: undefined,
+          signal: expect.any(AbortSignal) as AbortSignal,
+        },
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws invalid pay for an invalid destination", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(
+          400,
+          JSON.stringify({ internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" }),
+        ),
+      );
+
+      await expect(manteca.getPaymentDestination("hello")).rejects.toThrow(new Error("invalid pay"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["manteca", new ServiceError("Manteca", 500, "internal"), () => Promise.resolve(mockFetchError(500, "internal"))],
+      ["network", new TypeError("fetch failed"), () => Promise.reject(new TypeError("fetch failed"))],
+    ])("throws on %s errors", async (_, expected, response) => {
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(response);
+
+      await expect(manteca.getPaymentDestination("qr3")).rejects.toStrictEqual(expected);
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
@@ -2129,35 +2227,6 @@ describe("manteca utils", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it("refunds through the user and entity of a mapped currency", async () => {
-      refundCurrencies.push("BRL");
-      onTestFinished(() => {
-        refundCurrencies.pop();
-      });
-      const fetchSpy = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse(lock))
-        .mockResolvedValueOnce(mockFetchResponse({ ...refund, userExternalId: "Exactly-brazil" }))
-        .mockResolvedValueOnce(
-          mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "999" }, WALLET_ARG: {} } }),
-        );
-
-      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).resolves.toMatchObject({
-        id: refund.id,
-        userExternalId: "Exactly-brazil",
-      });
-      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toMatchObject({ userAnyId: "Exactly-brazil" });
-      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
-        userAnyId: "Exactly-brazil",
-        legalEntity: "CRYPTO_GLOBAL",
-      });
-      expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://manteca.test/crypto/v2/user-balances/Exactly-brazil");
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund balance low"), {
-        level: "warning",
-        contexts: { refund: { balance: "999", userOpHash, withdraw: refund.id } },
-      });
-    });
-
     it("throws for a currency that is not refundable", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
@@ -2169,6 +2238,35 @@ describe("manteca utils", () => {
   });
 
   describe("topUp", () => {
+    it("tops up a currency without its own settlement from the global entity", async () => {
+      const collect = padHex("0xc1", { size: 20 });
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            banking: {
+              addresses: [
+                { acceptedNetworks: ["OPTIMISM"], legalEntity: "CRYPTO_GLOBAL", address: collect, type: "COLLECT" },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse({}));
+
+      await createManteca("manteca", "https://manteca.test").topUp(padHex("0x4337", { size: 32 }), 1_000_000n, "VES");
+
+      expect(captureException).not.toHaveBeenCalled();
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        address: parse(Address, collect),
+        amount: "1",
+        asset: "USDC",
+        externalId: "topup-0x0000000000000000000000000000000000000000000000000000000000004337",
+        group: "CRYPTO_GLOBAL",
+        network: "OPTIMISM",
+        source: "CREDIT",
+      });
+    });
+
     const userOpHash = padHex("0x4337", { size: 32 });
     const collect = parse(Address, padHex("0xc0", { size: 20 }));
 
@@ -2750,12 +2848,12 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
-        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
+        CRYPTO_GLOBAL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
       await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       await expect(settlements.getSettlement("BRL")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
-      await expect(settlements.getSettlement("USD")).rejects.toThrow("not supported currency");
+      await expect(settlements.getSettlement("VES")).resolves.toBe(parse(Address, padHex("0xb1", { size: 20 })));
       expect(fetchSpy).toHaveBeenCalledOnce();
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/company");
     });
@@ -2782,9 +2880,9 @@ describe("manteca utils", () => {
 
       await expect(settlements.getSettlements()).rejects.toThrow(ServiceError);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
+        CRYPTO_GLOBAL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
-      await expect(settlements.getSettlement("ARS")).rejects.toThrow("not supported currency");
+      await expect(settlements.getSettlement("ARS")).rejects.toThrow("missing settlement");
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -2820,7 +2918,7 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
     });
 
@@ -2840,7 +2938,7 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 })), parse(Address, padHex("0xa6", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 })), parse(Address, padHex("0xa6", { size: 20 }))],
       });
       await expect(settlements.getSettlement("ARS")).resolves.toBe(parse(Address, padHex("0xa5", { size: 20 })));
       expect(captureException).not.toHaveBeenCalled();
@@ -2877,8 +2975,8 @@ describe("manteca utils", () => {
       );
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa4", { size: 20 }))],
-        BRL: [parse(Address, padHex("0xb1", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa4", { size: 20 }))],
+        CRYPTO_GLOBAL: [parse(Address, padHex("0xb1", { size: 20 }))],
       });
     });
 
@@ -2900,16 +2998,16 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(company(padHex("0xa6", { size: 20 })));
 
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(10 * 60_000 - 1);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledOnce();
       vi.setSystemTime(10 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa6", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa6", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls.map(([url]) => url)).toStrictEqual([
@@ -2932,11 +3030,11 @@ describe("manteca utils", () => {
       await settlements.getSettlements();
       vi.setSystemTime(10 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(20 * 60_000 - 1);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
@@ -2956,7 +3054,7 @@ describe("manteca utils", () => {
       await settlements.getSettlements();
       vi.setSystemTime(55 * 60_000);
       await expect(settlements.getSettlements()).resolves.toStrictEqual({
-        ARS: [parse(Address, padHex("0xa5", { size: 20 }))],
+        WALLET_ARG: [parse(Address, padHex("0xa5", { size: 20 }))],
       });
       vi.setSystemTime(60 * 60_000);
       await expect(settlements.getSettlements()).rejects.toThrow(ServiceError);
@@ -3140,11 +3238,12 @@ describe("manteca utils", () => {
     }));
 
     it.each([
-      ["ARS", ["AR"]],
+      ["ARS", ["AR", "BR"]],
       ["BRL", ["AR"]],
-      ["PEN", []],
+      ["VES", ["AR", "BR"]],
+      ["USDC", []],
+      ["ves", []],
       ["", []],
-      [undefined, ["AR"]],
     ])("picks national ids for %j", (currency, countries) => {
       expect(payerDocuments(documents, currency)).toStrictEqual(
         countries.map((legalIdNationality) => ({ legalId: "123456789", legalIdNationality })),
@@ -3170,10 +3269,46 @@ describe("manteca utils", () => {
       ]);
     });
 
+    it("puts argentine national ids first for pesos, then the newest national id of another country", () => {
+      expect(
+        payerDocuments(
+          holdings([
+            ["id", "UY", "41111111"],
+            ["id", "AR", "30111111"],
+            ["id", "BR", "123456789"],
+            ["pp", "AR", "AAA111111"],
+          ]),
+          "ARS",
+        ),
+      ).toStrictEqual([
+        { legalId: "30111111", legalIdNationality: "AR" },
+        { legalId: "123456789", legalIdNationality: "BR" },
+        { legalId: "41111111", legalIdNationality: "UY" },
+      ]);
+    });
+
+    it("leaves out a document verified again with the same number and country", () => {
+      expect(
+        payerDocuments(
+          holdings([
+            ["id", "AR", "30.111.111"],
+            ["id", "UY", "41111111"],
+            ["id", "AR", "30111111"],
+          ]),
+          "VES",
+        ),
+      ).toStrictEqual([
+        { legalId: "30111111", legalIdNationality: "AR" },
+        { legalId: "41111111", legalIdNationality: "UY" },
+      ]);
+    });
+
     it.each([
       ["a driver license", "BRL", "dl", "AR"],
       ["a visa", "BRL", "visa", "AR"],
       ["a passport of another country", "BRL", "pp", "UY"],
+      ["a passport of another country in bolivars", "VES", "pp", "UY"],
+      ["a visa in bolivars", "VES", "visa", "AR"],
       ["an argentine passport in pesos", "ARS", "pp", "AR"],
     ] as const)("leaves out %s", (_, currency, idClass, country) => {
       expect(payerDocuments(holdings([[idClass, country, "AAA123456"]]), currency)).toStrictEqual([]);
