@@ -24,6 +24,7 @@ import { v5 } from "uuid";
 import {
   array,
   boolean,
+  decimal,
   fallback,
   is,
   literal,
@@ -31,6 +32,7 @@ import {
   number,
   object,
   optional,
+  parse,
   picklist,
   pipe,
   safeParse,
@@ -62,6 +64,7 @@ import {
   sweep,
   SyntheticState,
   syntheticStatuses,
+  transfer,
   UserOnboardingTasks,
   userStatuses,
   withdrawStatuses,
@@ -93,6 +96,12 @@ const DepositDetectedData = object({
   userNumberId: string(),
   userLegalId: string(),
   network: string(),
+});
+
+const Conversion = object({
+  usdc: pipe(string(), decimal()),
+  fiat: pipe(string(), decimal()),
+  currency: string(),
 });
 
 const Payload = variant("event", [
@@ -253,6 +262,34 @@ const Payload = variant("event", [
       userExternalId: fallback(nullish(string()), null),
     }),
   }),
+  object({ event: literal("VIRTUAL_ACCOUNT_DEPOSIT_DETECTED"), data: unknown() }),
+  object({ event: literal("VIRTUAL_ACCOUNT_STATUS_UPDATE"), data: unknown() }),
+  object({ event: literal("VIRTUAL_ACCOUNT_WITHDRAW_STATUS"), data: unknown() }),
+  object({
+    event: literal("VIRTUAL_ACCOUNT_TRANSFER_STATUS"),
+    data: object({
+      id: string(),
+      type: string(),
+      to: nullish(string()),
+      toLegalId: nullish(string()),
+      currency: string(),
+      amount: string(),
+      status: string(),
+      reversalId: nullish(string()),
+    }),
+  }),
+  object({
+    event: literal("VIRTUAL_ACCOUNT_TRANSFER_REVERTED"),
+    data: object({
+      transferId: string(),
+      reversalId: string(),
+      type: string(),
+      currency: string(),
+      amount: string(),
+      filledAmount: string(),
+      partial: boolean(),
+    }),
+  }),
   object({
     event: literal("SYSTEM_NOTICE"),
     data: fallback(
@@ -310,7 +347,11 @@ export default function hook({
                     payload.data.id,
                     payload.data.status?.toLowerCase() ?? "unknown",
                   ]
-                : [];
+                : payload.event === "VIRTUAL_ACCOUNT_TRANSFER_STATUS"
+                  ? ["transfer", `${transfer}${payload.data.id}`, undefined, payload.data.status.toLowerCase()]
+                  : payload.event === "VIRTUAL_ACCOUNT_TRANSFER_REVERTED"
+                    ? ["transfer", `${transfer}${payload.data.transferId}`, undefined, "reverted"]
+                    : [];
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
       const hash = keccak256(toBytes(id));
@@ -428,6 +469,80 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
 
+      if (
+        payload.event === "VIRTUAL_ACCOUNT_DEPOSIT_DETECTED" ||
+        payload.event === "VIRTUAL_ACCOUNT_STATUS_UPDATE" ||
+        payload.event === "VIRTUAL_ACCOUNT_WITHDRAW_STATUS"
+      ) {
+        return c.json({ code: "ok" }, 200);
+      }
+
+      if (payload.event === "VIRTUAL_ACCOUNT_TRANSFER_STATUS") {
+        const { amount, currency, id, reversalId, status, to, toLegalId, type } = payload.data;
+        if (type === "DEPOSIT" && status === "CANCELLED" && reversalId) {
+          await revert(id, to, { id, reversalId, currency, amount }, manteca);
+          return c.json({ code: "ok" }, 200);
+        }
+        if (type !== "DEPOSIT" || status !== "COMPLETED") return c.json({ code: "ok" }, 200);
+        const owner = to ? await manteca.getOwner(to) : undefined;
+        if (!owner || !toLegalId) {
+          captureException(new Error("unknown virtual account"), { level: "error", contexts: { details: { id } } });
+          return c.json({ code: "unknown virtual account" }, 200);
+        }
+        setUser({ id: owner });
+        await manteca.rampOn(owner, toLegalId, id, currency, amount).catch(async (error: unknown) => {
+          if (
+            error instanceof Error &&
+            ["blocked uif", "user blocked", "user needs extra doc"].includes(error.message)
+          ) {
+            captureEvent({
+              message: "MantecaTransferRejected",
+              level: "error",
+              tags: { code: error.message },
+              contexts: { details: { id, currency, amount } },
+            });
+            return;
+          }
+          if (error instanceof Error && ["no funds", "operation blocked"].includes(error.message)) {
+            if (error.message === "no funds" && (await manteca.getSynthetic(`${transfer}${id}`))) return;
+            captureException(error, {
+              level: "warning",
+              fingerprint: ["{{ default }}", error.message],
+              contexts: { details: { id, code: error.message } },
+            });
+            throw error;
+          }
+          if (!(error instanceof Error && error.message === "invalid order size")) throw error;
+          captureEvent({
+            message: "MantecaTransferBelowMinimum",
+            level: "warning",
+            contexts: { details: { id, currency, amount } },
+          });
+          onesignal
+            .sendPushNotification({
+              userId: owner,
+              headings: t("Deposit below minimum"),
+              contents: t("{{amount}} {{asset}} is below the minimum to convert and stays in your bank account", {
+                amount: f(amount),
+                asset: currency,
+              }),
+              idempotencyKey: v5(
+                `https://exact.ly/manteca-minimum/${owner}/${new Date().toISOString().slice(0, 10)}`,
+                v5.URL,
+              ),
+            })
+            .catch((error_: unknown) => captureException(error_, { level: "error" }));
+        });
+        return c.json({ code: "ok" }, 200);
+      }
+
+      if (payload.event === "VIRTUAL_ACCOUNT_TRANSFER_REVERTED") {
+        if (!payload.data.partial) return c.json({ code: "ok" }, 200);
+        const { to } = await manteca.getTransfer(payload.data.transferId);
+        await revert(payload.data.transferId, to, payload.data, manteca);
+        return c.json({ code: "ok" }, 200);
+      }
+
       if (payload.event === "PAYMENT_REFUND") {
         const userOpHash = payload.data.paymentExternalId?.toLowerCase();
         const lookup = userOpHash !== undefined && isHash(userOpHash);
@@ -499,11 +614,70 @@ export default function hook({
           return c.json({ code: "no transaction" }, 503);
         }
         const isOfframp = details.externalId?.startsWith(offramp);
-        if (isOfframp) {
+        if (isOfframp || details.externalId?.startsWith(transfer)) {
           const account = safeParse(Address, `0x${userExternalId}`);
           if (account.success) setUser({ id: account.output });
         }
         captureEvent({ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details } });
+        if (details.externalId?.startsWith(transfer)) {
+          if (details.status === "CANCELLED") {
+            captureEvent({ message: "MantecaTransferConversionCancelled", level: "error", contexts: { details } });
+          }
+          if (details.status !== "COMPLETED") return c.json({ code: "ok" }, 200);
+          const synthetic = await manteca.getRampSynthetic(details.id);
+          const account = safeParse(Address, `0x${synthetic.userExternalId}`);
+          if (account.success) setUser({ id: account.output });
+          const credential =
+            account.success &&
+            (await database.query.credentials.findFirst({
+              columns: { id: true, source: true },
+              where: eq(credentials.account, account.output),
+            }));
+          if (!account.success || !credential) {
+            captureException(new Error("credential not found"), {
+              level: "error",
+              contexts: { details: { account: synthetic.userExternalId, synthetic: synthetic.id } },
+            });
+            return c.json({ code: "credential not found" }, 200);
+          }
+          const { usdc, fiat, currency } = parse(Conversion, {
+            usdc: synthetic.details.assetAmountOperated,
+            fiat: synthetic.details.againstAmountOperated,
+            currency: Object.values(synthetic.stages).find(({ stageType }) => stageType === "ORDER")?.against,
+          });
+          sardine
+            .customer(
+              ramp("manteca", "onramp", {
+                account: account.output,
+                credentialId: credential.id,
+                id: synthetic.id,
+                usdc: Number(usdc),
+                fiat: { amount: Number(fiat), currency },
+              }),
+            )
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+          segment.track({
+            messageId: v5(`https://exact.ly/manteca-synthetic/${synthetic.id}/onramp`, v5.URL),
+            userId: account.output,
+            event: "Onramp",
+            properties: {
+              currency,
+              amount: Number(fiat),
+              provider: "manteca",
+              source: credential.source,
+              usdcAmount: Number(usdc),
+            },
+          });
+          onesignal
+            .sendPushNotification({
+              userId: account.output,
+              headings: t("Deposited funds"),
+              contents: t("{{amount}} {{asset}} deposited", { amount: f(fiat), asset: currency }),
+              idempotencyKey: v5(`https://exact.ly/manteca-synthetic/${synthetic.id}/deposited`, v5.URL),
+            })
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+          return c.json({ code: "ok" }, 200);
+        }
         if (!isOfframp || details.status !== "CANCELLED") return c.json({ code: "ok" }, 200);
         const synthetic = await manteca.getRampSynthetic(details.id);
         const stages = Object.values(synthetic.stages);
@@ -661,7 +835,11 @@ export default function hook({
           await handleDepositDetected(payload.data, account, manteca, onesignal);
           return c.json({ code: "ok" }, 200);
         case "ORDER_STATUS_UPDATE":
-          if (payload.data.side === "SELL" || payload.data.externalId?.startsWith(offramp)) {
+          if (
+            payload.data.side === "SELL" ||
+            payload.data.externalId?.startsWith(offramp) ||
+            payload.data.externalId?.startsWith(transfer)
+          ) {
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "CANCELLED") {
@@ -853,6 +1031,25 @@ async function handleDepositDetected(
           throw error;
         });
   }
+}
+
+async function revert(
+  id: string,
+  to: null | string | undefined,
+  details: Record<string, unknown>,
+  manteca: ReturnType<typeof createManteca>,
+) {
+  const [owner, synthetic] = await Promise.all([
+    to ? manteca.getOwner(to) : undefined,
+    manteca.getSynthetic(`${transfer}${id}`),
+  ]);
+  if (owner) setUser({ id: owner });
+  captureEvent({
+    message: "MantecaVirtualAccountReverted",
+    level: synthetic ? "error" : "warning",
+    tags: { converted: synthetic?.status ?? "none" },
+    contexts: { details },
+  });
 }
 
 function rampDirection(asset: string): "offramp" | "onramp" {

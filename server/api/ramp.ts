@@ -505,6 +505,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                       "missing fields",
                       "no credential",
                       "no document",
+                      "not approved",
                       "not available",
                       "not enabled",
                       "not started",
