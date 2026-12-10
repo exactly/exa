@@ -718,6 +718,7 @@ export async function lockPayment(pay: string, amount?: string, parent?: Span) {
   throw Object.assign(
     new APIError("POST", response, body.code),
     "asset" in body && { asset: body.asset },
+    "country" in body && { country: body.country },
     "userOpHash" in body && { userOpHash: body.userOpHash },
   );
 }
