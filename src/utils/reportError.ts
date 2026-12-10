@@ -80,6 +80,7 @@ const passkeyKnownPatterns = [
   /There is already a pending passkey request/,
 ];
 const authPrefixes = ["androidx.credentials.exceptions.domerrors.NotAllowedError"];
+const androidPasskeyCodes = new Set(["Passkey Create", "Passkey Get"]);
 const networkTypes = [
   ["ConnectionLost", /network connection was lost/i],
   ["Offline", /internet connection appears to be offline/i],
@@ -189,6 +190,18 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
   const hostObject = message !== undefined && missingHostObject.test(message);
   const knownInfo = network !== undefined || hostObject;
   const known = knownWarning || knownInfo;
+  const androidPasskey = code !== undefined && androidPasskeyCodes.has(code);
+  const keyed =
+    androidPasskey && message !== undefined
+      ? [
+          code,
+          /^DomError: (\w+) - /.exec(message)?.[1] ??
+            /^(?:[\w$]+\.)+([\w$]+)(?:[:@]|$)/.exec(message)?.[1] ??
+            stableMessage(message),
+        ]
+      : code === undefined
+        ? undefined
+        : [code];
   const value =
     (name === "APIError" && status !== undefined
       ? [
@@ -197,7 +210,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
         ]
       : undefined) ??
     (revert ? [reason] : undefined) ??
-    (authKnown ? [code ?? message ?? "unknown"] : undefined) ??
+    (authKnown ? (keyed ?? [message ?? "unknown"]) : undefined) ??
     (rpc && network === undefined ? rpc : undefined) ??
     (hostObject ? ["MissingHostObject"] : undefined) ??
     (code === undefined || code === "ERR_UNKNOWN"
@@ -206,8 +219,9 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
           ? undefined
           : [stableMessage(message), ...origin]
         : [network]
-      : [code]);
+      : keyed);
   return {
+    androidPasskey,
     authKnown,
     bundleCancelled,
     fingerprint: value,

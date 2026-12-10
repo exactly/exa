@@ -11,6 +11,7 @@ import { isRunningInExpoGo } from "expo";
 import { useAssets } from "expo-asset";
 import Constants from "expo-constants";
 import { useFonts, type FontSource } from "expo-font";
+import { getEnrolledLevelAsync, SecurityLevel } from "expo-local-authentication";
 import { getLocales } from "expo-localization";
 import {
   SplashScreen,
@@ -215,6 +216,7 @@ init({
     },
   ],
   beforeSend: (event, hint) => {
+    let androidPasskey = false;
     let knownInfo = false;
     let knownWarning = false;
     let revert = false;
@@ -227,6 +229,7 @@ init({
       if (classification.knownInfo) knownInfo = true;
       if (classification.knownWarning) knownWarning = true;
       if (classification.revert) revert = true;
+      if (classification.androidPasskey) androidPasskey = true;
       event.fingerprint ??= classification.fingerprint;
     }
     if (knownWarning) event.level = "warning";
@@ -238,6 +241,12 @@ init({
       event.fingerprint = [route, ...event.fingerprint];
       const exception = event.exception?.values?.[0];
       if (exception) exception.type = reason ?? "unknown";
+    }
+    if (androidPasskey && Platform.OS === "android") {
+      return getEnrolledLevelAsync().then(
+        (lock) => ({ ...event, tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) } }),
+        () => event,
+      );
     }
     return event;
   },
