@@ -9,6 +9,7 @@ import { getTokens, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
+import { getTokenLogoURI } from "../../utils/assetLogos";
 import { selectBalance } from "../../utils/isProcessing";
 import reportError from "../../utils/reportError";
 import Amount from "../shared/Amount";
@@ -120,7 +121,11 @@ export default function PortfolioSummary({
                 <AssetLogo
                   chainId={asset.chainId}
                   symbol={asset.symbol}
-                  uri={asset.type === "external" ? asset.logoURI : undefined}
+                  uri={
+                    asset.type === "external"
+                      ? asset.logoURI
+                      : (getTokenLogoURI([], asset.symbol, asset.chainId) ?? asset.logoURI)
+                  }
                   width={32}
                   height={32}
                 />

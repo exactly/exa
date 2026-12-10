@@ -41,7 +41,7 @@ export default function Stocks({
           amount: asset.floatingDepositAssets,
           chainId: asset.chainId,
           decimals: asset.decimals,
-          logoURI: undefined,
+          logoURI: asset.logoURI,
           market: asset.market,
           name: asset.assetName,
           symbol: asset.symbol,

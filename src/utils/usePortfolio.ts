@@ -24,6 +24,7 @@ export type ProtocolAsset = {
   decimals: number;
   floatingDepositAssets: bigint;
   isFrozen: boolean;
+  logoURI?: string;
   market: Hex;
   nonCollateral: boolean;
   rate?: bigint;

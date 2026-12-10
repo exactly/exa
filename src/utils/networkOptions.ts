@@ -22,6 +22,11 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     queryFn: account
       ? async () => {
           const tokens = queryClient.getQueryData(lifiTokensOptions.queryKey);
+          const previous = queryClient.getQueryData<{ markets?: { logoURI?: string; market: string }[] }>([
+            "network",
+            chainId,
+            account,
+          ]);
           const contracts = chains.get(chainId);
           const { wallet, protocol } = await readContract(exaConfig, {
             chainId,
@@ -71,6 +76,13 @@ export default function networkOptions(account: Address | undefined, chainId: nu
                 isFrozen,
                 nonCollateral,
                 chainId,
+                logoURI:
+                  tokens?.find(
+                    (token) =>
+                      !!token.logoURI &&
+                      (token.chainId as number) === chainId &&
+                      token.address.toLowerCase() === market.asset.toLowerCase(),
+                  )?.logoURI ?? previous?.markets?.find(({ market: address }) => address === market.market)?.logoURI,
               })),
               snapshot: protocol.rates.length > 0 ? protocol.rates : undefined,
               floatingAssetsAverage:
