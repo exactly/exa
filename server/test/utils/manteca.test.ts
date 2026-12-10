@@ -1875,16 +1875,26 @@ describe("manteca utils", () => {
     it.each([
       [
         "invalid amount",
+        400,
         {
           internalStatus: "BAD_REQUEST",
           message: "Bad request.",
           errors: ["amount has wrong value 0.00. Value should be valid number string in range (0,9007199254740991]."],
         },
       ],
-      ["invalid pay", { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" }],
-      ["no document", { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
-    ])("throws %s when manteca rejects the user input", async (code, body) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, JSON.stringify(body)));
+      [
+        "invalid pay",
+        400,
+        { internalStatus: "PAYMENT_DESTINATION", message: "Payment destination seems to be invalid" },
+      ],
+      ["invalid pay", 400, { internalStatus: "PAYMENT_DESTINATION_AMOUNT" }],
+      ["invalid pay", 400, { internalStatus: "PAYMENT_DESTINATION_DECODING_ERROR" }],
+      ["missing amount", 400, { internalStatus: "PAYMENT_DESTINATION_MISSING_AMOUNT" }],
+      ["expired pay", 409, { internalStatus: "PAYMENT_DESTINATION_EXPIRED" }],
+      ["invalid pay", 409, { internalStatus: "PAYMENT_DESTINATION_NOT_FOUND" }],
+      ["no document", 400, { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
+    ])("throws %s when manteca rejects the user input", async (code, status, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify(body)));
 
       await expect(
         manteca.lockPayment({
@@ -1894,6 +1904,21 @@ describe("manteca utils", () => {
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
       ).rejects.toThrow(new Error(code));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("rethrows an unavailable destination decoder", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(503, JSON.stringify({ internalStatus: "PAYMENT_DESTINATION_DECODING_DISABLED" })),
+      );
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toBeInstanceOf(ServiceError);
       expect(captureException).not.toHaveBeenCalled();
     });
 
