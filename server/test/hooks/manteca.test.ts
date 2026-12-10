@@ -39,12 +39,15 @@ import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
+import createConvert from "../../workers/convert/queue";
 import createPay from "../../workers/pay/queue";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
 const pay = createPay(redis);
+const convert = createConvert(redis);
 const mantecaHook = createMantecaHook({
+  convert,
   database,
   manteca,
   mantecaWebhookKey: "manteca",
@@ -1360,6 +1363,7 @@ describe("manteca hook", () => {
       const queue = createPay(blocked);
       const blockedApp = testClient(
         createMantecaHook({
+          convert,
           database,
           manteca,
           mantecaWebhookKey: "manteca",
@@ -1402,7 +1406,7 @@ describe("manteca hook", () => {
   describe("when a synthetic status is updated", () => {
     it("finds the account of a payment by the user operation hash", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...refundedSynthetic, externalId: userOpHash } };
       const response = await appClient.index.$post({
@@ -1478,7 +1482,7 @@ describe("manteca hook", () => {
 
     it("returns ok for a payment", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = {
         event: "SYNTHETIC_STATUS_UPDATE",
         data: {
@@ -2113,7 +2117,7 @@ describe("manteca hook", () => {
 
   describe("when a deposit is detected", () => {
     it("converts to USDC", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const sendPushNotification = sendPushNotificationMock;
       const payload = {
         event: "DEPOSIT_DETECTED",
@@ -2144,7 +2148,7 @@ describe("manteca hook", () => {
     });
 
     it("returns ok if credential does not exist", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = {
         event: "DEPOSIT_DETECTED",
         data: {
@@ -2168,7 +2172,7 @@ describe("manteca hook", () => {
     });
 
     it("returns ok if account address is invalid", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = {
         event: "DEPOSIT_DETECTED",
         data: {
@@ -2263,8 +2267,9 @@ describe("manteca hook", () => {
         ["blocked uif", "Manteca needs proof of your source of funds to convert your {{asset}}. Contact support."],
         ["user needs extra doc", "Manteca needs additional documents to convert your {{asset}}. Contact support."],
       ])("with %s", (reason, copy) => {
-        it.each(cases)("holds the %s and warns the user", async (kind, payload, context, key) => {
+        it.each(cases)("holds the %s, warns the user and retries it", async (kind, payload, context, key) => {
           vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error(reason));
+          const enqueue = vi.spyOn(convert, "enqueue").mockResolvedValueOnce();
           vi.mocked(captureEvent).mockReturnValueOnce("");
           const response = await appClient.index.$post({
             header: { "md-webhook-signature": createSignature(payload) },
@@ -2287,6 +2292,7 @@ describe("manteca hook", () => {
             }),
             idempotencyKey: v5(key, v5.URL),
           });
+          expect(enqueue).toHaveBeenCalledExactlyOnceWith({ account, kind, userNumberId: "456", ...context });
           expect(vi.mocked(captureException).mock.calls).toStrictEqual(
             kind === "order"
               ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
@@ -2299,12 +2305,14 @@ describe("manteca hook", () => {
         vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("blocked uif"));
         vi.mocked(captureEvent).mockReturnValueOnce("");
         sendPushNotificationMock.mockRejectedValueOnce(new Error("push failed"));
+        const enqueue = vi.spyOn(convert, "enqueue");
         const response = await appClient.index.$post({
           header: { "md-webhook-signature": createSignature(payload) },
           json: payload as never,
         });
 
         expect(response.status).toBe(500);
+        expect(enqueue).not.toHaveBeenCalled();
         expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
           userId: account,
           headings: t("Deposit on hold"),
@@ -2393,7 +2401,7 @@ describe("manteca hook", () => {
 
     it("captures deposit notification errors", async () => {
       const error = new Error("push failed");
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       sendPushNotificationMock.mockRejectedValueOnce(error);
       const payload = {
         event: "DEPOSIT_DETECTED",
@@ -2467,7 +2475,7 @@ describe("manteca hook", () => {
     });
 
     it("does not convert if asset is USDC", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = {
         event: "DEPOSIT_DETECTED",
         data: {
@@ -2493,7 +2501,7 @@ describe("manteca hook", () => {
 
   describe("when an order status is updated", () => {
     it("handles cancelled order and retries conversion", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = {
         event: "ORDER_STATUS_UPDATE",
         data: {
@@ -2645,7 +2653,7 @@ describe("manteca hook", () => {
       ["a cancelled offramp order without side", { side: null, status: "CANCELLED" }],
     ])("skips %s", async (_, data) => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       vi.spyOn(segment, "track").mockReturnValue();
       const payload = { event: "ORDER_STATUS_UPDATE", data: { ...offrampOrder, userExternalId, ...data } };
       const response = await appClient.index.$post({
@@ -3348,7 +3356,7 @@ describe("manteca hook", () => {
       ["a cancelled merchant withdrawal", "WITHDRAW_STATUS_UPDATE", merchantWithdraw, "pay withdraw cancelled"],
     ] as const)("reports %s without its sender", async (_, event, data, message) => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       vi.spyOn(segment, "track").mockReturnValue();
       const called = Promise.withResolvers<boolean>();
       const request = vi.spyOn(publicClient, "request").mockImplementationOnce(() => {
@@ -3408,7 +3416,7 @@ describe("manteca hook", () => {
 
   describe("when a company webhook arrives", () => {
     it.each(["Exactly-argentina", "Exactly-brazil"])("acknowledges a deposit of %s", async (company) => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       vi.spyOn(segment, "track").mockReturnValue();
       const payload = {
         event: "DEPOSIT_DETECTED",
@@ -3439,7 +3447,7 @@ describe("manteca hook", () => {
     });
 
     it.each(["PENDING", "COMPLETED"])("acknowledges a %s order", async (status) => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
@@ -3466,7 +3474,7 @@ describe("manteca hook", () => {
       ["of a pay", userOpHash, "pay order cancelled", operation(account), { userOpHash }],
       ["without a pay", "treasury-1", "company order cancelled", undefined, undefined],
     ] as const)("reports a cancelled order %s without converting", async (_, externalId, message, result, tags) => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
@@ -3531,7 +3539,7 @@ describe("manteca hook", () => {
     });
 
     it("rejects a user outside the company map as an invalid account address", async () => {
-      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue("1000.00");
       const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "Exactly-atlantis" } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },

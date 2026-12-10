@@ -124,6 +124,7 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import wallet from "../../utils/wallet";
+import createConvert from "../../workers/convert/queue";
 import { attempts, type Job as Check } from "../../workers/pay/job";
 import createPay from "../../workers/pay/queue";
 import createPayWorker from "../../workers/pay/worker";
@@ -145,6 +146,7 @@ const manteca = createManteca("manteca", "https://manteca.test");
 const persona = createPersona("persona", "https://persona.test");
 const settlement = parse(validation.Address, padHex("0x5e7", { size: 20 }));
 const pay = createPay(redis);
+const convert = createConvert(redis);
 const checks = new Queue<Check, void, "pay">("pay", { connection: bullmq });
 const results = new QueueEvents("pay", { connection: bullmq, lastEventId: await tip(bullmq, checks) });
 const defaults = {
@@ -3422,6 +3424,7 @@ describe("pay", () => {
 
       const mantecaClient = testClient(
         createMantecaHook({
+          convert,
           database,
           manteca,
           mantecaWebhookKey: "manteca",
@@ -5005,6 +5008,7 @@ describe("pay", () => {
       await run();
       const webhook = await testClient(
         createMantecaHook({
+          convert,
           database,
           manteca,
           mantecaWebhookKey: "manteca",

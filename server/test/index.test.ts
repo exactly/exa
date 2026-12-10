@@ -14,8 +14,14 @@ const hooks = {
   panda: vi.fn<() => Hook>(),
   persona: vi.fn<() => Hook>(),
 };
-const workers = { hook: vi.fn<() => Worker>(), maturity: vi.fn<() => Worker>(), pay: vi.fn<() => Worker>() };
+const workers = {
+  convert: vi.fn<() => Worker>(),
+  hook: vi.fn<() => Worker>(),
+  maturity: vi.fn<() => Worker>(),
+  pay: vi.fn<() => Worker>(),
+};
 const closers = {
+  convert: vi.fn<() => Promise<void>>(),
   hook: vi.fn<() => Promise<void>>(),
   maturity: vi.fn<() => Promise<void>>(),
   pay: vi.fn<() => Promise<void>>(),
@@ -42,7 +48,7 @@ beforeEach(() => {
     });
     vi.doMock(`../hooks/${name}`, () => ({ default: create }));
   }
-  for (const name of ["hook", "maturity", "pay"] as const) {
+  for (const name of ["convert", "hook", "maturity", "pay"] as const) {
     closers[name].mockReset().mockResolvedValue();
     workers[name].mockReset().mockReturnValue({ close: closers[name], ready: Promise.resolve() });
   }
@@ -52,6 +58,7 @@ beforeEach(() => {
     default: mocks.supervise,
   }));
   vi.doMock("../utils/maturity", () => ({ default: workers.maturity }));
+  vi.doMock("../workers/convert/worker", () => ({ default: workers.convert }));
   vi.doMock("../workers/hook/worker", () => ({ default: workers.hook }));
   vi.doMock("../workers/pay/worker", () => ({ default: workers.pay }));
 });
@@ -60,13 +67,13 @@ describe("server", () => {
   it.each([
     {
       disabled: undefined,
-      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "convert", "hook", "maturity", "pay"],
     },
     {
       disabled: "",
-      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "convert", "hook", "maturity", "pay"],
     },
-    { disabled: "activity,maturity,hook,pay", enabled: ["block", "bridge", "manteca", "panda", "persona"] },
+    { disabled: "activity,maturity,hook,pay", enabled: ["block", "bridge", "manteca", "panda", "persona", "convert"] },
   ])("starts only enabled modules when disabling $disabled", async ({ disabled, enabled }) => {
     if (disabled !== undefined) vi.stubEnv("DISABLED_MODULES", disabled);
 
@@ -75,7 +82,7 @@ describe("server", () => {
     if (!created) throw new Error("missing server");
     const handle = await created;
 
-    await expect(handle.ready).resolves.toHaveLength(9 + enabled.length);
+    await expect(handle.ready).resolves.toHaveLength(10 + enabled.length);
     expect(mocks.api).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ business: true }));
     for (const [name, create] of Object.entries({ ...hooks, ...workers })) {
       expect(create).toHaveBeenCalledTimes(enabled.includes(name) ? 1 : 0);

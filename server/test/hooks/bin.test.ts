@@ -175,6 +175,7 @@ describe("hook bin", () => {
     {
       accounts: [],
       config: {
+        convert: queue,
         database,
         manteca,
         mantecaWebhookKey: "manteca-webhooks-key",

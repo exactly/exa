@@ -40,6 +40,8 @@ import createSegment from "./utils/segment";
 import { legacy } from "./utils/wallet";
 import createWalletExtension from "./utils/walletExtension";
 import createAllow from "./workers/allow/queue";
+import createConvert from "./workers/convert/queue";
+import createConvertWorker from "./workers/convert/worker";
 import createCredit from "./workers/credit/queue";
 import createHook from "./workers/hook/queue";
 import createHookWorker from "./workers/hook/worker";
@@ -71,6 +73,7 @@ const persona = createPersona(
   parse(pipe(string("persona url"), nonEmpty("persona url")), env.PERSONA_URL),
 );
 const allow = createAllow(redis);
+const convert = createConvert(redis);
 const credit = createCredit(redis);
 const poke = createPoke(redis);
 const pay = createPay(redis);
@@ -111,6 +114,7 @@ const hooks = {
     }),
   manteca: () =>
     createMantecaHook({
+      convert,
       database,
       manteca,
       mantecaWebhookKey: parse(pipe(string("manteca webhook"), nonEmpty("manteca webhook")), env.MANTECA_WEBHOOKS_KEY),
@@ -146,6 +150,7 @@ const hooks = {
     }),
 };
 const workers = {
+  convert: () => createConvertWorker({ bullmq, manteca, onesignal }),
   hook: () => createHookWorker({ bullmq, database, panda }),
   maturity: () => createMaturity(onesignal),
   pay: () => createPayWorker({ bullmq, manteca }),
@@ -519,6 +524,7 @@ export const close = supervise(
             api.ready,
             events.ready,
             allow.ready(),
+            convert.ready(),
             credit.ready(),
             poke.ready(),
             pay.ready(),
@@ -531,6 +537,7 @@ export const close = supervise(
         },
         () => allow.close(),
         () => events.close(),
+        () => convert.close(),
         () => credit.close(),
         ...enabledWorkers.map((worker) => () => worker.close()),
         () => poke.close(),

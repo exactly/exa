@@ -77,6 +77,7 @@ import type createOnesignal from "../utils/onesignal";
 import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
+import type createConvert from "../workers/convert/queue";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -280,11 +281,13 @@ export default function hook({
   manteca,
   mantecaWebhookKey,
   onesignal,
+  convert,
   pay,
   redis,
   sardine,
   segment,
 }: {
+  convert: ReturnType<typeof createConvert>;
   database: NodePgDatabase<typeof schema>;
   manteca: ReturnType<typeof createManteca>;
   mantecaWebhookKey: string;
@@ -667,7 +670,7 @@ export default function hook({
 
       switch (payload.event) {
         case "DEPOSIT_DETECTED":
-          await handleDepositDetected(payload.data, account, manteca, onesignal);
+          await handleDepositDetected(payload.data, account, manteca, onesignal, convert);
           return c.json({ code: "ok" }, 200);
         case "ORDER_STATUS_UPDATE":
           if (payload.data.side === "SELL" || payload.data.externalId?.startsWith(offramp)) {
@@ -678,7 +681,11 @@ export default function hook({
             await manteca
               .convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true })
               .catch(async (error: unknown) =>
-                hold(error, account, onesignal, "order", { id: payload.data.id, asset: payload.data.against }),
+                hold(error, account, onesignal, convert, "order", {
+                  id: payload.data.id,
+                  asset: payload.data.against,
+                  userNumberId: payload.data.userNumberId,
+                }),
               );
             return c.json({ code: "ok" }, 200);
           }
@@ -840,6 +847,7 @@ async function handleDepositDetected(
   account: Address,
   manteca: ReturnType<typeof createManteca>,
   onesignal: ReturnType<typeof createOnesignal>,
+  convert: ReturnType<typeof createConvert>,
 ) {
   switch (rampDirection(data.asset)) {
     case "offramp":
@@ -858,7 +866,12 @@ async function handleDepositDetected(
             .catch((error: unknown) => captureException(error, { level: "error" }));
         })
         .catch(async (error: unknown) =>
-          hold(error, account, onesignal, "deposit", { id: data.id, amount: data.amount, asset: data.asset }),
+          hold(error, account, onesignal, convert, "deposit", {
+            id: data.id,
+            amount: data.amount,
+            asset: data.asset,
+            userNumberId: data.userNumberId,
+          }),
         );
   }
 }
@@ -867,8 +880,9 @@ async function hold(
   error: unknown,
   account: Address,
   onesignal: ReturnType<typeof createOnesignal>,
+  convert: ReturnType<typeof createConvert>,
   kind: "deposit" | "order",
-  details: { amount?: string; asset: string; id: string },
+  { userNumberId, ...details }: { amount?: string; asset: string; id: string; userNumberId: string },
 ) {
   if (!(error instanceof Error) || error instanceof ServiceError) throw error;
   if (error.message === "invalid order size") {
@@ -894,6 +908,7 @@ async function hold(
     ),
     idempotencyKey: v5(`https://exact.ly/manteca-${kind}/${details.id}/blocked`, v5.URL),
   });
+  await convert.enqueue({ account, kind, userNumberId, ...details });
 }
 
 function rampDirection(asset: string): "offramp" | "onramp" {

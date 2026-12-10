@@ -162,6 +162,7 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
+    return assetBalance;
   }
   async function createOrder(order: InferInput<typeof Order>) {
     return await request(OrderResponse, "/crypto/v2/orders", {}, order, "POST", 10_000);
