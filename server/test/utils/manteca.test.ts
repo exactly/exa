@@ -2127,6 +2127,64 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("getOfframp", () => {
+    it("returns the offramp synthetic by external id", async () => {
+      const synthetic = {
+        externalId: "offramp-123",
+        userExternalId: "user",
+        status: "ACTIVE",
+        expireAt: "2026-12-10T10:30:00.000Z",
+        stages: { "2": { stageType: "ORDER", side: "SELL", assetAmount: "3.00000000" } },
+      };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          ...synthetic,
+          id: "1",
+          type: "RAMP_OPERATION",
+          details: { price: "1400", depositAddress: padHex("0xdeb051", { size: 20 }) },
+          stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW" } },
+        }),
+      );
+
+      await expect(manteca.getOfframp("offramp-123")).resolves.toStrictEqual(synthetic);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/offramp-123");
+    });
+
+    it("reads a synthetic without stages", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ status: "ACTIVE" }));
+
+      await expect(manteca.getOfframp("offramp-123")).resolves.toStrictEqual({
+        status: "ACTIVE",
+        stages: {},
+      });
+    });
+
+    it.each([
+      ["a zero amount", { stages: { "2": { stageType: "ORDER", assetAmount: "0" } } }],
+      ["an amount that does not parse", { stages: { "2": { stageType: "ORDER", assetAmount: "3,0" } } }],
+      ["a signed amount", { stages: { "2": { stageType: "ORDER", assetAmount: "+3" } } }],
+      ["an infinite amount", { stages: { "2": { stageType: "ORDER", assetAmount: "9".repeat(309) } } }],
+    ])("rejects a synthetic with %s", async (_, change) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ status: "ACTIVE", ...change }));
+
+      await expect(manteca.getOfframp("offramp-123")).rejects.toThrow(ValiError);
+    });
+
+    it("returns null when the synthetic is not found", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(404, JSON.stringify({ internalStatus: "SYNTHETIC_NF", message: "Synthetic not found" })),
+      );
+
+      await expect(manteca.getOfframp("offramp-123")).resolves.toBeNull();
+    });
+
+    it("throws on other errors", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.getOfframp("offramp-123")).rejects.toThrow(ServiceError);
+    });
+  });
+
   describe("getMinimum", () => {
     it("returns the minimum order in usd", async () => {
       const fetchSpy = vi

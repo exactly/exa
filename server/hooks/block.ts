@@ -34,6 +34,7 @@ import {
   getAbiItem,
   isAddressEqual,
   parseEventLogs,
+  parseUnits,
   toEventSelector,
   type LocalAccount,
 } from "viem";
@@ -236,9 +237,12 @@ export default function hook({
       const proposed =
         proposalsBySignature
           .get("0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7")
-          ?.map(({ topics, data }) => decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }))
+          ?.map(({ topics, data, account: { address } }) => ({
+            ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }),
+            address,
+          }))
           .map((event) => {
-            const p = v.safeParse(Proposal, { ...event.args, timestamp });
+            const p = v.safeParse(Proposal, { ...event.args, timestamp, manager: event.address });
             if (p.success) return p.output;
             captureException(new v.ValiError(p.issues), { level: "error" });
             return null;
@@ -290,7 +294,19 @@ export default function hook({
       const failures: unknown[] = [];
       await Promise.all([
         ...proposalsByAccount.values().map(async (ps) => {
-          for (const proposal of ps.toSorted((a, b) => Number(a.nonce - b.nonce))) await scheduleProposal(proposal);
+          for (const proposal of ps.toSorted((a, b) => Number(a.nonce - b.nonce))) {
+            const bound = await bindOfframp(proposal).then(
+              () => true,
+              (error: unknown) => {
+                captureException(error, {
+                  level: "warning",
+                  contexts: { proposal: { account: proposal.account, nonce: Number(proposal.nonce) } },
+                });
+                return false;
+              },
+            );
+            await scheduleProposal(bound ? proposal : { ...proposal, rebind: true });
+          }
         }),
         ...oldWithdraws.map(async (event) => {
           const withdraw = v.parse(Withdraw, { ...event.args, timestamp });
@@ -574,6 +590,15 @@ export default function hook({
     },
   );
 
+  async function bindOfframp({ account, data, manager, nonce, proposalType }: v.InferOutput<typeof Proposal>) {
+    if (proposalType !== ProposalType.Withdraw && proposalType !== ProposalType.Redeem) return;
+    const deposit = v.safeParse(Deposit, await redis.get(`deposit:${account}`));
+    if (!deposit.success) return;
+    const receiver = withdrawReceiver(data);
+    if (!receiver || !isAddressEqual(deposit.output.address, receiver)) return;
+    await redis.set(`offramp:${manager}:${account}:${nonce}`, JSON.stringify(deposit.output), "EX", 30 * 86_400, "NX");
+  }
+
   function scheduleProposal(proposal: v.InferOutput<typeof Proposal>) {
     return startSpan(
       {
@@ -613,10 +638,13 @@ export default function hook({
       account,
       amount,
       data,
+      held,
       id,
+      manager,
       market,
       nonce,
       proposalType,
+      rebind,
       retryCount,
       sentryBaggage,
       sentryTrace,
@@ -645,6 +673,8 @@ export default function hook({
             },
             { ignore: ["NonceTooLow()"] },
           );
+        const holder = `${manager}:${nonce}`;
+        let claim: string | undefined;
         return startSpan({ name: "exa.execute", op: "exa.execute", forceTransaction: true }, (parent) =>
           startSpan(
             {
@@ -669,6 +699,176 @@ export default function hook({
               },
             },
             async () => {
+              const check = await startSpan({ name: "offramp check", op: "offramp.check" }, async (span) => {
+                if (proposalType !== ProposalType.Withdraw && proposalType !== ProposalType.Redeem) return;
+                const deadline = (timestamp + 30 * 60) * 1000;
+                let checkable = false;
+                const outcome = await (async () => {
+                  const receiver = withdrawReceiver(data);
+                  const [binding, latest, used] = await Promise.all([
+                    redis.get(`offramp:${manager}:${account}:${nonce}`),
+                    redis.get(`deposit:${account}`),
+                    receiver ? redis.sismember(`deposits:${account}`, receiver) : 0,
+                  ]);
+                  const deposit = v.safeParse(
+                    Deposit,
+                    binding === null && rebind
+                      ? await bindOfframp(proposal).then(() => redis.get(`offramp:${manager}:${account}:${nonce}`))
+                      : binding,
+                  );
+                  if (!deposit.success) {
+                    const current = v.safeParse(Deposit, latest);
+                    if (
+                      (!current.success || !receiver || !isAddressEqual(current.output.address, receiver)) &&
+                      used !== 1
+                    )
+                      return;
+                  }
+                  const external = !isAddressEqual(manager, proposalManagerAddress);
+                  if (external) {
+                    const plugins = await publicClient.readContract({
+                      address: account,
+                      functionName: "getInstalledPlugins",
+                      abi: upgradeableModularAccountAbi,
+                    });
+                    const managers = await Promise.all(
+                      plugins.map((plugin) =>
+                        publicClient
+                          .readContract({ address: plugin, functionName: "proposalManager", abi: exaPluginAbi })
+                          .catch((error: unknown) => {
+                            if (
+                              error instanceof BaseError &&
+                              error.walk(
+                                (cause) =>
+                                  cause instanceof ExecutionRevertedError ||
+                                  (cause instanceof ContractFunctionZeroDataError && Date.now() >= deadline),
+                              )
+                            )
+                              return;
+                            throw error;
+                          }),
+                      ),
+                    );
+                    if (!managers.some((installed) => installed !== undefined && isAddressEqual(installed, manager)))
+                      return "unmanaged";
+                  }
+                  const next = await publicClient.readContract({
+                    address: manager,
+                    functionName: "nonces",
+                    abi: proposalManagerAbi,
+                    args: [account],
+                  });
+                  if (next > nonce) return;
+                  if (next < nonce) {
+                    if (external) return Date.now() < deadline ? "hold" : "stalled";
+                    if (held && Date.now() < deadline) return "hold";
+                    const pending = await publicClient.readContract({
+                      address: exaPreviewerAddress,
+                      functionName: "pendingProposals",
+                      abi: exaPreviewerAbi,
+                      args: [account],
+                    });
+                    for (const idle of pending.filter((queued) => queued.nonce < nonce)) {
+                      await scheduleProposal(
+                        v.parse(Proposal, {
+                          ...idle.proposal,
+                          timestamp: Number(idle.proposal.timestamp),
+                          nonce: idle.nonce,
+                          account,
+                          held: true,
+                          rebind: true,
+                          unlock: idle.unlock,
+                          retryCount: retryCount + 1,
+                        }),
+                      );
+                    }
+                    return "hold";
+                  }
+                  checkable = true;
+                  if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDCAddress))
+                    return "asset";
+                  if (!deposit.success) return "unbound";
+                  const read = async (
+                    attempt: number,
+                  ): Promise<"unavailable" | Awaited<ReturnType<typeof manteca.getOfframp>>> => {
+                    try {
+                      return await manteca.getOfframp(deposit.output.synthetic);
+                    } catch (error: unknown) {
+                      captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
+                      if (error instanceof v.ValiError) return null;
+                      const delay = Math.min(5000 * 2 ** attempt, 60_000);
+                      if (Date.now() + delay >= deadline) return "unavailable";
+                      await setTimeout(delay);
+                      return read(attempt + 1);
+                    }
+                  };
+                  const synthetic = await read(0);
+                  if (synthetic === "unavailable") return synthetic;
+                  const order = synthetic?.stages["2"];
+                  const expiry = synthetic?.expireAt ?? synthetic?.stages["1"]?.expireAt;
+                  if (
+                    !(
+                      synthetic?.userExternalId?.toLowerCase() === account.slice(2).toLowerCase() &&
+                      synthetic.externalId === deposit.output.synthetic &&
+                      synthetic.status === "ACTIVE" &&
+                      order?.stageType === "ORDER" &&
+                      order.side === "SELL" &&
+                      order.asset === "USDC" &&
+                      order.against === "ARS" &&
+                      order.assetAmount !== undefined &&
+                      !order.assetAmount.split(".")[1]?.slice(6).replaceAll("0", "") &&
+                      parseUnits(order.assetAmount, 6) === amount &&
+                      expiry !== undefined &&
+                      Date.now() + 30_000 < new Date(expiry).getTime()
+                    )
+                  )
+                    return "expired";
+                  const key = `offramp:claim:${account}:${deposit.output.synthetic}`;
+                  if (
+                    (await redis.set(key, holder, "EX", 30 * 86_400, "NX")) !== "OK" &&
+                    (await redis.get(key)) !== holder
+                  )
+                    return "claimed";
+                  claim = key;
+                  return "ok";
+                })().catch((error: unknown) => {
+                  captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
+                  return checkable && Date.now() >= deadline ? ("unavailable" as const) : ("retry" as const);
+                });
+                span.setAttribute("offramp.outcome", outcome ?? "none");
+                return outcome;
+              });
+              if (check === "retry" || check === "hold") {
+                await scheduleProposal({
+                  ...proposal,
+                  held: held || check === "hold",
+                  retryCount: retryCount + 1,
+                  unlock: BigInt(Math.floor(Date.now() / 1000) + Math.min(5 * 2 ** retryCount, 60)),
+                });
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "retrying" });
+                return redis.zrem("proposals", message);
+              }
+              if (check === "unmanaged" || check === "stalled") {
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "aborted" });
+                return redis.zrem("proposals", message);
+              }
+              if (check !== undefined && check !== "ok") {
+                const skipped = await skipNonce();
+                parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
+                if (!skipped) return redis.zrem("proposals", message);
+                onesignal
+                  .sendPushNotification({
+                    userId: account,
+                    headings: t("Withdraw canceled"),
+                    contents: t("Your funds stayed in your account."),
+                    idempotencyKey: v5(
+                      `https://exact.ly/proposal/${chain.id}/${manager}/${account}/${nonce}/skip`,
+                      v5.URL,
+                    ),
+                  })
+                  .catch((error: unknown) => captureException(error));
+                return redis.zrem("proposals", message);
+              }
               const receipt = await (proposalType === ProposalType.None
                 ? skipNonce()
                 : wallet.exaSend(
@@ -799,6 +999,8 @@ export default function hook({
                       timestamp: Number(idle.proposal.timestamp),
                       nonce: idle.nonce,
                       account,
+                      held: idle.nonce < nonce || held,
+                      rebind: true,
                       unlock: idle.unlock,
                       retryCount: retryCount + 1,
                     }),
@@ -830,7 +1032,7 @@ export default function hook({
                 parent.setStatus({ code: SPAN_STATUS_ERROR, message: "proposal_failed" });
                 if (error instanceof ContractFunctionExecutionError) {
                   const skipped = await skipNonce()
-                    .then(() => true)
+                    .then((receipt) => (receipt ? ("skipped" as const) : ("consumed" as const)))
                     .catch((nonceError: unknown) => {
                       captureException(nonceError, {
                         level: "error",
@@ -846,6 +1048,9 @@ export default function hook({
                       });
                       return false;
                     });
+                  if (skipped === "skipped" && claim !== undefined) {
+                    await redis.del(claim).catch((releaseError: unknown) => captureException(releaseError));
+                  }
                   if (skipped) return redis.zrem("proposals", message);
                 } else {
                   captureException(error, {
@@ -1154,21 +1359,25 @@ const Proposal = v.pipe(
     account: Address,
     amount: v.bigint(),
     data: Hex,
+    held: v.optional(v.boolean(), false),
+    manager: v.optional(Address, proposalManagerAddress),
     market: Address,
     nonce: v.bigint(),
     proposalType: v.enum(ProposalType),
+    rebind: v.optional(v.boolean(), false),
     retryCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
     sentryBaggage: v.optional(v.string()),
     sentryTrace: v.optional(v.string()),
     timestamp: v.optional(v.number()),
     unlock: v.bigint(),
   }),
-  v.transform((proposal) => ({
-    id: `${proposal.account}:${proposal.market}:${proposal.timestamp ?? Math.floor(Date.now() / 1000)}`,
-    ...proposal,
-  })),
+  v.transform((proposal) => {
+    const timestamp = proposal.timestamp ?? Math.floor(Date.now() / 1000);
+    return { id: `${proposal.account}:${proposal.market}:${timestamp}`, ...proposal, timestamp };
+  }),
 );
 
+const Deposit = v.pipe(v.string(), v.parseJson(), v.object({ address: Address, synthetic: v.string() }));
 const Withdraw = v.pipe(
   v.object({
     account: Address,
@@ -1203,3 +1412,11 @@ const legacyExaPluginAbi = [
   },
   { type: "error", name: "NoProposal", inputs: [] },
 ] as const;
+
+function withdrawReceiver(data: Hex) {
+  try {
+    return decodeWithdraw(data);
+  } catch {
+    return null;
+  }
+}

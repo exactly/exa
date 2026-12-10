@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
+  check,
   custom,
   nullish,
   object,
@@ -76,6 +77,7 @@ export default function manteca(key: string, url: string) {
     getDepositDetails,
     getLimits,
     getMinimum,
+    getOfframp,
     getPayCountries,
     getPaymentLock,
     getProvider,
@@ -502,6 +504,16 @@ export default function manteca(key: string, url: string) {
   }
   async function getSynthetic(externalId: string) {
     return await request(SyntheticResponse, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
+      (error: unknown) => {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
+          return null;
+        }
+        throw error;
+      },
+    );
+  }
+  async function getOfframp(externalId: string) {
+    return await request(OfframpSynthetic, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
           return null;
@@ -1052,6 +1064,34 @@ export const SyntheticResponse = object({
   externalId: optional(string()),
   status: SyntheticState,
   type: string(),
+});
+
+const Amount = pipe(
+  string(),
+  regex(/^(?:\d+|\d*\.\d+)$/),
+  check((value) => Number.isFinite(Number(value)) && Number(value) > 0),
+);
+
+export const OfframpSynthetic = object({
+  externalId: optional(string()),
+  userExternalId: optional(string()),
+  status: SyntheticState,
+  expireAt: optional(string()),
+  stages: optional(
+    object({
+      "1": optional(object({ stageType: string(), expireAt: optional(string()) })),
+      "2": optional(
+        object({
+          stageType: string(),
+          side: optional(string()),
+          asset: optional(string()),
+          against: optional(string()),
+          assetAmount: optional(Amount),
+        }),
+      ),
+    }),
+    {},
+  ),
 });
 
 export const RampSyntheticResponse = object({

@@ -28,6 +28,7 @@ const mock = vi.hoisted(() => {
         current().getDepositDetails(...parameters),
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
       getMinimum: (...parameters: Parameters<Manteca["getMinimum"]>) => current().getMinimum(...parameters),
+      getOfframp: (...parameters: Parameters<Manteca["getOfframp"]>) => current().getOfframp(...parameters),
       getPayCountries: (...parameters: Parameters<Manteca["getPayCountries"]>) =>
         current().getPayCountries(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
