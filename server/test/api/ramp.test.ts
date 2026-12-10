@@ -1573,6 +1573,21 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns 400 when manteca is not on the chain", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("not supported chain id"));
+        const getLatestInquiry = vi.spyOn(persona, "getLatestInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported chain id" });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(getLatestInquiry).not.toHaveBeenCalled();
+      });
+
       it("returns 500 on unknown manteca error", async () => {
         const error = new Error("unexpected manteca failure");
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);

@@ -579,10 +579,7 @@ describe("manteca utils", () => {
         status: "NOT_AVAILABLE",
       });
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca not supported chain id"), {
-        level: "error",
-        contexts: { chain: { id } },
-      });
+      expect(captureException).not.toHaveBeenCalled();
     });
   });
 
@@ -665,6 +662,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("not supported chain id");
       expect(fetchSpy).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns early when user is already active", async () => {

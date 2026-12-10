@@ -266,7 +266,6 @@ export default function manteca(key: string, url: string) {
   }
   async function getProvider(account: Address, countryCode?: string) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
-      captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
 
@@ -464,10 +463,7 @@ export default function manteca(key: string, url: string) {
   }
   async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
     const externalId = account.replace("0x", "");
-    if (supportedChains[chain.id] !== "OPTIMISM") {
-      captureException(new Error("manteca not supported chain id"), { level: "error", contexts: { chain } });
-      throw new Error("not supported chain id");
-    }
+    if (supportedChains[chain.id] !== "OPTIMISM") throw new Error("not supported chain id");
 
     const mantecaUser = await getUser(account);
     if (mantecaUser?.status === "ACTIVE") return;

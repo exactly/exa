@@ -420,11 +420,13 @@ export default function route({
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
-              if (!(error instanceof Error && error.message === "no document")) {
+              if (!(error instanceof Error && is(picklist(["no document", "not supported chain id"]), error.message))) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof Error) {
                 switch (error.message) {
+                  case "not supported chain id":
+                    return c.json({ code: error.message }, 400);
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = verification?.attributes.fields?.["selected-id-class-1"];
