@@ -74,6 +74,7 @@ import { syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
+import { inWindow } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -635,8 +636,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
             return;
           }
+          const unconfirmed =
+            pay.status === undefined && pay.refund === undefined && !inWindow(Date.now(), Date.parse(timestamp) / 1000);
           return {
             ...pay,
+            ...(unconfirmed && { status: "UNKNOWN" as const }),
             type: "pay" as const,
             id,
             timestamp,
