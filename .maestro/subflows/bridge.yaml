@@ -19,11 +19,25 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Bridge USDC
 - repeat: { times: 2, commands: [{ runFlow: sign.yaml }] }
 - extendedWaitUntil: { visible: Add funds request sent, timeout: 120000 }
+- runFlow: { file: tapAria.yaml, env: { aria: Close } }
+- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Pending operations } }
+- runFlow:
+    when: { true: "${maestro.platform != 'web'}" }
+    commands: [{ extendedWaitUntil: { visible: ".*USDC.*from Anvil.*", timeout: 30000 } }]
+- runFlow:
+    when: { platform: web }
+    commands: [{ extendedWaitUntil: { visible: { id: ".*USDC.*from Anvil.*" }, timeout: 30000 } }]
 - runScript:
     file: ../dist/bridge.js
     env: { asset: USDC, destination: Anvil2, to: "${output.deposit}", amount: "50" }
-- runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow:
+    when: { true: "${maestro.platform != 'web'}" }
+    commands: [{ extendedWaitUntil: { notVisible: ".*USDC.*from Anvil.*", timeout: 60000 } }]
+- runFlow:
+    when: { platform: web }
+    commands: [{ extendedWaitUntil: { notVisible: { id: ".*USDC.*from Anvil.*" }, timeout: 60000 } }]
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - tapOn: Deposit
 - tapOn: With connected wallet
 - runFlow: { file: tapAria.yaml, env: { aria: Select token } }
