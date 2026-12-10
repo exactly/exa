@@ -38,12 +38,13 @@ import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import domain from "@exactly/common/domain";
+import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 
 import { chains } from "./anvil";
 import lifi from "./lifi";
 import updates from "./updates";
-import database, { cards as cardsTable, credentials } from "../database";
+import database, { cards as cardsTable, credentials, transactions } from "../database";
 import auth from "../middleware/auth";
 import createAlchemy from "../utils/alchemy";
 import appOrigin, { origins, related } from "../utils/appOrigin";
@@ -57,6 +58,7 @@ import {
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../utils/persona";
+import publicClient from "../utils/publicClient";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
@@ -360,6 +362,49 @@ describe("e2e", () => {
               .where(and(eq(cardsTable.credentialId, await c.req.text()), eq(cardsTable.status, "ACTIVE")))
               .returning({ id: cardsTable.id });
             return card && rest.length === 0 ? c.json({ code: "ok" }) : c.json({ code: "no single card" }, 500);
+          });
+          app.post("/e2e/pay", async (c) => {
+            const credential = await database.query.credentials.findFirst({
+              columns: { id: true, account: true },
+              where: eq(credentials.id, await c.req.text()),
+            });
+            if (!credential) return c.json({ code: "no credential" }, 404);
+            const account = getAddress(credential.account);
+            const withdraws = await publicClient.getContractEvents({
+              abi: marketAbi,
+              eventName: "Withdraw",
+              address: marketUSDCAddress,
+              args: { caller: account, owner: account },
+              fromBlock: 0n,
+              strict: true,
+            });
+            const withdraw = withdraws.at(-1);
+            if (!withdraw) return c.json({ code: "no withdraw" }, 404);
+            const { args, blockNumber, logIndex, transactionHash, transactionIndex } = withdraw;
+            await database.insert(transactions).values({
+              id: transactionHash,
+              credentialId: credential.id,
+              hashes: [transactionHash],
+              payload: {
+                type: "pay",
+                bodies: [
+                  {
+                    withdraws: [
+                      { id: `${chain.id}:${blockNumber}:${transactionIndex}:${logIndex}`, assets: String(args.assets) },
+                    ],
+                    createdAt: new Date().toISOString(),
+                  },
+                  {
+                    paymentRecipientName: "Exa Coffee",
+                    paymentAssetAmount: "14000.00",
+                    paymentAsset: "ARS",
+                    paymentPrice: (14_000 / (Number(args.assets) / 1e6)).toFixed(2),
+                  },
+                  { status: "COMPLETED" },
+                ],
+              },
+            });
+            return c.json({ code: "ok" });
           });
           const submitted = createCoverageMap();
           app.post("/e2e/coverage", async (c) => {
