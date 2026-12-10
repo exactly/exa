@@ -3327,7 +3327,7 @@ describe("pay", () => {
       );
       const [first, other] = operations;
       if (!first || !other) throw new Error("missing operation");
-      const before = await list("block-pay-bundle");
+      const before = await list("block-pay-bundle", ["sent"]);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
       vi.spyOn(manteca, "getPaymentLock").mockImplementation((current) =>
         Promise.resolve({
@@ -3511,7 +3511,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       const executePayment = vi.spyOn(manteca, "executePayment");
-      const before = await list(`block-pay-${id}`);
+      const before = await list(`block-pay-${id}`, ["sent"]);
 
       const response = await deliver(receipt, withdraw);
 
@@ -3551,7 +3551,7 @@ describe("pay", () => {
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       vi.spyOn(manteca, "executePayment").mockRejectedValueOnce(error).mockResolvedValue(synthetic);
 
-      const before = await list("block-pay-retried");
+      const before = await list("block-pay-retried", ["sent"]);
 
       const failed = await deliver(receipt, withdraw);
       const redelivered = await deliver(receipt, withdraw);
@@ -3589,7 +3589,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(synthetic);
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       const executePayment = vi.spyOn(manteca, "executePayment").mockRejectedValue(error);
-      const before = await list("block-pay-lost");
+      const before = await list("block-pay-lost", ["sent"]);
 
       const failed = await deliver(receipt, withdraw);
       const redelivered = await deliver(receipt, withdraw);
@@ -3627,7 +3627,7 @@ describe("pay", () => {
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(lock);
         vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
         vi.spyOn(manteca, "executePayment").mockResolvedValue(synthetic);
-        const before = await list(`block-pay-included-${transaction}`);
+        const before = await list(`block-pay-included-${transaction}`, ["sent"]);
         const createdAt = new Date(timestamp * 1000).toISOString();
         const stale = { ...born({ ...receipt, blockNumber: receipt.blockNumber - 1n }, withdraws), createdAt };
         const refund = { refund: "PENDING", withdraw: "withdraw", amount: "1.0", createdAt };
@@ -7537,9 +7537,9 @@ async function payOnchain(
 }
 
 const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
-async function list(credentialId: string) {
+async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
   const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
-    { query: { include: ["pay", "sent"] } },
+    { query: { include } },
     { headers: { "test-credential-id": credentialId } },
   );
   expect(response.status).toBe(200);

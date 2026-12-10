@@ -47,6 +47,7 @@ import {
   zeroHash,
   type Log,
 } from "viem";
+import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
@@ -70,10 +71,11 @@ import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
-import { syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
+import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
+import { inWindow } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -165,7 +167,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
             })
           : Promise.resolve(forbid([]));
 
-      const [deposits, repays, withdraws, borrows] = await Promise.all([
+      const [deposits, repays, withdraws, borrows, userOperations] = await Promise.all([
         ignore("received")
           ? []
           : Promise.all([
@@ -396,6 +398,22 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
                   return map;
                 }, new Map<Hash, { blockNumber: bigint; events: (typeof logs)[number]["args"][] }>()),
               ),
+        ignore("pay")
+          ? []
+          : publicClient
+              .getContractEvents({
+                abi: entryPoint06Abi,
+                eventName: "UserOperationEvent",
+                address: entryPoint06Address,
+                args: { sender: account },
+                toBlock: "latest",
+                fromBlock: 0n,
+                strict: true,
+              })
+              .catch((error: unknown) => {
+                captureException(error, { level: "error" });
+                return [];
+              }),
       ]);
       const blocks = await Promise.all(
         [
@@ -406,10 +424,11 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       );
       const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
-      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
+      const pays: (Omit<InferOutput<typeof PayActivity>, "ids" | "status"> & {
         funding: WithdrawActivity[];
         hash: string;
         id: string;
+        status: "UNKNOWN" | InferOutput<typeof PayActivity>["status"];
       })[] = [];
       for (const { id, hashes, payload } of credential.transactions) {
         const pay = safeParse(PayActivity, payload);
@@ -430,6 +449,34 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
         if (ignore("pay") || !hash) continue;
         for (const send of funding) sends.delete(send.id);
         pays.push({ ...details, id, hash, funding });
+      }
+      const stored = new Set(credential.transactions.map(({ id }) => id));
+      const batched = new Set(
+        Map.groupBy(userOperations, ({ transactionHash }) => transactionHash)
+          .entries()
+          .filter(([, operations]) => operations.length > 1)
+          .map(([hash]) => hash),
+      );
+      for (const { args, blockNumber, transactionHash: hash } of userOperations) {
+        const { nonce, userOpHash } = args;
+        if (batched.has(hash) || stored.has(userOpHash) || decodeNonceKey(nonce) === undefined) continue;
+        const funding = sends
+          .values()
+          .filter(
+            ({ currency, transactionHash }) =>
+              transactionHash === hash && currency === market(marketUSDCAddress).symbol,
+          )
+          .toArray();
+        if (funding.length === 0) continue;
+        for (const send of funding) sends.delete(send.id);
+        const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
+        pays.push({
+          ...pending,
+          status: inWindow(Date.now(), Number(timestamps.get(blockNumber))) ? undefined : "UNKNOWN",
+          id: userOpHash,
+          hash,
+          funding,
+        });
       }
       const purchases =
         !ignore("card") && borrows && maturity !== undefined

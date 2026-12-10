@@ -64,6 +64,7 @@ import database, { cards, credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
+import { encodeNonceKey } from "../../utils/ramps/manteca";
 import wallet from "../../utils/wallet";
 import anvilClient from "../anvilClient";
 
@@ -2933,6 +2934,291 @@ describe.concurrent("authenticated", () => {
       );
       expect(scoped(items, sends)).toHaveLength(sends.length + 1);
     });
+
+    describe("without a stored payment", () => {
+      const owner = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      const spender = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+      const settlement = padHex("0x5e7", { size: 20 });
+      const collector = padHex("0x5e8", { size: 20 });
+      const withdraw = (receiver: Hex, target: Hex = marketUSDCAddress, assets = 1_000_000n) => ({
+        target,
+        value: 0n,
+        data: encodeFunctionData({ abi: marketAbi, functionName: "withdraw", args: [assets, receiver, spender] }),
+      });
+      async function handle(...operations: { calls: ReturnType<typeof withdraw>[]; nonce: bigint }[]) {
+        const { logs, status, transactionHash } = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: entryPoint06Address,
+            abi: entryPoint06Abi,
+            functionName: "handleOps",
+            gas: 6_666_666n,
+            args: [
+              await Promise.all(
+                operations.map(async ({ calls, nonce }) => {
+                  const userOperation = {
+                    sender: spender,
+                    nonce,
+                    initCode: "0x",
+                    callData: encodeFunctionData({
+                      abi: upgradeableModularAccountAbi,
+                      functionName: "executeBatch",
+                      args: [calls],
+                    }),
+                    callGasLimit: 3_000_000n,
+                    verificationGasLimit: 1_000_000n,
+                    preVerificationGas: 100_000n,
+                    maxFeePerGas: 1_000_000_000n,
+                    maxPriorityFeePerGas: 1_000_000n,
+                    paymasterAndData: "0x",
+                    signature: "0x",
+                  } as const;
+                  return {
+                    ...userOperation,
+                    signature: encodePacked(
+                      ["uint8", "bytes"],
+                      [
+                        0,
+                        await owner.signMessage({
+                          message: {
+                            raw: getUserOperationHash({
+                              chainId: chain.id,
+                              entryPointAddress: entryPoint06Address,
+                              entryPointVersion: "0.6",
+                              userOperation,
+                            }),
+                          },
+                        }),
+                      ],
+                    ),
+                  };
+                }),
+              ),
+              owner.account.address,
+            ],
+          }),
+        });
+        expect(status).toBe("success");
+        return {
+          transactionHash,
+          operations: parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs }).map(
+            ({ args: { success, userOpHash } }) => ({ success, userOpHash }),
+          ),
+        };
+      }
+      const receipts: Awaited<ReturnType<typeof handle>>[] = [];
+
+      beforeAll(async () => {
+        await Promise.all([
+          anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+          anvilClient.setBalance({ address: spender, value: 10n ** 18n }),
+          database.insert(credentials).values({
+            id: owner.account.address,
+            publicKey: new Uint8Array(),
+            account: spender,
+            factory: exaAccountFactoryAddress,
+          }),
+        ]);
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+          }),
+        });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: spender,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 1_000_000n,
+            args: [
+              [
+                {
+                  target: usdcAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: parseAbi(["function mint(address, uint256)"]),
+                    functionName: "mint",
+                    args: [spender, 5_000_000n],
+                  }),
+                },
+                {
+                  target: usdcAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [marketUSDCAddress, 5_000_000n],
+                  }),
+                },
+                {
+                  target: marketUSDCAddress,
+                  value: 0n,
+                  data: encodeFunctionData({ abi: marketAbi, functionName: "deposit", args: [5_000_000n, spender] }),
+                },
+                {
+                  target: wethAddress,
+                  value: parseEther("0.01"),
+                  data: encodeFunctionData({ abi: parseAbi(["function deposit() payable"]), functionName: "deposit" }),
+                },
+                {
+                  target: wethAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [marketWETHAddress, parseEther("0.01")],
+                  }),
+                },
+                {
+                  target: marketWETHAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: marketAbi,
+                    functionName: "deposit",
+                    args: [parseEther("0.01"), spender],
+                  }),
+                },
+              ],
+            ],
+          }),
+        });
+        receipts.push(
+          await handle({
+            nonce: payNonce("8d0f05d6-fb17-4adc-8003-de9a0ec9c77a"),
+            calls: [withdraw(settlement), withdraw(collector, marketWETHAddress, parseEther("0.001"))],
+          }),
+          await handle({
+            nonce: await publicClient.readContract({
+              address: entryPoint06Address,
+              abi: entryPoint06Abi,
+              functionName: "getNonce",
+              args: [spender, 0n],
+            }),
+            calls: [withdraw(collector)],
+          }),
+          await handle({
+            nonce: payNonce("3c1e9a52-7d4b-4f0e-9a6c-2b8d5e1f7a90"),
+            calls: [withdraw(padHex("0x420", { size: 20 }))],
+          }),
+          await handle({ nonce: payNonce("dd1f1124-a4c6-4601-a509-849e3ab0b8e5"), calls: [] }),
+          await handle(
+            { nonce: payNonce("6a1f4c2e-9b3d-4e5f-8a7b-1c2d3e4f5a6b"), calls: [withdraw(settlement)] },
+            { nonce: payNonce("0b9e8d7c-6f5a-4b3c-9d2e-1f0a9b8c7d6e"), calls: [withdraw(settlement)] },
+          ),
+        );
+      });
+
+      it("returns a pending pay row only for a lone funded pay operation", async () => {
+        const [paid, plain, reverted, empty, batched] = receipts;
+        if (!paid || !plain || !reverted || !empty || !batched) throw new Error("missing receipts");
+
+        const items = await list(owner.account.address);
+
+        expect(reverted.operations.map(({ success }) => success)).toStrictEqual([false]);
+        expect(empty.operations.map(({ success }) => success)).toStrictEqual([true]);
+        expect(batched.operations).toHaveLength(2);
+        expect(items.filter(({ type }) => type !== "received")).toStrictEqual([
+          expect.objectContaining({ type: "sent", receiver: settlement, transactionHash: batched.transactionHash }),
+          expect.objectContaining({ type: "sent", receiver: settlement, transactionHash: batched.transactionHash }),
+          expect.objectContaining({ type: "sent", receiver: collector, transactionHash: plain.transactionHash }),
+          expect.objectContaining({
+            type: "sent",
+            currency: "WETH",
+            receiver: collector,
+            transactionHash: paid.transactionHash,
+          }),
+          {
+            type: "pay",
+            id: paid.operations[0]?.userOpHash,
+            timestamp: expect.any(String), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+            transactionHash: paid.transactionHash,
+            usdAmount: 1,
+            operations: [
+              expect.objectContaining({ currency: "USDC", amount: 1, mode: 0, transactionHash: paid.transactionHash }),
+            ],
+          },
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("marks the pay row unconfirmed after its window", async () => {
+        vi.useFakeTimers({ now: Date.now() + 25 * 3_600_000, toFake: ["Date"] });
+        const items = await list(owner.account.address, ["pay"]).finally(() => vi.useRealTimers());
+
+        expect(items).toStrictEqual([
+          expect.objectContaining({ id: receipts[0]?.operations[0]?.userOpHash, status: "UNKNOWN" }),
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("keeps the payment as sent when user operations are unavailable", async () => {
+        const error = new Error("logs unavailable");
+        const { getContractEvents } = publicClient;
+        const events = vi
+          .spyOn(publicClient, "getContractEvents")
+          .mockImplementation((parameters) =>
+            parameters.address === entryPoint06Address &&
+            parameters.args !== undefined &&
+            "sender" in parameters.args &&
+            parameters.args.sender === spender
+              ? Promise.reject(error)
+              : getContractEvents(parameters),
+          );
+
+        const items = await list(owner.account.address);
+        events.mockRestore();
+
+        expect(items.filter(({ type }) => type !== "received").map(({ type }) => type)).toStrictEqual(
+          Array.from({ length: 5 }, () => "sent"),
+        );
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+      });
+
+      it("keeps the payment as sent without pay in include", async () => {
+        const items = await list(owner.account.address, ["sent"]);
+
+        expect(items).toHaveLength(5);
+        expect(items).toContainEqual(
+          expect.objectContaining({
+            type: "sent",
+            receiver: settlement,
+            transactionHash: receipts[0]?.transactionHash,
+          }),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns the stored payment instead", async () => {
+        const id = receipts[0]?.operations[0]?.userOpHash;
+        const sends = await list(owner.account.address, ["sent"]);
+        const send = sends.find(
+          (item) =>
+            item.transactionHash === receipts[0]?.transactionHash &&
+            (item as Item & { receiver: string }).receiver === settlement,
+        );
+        if (!id || !send) throw new Error("missing payment");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [send.transactionHash],
+          payload: { type: "pay", bodies: [{ withdraws: [{ id: send.id, assets: "1000000" }], createdAt }, accepted] },
+        });
+
+        const items = await list(owner.account.address, ["pay"]);
+
+        expect(items).toStrictEqual([expect.objectContaining({ id, merchant: { name: "Ricardo Fort" } })]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe("untraced", { concurrent: false }, () => {
@@ -3573,4 +3859,8 @@ function retried(createdAt: number) {
       spend: { ...spendTemplate, amount: 23_253, localAmount: 23_253, localCurrency: "usd" },
     },
   };
+}
+
+function payNonce(code: string) {
+  return BigInt(encodeNonceKey(code)) << 64n;
 }
