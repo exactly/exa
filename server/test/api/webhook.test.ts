@@ -644,6 +644,13 @@ describe("webhook", () => {
           await expect(response.json()).resolves.toStrictEqual({ code: "invalid url" });
         });
 
+        it.each([["100.64.0.1"], ["255.255.255.255"]])("rejects reserved %s", async (address) => {
+          vi.mocked(resolve4).mockResolvedValue([address]);
+          const response = await postWithUrl();
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "invalid url" });
+        });
+
         it("accepts the address just below private class b", async () => {
           vi.mocked(resolve4).mockResolvedValue(["172.15.255.255"]);
           const response = await postWithUrl();
@@ -706,6 +713,13 @@ describe("webhook", () => {
 
         it("rejects the documentation range", async () => {
           vi.mocked(resolve6).mockResolvedValue(["2001:db8::1"]);
+          const response = await postWithUrl();
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "invalid url" });
+        });
+
+        it.each([["64:ff9b::a00:1"], ["2002:7f00:1::1"]])("rejects reserved %s", async (address) => {
+          vi.mocked(resolve6).mockResolvedValue([address]);
           const response = await postWithUrl();
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({ code: "invalid url" });

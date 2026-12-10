@@ -2,7 +2,11 @@ import { captureException, setUser, withScope } from "@sentry/node";
 import { UnrecoverableError } from "bullmq";
 import createDebug from "debug";
 import { and, eq } from "drizzle-orm";
+import ipaddr from "ipaddr.js";
 import { createHmac } from "node:crypto";
+import { lookup } from "node:dns";
+import { isIP } from "node:net";
+import { Agent, buildConnector, fetch } from "undici";
 import * as v from "valibot";
 
 import { attempts, name, type Job } from "./job";
@@ -14,6 +18,26 @@ import type * as schema from "../../database/schema";
 import type createPanda from "../../utils/panda";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
+
+const reserved = (ip: string) => ipaddr.process(ip).range() !== "unicast";
+const connector = buildConnector({
+  autoSelectFamily: true,
+  lookup(hostname, options, callback) {
+    lookup(hostname, { ...options, all: true }, (error, addresses) => {
+      if (!error && addresses.some(({ address }) => reserved(address))) {
+        return callback(new Error(`${hostname} is not public`), []);
+      }
+      callback(error, addresses);
+    });
+  },
+});
+const dispatcher = new Agent({
+  connect(options, callback) {
+    const host = options.hostname.replace(/^\[(.*)\]$/, "$1");
+    if (isIP(host) && reserved(host)) return callback(new Error(`${host} is not public`), null);
+    connector(options, callback);
+  },
+});
 
 export default function worker({
   bullmq,
@@ -166,6 +190,7 @@ export default function worker({
                 {
                   method: "POST",
                   redirect: "error",
+                  dispatcher,
                   headers: {
                     "Content-Type": "application/json",
                     Signature: createHmac("sha256", target.secret)

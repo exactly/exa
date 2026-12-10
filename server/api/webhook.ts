@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 import { resolver, validator as vValidator } from "hono-openapi/valibot";
+import ipaddr from "ipaddr.js";
 import { randomBytes } from "node:crypto";
 import { resolve4, resolve6 } from "node:dns/promises";
 import {
@@ -562,22 +563,7 @@ async function validateUrls(payload: InferOutput<typeof WebhookPatch>) {
         const [v4, v6] = await Promise.all([resolve4(hostname).catch(() => []), resolve6(hostname).catch(() => [])]);
         const addresses = [...v4, ...v6];
         if (addresses.length === 0) throw new Error("url does not resolve");
-        if (
-          addresses
-            .map((ip) => (ip.startsWith("::ffff:") ? ip.slice(7).toLowerCase() : ip.toLowerCase()))
-            .some((ip) => {
-              if (ip.includes(":")) return /^(?:::1$|fe[89a-f]|f[cd]|2001:db8:)/.test(ip);
-              const parts = ip.split(".").map(Number);
-              return (
-                parts[0] === 127 ||
-                parts[0] === 10 ||
-                (parts[0] === 172 && parts[1] !== undefined && parts[1] >= 16 && parts[1] <= 31) ||
-                (parts[0] === 192 && parts[1] === 168) ||
-                (parts[0] === 169 && parts[1] === 254) ||
-                ip === "0.0.0.0"
-              );
-            })
-        ) {
+        if (addresses.some((ip) => ipaddr.process(ip).range() !== "unicast")) {
           throw new Error("url resolves to private address");
         }
       }),

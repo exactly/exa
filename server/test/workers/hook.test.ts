@@ -3,8 +3,10 @@ import "../mocks/sentry";
 import { captureException, continueTrace, getClient, setUser, startSpan } from "@sentry/node";
 import { Queue, QueueEvents } from "bullmq";
 import { createHmac, randomBytes } from "node:crypto";
+import { lookup } from "node:dns";
 import { env } from "node:process";
-import { nonEmpty, object, parse, pipe, string } from "valibot";
+import { Agent } from "undici";
+import { instance, nonEmpty, object, parse, pipe, string } from "valibot";
 import { padHex, zeroAddress, zeroHash } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,6 +25,8 @@ import type { Job as Hook } from "../../workers/hook/job";
 import type * as C from "@exactly/common/generated/chain";
 import type { Event } from "@sentry/node";
 import type { JobsOptions } from "bullmq";
+import type * as D from "node:dns";
+import type * as U from "undici";
 
 const secret = randomBytes(16).toString("hex");
 const routedSecret = randomBytes(16).toString("hex");
@@ -210,9 +214,33 @@ describe("hook worker", () => {
 
     expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
       "https://exa.test",
-      expect.objectContaining({ method: "POST", redirect: "error", signal: expect.any(AbortSignal) as AbortSignal }),
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        dispatcher: expect.any(Agent) as Agent,
+        signal: expect.any(AbortSignal) as AbortSignal,
+      }),
     );
     const options = mockFetch.mock.calls[0]?.[1];
+    const { fetch: deliver } = await vi.importActual<typeof U>("undici");
+    const dispatcher = parse(instance(Agent), options?.dispatcher);
+    await expect(deliver("https://localhost", { dispatcher })).rejects.toMatchObject({
+      cause: { message: "localhost is not public" },
+    });
+    await expect(deliver("https://[::ffff:127.0.0.1]", { dispatcher })).rejects.toMatchObject({
+      cause: { message: "::ffff:7f00:1 is not public" },
+    });
+    vi.mocked(lookup).mockImplementationOnce(((_, __, callback: (error: null, addresses: D.LookupAddress[]) => void) =>
+      callback(null, [{ address: "8.8.8.8", family: 4 }])) as typeof lookup);
+    await expect(deliver("https://exa.test:0", { dispatcher })).rejects.toMatchObject({
+      cause: { code: "ECONNREFUSED", address: "8.8.8.8" },
+    });
+    await expect(deliver("https://8.8.8.8:0", { dispatcher })).rejects.toMatchObject({
+      cause: { code: "ECONNREFUSED", address: "8.8.8.8" },
+    });
+    vi.mocked(lookup).mockImplementationOnce(((_, __, callback: (error: Error) => void) =>
+      callback(Object.assign(new Error("not found"), { code: "ENOTFOUND" }))) as typeof lookup);
+    await expect(deliver("https://exa.test", { dispatcher })).rejects.toMatchObject({ cause: { code: "ENOTFOUND" } });
     const headers = parse(object({ Signature: string() }), options?.headers);
     const body = parse(string(), options?.body);
     expect(createHmac("sha256", secret).update(body).digest("hex")).toBe(headers.Signature);
@@ -836,6 +864,16 @@ vi.mock("../../utils/panda", async (importOriginal) => {
     default: ((options) => ({ ...original.default(options), getWebhook: mocks.getWebhook })) as typeof original.default,
   };
 });
+
+vi.mock("node:dns", async (importOriginal) => {
+  const dns = await importOriginal<typeof D>();
+  return { ...dns, lookup: vi.fn(dns.lookup) };
+});
+
+vi.mock("undici", async (importOriginal) => ({
+  ...(await importOriginal<typeof U>()),
+  fetch: (...parameters: Parameters<typeof fetch>) => fetch(...parameters),
+}));
 
 const webhookLogger = vi.hoisted(() => vi.fn());
 
