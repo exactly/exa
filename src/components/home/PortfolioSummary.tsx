@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { selectionAsync } from "expo-haptics";
 import { useRouter } from "expo-router";
 
-import { View, XStack, YStack } from "tamagui";
+import { getTokens, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -111,8 +111,11 @@ export default function PortfolioSummary({
             {visible.map((asset, index) => (
               <XStack
                 key={asset.type === "protocol" ? asset.market : `${asset.chainId}:${asset.address}`}
-                marginRight={index < visible.length - 1 || extra > 0 ? -12 : 0}
+                marginLeft={index ? -getTokens().space.s3.val : 0}
                 zIndex={visible.length - index}
+                borderRadius="r_0"
+                borderWidth="s1"
+                borderColor="backgroundSoft"
               >
                 <AssetLogo
                   chainId={asset.chainId}
@@ -124,18 +127,9 @@ export default function PortfolioSummary({
               </XStack>
             ))}
             {extra > 0 && (
-              <View
-                backgroundColor="backgroundMild"
-                borderRadius="r_0"
-                width="s6"
-                height="s6"
-                alignItems="center"
-                justifyContent="center"
-              >
-                <Text emphasized footnote>
-                  +{extra}
-                </Text>
-              </View>
+              <Text emphasized footnote secondary marginLeft="s2">
+                +{extra}
+              </Text>
             )}
           </XStack>
         )}
