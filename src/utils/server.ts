@@ -173,21 +173,27 @@ function retryUnlessOffboarded(failureCount: number, error: unknown) {
   return !isOffboarded(error) && failureCount < 3 && onlineManager.isOnline();
 }
 
-async function getCard(sessionid?: string) {
-  await auth();
-  const response = await api.card.$get({ header: sessionid ? { sessionid } : {} });
-  if (!response.ok) {
-    const { code } = await response.json();
-    if (response.status === 404 && code === "no card") return null;
-    if (response.status === 403 && code === "no panda") return null;
-    throw new APIError("GET", response, code);
-  }
-  const card = await response.json();
-  if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
-  return card;
-}
 queryClient.setQueryDefaults(["card", "details"], {
-  queryFn: () => getCard(),
+  async queryFn() {
+    await auth();
+    const response = await api.cards.$get();
+    if (!response.ok) {
+      const { code } = await response.json();
+      if (response.status === 403 && code === "no panda") return null;
+      throw new APIError("GET", response, code);
+    }
+    const live = await response.json().then((cards) => cards.filter(({ status }) => status !== "DELETED"));
+    const card =
+      live.find(({ cardId }) => cardId === queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId) ??
+      live.sort(
+        (a, b) =>
+          Number(a.status === "FROZEN") - Number(b.status === "FROZEN") ||
+          Number(a.type === "physical") - Number(b.type === "physical"),
+      )[0];
+    if (!card) return null;
+    if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
+    return card;
+  },
   retry: retryUnlessOffboarded,
   meta: {
     dropError: isOffboarded,
@@ -201,12 +207,22 @@ queryClient.setQueryDefaults(["card", "details"], {
   },
 });
 export type CardDetails = null | (Partial<Card> & Pick<Card, "cardId" | "limit" | "mode" | "productId" | "status">);
-type Card = NonNullable<Awaited<ReturnType<typeof getCard>>>;
+type Card = InferResponseType<typeof api.cards.$get, 200>[number];
 
-async function getSecrets() {
+async function getSecrets(cardId: string | undefined) {
   const { id, secret } = await session();
-  const card = await getCard(id);
-  if (!card) return card;
+  await auth();
+  const response = await api.card.$get({ header: { sessionid: id }, query: { cardId } });
+  if (!response.ok) {
+    const { code } = await response.json();
+    if (response.status === 404 && code === "no card") {
+      if (!cardId) return null;
+      queryClient.invalidateQueries({ queryKey: ["card", "details"] }).catch(reportError);
+    }
+    if (response.status === 403 && code === "no panda") return null;
+    throw new APIError("GET", response, code);
+  }
+  const card = await response.json();
   const { encryptedPan, encryptedCvc } = card;
   const [pan, cvc] =
     encryptedPan && encryptedCvc
@@ -218,26 +234,26 @@ async function getSecrets() {
   return { ...card, secret, pan, cvc };
 }
 queryClient.setQueryDefaults(["card", "secrets"], {
-  queryFn: getSecrets,
+  queryFn: ({ queryKey }) => getSecrets(typeof queryKey[2] === "string" ? queryKey[2] : undefined),
   retry: retryUnlessOffboarded,
   meta: { dropError: isOffboarded },
 });
 export type CardSecrets = Awaited<ReturnType<typeof getSecrets>>;
 
-async function getPIN() {
-  const result = await getSecrets();
+async function getPIN(cardId: string | undefined) {
+  const result = await getSecrets(cardId);
   if (!result?.pan || !result.cvc) return null;
   const { secret, pan, cvc, pin } = result;
   const decryptedPIN = pin ? await decryptPIN(pin.data, pin.iv, secret) : null;
   if (!decryptedPIN) {
     const newPIN = String(Math.floor(Math.random() * 10_000)).padStart(4, "0");
-    await setCardPIN(newPIN);
+    await setCardPIN(newPIN, cardId);
     return { ...result, details: { pan, cvc, pin: newPIN } };
   }
   return { ...result, details: { pan, cvc, pin: decryptedPIN } };
 }
 queryClient.setQueryDefaults(["card", "pin"], {
-  queryFn: getPIN,
+  queryFn: ({ queryKey }) => getPIN(typeof queryKey[2] === "string" ? queryKey[2] : undefined),
   retry: retryUnlessOffboarded,
   meta: { dropError: isOffboarded },
 });
@@ -251,8 +267,9 @@ export async function createCard() {
 }
 
 export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN") {
+  const cardId = queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId;
   await auth();
-  const response = await api.card.$patch({ json: { status } });
+  const response = await api.card.$patch({ json: { cardId, status } });
   if (response.ok) return response.json();
   const body = await response.json();
   if ("code" in body && body.code === "already set") return { status };
@@ -260,8 +277,9 @@ export async function setCardStatus(status: "ACTIVE" | "DELETED" | "FROZEN") {
 }
 
 async function setCardMode(mode: number) {
+  const cardId = queryClient.getQueryData<CardDetails>(["card", "details"])?.cardId;
   await auth();
-  const response = await api.card.$patch({ json: { mode } });
+  const response = await api.card.$patch({ json: { cardId, mode } });
   if (response.ok) return response.json();
   const body = await response.json();
   if ("code" in body && body.code === "already set") return { mode };
@@ -289,10 +307,10 @@ queryClient.setMutationDefaults(cardModeMutationOptions.mutationKey, {
   },
 });
 
-export async function setCardPIN(pin: string) {
+export async function setCardPIN(pin: string, cardId: string | undefined) {
   await auth();
   const json = await encryptPIN(pin);
-  const response = await api.card.$patch({ json });
+  const response = await api.card.$patch({ json: { ...json, cardId } });
   if (!response.ok) throw new APIError("PATCH", response, stringOrLegacy(await response.json()));
 }
 
