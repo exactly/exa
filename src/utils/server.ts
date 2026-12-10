@@ -114,12 +114,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
 });
 
 export function isUnlinked(error: unknown) {
-  return (
-    error instanceof APIError &&
-    error.text === "no credential" &&
-    "backupEligible" in error &&
-    error.backupEligible === false
-  );
+  return error instanceof APIError && error.text === "no credential" && "owner" in error && error.owner === undefined;
 }
 
 const api = hc<ExaAPI>(base, {

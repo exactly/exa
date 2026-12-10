@@ -20,6 +20,7 @@ export default function SignInDialog({
   brand,
   hybrid,
   issue,
+  local,
   open,
   onClose,
   onProviders,
@@ -28,6 +29,7 @@ export default function SignInDialog({
   brand?: string;
   hybrid: boolean;
   issue: SignInIssue;
+  local: boolean;
   onClose: () => void;
   onProviders: () => void;
   onRetry: () => void;
@@ -169,9 +171,15 @@ export default function SignInDialog({
         <ErrorDialog
           open={open}
           title={t("This passkey isn’t linked to an account")}
-          description={t(
-            "It was saved only on this device, so it couldn’t be used to create an account. If you have an account, try again and pick the passkey you created it with. If not, create your account again and save the passkey to a password manager that syncs.",
-          )}
+          description={
+            local
+              ? t(
+                  "It was saved only on this device, so it couldn’t be used to create an account. If you have an account, try again and pick the passkey you created it with. If not, create your account again and save the passkey to a password manager that syncs.",
+                )
+              : t(
+                  "If you have an account, try again and pick the passkey you created it with. If not, create your account.",
+                )
+          }
           action={{
             icon: <RefreshCw />,
             label: t("Try again"),

@@ -30,6 +30,7 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
   const [open, setOpen] = useState(false);
   const [hybrid, setHybrid] = useState(false);
   const [brand, setBrand] = useState<string>();
+  const [local, setLocal] = useState(false);
   const cancelProvidersRef = useRef<() => void>(undefined);
   useEffect(() => () => cancelProvidersRef.current?.(), []);
   const { mutateAsync: connectExa } = useConnect();
@@ -66,6 +67,12 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
           setIssue(value);
           setHybrid(value === "backup" && hybridTransport);
           setBrand(value === "backup" ? brands[aaguid(error) ?? ""] : undefined);
+          setLocal(
+            value === "unlinked" &&
+              error instanceof APIError &&
+              "backupEligible" in error &&
+              error.backupEligible === false,
+          );
           setOpen(true);
         },
         t,
@@ -90,6 +97,7 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       open,
       hybrid,
       brand,
+      local,
       onClose: () => {
         setOpen(false);
       },
