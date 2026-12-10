@@ -52,6 +52,7 @@ export function triage(error: unknown) {
     case "bad kyc":
     case "transfer not found":
       return "warn";
+    case "missing amount":
     case "no kyc":
     case "not started":
       return "drop";

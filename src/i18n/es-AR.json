@@ -201,6 +201,8 @@
   "This QR code is for less than the minimum payment.": "Este QR es por menos que el pago mínimo.",
   "This amount is below the minimum. Try a higher amount.": "Este monto está por debajo del mínimo. Probá con un monto mayor.",
   "This QR code isn't supported yet. Try another one.": "Este código QR todavía no es compatible. Probá con otro.",
+  "Ask the cashier to enter the amount. This screen updates once they do.": "Pedile al cajero que cargue el monto. Esta pantalla se actualiza cuando lo haga.",
+  "This QR code expired. Ask the merchant for a new one.": "Este código QR venció. Pedile uno nuevo al comercio.",
   "Turn on camera access in Settings to scan QR codes": "Activá el acceso a la cámara en Configuración para escanear códigos QR",
   "This is a {{network}} address. Turn on Advanced mode to send to other networks.": "Esta es una dirección de {{network}}. Activá el modo avanzado para enviar a otras redes.",
   "This may be due to missing or incorrect information. Please contact support to resolve it.": "Esto puede deberse a información faltante o incorrecta. Ponete en contacto con soporte para resolverlo.",
