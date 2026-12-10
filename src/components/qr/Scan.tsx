@@ -31,7 +31,6 @@ export default function Scan() {
   return (
     <View fullScreen position="relative" backgroundColor="backgroundSoft">
       <Scanner
-        framed
         paused={rates}
         onClose={() => {
           if (router.canGoBack()) router.back();

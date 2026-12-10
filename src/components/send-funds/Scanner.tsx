@@ -12,10 +12,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
-import { BoxSelect } from "../../generated/icons/BoxSelect";
 import { Flashlight } from "../../generated/icons/Flashlight";
 import { FlashlightOff } from "../../generated/icons/FlashlightOff";
-import { SwitchCamera } from "../../generated/icons/SwitchCamera";
 import { X } from "../../generated/icons/X";
 import reportError from "../../utils/reportError";
 import useInsets from "../../utils/useInsets";
@@ -27,13 +25,11 @@ import View from "../shared/View";
 
 export default function Scanner({
   children,
-  framed = false,
   onClose,
   onScan,
   paused = false,
 }: {
   children?: React.ReactNode;
-  framed?: boolean;
   onClose: () => void;
   onScan: (data: string) => boolean;
   paused?: boolean;
@@ -42,7 +38,6 @@ export default function Scanner({
   const { height, width } = useWindowDimensions();
 
   const [active, setActive] = useState(true);
-  const [cameraFacing, setCameraFacing] = useState<"back" | "front">("back");
   const [torch, setTorch] = useState(false);
   const hole = Math.min(width, height) * (288 / 390);
   const corners = hole * (340 / 288);
@@ -66,7 +61,7 @@ export default function Scanner({
   const lastRef = useRef<string>(undefined);
   const handledRef = useRef(false);
   const [asked, setAsked] = useState(false);
-  const ask = framed && !!permission && !permission.granted && permission.canAskAgain && !asked;
+  const ask = !!permission && !permission.granted && permission.canAskAgain && !asked;
 
   useEffect(() => {
     if (!ask) return;
@@ -78,12 +73,11 @@ export default function Scanner({
   }, [ask, requestPermission]);
 
   useEffect(() => {
-    if (!framed) return;
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") getPermission().catch(reportError);
     });
     return () => subscription.remove();
-  }, [framed, getPermission]);
+  }, [getPermission]);
 
   useFocusEffect(
     useCallback(() => {
@@ -96,9 +90,14 @@ export default function Scanner({
     }, []),
   );
 
-  if (framed && (!permission || ask)) return <View fullScreen backgroundColor="grayscaleLight12" />;
-  if (!permission) return <View fullScreen backgroundColor="backgroundSoft" />;
-  if (framed && !permission.granted) {
+  if (!permission || ask) {
+    return (
+      <View fullScreen backgroundColor="grayscaleLight12">
+        <Back onClose={onClose} />
+      </View>
+    );
+  }
+  if (!permission.granted) {
     return (
       <Denied
         onClose={onClose}
@@ -107,63 +106,6 @@ export default function Scanner({
           else Linking.openSettings().catch(reportError);
         }}
       />
-    );
-  }
-  if (!permission.granted) {
-    if (!permission.canAskAgain) {
-      return (
-        <View fullScreen justifyContent="center" alignItems="center" backgroundColor="backgroundSoft">
-          <BackControl onPress={onClose} />
-          <View padded>
-            <YStack gap="s4">
-              <Text secondary subHeadline textAlign="center">
-                {t(
-                  "Camera access is currently disabled for Exa App. In order to continue, enable camera access for Exa App from your device settings.",
-                )}
-              </Text>
-              <Button
-                primary
-                minHeight="auto"
-                alignSelf="center"
-                onPress={() => {
-                  Linking.openSettings().catch(reportError);
-                }}
-              >
-                <Button.Text>{t("Go to Settings")}</Button.Text>
-              </Button>
-            </YStack>
-          </View>
-        </View>
-      );
-    }
-    return (
-      <View fullScreen justifyContent="center" alignItems="center" backgroundColor="backgroundSoft">
-        <BackControl onPress={onClose} />
-        <View padded>
-          <YStack gap="s4">
-            <Text secondary subHeadline textAlign="center">
-              {t(
-                "Before we continue, we need your permission to access the camera. The camera will only be used for scanning QR codes.",
-              )}
-            </Text>
-            <Text secondary footnote textAlign="center">
-              {t("Press “Continue” to proceed or “Back” to cancel.")}
-            </Text>
-            <Button
-              secondary
-              alignSelf="center"
-              onPress={() => {
-                requestPermission().catch((error: unknown) => {
-                  reportError(error);
-                  onClose();
-                });
-              }}
-            >
-              <Button.Text>{t("Continue")}</Button.Text>
-            </Button>
-          </YStack>
-        </View>
-      </View>
     );
   }
   return (
@@ -182,16 +124,13 @@ export default function Scanner({
                 }
               : undefined
           }
-          facing={cameraFacing}
-          enableTorch={torch && cameraFacing === "back"}
+          facing="back"
+          enableTorch={torch}
           style={styles.cameraView}
         />
       )}
-      {framed && !isError && (
-        <Frame corners={corners} height={height} hole={hole} width={width} x={(width - hole) / 2} y={y} />
-      )}
-      <View position="absolute" fullScreen justifyContent="center" alignItems="center" gap="s5">
-        {isError ? (
+      {isError ? (
+        <View position="absolute" fullScreen justifyContent="center" alignItems="center">
           <YStack gap="s4" padding="s4">
             <Text subHeadline color="white" textAlign="center">
               {t("An error occurred. Please try again later.")}
@@ -206,38 +145,14 @@ export default function Scanner({
               <Button.Text>{t("Try again")}</Button.Text>
             </Button>
           </YStack>
-        ) : framed ? null : (
-          <BoxSelect size={Math.min(width, height) * 0.5} color="white" />
-        )}
-        {!framed && children}
-      </View>
-      {framed && (
-        <View position="absolute" left={0} right={0} bottom={bottom + getTokens().space.s7.val} alignItems="center">
-          {children}
         </View>
+      ) : (
+        <Frame corners={corners} height={height} hole={hole} width={width} x={(width - hole) / 2} y={y} />
       )}
-      {!framed && (
-        <Button
-          primary
-          minHeight="auto"
-          padding="s3"
-          position="absolute"
-          borderRadius="r_0"
-          bottom={bottom}
-          right="s4"
-          hitSlop={15}
-          aria-label={t("Switch camera")}
-          onPress={() => {
-            setTorch(false);
-            setCameraFacing(cameraFacing === "back" ? "front" : "back");
-          }}
-        >
-          <Button.Icon>
-            <SwitchCamera />
-          </Button.Icon>
-        </Button>
-      )}
-      {framed && !isError && Platform.OS !== "web" && cameraFacing === "back" && (
+      <View position="absolute" left={0} right={0} bottom={bottom + getTokens().space.s7.val} alignItems="center">
+        {children}
+      </View>
+      {!isError && Platform.OS !== "web" && (
         <View
           position="absolute"
           top={y + (hole + corners) / 2 + getTokens().space.s5.val}
@@ -264,14 +179,22 @@ export default function Scanner({
           </View>
         </View>
       )}
-      <View position="absolute" borderRadius="r_0" backgroundColor="transparent" top={top} left="s4" padding="s3">
-        <IconButton
-          icon={ArrowLeft}
-          color={framed ? getTokens().color.grayscaleLight1.val : "white"}
-          aria-label={t("Back")}
-          onPress={onClose}
-        />
-      </View>
+      <Back onClose={onClose} />
+    </View>
+  );
+}
+
+function Back({ onClose }: { onClose: () => void }) {
+  const { top } = useInsets();
+  const { t } = useTranslation();
+  return (
+    <View position="absolute" borderRadius="r_0" backgroundColor="transparent" top={top} left="s4" padding="s3">
+      <IconButton
+        icon={ArrowLeft}
+        color={getTokens().color.grayscaleLight1.val}
+        aria-label={t("Back")}
+        onPress={onClose}
+      />
     </View>
   );
 }
@@ -337,30 +260,6 @@ function Denied({ onClose, onSettings }: { onClose: () => void; onSettings: () =
         </Text>
       </YStack>
     </View>
-  );
-}
-
-function BackControl({ onPress }: { onPress: () => void }) {
-  const { top } = useInsets();
-  const { t } = useTranslation();
-  return (
-    <XStack
-      position="absolute"
-      borderRadius="r_0"
-      backgroundColor="transparent"
-      alignItems="center"
-      top={top}
-      left="s4"
-      padding="s3"
-      gap="s2"
-      cursor="pointer"
-      role="button"
-      aria-label={t("Back")}
-      onPress={onPress}
-    >
-      <ArrowLeft size={24} color="uiNeutralPrimary" />
-      <Text headline>{t("Back")}</Text>
-    </XStack>
   );
 }
 
