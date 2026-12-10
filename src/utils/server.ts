@@ -57,6 +57,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
     }
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
+    const asked = Date.now();
     const json: InferRequestType<typeof api.auth.authentication.$post>["json"] =
       options.method === "siwe"
         ? {
@@ -81,6 +82,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       throw Object.assign(new APIError("POST", post, code), {
         assertion: json.id,
         owner,
+        elapsed: Date.now() - asked,
         attachment: "authenticatorAttachment" in json ? json.authenticatorAttachment : undefined,
         backupEligible:
           json.method === "webauthn"
