@@ -47,7 +47,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
     const chainId = method === "siwe" ? walletChainId() : undefined;
     const get = await api.auth.authentication.$get(
       { query: { credentialId: owner, ...(chainId && { chainId: String(chainId) }) } },
-      { init: { signal } },
+      { init: { signal: deadline(signal) } },
     );
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
@@ -68,7 +68,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
           });
     const post = await api.auth.authentication.$post(
       { json },
-      { init: { signal }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
+      { init: { signal: deadline(signal) }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
     );
     if (!post.ok) {
       throw Object.assign(new APIError("POST", post, stringOrLegacy(await post.json())), {
@@ -128,8 +128,9 @@ const api = hc<ExaAPI>(base, {
     const method = init?.method ?? "GET";
     const expires = queryClient.getQueryData<number>(["auth"]);
     const response = await fetch(input, { ...init, headers }).catch(async (error: unknown) => {
-      if (classifyError(error).network !== undefined) await ping();
-      throw new NetworkError(method, input instanceof Request ? input.url : String(input), error);
+      const cause = init?.signal && expired.has(init.signal) ? new Error("request timed out") : error;
+      if (classifyError(cause).network !== undefined) await ping();
+      throw new NetworkError(method, input instanceof Request ? input.url : String(input), cause);
     });
     answered();
     if (
@@ -158,6 +159,20 @@ const api = hc<ExaAPI>(base, {
     return response;
   },
 });
+
+const expired = new WeakSet<AbortSignal>();
+function deadline(signal?: AbortSignal) {
+  const controller = new AbortController();
+  setTimeout(() => {
+    expired.add(controller.signal);
+    controller.abort();
+  }, 60_000);
+  if (signal?.aborted) controller.abort();
+  signal?.addEventListener("abort", () => {
+    controller.abort();
+  });
+  return controller.signal;
+}
 
 export function isOffboarded(error: unknown) {
   return error instanceof APIError && error.text === "offboarded";
@@ -411,9 +426,10 @@ export async function createCredential(hints?: string[]) {
   const credentialId = method === "siwe" ? getConnection(ownerConfig).address : undefined;
   if (method === "siwe" && !credentialId) throw new Error("invalid operation");
   const chainId = credentialId ? walletChainId() : undefined;
-  const get = await api.auth.registration.$get({
-    query: { credentialId, ...(chainId && { chainId: String(chainId) }) },
-  });
+  const get = await api.auth.registration.$get(
+    { query: { credentialId, ...(chainId && { chainId: String(chainId) }) } },
+    { init: { signal: deadline() } },
+  );
   const sessionId = get.headers.get("x-session-id");
   const options = await get.json();
   const json: InferRequestType<typeof api.auth.registration.$post>["json"] =
@@ -447,7 +463,7 @@ export async function createCredential(hints?: string[]) {
           });
   const post = await api.auth.registration.$post(
     { json },
-    sessionId ? { headers: { "x-session-id": sessionId } } : undefined,
+    { init: { signal: deadline() }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
   );
   if (!post.ok) {
     const body = await post.json();
