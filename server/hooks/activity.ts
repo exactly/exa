@@ -51,6 +51,7 @@ export default function hook({
   poke,
   redis,
   sardine,
+  views,
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   database: NodePgDatabase<typeof schema> & { $client: Pool };
@@ -58,8 +59,9 @@ export default function hook({
   poke: ReturnType<typeof createPoke>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
+  views: NodePgDatabase<typeof schema> & { $client: Pool };
 }) {
-  const indexer = indexed(database);
+  const indexer = indexed(views);
   let entries = new Map<string, { network: string; signingKey: string }>();
   let refreshed = 0;
   let refreshing: Promise<void> | undefined;
