@@ -5,10 +5,27 @@ import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 import "../mocks/wallet";
 
-import { captureException, captureMessage, getClient, setUser, spanToJSON } from "@sentry/node";
+import { serve } from "@hono/node-server";
+import { parseEnvelope } from "@sentry/core";
+import {
+  captureException,
+  captureMessage,
+  createTransport,
+  getClient,
+  httpServerSpansIntegration,
+  NodeClient,
+  nodeContextIntegration,
+  requestDataIntegration,
+  setCurrentClient,
+  setUser,
+  spanToJSON,
+  startNewTrace,
+} from "@sentry/node";
 import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
+import { Hono } from "hono";
 import { testClient } from "hono/testing";
+import { once } from "node:events";
 import { v5 } from "uuid";
 import { parse } from "valibot";
 import {
@@ -72,7 +89,9 @@ import createHookQueue from "../../workers/hook/queue";
 import createRefund from "../../workers/refund/queue";
 import anvilClient from "../anvilClient";
 
+import type { Event } from "@sentry/node";
 import type { drizzle as Drizzle } from "drizzle-orm/node-postgres";
+import type { AddressInfo } from "node:net";
 
 const refundQueue = createRefund(redis);
 const refund = { ...refundQueue, enqueue: vi.fn(refundQueue.enqueue) };
@@ -8198,6 +8217,197 @@ describe("webhooks", () => {
     );
   });
 });
+
+describe("sentry events", () => {
+  beforeAll(async () => {
+    await database.update(credentials).set({ pandaId: "cred" }).where(eq(credentials.id, "cred"));
+  });
+
+  it("redacts personal fields of a user webhook and keeps the rest", async () => {
+    const { status, events } = await exported(userUpdated.json);
+
+    expect(status).toBe(404);
+    const span = events.find(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http");
+    const body = {
+      ...userUpdated.json,
+      body: {
+        ...userUpdated.json.body,
+        firstName: "[redacted]",
+        lastName: "[redacted]",
+        email: "[redacted]",
+        applicationExternalVerificationLink: "[redacted]",
+        applicationCompletionLink: "[redacted]",
+      },
+    };
+    expect(JSON.parse(String(span?.request?.data))).toStrictEqual(body);
+    expect(span?.contexts?.panda).toStrictEqual(body);
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it("redacts personal fields of a rejected transaction in the body and the validation context", async () => {
+    const { amount, ...spend } = authorization.json.body.spend;
+    const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
+
+    const { status, events } = await exported(payload, ({ type }) => type === undefined);
+
+    expect(amount).toBe(900);
+    expect(status).toBe(400);
+    const event = events.find(({ type }) => type === undefined);
+    const redacted = {
+      ...payload,
+      body: {
+        ...payload.body,
+        spend: { ...spend, userEmail: "[redacted]", userFirstName: "[redacted]", userLastName: "[redacted]" },
+      },
+    };
+    expect(JSON.parse(String(event?.request?.data))).toStrictEqual(redacted);
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it("redacts the value of a personal field of the wrong shape in the validation issues", async () => {
+    const payload = { ...userUpdated.json, body: { ...userUpdated.json.body, firstName: 1_234_567 } };
+
+    const { status, events } = await exported(payload, ({ type }) => type === undefined);
+
+    expect(status).toBe(400);
+    const event = events.find(({ type }) => type === undefined);
+    expect(event?.contexts?.validation).toMatchObject({
+      issues: [{ input: "[redacted]", received: "[redacted]", message: "[redacted]" }],
+      flatten: { nested: { "body.firstName": "[redacted]" } },
+    });
+    expect(JSON.stringify(events)).not.toContain("1234567");
+  });
+
+  it("redacts a stringified body in error contexts and keeps network addresses", async () => {
+    const json = { ...userUpdated.json, body: { ...userUpdated.json.body, id: "cred" } };
+    hookQueue.enqueue.mockRejectedValueOnce(
+      new DrizzleQueryError(
+        "insert into transactions",
+        [JSON.stringify(json)],
+        Object.assign(new Error("connect ECONNREFUSED"), {
+          syscall: "connect",
+          address: "10.0.0.5",
+          port: 5432,
+          at: new Date(0),
+          detail: `${JSON.stringify({ email: "mail@mail.com", pad: "x".repeat(20) }).slice(0, 40)}...`,
+          encoded: JSON.stringify(JSON.stringify({ email: "mail@mail.com" })),
+          large: '{ "id": 12345678901234567890 }',
+          native: "[native code]",
+          path: ["queue", 0],
+          value: 1,
+        }),
+      ),
+    );
+
+    const { status, events } = await exported(json, ({ type }) => type === undefined);
+
+    expect(status).toBe(569);
+    const event = events.find(({ type }) => type === undefined);
+    expect(JSON.stringify(event?.contexts)).toContain("insert into transactions");
+    expect(event?.contexts).toMatchObject({
+      "cause 1: Error": {
+        address: "10.0.0.5",
+        at: new Date(0).toISOString(),
+        detail: "[redacted]",
+        encoded: JSON.stringify(JSON.stringify({ email: "[redacted]" })),
+        large: '{ "id": 12345678901234567890 }',
+        native: "[native code]",
+        path: ["queue", 0],
+        value: 1,
+      },
+    });
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it("redacts postal addresses and phones and keeps onchain addresses", async () => {
+    const payload = {
+      ...company.json,
+      body: {
+        ...company.json.body,
+        address: { line1: "Fake Street 123", postalCode: "1000" },
+        representatives: [{ address: "Fake Street 123, 1000" }],
+        registeredOffice: { line1: "Fake Street 123", line2: "Floor 2", postalCode: "1000", country: "AR" },
+        shipping: { line1: "Fake Street 123", city: "Buenos Aires" },
+        billing: { line1: "Fake Street 123", city: "Buenos Aires" },
+        contact: { phoneCountryCode: "54", phoneNumber: "1100000000" },
+        wallet: { address: account },
+      },
+    };
+
+    const { status, events } = await exported(payload);
+
+    expect(status).toBe(200);
+    const span = events.find(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http");
+    const body = {
+      ...payload,
+      body: {
+        ...payload.body,
+        address: "[redacted]",
+        representatives: [{ address: "[redacted]" }],
+        registeredOffice: { line1: "[redacted]", line2: "[redacted]", postalCode: "[redacted]", country: "AR" },
+        shipping: "[redacted]",
+        billing: "[redacted]",
+        contact: { phoneCountryCode: "[redacted]", phoneNumber: "[redacted]" },
+        wallet: { address: account },
+      },
+    };
+    expect(JSON.parse(String(span?.request?.data))).toStrictEqual(body);
+    expect(span?.contexts?.panda).toStrictEqual(body);
+    for (const value of ["Fake Street", "Floor 2", "Buenos Aires", "1100000000"]) {
+      expect(JSON.stringify(events)).not.toContain(value);
+    }
+  });
+});
+
+const personal = ["David", "Mayer", "mail@mail.com", "CiQAmdPUf"];
+
+async function exported(json: object | string, match?: (event: Event) => boolean) {
+  const events: Event[] = [];
+  const previous = getClient();
+  if (!previous) throw new Error("no client");
+  const client = new NodeClient({
+    ...previous.getOptions(),
+    integrations: [
+      ...previous.getOptions().integrations.filter(({ name }) => ["ErrorCauses", "ExtraErrorData"].includes(name)),
+      requestDataIntegration(),
+      nodeContextIntegration(),
+      httpServerSpansIntegration({ ignoreStatusCodes: [] }),
+    ],
+    dsn: "https://key@sentry.test/1",
+    transport: (options) =>
+      createTransport(options, ({ body }) => {
+        for (const [{ type }, item] of parseEnvelope(body)[1]) {
+          if (type === "event" || type === "transaction") events.push(item as Event);
+        }
+        return Promise.resolve({});
+      }),
+  });
+  client.init();
+  setCurrentClient(client);
+  const server = serve({ fetch: new Hono().route("/hooks/panda", app).fetch, port: 0 });
+  onTestFinished(async () => {
+    setCurrentClient(previous);
+    server.close();
+    await client.close();
+  });
+  await once(server, "listening");
+  const response = await startNewTrace(() =>
+    fetch(`http://localhost:${(server.address() as AddressInfo).port}/hooks/panda`, {
+      method: "POST",
+      headers: { "content-type": "application/json", signature: "panda-signature" },
+      body: typeof json === "string" ? json : JSON.stringify(json),
+    }),
+  );
+  await vi.waitFor(() => {
+    if (
+      !events.some(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http") ||
+      (match && !events.some((event) => match(event)))
+    ) {
+      throw new Error("not exported");
+    }
+  });
+  return { status: response.status, events };
+}
 
 const authorization = {
   header: { signature: "panda-signature" },

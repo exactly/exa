@@ -1,11 +1,16 @@
 import { vValidator } from "@hono/valibot-validator";
-import { dynamicSamplingContextToSentryBaggageHeader, getDynamicSamplingContextFromClient } from "@sentry/core";
+import {
+  dynamicSamplingContextToSentryBaggageHeader,
+  getDynamicSamplingContextFromClient,
+  normalize,
+} from "@sentry/core";
 import {
   captureException,
   captureMessage,
   continueTrace,
   getActiveSpan,
   getClient,
+  getIsolationScope,
   getSpanStatusFromHttpCode,
   SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
@@ -17,6 +22,7 @@ import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { v5 } from "uuid";
 import * as v from "valibot";
@@ -29,6 +35,7 @@ import {
   encodeFunctionData,
   erc20Abi,
   getContractError,
+  isAddress,
   keccak256,
   maxUint256,
   padHex,
@@ -134,6 +141,14 @@ export default function hook({
   const wallet = createWallet(settler);
   const app = new Hono().post(
     "/",
+    async (_, next) => {
+      getIsolationScope().addEventProcessor((event) => {
+        if (event.request?.data !== undefined) event.request.data = scrub(event.request.data);
+        event.contexts = scrub(event.contexts);
+        return event;
+      });
+      await next();
+    },
     vValidator("header", v.object({ signature: v.string() }), async (r, c) => {
       if (!r.success) return c.text("bad request", 400);
       const payload = await c.req.arrayBuffer();
@@ -1565,3 +1580,56 @@ function cardEntry(spend: {
     ...(spend.threeDSecure && { authentication: { method: "3ds" } }),
   };
 }
+
+function scrub<T>(value: T) {
+  return JSON.parse(JSON.stringify(normalize(value), redact)) as T;
+}
+
+function redact(this: unknown, key: string, value: unknown): unknown {
+  if (sensitive(key, value) || (["input", "message", "received", "value"].includes(key) && leaks(this))) {
+    return "[redacted]";
+  }
+  if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const redacted = JSON.stringify(parsed, redact);
+    return redacted === JSON.stringify(parsed) ? value : redacted;
+  } catch {
+    return "[redacted]";
+  }
+}
+
+function leaks(holder: unknown): boolean {
+  if (typeof holder !== "object" || holder === null) return false;
+  if ("key" in holder && typeof holder.key === "string" && sensitive(holder.key)) return true;
+  return "path" in holder && Array.isArray(holder.path) && holder.path.some((item) => leaks(item));
+}
+
+function sensitive(key: string, value?: unknown) {
+  return (
+    key.split(".").some((part) => personal.has(part)) &&
+    !(key === "address" && typeof value === "string" && (isAddress(value, { strict: false }) || isIP(value) !== 0))
+  );
+}
+
+const personal = new Set([
+  "address",
+  "applicationCompletionLink",
+  "applicationExternalVerificationLink",
+  "billing",
+  "birthDate",
+  "email",
+  "firstName",
+  "ipAddress",
+  "lastName",
+  "line1",
+  "line2",
+  "nationalId",
+  "phoneCountryCode",
+  "phoneNumber",
+  "postalCode",
+  "shipping",
+  "userEmail",
+  "userFirstName",
+  "userLastName",
+]);
