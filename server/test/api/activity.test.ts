@@ -2926,6 +2926,7 @@ describe.concurrent("authenticated", () => {
             amount: 1706.37,
             currency: "ARS",
             rate: 696.7,
+            status: "UNKNOWN",
             usdAmount: 0,
             operations: [],
           },
@@ -2933,6 +2934,53 @@ describe.concurrent("authenticated", () => {
         ]),
       );
       expect(scoped(items, sends)).toHaveLength(sends.length + 1);
+    });
+
+    it.each([
+      {
+        name: "marks a payment with no outcome unconfirmed after its window",
+        at: createdAt,
+        bodies: [],
+        status: "UNKNOWN",
+      },
+      {
+        name: "marks a payment with no outcome unconfirmed a day after it",
+        at: new Date(Date.now() - 25 * 3_600_000).toISOString(),
+        bodies: [],
+        status: "UNKNOWN",
+      },
+      {
+        name: "keeps a payment with no outcome open in its window",
+        at: new Date(Date.now() - 23 * 3_600_000).toISOString(),
+        bodies: [],
+        status: undefined,
+      },
+      {
+        name: "marks an executed payment with no status unconfirmed after its window",
+        at: createdAt,
+        bodies: [{ synthetic: "1" }],
+        status: "UNKNOWN",
+      },
+      { name: "keeps a completed payment", at: createdAt, bodies: [{ status: "COMPLETED" }], status: "COMPLETED" },
+      {
+        name: "keeps a payment with a refund outcome",
+        at: createdAt,
+        bodies: [{ refund: "CANCELLED" }],
+        status: undefined,
+      },
+    ])("$name", async ({ at, bodies, status }) => {
+      const sends = await payer("bob-pay-outcome", () => [
+        { withdraws: [{ id: `${chain.id}:1:0:0`, assets: "1" }], createdAt: at },
+        accepted,
+        ...bodies,
+      ]);
+
+      const items = await list("bob", ["pay"]);
+      const pay = items.find(({ id }) => id === "bob-pay-outcome-payment");
+
+      expect(sends.length).toBeGreaterThan(0);
+      expect(pay).toHaveProperty("type", "pay");
+      expect((pay as Item & { status?: string }).status).toBe(status);
     });
 
     describe("without a stored payment", () => {
