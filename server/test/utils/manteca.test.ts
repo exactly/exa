@@ -205,45 +205,254 @@ describe("manteca utils", () => {
   });
 
   describe("getDepositDetails", () => {
-    it("returns ARS deposit details for argentina", () => {
-      const details = manteca.getDepositDetails("ARS", "ARGENTINA");
+    const account = parse(Address, padHex("0xa11ce", { size: 20 }));
+    const brCode =
+      "00020126580014br.gov.bcb.pix0136a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d5204000053039865802BR5911Maria Silva6009Sao Paulo62070503***63045AE8";
 
-      expect(details).toHaveLength(1);
-      expect(details[0]).toMatchObject({
-        depositAlias: "exa.ars",
-        cbu: "0000234100000000000529",
-        network: "ARG_FIAT_TRANSFER",
-        displayName: "CVU",
+    it("returns ARS deposit details for argentina", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(manteca.getDepositDetails(account, "ARS", "ARGENTINA")).resolves.toStrictEqual([
+        {
+          beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
+          cbu: "0000234100000000000529",
+          depositAlias: "exa.ars",
+          displayName: "CVU",
+          estimatedProcessingTime: "300",
+          fee: "0.0",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      ]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("returns USD deposit details for argentina", async () => {
+      await expect(manteca.getDepositDetails(account, "USD", "ARGENTINA")).resolves.toStrictEqual([
+        {
+          beneficiaryName: "Sixalime Sas",
+          cbu: "4310009942700000124934",
+          depositAlias: "exa.usd",
+          displayName: "CBU",
+          estimatedProcessingTime: "300",
+          fee: "0.0",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      ]);
+    });
+
+    it("returns the user's own pix account for brazil", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          address: "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          status: "ACTIVE",
+          qrCode: brCode,
+          externalId: `${account.slice(2)}-BRL`,
+        }),
+      );
+
+      await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).resolves.toStrictEqual([
+        {
+          network: "PIX-BR",
+          displayName: "PIX BR",
+          beneficiaryName: "Maria Silva",
+          brCode,
+          fee: "0.0",
+          estimatedProcessingTime: "300",
+        },
+      ]);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/wallet/v1/accounts/${account.slice(2)}-BRL`);
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no account yet", mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" }))],
+      [
+        "a pending account",
+        mockFetchResponse({ address: "a1b2", status: "PENDING", externalId: `${account.slice(2)}-BRL` }),
+      ],
+      ["an account of someone else", mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId: "other-BRL" })],
+    ])("reports the account pending for %s", async (_, response) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
+
+      await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).rejects.toThrow("account pending");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["FAILED", { status: "FAILED", qrCode: brCode }, "FAILED", true],
+      ["INACTIVE", { status: "INACTIVE", qrCode: null }, "INACTIVE", false],
+      ["ACTIVE without a pix code", { status: "ACTIVE" }, "ACTIVE", false],
+      ["ACTIVE with a pix code without name", { status: "ACTIVE", qrCode: "000201" }, "ACTIVE", true],
+      ["ACTIVE with a malformed pix code", { status: "ACTIVE", qrCode: "0002ab01xx" }, "ACTIVE", true],
+      ["ACTIVE with an empty name", { status: "ACTIVE", qrCode: "000201590060" }, "ACTIVE", true],
+      ["ACTIVE with a negative length", { status: "ACTIVE", qrCode: "00-4abcd" }, "ACTIVE", true],
+      ["ACTIVE with a wrong checksum", { status: "ACTIVE", qrCode: `${brCode.slice(0, -4)}ABCD` }, "ACTIVE", true],
+      ["without status", { qrCode: brCode }, "UNKNOWN", true],
+    ])("reports an unavailable account when %s", async (_, body, status, qrCode) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ address: "a1b2", externalId: `${account.slice(2)}-BRL`, ...body }),
+      );
+
+      await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).rejects.toThrow("account pending");
+      expect(captureException).toHaveBeenLastCalledWith(new Error("virtual account unavailable"), {
+        level: "error",
+        contexts: { details: { currency: "BRL", status, qrCode } },
       });
     });
 
-    it("returns USD deposit details for argentina", () => {
-      const details = manteca.getDepositDetails("USD", "ARGENTINA");
+    it("refuses BRL when virtual accounts are not enabled", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
+      );
 
-      expect(details).toHaveLength(1);
-      expect(details[0]).toMatchObject({
-        cbu: "4310009942700000124934",
-        depositAlias: "exa.usd",
-        network: "ARG_FIAT_TRANSFER",
-        displayName: "CBU",
+      await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).rejects.toThrow("not supported currency");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails when the account lookup fails", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.getDepositDetails(account, "BRL", "BRAZIL")).rejects.toBeInstanceOf(ServiceError);
+    });
+
+    it("throws for unsupported currency-exchange combination", async () => {
+      await expect(manteca.getDepositDetails(account, "ARS", "BRAZIL")).rejects.toThrow("not supported currency");
+    });
+  });
+
+  describe("assignVirtualAccount", () => {
+    const account = parse(Address, padHex("0xa11ce", { size: 20 }));
+    const externalId = `${account.slice(2)}-BRL`;
+
+    it("assigns a virtual account keyed by the account and currency", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ id: "va1", address: "a1b2", status: "PENDING", externalId }));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        externalId,
+        status: "PENDING",
+      });
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/wallet/v1/user-actions/assign-virtual-account");
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("POST");
+      expect(JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string)).toStrictEqual({
+        userAnyId: account.slice(2),
+        asset: "BRL",
+        externalId,
       });
     });
 
-    it("returns BRL deposit details for brazil", () => {
-      const details = manteca.getDepositDetails("BRL", "BRAZIL");
+    it("returns the existing account when it was already assigned", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "BANK_ACCOUNT_EXISTS" })),
+        )
+        .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId }));
 
-      expect(details).toHaveLength(1);
-      expect(details[0]).toMatchObject({
-        pixKey: "100d6f24-c507-43a1-935c-ba3fb9d1c16d", // gitleaks:allow public PIX deposit key; not a credential
-        merchantCity: "São Paulo",
-        network: "PIX",
-        displayName: "PIX KEY",
-        postalCode: "09751-000",
+      await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        externalId,
+        status: "ACTIVE",
+      });
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe(`https://manteca.test/wallet/v1/accounts/${externalId}`);
+    });
+
+    it("fails as an owner conflict when the existing account is not ours", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "BANK_ACCOUNT_EXISTS" })),
+        )
+        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toThrow("owner conflict");
+    });
+
+    it("fails when the existing account can't be read", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "BANK_ACCOUNT_EXISTS" })),
+        )
+        .mockResolvedValueOnce(mockFetchError(404, "<html>not found</html>"));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBeInstanceOf(ServiceError);
+    });
+
+    it.each([
+      ["USER_STATUS", "wallet not active"],
+      ["OWNER_CONFLICT", "owner conflict"],
+    ])("maps %s", async (internalStatus, message) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(409, JSON.stringify({ status: 409, internalStatus })),
+      );
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toThrow(message);
+    });
+
+    it("reads back the account when the assignment times out", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "PENDING", externalId }));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        externalId,
+        status: "PENDING",
+      });
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe(`https://manteca.test/wallet/v1/accounts/${externalId}`);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca virtual account timeout"],
       });
     });
 
-    it("throws for unsupported currency-exchange combination", () => {
-      expect(() => manteca.getDepositDetails("ARS", "BRAZIL")).toThrow("not supported currency");
+    it("fails with the timeout when the read-back finds no account", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      vi.spyOn(globalThis, "fetch")
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBe(timeout);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails with the timeout when the read-back fails", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      vi.spyOn(globalThis, "fetch")
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBe(timeout);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca virtual account read-back"],
+      });
+    });
+
+    it("fails when manteca can't be reached", async () => {
+      const error = new TypeError("fetch failed");
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(error);
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBe(error);
+    });
+
+    it("answers false while virtual accounts are not enabled", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
+      );
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toBe(false);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["another conflict", mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "OTHER" }))],
+      ["a non-json error", mockFetchError(500, "internal")],
+    ])("fails on %s", async (_, response) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
+
+      await expect(manteca.assignVirtualAccount(account, "BRL")).rejects.toBeInstanceOf(ServiceError);
     });
   });
 
@@ -1688,9 +1897,9 @@ describe("manteca utils", () => {
     });
 
     it("lists the offramp currencies of the exchange of an onboarding user", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchResponse({ ...mockOnboardingUser, exchange: "BRAZIL" }),
-      );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
 
       const result = await manteca.getProvider(account, "AR");
 
@@ -1709,6 +1918,196 @@ describe("manteca utils", () => {
       expect((result.onramp as Record<string, unknown>).limits).toEqual({
         monthly: { available: "8000.00", limit: "10000.00", symbol: "USD" },
         yearly: { available: "95000.00", limit: "100000.00", symbol: "USD" },
+      });
+    });
+
+    describe("for a brazilian still onboarding", () => {
+      const accountUrl = `https://manteca.test/wallet/v1/accounts/${account.slice(2)}-BRL`;
+
+      it.each([
+        ["ONBOARDING", {}],
+        ["NOT_STARTED", owed],
+        ["CONTACT_SUPPORT", { IDENTITY_VALIDATION: { required: true, status: "FAILED" } }],
+      ])("hides BRL from a %s user when virtual accounts are not enabled", async (status, onboarding) => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation((url) =>
+            Promise.resolve(
+              url === accountUrl
+                ? mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" }))
+                : mockFetchResponse({ ...mockOnboardingUser, exchange: "BRAZIL", onboarding }),
+            ),
+          );
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+          onramp: { currencies: [] },
+          offramp: { currencies: ["BRL"] },
+          status,
+        });
+        expect(fetchSpy.mock.calls.filter(([url]) => url === accountUrl)).toHaveLength(1);
+      });
+
+      it.each([
+        ["ONBOARDING", {}],
+        ["NOT_STARTED", owed],
+        ["CONTACT_SUPPORT", { IDENTITY_VALIDATION: { required: true, status: "FAILED" } }],
+      ])("lists BRL for a %s user when virtual accounts are enabled", async (status, onboarding) => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation((url) =>
+            Promise.resolve(
+              url === accountUrl
+                ? mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" }))
+                : mockFetchResponse({ ...mockOnboardingUser, exchange: "BRAZIL", onboarding }),
+            ),
+          );
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+          onramp: { currencies: ["BRL"] },
+          offramp: { currencies: ["BRL"] },
+          status,
+        });
+        expect(fetchSpy.mock.calls.filter(([url]) => url === accountUrl)).toHaveLength(1);
+      });
+    });
+
+    describe("for an active brazilian", () => {
+      const brazilian = { ...mockActiveUser, exchange: "BRAZIL" };
+      const externalId = `${account.slice(2)}-BRL`;
+      const accountUrl = `https://manteca.test/wallet/v1/accounts/${externalId}`;
+      const limitsUrl = `https://manteca.test/crypto/v2/limits/${brazilian.numberId}`;
+      function mockReads(user: unknown, virtual: Response, limits: unknown = []) {
+        return vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+          if (url === accountUrl) return Promise.resolve(virtual);
+          if (url === limitsUrl) return Promise.resolve(mockFetchResponse(limits));
+          return Promise.resolve(mockFetchResponse(user));
+        });
+      }
+
+      it("returns NOT_STARTED without a pix account, so onboarding assigns it", async () => {
+        const fetchSpy = mockReads(
+          brazilian,
+          mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })),
+        );
+
+        await expect(manteca.getProvider(account)).resolves.toStrictEqual({
+          onramp: { currencies: ["BRL"] },
+          offramp: { currencies: ["BRL"] },
+          status: "NOT_STARTED",
+        });
+        expect(fetchSpy).toHaveBeenCalledWith(accountUrl, expect.objectContaining({ method: "GET" }));
+      });
+
+      it("reads a user whose platform statuses are null", async () => {
+        mockReads(
+          { ...brazilian, platformStatus: { CRIPTO: null, WALLET: null } }, // cspell:ignore CRIPTO
+          mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })),
+        );
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          onramp: { currencies: ["BRL"] },
+          offramp: { currencies: ["BRL"] },
+          status: "NOT_STARTED",
+        });
+      });
+
+      it.each([
+        ["ONBOARDING", "ONBOARDING"],
+        ["INACTIVE", "CONTACT_SUPPORT"],
+        ["SUSPENDED", "CONTACT_SUPPORT"],
+      ])("answers a %s wallet with %s", async (wallet, provider) => {
+        const fetchSpy = mockReads(
+          { ...brazilian, platformStatus: { WALLET: wallet } },
+          mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })),
+        );
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          onramp: { currencies: ["BRL"] },
+          offramp: { currencies: ["BRL"] },
+          status: provider,
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).not.toHaveBeenCalledWith(limitsUrl, expect.anything());
+      });
+
+      it.each(["ACTIVE", "ONBOARDING"])(
+        "hides BRL when virtual accounts are not enabled, with a %s wallet",
+        async (wallet) => {
+          mockReads(
+            { ...brazilian, platformStatus: { WALLET: wallet } },
+            mockFetchError(
+              403,
+              JSON.stringify({
+                status: 403,
+                internalStatus: "PERMISSIONS",
+                message: "Company has no such permission.",
+              }),
+            ),
+          );
+
+          await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+            onramp: { currencies: [] },
+            offramp: { currencies: ["BRL"] },
+            status: "ACTIVE",
+          });
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([
+        ["PENDING", "ONBOARDING"],
+        ["FAILED", "CONTACT_SUPPORT"],
+        ["INACTIVE", "CONTACT_SUPPORT"],
+      ])("answers a %s pix account with %s", async (status, provider) => {
+        mockReads(
+          { ...brazilian, platformStatus: { WALLET: "ACTIVE" } },
+          mockFetchResponse({ address: "a1b2", status, externalId }),
+        );
+
+        await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+          onramp: { currencies: ["BRL"] },
+          offramp: { currencies: ["BRL"] },
+          status: provider,
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("answers an unknown pix account status with ONBOARDING", async () => {
+        mockReads(brazilian, mockFetchResponse({ address: "a1b2", status: "BLOCKED", externalId }));
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toMatchObject({ status: "ONBOARDING" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+          level: "warning",
+          fingerprint: ["{{ default }}", "virtual account", "BLOCKED"],
+          contexts: { manteca: { field: "virtual account", value: "BLOCKED" } },
+        });
+      });
+
+      it("answers a pix account without status with ONBOARDING", async () => {
+        mockReads(brazilian, mockFetchResponse({ address: "a1b2", externalId }));
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toMatchObject({ status: "ONBOARDING" });
+      });
+
+      it("returns ACTIVE with an active pix account and its limits", async () => {
+        const fetchSpy = mockReads(
+          brazilian,
+          mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId }),
+          mockLimitsResponse,
+        );
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toMatchObject({
+          onramp: { limits: { monthly: { symbol: mockLimitsResponse[0]?.asset } } },
+          status: "ACTIVE",
+        });
+        expect(fetchSpy).toHaveBeenCalledWith(limitsUrl, expect.objectContaining({ method: "GET" }));
+      });
+
+      it("reports a failed account read and keeps the ramp ACTIVE", async () => {
+        mockReads(brazilian, mockFetchError(503, "unavailable"));
+
+        await expect(manteca.getProvider(account, "BR")).resolves.toMatchObject({ status: "ACTIVE" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
       });
     });
 
@@ -1750,6 +2149,19 @@ describe("manteca utils", () => {
       const result = await manteca.getProvider(account, "AR");
 
       expect(result.status).toBe("NOT_AVAILABLE");
+    });
+
+    it("reads no account for an inactive brazilian", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockInactiveUser, exchange: "BRAZIL" }));
+
+      await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
     it("returns NOT_STARTED when user has pending required tasks", async () => {
@@ -1877,7 +2289,7 @@ describe("manteca utils", () => {
       const onboarding = { [name]: { required: true, status } };
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
 
-      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+      await expect(manteca.getProvider(account)).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
         offramp: { currencies: ["ARS"] },
         status: "NOT_STARTED",
@@ -1901,7 +2313,7 @@ describe("manteca utils", () => {
     ])("returns CONTACT_SUPPORT with an expired task onboarding cannot redo %s", async (_, onboarding) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
 
-      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+      await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
         offramp: { currencies: ["ARS"] },
         status: "CONTACT_SUPPORT",
@@ -2115,9 +2527,15 @@ describe("manteca utils", () => {
       ["brl", "BRAZIL", ["BRL"], ["BRL"]],
       ["cop", "COLOMBIA", [], ["COP"]],
     ] as const)("lists %s for offramp to an active user in its country", async (_, exchange, onramp, offramp) => {
-      vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange }))
-        .mockResolvedValueOnce(mockFetchResponse([]));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange }));
+      if (exchange === "BRAZIL") {
+        fetchSpy.mockResolvedValueOnce(
+          mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId: `${account.slice(2)}-BRL` }),
+        );
+      }
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse([]));
 
       const result = await manteca.getProvider(account, "AR");
 
@@ -2141,7 +2559,6 @@ describe("manteca utils", () => {
     });
 
     it.each([
-      ["BR", ["BRL"], ["BRL"]],
       ["CO", [], []],
       ["MX", [], []],
     ] as const)(
@@ -2163,6 +2580,41 @@ describe("manteca utils", () => {
         expect(captureException).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      ["offers BRL", mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })), ["BRL"]],
+      [
+        "hides BRL while virtual accounts are not enabled",
+        mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })),
+        [],
+      ],
+    ])("%s to a brazilian before onboarding", async (_, virtual, onramp) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(virtual);
+
+      await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+        onramp: { currencies: onramp },
+        offramp: { currencies: ["BRL"] },
+        status: "NOT_STARTED",
+      });
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe(`https://manteca.test/wallet/v1/accounts/${account.slice(2)}-BRL`);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("offers BRL to a brazilian before onboarding when the account read fails", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+        onramp: { currencies: ["BRL"] },
+        offramp: { currencies: ["BRL"] },
+        status: "NOT_STARTED",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
+    });
 
     it("returns NOT_AVAILABLE for unsupported chain id", async () => {
       chainMock.id = 1;
@@ -2284,9 +2736,128 @@ describe("manteca utils", () => {
     });
 
     it("returns early when user is already active", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockActiveUser));
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockActiveUser));
 
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["PENDING", "pending"],
+      [undefined, "pending"],
+      ["ACTIVE", undefined],
+    ])("assigns the virtual account of an active brazilian, %s answers %s", async (status, answer) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status }));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBe(answer);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/wallet/v1/user-actions/assign-virtual-account");
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        userAnyId: account.slice(2),
+        asset: "BRL",
+        externalId: `${account.slice(2)}-BRL`,
+      });
+    });
+
+    it.each(["FAILED", "INACTIVE"])("refuses an active brazilian whose virtual account is %s", async (status) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status }));
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("manteca user inactive");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("answers pending for an active brazilian whose wallet is not active yet", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "USER_STATUS" })));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+    });
+
+    it("answers pending without assigning while the wallet is onboarding", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL", platformStatus: { WALLET: "ONBOARDING" } }),
+        )
+        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining("assign-virtual-account"), expect.anything());
+    });
+
+    it("answers pending while the wallet is onboarding when the account read fails", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL", platformStatus: { WALLET: "ONBOARDING" } }),
+        )
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining("assign-virtual-account"), expect.anything());
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
+    });
+
+    it.each(["INACTIVE", "SUSPENDED"])("refuses onboarding of a %s wallet", async (wallet) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL", platformStatus: { WALLET: wallet } }),
+        )
+        .mockResolvedValueOnce(mockFetchError(404, JSON.stringify({ status: 404, internalStatus: "ACCOUNT_NF" })));
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("manteca user inactive");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["ONBOARDING", "INACTIVE"])("skips a %s wallet while virtual accounts are not enabled", async (wallet) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL", platformStatus: { WALLET: wallet } }),
+        )
+        .mockResolvedValueOnce(mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining("assign-virtual-account"), expect.anything());
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("activates an active brazilian while virtual accounts are not enabled", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchError(403, JSON.stringify({ status: 403, internalStatus: "PERMISSIONS" })));
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/wallet/v1/user-actions/assign-virtual-account");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails with an owner conflict of an active brazilian", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "OWNER_CONFLICT" })));
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("owner conflict");
+    });
+
+    it("fails when the virtual account of an active brazilian can't be assigned", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
     });
 
     it("throws when user is inactive", async () => {
@@ -2646,6 +3217,19 @@ describe("manteca utils", () => {
         level: "warning",
         fingerprint: ["{{ default }}", "manteca onboarding timeout"],
       });
+    });
+
+    it("assigns the virtual account of a new brazilian that comes back active", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchResponse({ user: { ...mockActiveUser, exchange: "BRAZIL" } }))
+        .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "USER_STATUS" })));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+      expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://manteca.test/wallet/v1/user-actions/assign-virtual-account");
     });
 
     it("continues when initiate times out and the read-back active user still owes its tasks", async () => {
