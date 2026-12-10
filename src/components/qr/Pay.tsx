@@ -243,6 +243,7 @@ export default function Pay() {
     data: lock,
     error: lockError,
     errorUpdatedAt: lockErrorAt,
+    failureReason: lockFailure,
     isFetching: locking,
     refetch: refresh,
   } = useQuery({
@@ -252,7 +253,8 @@ export default function Pay() {
     enabled: !!code,
     staleTime: Infinity,
     gcTime: 0,
-    retry: false,
+    retry: (count, error) => count < 14 && error instanceof APIError && error.text === "missing amount",
+    retryDelay: (count) => Math.min(3000 * 1.5 ** count, 15_000),
     refetchInterval: ({ state: { data, status } }) =>
       status === "success" && data?.code && focused && payment.isIdle
         ? Math.max(1, Date.parse(data.expireAt) - 30_000 - Date.now())
@@ -453,8 +455,18 @@ export default function Pay() {
     lockError instanceof APIError && lockError.text === "invalid order size" && quotes?.min && price
       ? money(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100)
       : undefined;
+  if (locking && lockFailure instanceof APIError && lockFailure.text === "missing amount") {
+    return (
+      <Status
+        variant="pending"
+        title={t("Waiting for the amount")}
+        description={t("Ask the cashier to enter the amount. This screen updates once they do.")}
+        onClose={close}
+      />
+    );
+  }
   if (lockError && !invalid && !pending) {
-    const transient = !(lockError instanceof APIError) || lockError.code >= 500;
+    const transient = !(lockError instanceof APIError) || lockError.code >= 500 || lockError.text === "missing amount";
     return (
       <Status
         variant="error"
@@ -473,11 +485,16 @@ export default function Pay() {
                   ? minimum
                     ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
                     : t("This QR code is for less than the minimum payment.")
-                  : lockError instanceof APIError && (lockError.text === "invalid pay" || lockError.text === "bad pay")
-                    ? t("This QR code isn't supported yet. Try another one.")
-                    : transient
-                      ? t("Try again in a moment")
-                      : t("Try scanning it again. If the problem persists, contact support.")
+                  : lockError instanceof APIError && lockError.text === "missing amount"
+                    ? t("The cashier hasn't entered the amount yet.")
+                    : lockError instanceof APIError && lockError.text === "expired pay"
+                      ? t("This QR code expired. Ask the merchant for a new one.")
+                      : lockError instanceof APIError &&
+                          (lockError.text === "invalid pay" || lockError.text === "bad pay")
+                        ? t("This QR code isn't supported yet. Try another one.")
+                        : transient
+                          ? t("Try again in a moment")
+                          : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
