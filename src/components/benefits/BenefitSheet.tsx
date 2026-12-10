@@ -1,14 +1,15 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { ExternalLink } from "../../generated/icons/ExternalLink";
 import { X } from "../../generated/icons/X";
 import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import IconButton from "../shared/IconButton";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
+import Image from "../shared/Image";
+import ModalSheet, { Scroll } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -44,19 +45,48 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
         <View position="absolute" top="s5" right="s5" zIndex={10}>
           <IconButton icon={X} size={25} color="uiNeutralSecondary" aria-label={t("Close")} onPress={onClose} />
         </View>
-        <ScrollView maxHeight="web:100vh">
+        <Scroll>
           <YStack gap="s3" paddingHorizontal="s5" paddingTop="s7">
             <YStack gap="s3" paddingBottom="s4">
-              <XStack alignItems="center" gap="s3">
-                <LogoComponent width={32} height={32} />
-                <Text emphasized title3>
-                  {t(benefit.partner)}
-                </Text>
-              </XStack>
-
-              <Text emphasized title>
+              {benefit.image ? (
+                <Image
+                  source={benefit.image}
+                  contentFit="contain"
+                  width="100%"
+                  aspectRatio={1}
+                  maxHeight="s14"
+                  alignSelf="center"
+                  role="img"
+                  aria-label={t(benefit.partner)}
+                />
+              ) : (
+                <XStack alignItems="center" gap="s3">
+                  <LogoComponent width={32} height={32} />
+                  <Text emphasized title3>
+                    {t(benefit.partner)}
+                  </Text>
+                </XStack>
+              )}
+              <Text emphasized title centered={!!benefit.image}>
                 {t(benefit.longTitle ?? benefit.title)}
               </Text>
+              {benefit.features && (
+                <YStack gap="s5" paddingTop="s4">
+                  {benefit.features.map(({ icon: Icon, title, description }) => (
+                    <XStack key={title} gap="s4">
+                      <Icon size={24} color="uiBrandSecondary" />
+                      <YStack flex={1} gap="s2">
+                        <Text emphasized headline>
+                          {t(title)}
+                        </Text>
+                        <Text footnote secondary>
+                          {t(description)}
+                        </Text>
+                      </YStack>
+                    </XStack>
+                  ))}
+                </YStack>
+              )}
               {benefit.descriptions && (
                 <YStack gap="s4">
                   {benefit.descriptions.map((description) => (
@@ -84,8 +114,7 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
               <ExternalLink size={20} color="interactiveOnBaseBrandDefault" />
             </Button>
           </YStack>
-          <Inset />
-        </ScrollView>
+        </Scroll>
       </SafeView>
     </ModalSheet>
   );

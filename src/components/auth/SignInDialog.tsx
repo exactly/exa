@@ -250,7 +250,7 @@ export default function SignInDialog({
   }
 }
 
-const businessOrigin = Object.keys(tenants).find((tenant) => {
+export const businessOrigin = Object.keys(tenants).find((tenant) => {
   const { hostname } = new URL(tenant);
   const id = domains[hostname] ?? hostname;
   return id === rpId || id.endsWith(`.${rpId}`);

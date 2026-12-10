@@ -16,6 +16,7 @@ import { BASE_PRODUCT_ID } from "@exactly/common/panda";
 
 import BenefitCard from "./BenefitCard";
 import BenefitSheet from "./BenefitSheet";
+import BusinessImage from "../../assets/images/business.webp";
 import ExaLogo from "../../assets/images/exa-logo.svg";
 import exaPromo from "../../assets/images/exa-promo.svg";
 import PaxLogo from "../../assets/images/pax.svg";
@@ -25,9 +26,14 @@ import BankAccountImage from "../../assets/images/us-eu-bank-account.webp";
 import VisaBaseImage from "../../assets/images/visa-base.webp";
 import VisaLogo from "../../assets/images/visa.svg";
 import VisaImage from "../../assets/images/visa.webp";
+import { Banknote } from "../../generated/icons/Banknote";
+import { CreditCard } from "../../generated/icons/CreditCard";
+import { Landmark } from "../../generated/icons/Landmark";
 import { isPromoActive } from "../../utils/promo";
 import { getRampProviders, origin } from "../../utils/server";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useKYC from "../../utils/useKYC";
+import { businessOrigin } from "../auth/SignInDialog";
 import AnimatedView from "../shared/AnimatedView";
 import Image from "../shared/Image";
 import Skeleton from "../shared/Skeleton";
@@ -84,6 +90,48 @@ const BENEFITS = [
     logo: ExaLogo,
     Background: () => <IllustrationBackground source={BankAccountImage} />,
     linkText: "Create account",
+  },
+  {
+    id: "business" as const,
+    partner: "Exa for Business",
+    title: "Financial tools for your company",
+    longTitle: "Financial services for your company",
+    logo: ExaLogo,
+    Background: () => (
+      <View style={StyleSheet.absoluteFill} backgroundColor="backgroundBrand">
+        <Image
+          source={BusinessImage}
+          contentFit="contain"
+          position="absolute"
+          top={0}
+          right={0}
+          bottom={0}
+          width="40%"
+        />
+      </View>
+    ),
+    linkText: "Learn more",
+    image: BusinessImage,
+    features: [
+      {
+        icon: Landmark,
+        title: "US bank account",
+        description: "Open a bank account for your company to send and receive USD.",
+      },
+      {
+        icon: CreditCard,
+        title: "Visa Corporate cards for your team",
+        description: "Spend worldwide anywhere Visa is accepted, with no spending limit.",
+      },
+      {
+        icon: Banknote,
+        title: "Fund it your way",
+        description: "Deposit from a bank account or bring your digital assets. Your money, your choice.",
+      },
+    ],
+    buttonText: "Create business account",
+    url: businessOrigin,
+    external: true,
   },
   {
     id: "stocks" as const,
@@ -149,6 +197,7 @@ export default function BenefitsSection({
   const router = useRouter();
   const reducedMotion = useReducedMotion();
   const { approved: isKYCApproved } = useKYC();
+  const isBusiness = useIsBusiness();
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const redirectURL = `${origin}/add-funds`;
   const { data: providers, isLoading } = useQuery({
@@ -160,6 +209,8 @@ export default function BenefitsSection({
   const bridge = providers?.bridge.status;
   const benefits = BENEFITS.filter(({ id }) => {
     switch (id) {
+      case "business":
+        return !isBusiness && !isBase && !!businessOrigin;
       case "exa":
         return isKYCApproved && isPromoActive() && !!onExaPress;
       case "accounts":
