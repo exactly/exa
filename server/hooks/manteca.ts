@@ -597,24 +597,85 @@ export default function hook({
             }),
           );
         }
-        if (!isOfframp || details.status !== "CANCELLED") return c.json({ code: "ok" }, 200);
-        const synthetic = await manteca.getRampSynthetic(details.id);
-        const stages = Object.values(synthetic.stages);
-        const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
-        const account = safeParse(Address, `0x${synthetic.userExternalId}`);
-        if (account.success) setUser({ id: account.output });
-        if (refunds.length === 0) {
-          if (stages.some(({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length)) {
-            captureEvent({ message: "MantecaOfframpWithoutRefund", level: "warning", contexts: { details } });
-          }
+        if (!isOfframp || (details.status !== "CANCELLED" && details.status !== "COMPLETED")) {
           return c.json({ code: "ok" }, 200);
         }
-        const usdc = refunds.filter(
-          ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
-        );
-        const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
-        captureEvent({ message: "MantecaOfframpRefund", level: amount > 0n ? "info" : "error", contexts: { details } });
-        if (amount <= 0n) return c.json({ code: "ok" }, 200);
+        const synthetic = await manteca.getRampSynthetic(details.id);
+        const stages = Object.values(synthetic.stages);
+        const account = safeParse(Address, `0x${synthetic.userExternalId}`);
+        if (account.success) setUser({ id: account.output });
+        const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
+        const fallbackEntity =
+          funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
+        const amounts = new Map<string | undefined, bigint>();
+        if (details.status === "COMPLETED") {
+          const deposits = stages.filter(({ stageType }) => stageType === "DEPOSIT");
+          const deposited = deposits.reduce(
+            (total, { detectedAmount }) => total + parseUnits(detectedAmount ?? "0", 18),
+            0n,
+          );
+          if (deposited <= 0n || deposits.some(({ detectedAmount }) => !detectedAmount)) {
+            captureEvent({ message: "MantecaOfframpDepositUnexpected", level: "error", contexts: { details } });
+            return c.json({ code: "ok" }, 200);
+          }
+          const ordered = stages.filter(({ stageType }) => stageType === "ORDER");
+          const sales = await Promise.all(
+            ordered
+              .filter((stage): stage is typeof stage & { orderId: string } => !!stage.orderId)
+              .map(({ orderId }) => manteca.getOrder(orderId).then((order) => ({ order }))),
+          );
+          const sold = sales.reduce((total, { order }) => total + parseUnits(order.filledAmount, 18), 0n);
+          if (
+            ordered.length === 0 ||
+            sales.length !== ordered.length ||
+            sold > deposited ||
+            new Set(sales.map(({ order }) => order.legalEntity ?? undefined)).size > 1 ||
+            sales.some(
+              ({ order }) =>
+                order.userNumberId !== synthetic.userNumberId ||
+                order.side !== "SELL" ||
+                order.asset !== "USDC" ||
+                parseUnits(order.filledAmount, 18) < 0n ||
+                order.status === "PENDING",
+            )
+          ) {
+            captureEvent({
+              message: "MantecaOfframpOrderUnexpected",
+              level: "error",
+              contexts: { details, orders: { orders: sales.map(({ order }) => order) } },
+            });
+            return c.json({ code: "ok" }, 200);
+          }
+          if (deposited === sold) return c.json({ code: "ok" }, 200);
+          captureEvent({
+            message: "MantecaOfframpLeftover",
+            level: "info",
+            contexts: { details, leftover: { deposited: formatUnits(deposited, 18), sold: formatUnits(sold, 18) } },
+          });
+          amounts.set(sales[0]?.order.legalEntity ?? fallbackEntity, deposited - sold);
+        } else {
+          const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
+          if (refunds.length === 0) {
+            if (stages.some(({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length)) {
+              captureEvent({ message: "MantecaOfframpWithoutRefund", level: "warning", contexts: { details } });
+            }
+            return c.json({ code: "ok" }, 200);
+          }
+          const usdc = refunds.filter(
+            ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
+          );
+          const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
+          captureEvent({
+            message: "MantecaOfframpRefund",
+            level: amount > 0n ? "info" : "error",
+            contexts: { details },
+          });
+          if (amount <= 0n) return c.json({ code: "ok" }, 200);
+          for (const { legalEntity, amountToRefund } of usdc) {
+            const entity = legalEntity ?? fallbackEntity;
+            amounts.set(entity, (amounts.get(entity) ?? 0n) + parseUnits(amountToRefund ?? "0", 18));
+          }
+        }
         if (
           !account.success ||
           !(await database.query.credentials.findFirst({
@@ -628,7 +689,6 @@ export default function hook({
           });
           return c.json({ code: "credential not found" }, 200);
         }
-        const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
         const depositId = funding?.depositIds?.[0];
         const deposit = depositId ? await manteca.getDeposit(depositId) : undefined;
         const network = safeParse(picklist(networks), deposit?.network);
@@ -639,13 +699,6 @@ export default function hook({
           });
           return c.json({ code: "ok" }, 200);
         }
-        const fallbackEntity =
-          funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
-        const amounts = new Map<string | undefined, bigint>();
-        for (const { legalEntity, amountToRefund } of usdc) {
-          const entity = legalEntity ?? fallbackEntity;
-          amounts.set(entity, (amounts.get(entity) ?? 0n) + parseUnits(amountToRefund ?? "0", 18));
-        }
         await Promise.all(
           [...amounts].map(([legalEntity, subtotal]) =>
             manteca.withdrawBalance(synthetic.userNumberId, "USDC", account.output, {
@@ -653,6 +706,7 @@ export default function hook({
               externalId: `${sweep.return}${synthetic.id}${legalEntity ? `-${legalEntity}` : ""}`,
               legalEntity,
               network: network.output,
+              ...(details.status === "COMPLETED" && { retry: false }),
             }),
           ),
         );
