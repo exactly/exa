@@ -175,7 +175,8 @@ const config = {
       }
     } else if (error instanceof Error && event.exception?.values?.at(-1)?.stacktrace?.frames?.some((f) => f.in_app)) {
       const origin = ["{{ error.type }}", "{{ stack.abs_path }}", "{{ stack.function }}"];
-      if (!event.fingerprint) event.fingerprint = [...origin, stableMessage(error.message)];
+      const message = event.exception.values.at(-1)?.value ?? error.message;
+      if (!event.fingerprint) event.fingerprint = [...origin, stableMessage(message)];
       else if (event.fingerprint[0] === "{{ default }}") event.fingerprint = [...origin, ...event.fingerprint.slice(1)];
     }
     const synthetic = event.exception?.values?.[0];
