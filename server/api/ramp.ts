@@ -7,9 +7,11 @@ import { resolver, validator as vValidator } from "hono-openapi/valibot";
 import {
   array,
   boolean,
+  check,
   decimal,
   is,
   literal,
+  maxLength,
   nonEmpty,
   object,
   optional,
@@ -60,6 +62,7 @@ import {
 import {
   classify,
   currencies,
+  currenciesOf,
   decodeNonceKey,
   encodeNonceKey,
   findOperation,
@@ -184,7 +187,7 @@ export default function route({
             provider: literal("manteca"),
           }),
           object({
-            currency: picklist(payCurrencies),
+            currency: payCurrencies,
             direction: literal("pay"),
             provider: literal("manteca"),
           }),
@@ -257,12 +260,19 @@ export default function route({
         switch (query.provider) {
           case "manteca": {
             if (query.direction === "pay") {
-              const [quote, min] = await Promise.all([
-                manteca.getQuote(`USDC_${query.currency}`),
-                manteca.getMinimum(),
-              ]);
-              if (!quote) return c.json({ code: "no quote" }, 503);
-              return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+              try {
+                const [quote, min] = await Promise.all([
+                  manteca.getQuote(`USDC_${query.currency}`),
+                  manteca.getMinimum(),
+                ]);
+                if (!quote) return c.json({ code: "no quote" }, 503);
+                return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+              } catch (error) {
+                if (error instanceof Error && error.message === "not supported currency") {
+                  return c.json({ code: error.message }, 400);
+                }
+                throw error;
+              }
             }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: "not started" }, 400);
@@ -633,7 +643,7 @@ export default function route({
       describeRoute({
         summary: "Get pay availability",
         description: `
-Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies the server settles whose country has pay live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them.
+Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -672,10 +682,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
         const countries = live.value;
         const personaAccount = account.value;
         const documents = personaAccount?.attributes.fields.documents.value ?? [];
-        const payable = payCurrencies.filter((currency) => {
-          const country = payCountry(currency);
-          return countries.includes(country) && !!payDocument(documents, country);
-        });
+        const payable = currenciesOf(countries).filter((currency) => !!payDocument(documents, payCountry(currency)));
         const country = c.req.valid("header")?.["time-zone"];
         return c.json(
           {
@@ -692,9 +699,9 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. When manteca rejects the sender for another reason, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. When manteca rejects the sender for another reason, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`not supported currency\`.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
@@ -714,9 +721,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             description: "Destination without amount",
             content: {
               "application/json": {
-                schema: resolver(object({ recipient: optional(string()), asset: picklist(payCurrencies) }), {
-                  errorMode: "ignore",
-                }),
+                schema: resolver(
+                  object({ recipient: optional(string()), asset: payCurrencies, price: optional(string()) }),
+                  { errorMode: "ignore" },
+                ),
               },
             },
           },
@@ -739,6 +747,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "not supported currency",
                       "payer rejected",
                     ]),
+                    asset: optional(payCurrencies),
                   }),
                   { errorMode: "ignore" },
                 ),
@@ -761,7 +770,14 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
       }),
       vValidator(
         "json",
-        object({ pay: string(), amount: optional(pipe(string(), nonEmpty())) }),
+        object({
+          pay: pipe(
+            string(),
+            maxLength(512),
+            check((value) => value.isWellFormed()),
+          ),
+          amount: optional(pipe(string(), nonEmpty())),
+        }),
         validatorHook({ code: "bad pay" }),
       ),
       vValidator("header", PayHeaders, validatorHook({ code: "bad pay" })),
@@ -777,15 +793,13 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
 
         const country = c.req.valid("header")?.["time-zone"] ?? "AR";
-        if (!payCurrencies.some((currency) => payCountry(currency) === country)) {
-          return c.json({ code: "not available" }, 400);
-        }
+        if (!country) return c.json({ code: "not available" }, 400);
         const [personaAccount, countries] = await Promise.all([
           getBasicAccount(credentialId),
           manteca.getPayCountries(),
         ]);
-        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
         if (!countries.includes(country)) return c.json({ code: "not available" }, 400);
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
         const documents = personaAccount.attributes.fields.documents.value;
         const document = payDocument(documents, country);
         if (!document) return c.json({ code: "no document" }, 400);
@@ -837,7 +851,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           if (locked.status === "rejected") throw locked.reason;
           let lock = locked.value;
           const asset = lock.paymentAsset;
-          if (!is(picklist(payCurrencies), asset)) {
+          if (!is(payCurrencies, asset)) {
             return c.json({ code: "not supported currency" }, 400);
           }
           const currencyCountry = payCountry(asset);
@@ -849,13 +863,13 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           );
           if (!payDocument(sent, country, currencyCountry)) {
             const both = payDocument(documents, country, currencyCountry);
-            if (!both) return c.json({ code: "no document" }, 400);
+            if (!both) return c.json({ code: "no document", asset }, 400);
             getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
             sender = both;
             lock = await lockWith(sender);
             if (lock.paymentAsset !== asset) throw new Error("lock currency changed");
           }
-          if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset }, 206);
+          if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset, price: lock.paymentPrice }, 206);
           if (!lock.sender) throw new Error("lock without sender");
           if (!isSender(sender, lock.sender)) {
             getActiveSpan()?.setAttributes({ "pay.rejection": "SENDER_MISMATCH" });
@@ -925,6 +939,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             (error.message === "invalid amount" ||
               error.message === "invalid pay" ||
               error.message === "no document" ||
+              error.message === "not supported currency" ||
               error.message === "payer rejected")
           ) {
             if (error.message === "no document") captureException(new Error("payer blocked"), { level: "warning" });
@@ -1004,15 +1019,15 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           if (refund) {
             return c.json({ status: refundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
           }
-          const check = await pay.getJob(userOpHash);
-          if (!check && !synthetic) {
+          const job = await pay.getJob(userOpHash);
+          if (!job && !synthetic) {
             return (await publicClient
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then(({ timestamp }) => inWindow(Date.now(), Number(timestamp))))
               ? c.json({ code: "payment not executed" }, 404)
               : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
           }
-          const automatic = refunding(check);
+          const automatic = refunding(job);
           if (synthetic && automatic === "none") {
             return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
           }
@@ -1172,7 +1187,7 @@ const PayHeaders = optional(
   }),
 );
 
-const PayAvailability = object({ available: boolean(), currencies: array(picklist(payCurrencies)) });
+const PayAvailability = object({ available: boolean(), currencies: array(payCurrencies) });
 
 const PayLock = object({
   code: string(),
@@ -1181,7 +1196,7 @@ const PayLock = object({
   expireAt: string(),
   recipient: optional(string()),
   receiver: Address,
-  asset: picklist(payCurrencies),
+  asset: payCurrencies,
   assetAmount: string(),
 });
 
