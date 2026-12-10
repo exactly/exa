@@ -8047,6 +8047,17 @@ async function payOnchain(
 
 const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
 async function list(credentialId: string) {
+  const block = await anvilClient.getBlockNumber({ cacheTime: 0 });
+  await vi.waitFor(
+    async () => {
+      const status = (await fetch("http://localhost:42069/status").then((response) => response.json())) as Record<
+        string,
+        { block: { number: number } }
+      >;
+      expect(status[chain.name]?.block.number).toBeGreaterThanOrEqual(Number(block));
+    },
+    { timeout: 30_000 },
+  );
   const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
     { query: { include: ["pay", "sent"] } },
     { headers: { "test-credential-id": credentialId } },
@@ -8597,10 +8608,17 @@ async function factoryEmitters() {
   );
   const managers = await Promise.all(
     plugins.map((address) =>
-      publicClient.readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" }),
+      publicClient
+        .readContract({ address, abi: exaPluginAbi, functionName: "proposalManager" })
+        .catch((error: unknown) => {
+          if (error instanceof ContractFunctionExecutionError && error.cause instanceof ContractFunctionRevertedError) {
+            return;
+          }
+          throw error;
+        }),
     ),
   );
-  return { plugins, managers };
+  return { plugins, managers: managers.filter((manager) => manager !== undefined) };
 }
 
 function spyZadd() {
