@@ -82,6 +82,7 @@ import {
 import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
+import { display, format } from "../../utils/precision";
 import { useFeed } from "../../utils/prices";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -92,6 +93,7 @@ import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
+import useReserve from "../../utils/useReserve";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -121,6 +123,7 @@ export type Swap = {
   tokenSelectionType: "from" | "to";
   tool: string;
   toToken?: { external: boolean; token: Token };
+  whole: boolean;
 };
 
 export const defaultSwap: Swap = {
@@ -128,6 +131,7 @@ export const defaultSwap: Swap = {
   toToken: undefined,
   fromAmount: 0n,
   toAmount: 0n,
+  whole: false,
   denied: [],
   tokenSelectionType: "to",
   enableSimulations: true,
@@ -202,6 +206,7 @@ export default function Swaps() {
       toToken,
       fromAmount: inputFromAmount,
       toAmount: inputToAmount,
+      whole,
       denied,
       tokenSelectionType,
       enableSimulations,
@@ -410,10 +415,12 @@ export default function Swaps() {
     payableTokens.length === 0;
 
   const handleTokenSelect = (selected: Token, external = isExternal(selected.chainId, selected.address)) => {
+    const receiving = tokenSelectionType === "to" && !sameToken(selected, fromToken?.token);
     updateSwap((old) => ({
       ...old,
-      fromAmount: tokenSelectionType === "to" && !sameToken(selected, fromToken?.token) ? fromAmount : 0n,
+      fromAmount: receiving ? old.fromAmount : 0n,
       toAmount: 0n,
+      whole: receiving && old.whole,
       denied: [],
       fromToken:
         tokenSelectionType === "from"
@@ -447,14 +454,35 @@ export default function Swaps() {
     }));
   }
 
+  const available = getBalance(fromToken);
+  const {
+    amount: fromAmount,
+    reserve,
+    reserved: gasReserve,
+    reset,
+  } = useReserve(
+    fromToken?.token,
+    available,
+    inputFromAmount,
+    whole,
+    `${fromChain}:${fromToken?.token.address}:${fromToken?.external}:${toChain}:${toToken?.token.address}`,
+  );
+
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
   const handleAmountChange = (value: bigint) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    updateSwap((old) => (old.whole ? { ...old, fromAmount: value, whole: false, denied: [] } : old));
     debounceRef.current = setTimeout(() => {
       if (!fromToken) return;
-      updateSwap((old) => ({ ...old, fromAmount: value, denied: [] }));
+      updateSwap((old) => ({ ...old, fromAmount: value, whole: false, denied: [] }));
     }, 400);
   };
+  function maximize() {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setAcknowledged(false);
+    reset();
+    updateSwap((old) => ({ ...old, fromAmount: available, whole: available > 0n, denied: [] }));
+  }
 
   useEffect(() => {
     return () => {
@@ -471,7 +499,7 @@ export default function Swaps() {
     isFetching: isRouteFetching,
     isLoading: isRouteLoading,
   } = useQuery({
-    queryKey: ["lifi", "route", account, fromChain, fromToken, toChain, toToken, crossChain, inputFromAmount, denied],
+    queryKey: ["lifi", "route", account, fromChain, fromToken, toChain, toToken, crossChain, fromAmount, denied],
     queryFn: async () => {
       if (!account || !fromToken || !toToken) throw new Error("implementation error");
       const fromTokenAddress = parse(Address, fromToken.token.address);
@@ -483,7 +511,7 @@ export default function Swaps() {
           toChainId: toChain,
           fromTokenAddress,
           toTokenAddress,
-          fromAmount: inputFromAmount,
+          fromAmount,
           fromAddress: account,
           toAddress: account,
           nativeless: !fromToken.external, // cspell:ignore nativeless
@@ -498,7 +526,7 @@ export default function Swaps() {
         throw error;
       }
     },
-    enabled: enableSimulations && !tokenModalOpen && !!account && !!fromToken && !!toToken && !!inputFromAmount,
+    enabled: enableSimulations && !tokenModalOpen && !!account && !!fromToken && !!toToken && !!fromAmount,
     refetchInterval: ({ state }) => (state.error && classify(state.error) !== "quote" ? false : 20_000),
     retry: false,
     staleTime: 10_000,
@@ -516,7 +544,6 @@ export default function Swaps() {
   }, [routeUpdatedAt]);
   const quoteExpired = !!route && now >= routeUpdatedAt + quoteValidity;
 
-  const fromAmount = inputFromAmount;
   const toAmount = route?.toAmount ?? inputToAmount;
   const tool = route?.tool ?? "";
 
@@ -528,10 +555,7 @@ export default function Swaps() {
     (side, index) => !!side && !feeds.includes(undefined) && !feeds[index]?.stablecoin,
   );
 
-  const isInsufficientBalance = useMemo(() => {
-    if (!fromToken) return false;
-    return fromAmount > getBalance(fromToken);
-  }, [fromToken, fromAmount, getBalance]);
+  const isInsufficientBalance = !!fromToken && fromAmount > available;
 
   const neutralAsset = useMemo(() => {
     const { success, output } = safeParse(
@@ -792,6 +816,14 @@ export default function Swaps() {
       ? Number(formatUnits(networkCost, nativeToken.decimals)) * Number(nativeToken.priceUSD)
       : undefined;
   const deficit = estimate?.shortfall;
+  const reducible =
+    !!deficit &&
+    !!fromToken?.external &&
+    (deficit.native
+      ? fromToken.token.address === zeroAddress
+      : deficit.token.address.toLowerCase() === fromToken.token.address.toLowerCase()) &&
+    deficit.amount < available;
+  if (reducible) reserve(deficit.amount);
   const insufficientGas = !!deficit;
   const severe = (!!failure && failure !== "account") || insufficientGas;
   const { sendCalls, ownerSent } = useSend(fromChain, { spend: routed ? routedSwap?.spend : proposalSpend });
@@ -857,7 +889,7 @@ export default function Swaps() {
       for (const id of new Set([fromChain, toChain])) {
         queryClient.invalidateQueries({ queryKey: networkOptions(account, id).queryKey }).catch(reportError);
       }
-      updateSwap((old) => ({ ...old, fromAmount: 0n, toAmount: 0n }));
+      updateSwap((old) => ({ ...old, fromAmount: 0n, toAmount: 0n, whole: false }));
     },
     onSettled() {
       queryClient.removeQueries({ queryKey: ["lifi", "route"] });
@@ -923,16 +955,19 @@ export default function Swaps() {
           ? "You need ~{{amount}} {{symbol}} on {{network}} for network fees."
           : "Keep ~{{amount}} {{symbol}} for network fees.",
         {
-          amount: Number(formatUnits(deficit.amount, deficit.token.decimals)).toLocaleString(language, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: deficit.token.decimals,
-            useGrouping: false,
-          }),
+          amount: format(deficit.amount, deficit.token, language),
           symbol: deficit.token.symbol,
           network: fromNetworkName ?? String(fromChain),
         },
       )
     : undefined;
+  const kept =
+    gasReserve > 0n && fromToken
+      ? t("MAX keeps ~{{amount}} {{symbol}} for network fees.", {
+          amount: display(gasReserve, fromToken.token.decimals, language),
+          symbol: fromToken.token.symbol,
+        })
+      : undefined;
 
   const showWarning = !failure && fromToken && !fromToken.external && fromAmount > 0n && (caution || danger);
   const disabled =
@@ -1204,6 +1239,7 @@ export default function Swaps() {
                                       ...old,
                                       fromAmount: 0n,
                                       toAmount: 0n,
+                                      whole: false,
                                       denied: [],
                                       fromToken: old.toToken,
                                       toToken: old.fromToken,
@@ -1232,6 +1268,7 @@ export default function Swaps() {
                               isLoading={isLifiLoading || !tokenData || isRouteLoading}
                               isActive={paying}
                               isDanger={paying && showWarning}
+                              max={paying && whole}
                               onTokenSelect={() => {
                                 updateSwap((old) => ({ ...old, tokenSelectionType: type, tokenModalOpen: true }));
                                 setAcknowledged(false);
@@ -1247,14 +1284,7 @@ export default function Swaps() {
                                     }
                                   : undefined
                               }
-                              onUseMax={
-                                paying
-                                  ? (value: bigint) => {
-                                      handleAmountChange(value);
-                                      setAcknowledged(false);
-                                    }
-                                  : undefined
-                              }
+                              onUseMax={paying ? maximize : undefined}
                               usdValue={quotedUSD(route?.estimate, type)}
                             />
                           </React.Fragment>
@@ -1324,7 +1354,7 @@ export default function Swaps() {
               </View>
             </ScrollView>
             <YStack padding="s4" gap="s3">
-              {(!!failure || insufficientGas || rerouting || transient) && (
+              {(!!failure || insufficientGas || rerouting || transient || !!kept) && (
                 <XStack
                   gap="s4"
                   alignItems="center"
@@ -1356,8 +1386,20 @@ export default function Swaps() {
                                 ? t("Your balance changed. Check the amount and try again.")
                                 : failure
                                   ? t("We can’t get a quote right now. Try again in a moment.")
-                                  : (shortfall ?? (rerouting ? t("Trying another route...") : t("Retrying quote...")))}
+                                  : (shortfall ??
+                                    (rerouting
+                                      ? t("Trying another route...")
+                                      : transient
+                                        ? t("Retrying quote...")
+                                        : kept))}
                   </Text>
+                  {!failure && reducible && !gasReserve && (
+                    <View role="button" cursor="pointer" hitSlop={16} onPress={maximize}>
+                      <Text caption2 emphasized color="uiErrorSecondary">
+                        {t("Use max")}
+                      </Text>
+                    </View>
+                  )}
                 </XStack>
               )}
               {impact >= 0.02 && (

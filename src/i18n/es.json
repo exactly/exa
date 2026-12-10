@@ -549,6 +549,7 @@
   "Market capitalization": "Capitalización de mercado",
   "Max slippage": "Deslizamiento máximo",
   "Max": "Máx",
+  "MAX keeps ~{{amount}} {{symbol}} for network fees.": "MÁX reserva ~{{amount}} {{symbol}} para comisiones de red.",
   "MAX": "MÁX",
   "Maximum amount selected.": "Monto máximo seleccionado.",
   "Merchant": "Comercio",

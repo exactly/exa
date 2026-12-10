@@ -39,6 +39,8 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Clock } from "../../generated/icons/Clock";
+import { Info } from "../../generated/icons/Info";
+import { OctagonX } from "../../generated/icons/OctagonX";
 import { Repeat } from "../../generated/icons/Repeat";
 import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
@@ -62,6 +64,7 @@ import {
 import networkOptions from "../../utils/networkOptions";
 import openBrowser from "../../utils/openBrowser";
 import parseAmount from "../../utils/parseAmount";
+import { display, format } from "../../utils/precision";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
@@ -69,6 +72,7 @@ import useAllowlists from "../../utils/useAllowlists";
 import useDeployments from "../../utils/useDeployments";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
+import useReserve from "../../utils/useReserve";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
@@ -118,7 +122,7 @@ export default function Bridge() {
     return { chain: chainId, address: params.sourceToken.toLowerCase() };
   });
   const [selectedDestination, setSelectedDestination] = useState<{ address: string; chain: number; source: string }>();
-  const [sourceAmount, setSourceAmount] = useState(0n);
+  const [requested, setRequested] = useState({ amount: 0n, whole: false });
 
   const [bridgeStatus, setBridgeStatus] = useState<string | undefined>();
   const [refreshed, setRefreshed] = useState<string>();
@@ -256,9 +260,9 @@ export default function Bridge() {
     if (group && asset) return { chain: group.chain.id, address: asset.token.address };
   }, [assetGroups, selectedSource, bridge?.defaultChainId, bridge?.defaultTokenAddress]);
 
-  function changeAmount(value: bigint) {
+  function changeAmount(amount: bigint, all = false) {
     if (source) setSelectedSource({ chain: source.chain, address: source.address.toLowerCase() });
-    setSourceAmount(value);
+    setRequested({ amount, whole: all && amount > 0n });
   }
 
   const selectedGroup = assetGroups.find((group) => group.chain.id === source?.chain);
@@ -266,7 +270,6 @@ export default function Bridge() {
 
   const sourceToken = selectedAsset?.token;
   const sourceBalance = selectedAsset?.balance ?? 0n;
-
   const { deployedChains, pendingChains, deployableChains } = useDeployments(account, remotes);
   const collateralAssets = useMemo(
     () =>
@@ -372,7 +375,18 @@ export default function Bridge() {
 
   const destinationToken = destinationTokens.find((token) => token.address === effectiveDestination?.address);
   const receiveToken = isTransfer ? sourceToken : destinationToken;
-  const quoteInputs = `${source?.chain}:${sourceToken?.address}:${destinationChainId}:${destinationToken?.address}:${sourceAmount}`;
+  const pair = `${source?.chain}:${sourceToken?.address}:${destinationChainId}:${destinationToken?.address}`;
+  const {
+    amount: sourceAmount,
+    reserve,
+    reserved: gasReserve,
+    reset,
+  } = useReserve(sourceToken, sourceBalance, requested.amount, requested.whole, pair);
+  function maximize(amount: bigint) {
+    reset();
+    changeAmount(amount, true);
+  }
+  const quoteInputs = `${pair}:${sourceAmount}`;
   const destinationMarketSymbol = receiveToken?.symbol === "WETH" ? "ETH" : receiveToken?.symbol;
   const destinationBalance = receiveToken
     ? destinationChainId === chain.id
@@ -634,17 +648,19 @@ export default function Bridge() {
               }
             : undefined;
 
+  const reducible =
+    insufficientBalance &&
+    !!fee &&
+    fee.token.address.toLowerCase() === source?.address.toLowerCase() &&
+    fee.reserve < sourceBalance;
+  if (reducible) reserve(fee.reserve);
   const feeMessage = fee
     ? t(
         fee.chain
           ? "Add ~{{amount}} {{symbol}} on {{chain}} for network fees."
           : "Keep ~{{amount}} {{symbol}} for network fees.",
         {
-          amount: Number(formatUnits(fee.reserve, fee.token.decimals)).toLocaleString(language, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: fee.token.decimals,
-            useGrouping: false,
-          }),
+          amount: format(fee.reserve, fee.token, language),
           symbol: fee.token.symbol,
           chain: fee.chain,
         },
@@ -928,7 +944,7 @@ export default function Bridge() {
         usdValue={`$${usdValue.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
         onClose={() => {
           if (status !== "pending") {
-            setSourceAmount(0n);
+            setRequested({ amount: 0n, whole: false });
             setBridgePreview(undefined);
             resetBridgeMutation();
             resetTransferMutation();
@@ -1025,11 +1041,12 @@ export default function Bridge() {
                   balance={sourceBalance}
                   isLoading={isSourcesPending}
                   isActive
+                  max={requested.whole}
                   onTokenSelect={() => {
                     if (assetGroups.length > 0) setAssetSheetOpen(true);
                   }}
                   onChange={changeAmount}
-                  onUseMax={changeAmount}
+                  onUseMax={maximize}
                 />
               )}
               {!isTransfer && !isSourcesPending && assetGroups.length > 0 && destinationTokens.length === 0 && (
@@ -1045,11 +1062,6 @@ export default function Bridge() {
                     {t("Something went wrong. Please try again.")}
                   </Text>
                 </View>
-              )}
-              {insufficientBalance && !isCapabilitiesLoading && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {feeMessage}
-                </Text>
               )}
               {receiveToken && (
                 <YStack
@@ -1284,6 +1296,55 @@ export default function Bridge() {
                 </Text>
               </View>
             )}
+            {insufficientBalance && !isCapabilitiesLoading ? (
+              <XStack
+                gap="s4"
+                alignItems="center"
+                backgroundColor="interactiveBaseErrorSoftDefault"
+                borderRadius="r3"
+                paddingHorizontal="s4"
+                paddingVertical="s3"
+              >
+                <OctagonX size={16} color="uiErrorSecondary" />
+                <Text caption2 color="uiErrorSecondary" flex={1}>
+                  {feeMessage}
+                </Text>
+                {reducible && !gasReserve && (
+                  <View
+                    role="button"
+                    cursor="pointer"
+                    hitSlop={16}
+                    onPress={() => {
+                      maximize(sourceBalance);
+                    }}
+                  >
+                    <Text caption2 emphasized color="uiErrorSecondary">
+                      {t("Use max")}
+                    </Text>
+                  </View>
+                )}
+              </XStack>
+            ) : (
+              gasReserve > 0n &&
+              sourceToken && (
+                <XStack
+                  gap="s4"
+                  alignItems="center"
+                  backgroundColor="interactiveBaseInformationSoftDefault"
+                  borderRadius="r3"
+                  paddingHorizontal="s4"
+                  paddingVertical="s3"
+                >
+                  <Info size={16} color="uiInfoSecondary" />
+                  <Text caption2 color="uiInfoSecondary" flex={1}>
+                    {t("MAX keeps ~{{amount}} {{symbol}} for network fees.", {
+                      amount: display(gasReserve, sourceToken.decimals, language),
+                      symbol: sourceToken.symbol,
+                    })}
+                  </Text>
+                </XStack>
+              )
+            )}
             <Button
               primary
               width="100%"
@@ -1338,7 +1399,7 @@ export default function Bridge() {
               setAssetMatch({ chainId, destination, token });
               return;
             }
-            setSourceAmount(0n);
+            setRequested({ amount: 0n, whole: false });
             setSelectedSource({ chain: chainId, address: token.address.toLowerCase() });
           }}
         />
@@ -1351,7 +1412,7 @@ export default function Bridge() {
           onClose={() => setAssetMatch(undefined)}
           onConfirm={() => {
             if (!assetMatch) return;
-            setSourceAmount(0n);
+            setRequested({ amount: 0n, whole: false });
             setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
             setSelectedDestination({
               address: assetMatch.destination.address,

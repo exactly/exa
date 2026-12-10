@@ -11,6 +11,7 @@ import { formatUnits } from "viem";
 import { WAD } from "@exactly/lib";
 
 import parseAmount from "../../utils/parseAmount";
+import precision, { trim } from "../../utils/precision";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import Skeleton from "../shared/Skeleton";
@@ -29,6 +30,7 @@ export default function TokenInput({
   isLoading = false,
   isActive,
   isDanger,
+  max,
   onTokenSelect,
   onFocus,
   onChange,
@@ -42,6 +44,7 @@ export default function TokenInput({
   isDanger?: boolean;
   isLoading?: boolean;
   label: string;
+  max?: boolean;
   onChange?: (amount: bigint) => void;
   onFocus?: () => void;
   onTokenSelect: () => void;
@@ -62,8 +65,7 @@ export default function TokenInput({
     (amount && token ? Number(formatUnits((amount * parseAmount(token.priceUSD, 18)) / WAD, token.decimals)) : 0);
   const balanceUSD =
     token && balance ? Number(formatUnits((balance * parseAmount(token.priceUSD, 18)) / WAD, token.decimals)) : 0;
-  const price = token ? Number(token.priceUSD) : 0;
-  const significantDecimals = price > 0 ? Math.min(8, Math.ceil(Math.log10(Math.max(1, price))) + 2) : 8;
+  const significantDecimals = precision(token);
   const balanceAmount = token
     ? Number(formatUnits(balance, token.decimals)).toLocaleString(language, {
         maximumFractionDigits: significantDecimals,
@@ -84,7 +86,7 @@ export default function TokenInput({
 
   const useMax = useCallback(() => {
     if (!token) return;
-    setFieldValue("amountInput", formatUnits(balance, token.decimals));
+    setFieldValue("amountInput", formatUnits(trim(balance, token.decimals), token.decimals));
     onChange?.(balance);
     onUseMax?.(balance);
   }, [balance, onChange, onUseMax, setFieldValue, token]);
@@ -173,7 +175,7 @@ export default function TokenInput({
               {({ state: { value } }) => (
                 <View width="100%">
                   <AmountInput
-                    value={value}
+                    value={max && token ? formatUnits(trim(amount, token.decimals), token.decimals) : value}
                     decimals={token?.decimals ?? 18}
                     onChangeText={handleAmountChange}
                     onFocus={onFocus}

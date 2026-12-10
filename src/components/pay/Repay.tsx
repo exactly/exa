@@ -8,13 +8,7 @@ import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { digits, nonEmpty, parse, pipe, safeParse, string, transform } from "valibot";
-import {
-  ContractFunctionExecutionError,
-  ContractFunctionRevertedError,
-  encodeFunctionData,
-  erc20Abi,
-  formatUnits,
-} from "viem";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeFunctionData, erc20Abi } from "viem";
 import { useBytecode, useReadContract, useSendCalls } from "wagmi";
 
 import { alchemyChains } from "@exactly/common/generated/chain";
@@ -37,6 +31,7 @@ import { estimateCalls } from "../../utils/accountClient";
 import { balancesOptions, getRoute, getRouteFrom, quoteValidity } from "../../utils/lifi";
 import { network } from "../../utils/networkOptions";
 import paidFee from "../../utils/paidFee";
+import { format } from "../../utils/precision";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
@@ -361,11 +356,7 @@ export default function Repay() {
           ? "You need ~{{amount}} {{symbol}} on {{network}} for network fees."
           : "Keep ~{{amount}} {{symbol}} for network fees.",
         {
-          amount: Number(formatUnits(deficit.amount, deficit.token.decimals)).toLocaleString(language, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: deficit.token.decimals,
-            useGrouping: false,
-          }),
+          amount: format(deficit.amount, deficit.token, language),
           symbol: deficit.token.symbol,
           network: alchemyChains.get(chainId)?.name ?? String(chainId),
         },

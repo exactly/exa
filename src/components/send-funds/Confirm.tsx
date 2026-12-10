@@ -62,6 +62,7 @@ import {
 } from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
+import { format } from "../../utils/precision";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
@@ -884,11 +885,7 @@ export default function Confirm() {
           ? "You need ~{{amount}} {{symbol}} on {{network}} for network fees."
           : "Keep ~{{amount}} {{symbol}} for network fees.",
         {
-          amount: Number(formatUnits(deficit.amount, deficit.token.decimals)).toLocaleString(language, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: deficit.token.decimals,
-            useGrouping: false,
-          }),
+          amount: format(deficit.amount, deficit.token, language),
           symbol: deficit.token.symbol,
           network: payNetwork?.name ?? String(payChain),
         },
