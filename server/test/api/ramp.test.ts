@@ -2873,6 +2873,10 @@ describe("ramp api", () => {
 
       describe("without time zone", () => {
         it("locks with the persona dni as sender", async () => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan)
+            .mockReturnValueOnce({ setAttributes } as unknown as Span)
+            .mockReturnValueOnce({ setAttributes } as unknown as Span);
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
           const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
           vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
@@ -2898,6 +2902,16 @@ describe("ramp api", () => {
             paymentDestination: "qr3",
             against: "USDC",
             sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          });
+          expect(setAttributes).toHaveBeenCalledTimes(2);
+          expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+          expect(setAttributes).toHaveBeenNthCalledWith(2, {
+            "pay.code": code,
+            "pay.asset": "ARS",
+            "pay.amount": "1706.37",
+            "pay.price": "696.70000000",
+            "pay.usdc": "2.44921774",
+            "pay.expiry": lock.expireAt,
           });
           expect(captureException).not.toHaveBeenCalled();
         });
