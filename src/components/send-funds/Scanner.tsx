@@ -16,6 +16,7 @@ import { BoxSelect } from "../../generated/icons/BoxSelect";
 import { Flashlight } from "../../generated/icons/Flashlight";
 import { FlashlightOff } from "../../generated/icons/FlashlightOff";
 import { SwitchCamera } from "../../generated/icons/SwitchCamera";
+import { X } from "../../generated/icons/X";
 import reportError from "../../utils/reportError";
 import useInsets from "../../utils/useInsets";
 import zxing from "../../utils/zxing";
@@ -272,6 +273,32 @@ export default function Scanner({
         />
       </View>
     </View>
+  );
+}
+
+export function ScanError({ children }: { children: string }) {
+  return (
+    <XStack
+      role="alert"
+      alignSelf="stretch"
+      alignItems="center"
+      gap="s3"
+      marginHorizontal="s5"
+      paddingVertical="s4_5"
+      paddingLeft="s3"
+      paddingRight="s8"
+      borderRadius="r_0"
+      backgroundColor="grayscaleLight2"
+      shadowColor="grayscaleLight6"
+      shadowOpacity={0.6}
+      shadowRadius="s4_5"
+      shadowOffset={{ width: 0, height: 6 }}
+    >
+      <X size={getTokens().iconSize.xl.val} color="uiErrorSecondary" strokeWidth={getTokens().iconStroke.xxl.val} />
+      <Text caption flex={1} color="grayscaleLight12">
+        {children}
+      </Text>
+    </XStack>
   );
 }
 

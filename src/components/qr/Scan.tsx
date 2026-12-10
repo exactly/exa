@@ -9,9 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import RateSheet, { availabilityOptions, flag } from "./RateSheet";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
-import { X } from "../../generated/icons/X";
 import scannedReceiver from "../../utils/scannedReceiver";
-import Scanner from "../send-funds/Scanner";
+import Scanner, { ScanError } from "../send-funds/Scanner";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
@@ -53,33 +52,7 @@ export default function Scan() {
         }}
       >
         <YStack alignItems="center" gap="s4">
-          {invalid && (
-            <XStack
-              role="alert"
-              alignSelf="stretch"
-              alignItems="center"
-              gap="s3"
-              marginHorizontal="s5"
-              paddingVertical="s4_5"
-              paddingLeft="s3"
-              paddingRight="s8"
-              borderRadius="r_0"
-              backgroundColor="grayscaleLight2"
-              shadowColor="grayscaleLight6"
-              shadowOpacity={0.6}
-              shadowRadius="s4_5"
-              shadowOffset={{ width: 0, height: 6 }}
-            >
-              <X
-                size={getTokens().iconSize.xl.val}
-                color="uiErrorSecondary"
-                strokeWidth={getTokens().iconStroke.xxl.val}
-              />
-              <Text caption flex={1} color="grayscaleLight12">
-                {t("This QR code isn't supported yet. Try another one.")}
-              </Text>
-            </XStack>
-          )}
+          {invalid && <ScanError>{t("This QR code isn't supported yet. Try another one.")}</ScanError>}
           <XStack
             role="button"
             tabIndex={0}
