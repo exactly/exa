@@ -327,6 +327,28 @@ describe("authentication", () => {
     );
   });
 
+  describe("with slow providers", () => {
+    it("keeps the webauthn challenge", async () => {
+      await expect(slowChallenge({})).resolves.toStrictEqual({
+        method: "webauthn",
+        rpId: domain,
+        challenge: expect.any(String) as unknown,
+        timeout: 10 * 60_000,
+        userVerification: "required",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the siwe challenge", async () => {
+      const siwe = await vi.importActual<typeof ViemSiwe>("viem/siwe");
+      const message = siwe.parseSiweMessage(
+        parse(object({ message: string() }), await slowChallenge({ credentialId: zeroAddress })).message,
+      );
+      expect(message.expirationTime?.getTime()).toBe((message.issuedAt?.getTime() ?? 0) + 10 * 60_000);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([
     ["cross-platform", { "client-platform": "ios" }, [{ name: "passkey_attachment", value: "cross-platform" }], "ios"],
     ["unknown", {}, [], "web"],
@@ -2680,4 +2702,20 @@ function own<T extends string>(id: T) {
     await database.delete(credentials).where(eq(credentials.id, id));
   });
   return id;
+}
+
+async function slowChallenge(query: { credentialId?: string }) {
+  const before = Date.now();
+  const response = await appClient.index.$get({ query }, { headers: { origin: consumer } });
+  const after = Date.now();
+  const sessionId = response.headers.get("X-Session-Id") ?? "";
+  onTestFinished(async () => {
+    await redis.del(`session:${sessionId}`);
+  });
+  expect(response.status).toBe(200);
+  const expires = Date.parse(/expires=([^;]+)/i.exec(response.headers.get("set-cookie") ?? "")?.[1] ?? "");
+  expect(expires).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + 10 * 60_000);
+  expect(expires).toBeLessThanOrEqual(after + 10 * 60_000);
+  await expect(redis.pttl(`session:${sessionId}`)).resolves.toBeGreaterThan(9 * 60_000); // cspell:ignore pttl
+  return response.json();
 }

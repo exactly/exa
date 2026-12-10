@@ -237,7 +237,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
         validatorHook({ code: "bad credential" }),
       ),
       async (c) => {
-        const timeout = 5 * 60_000;
+        const timeout = 10 * 60_000;
         const sessionId = randomBytes(32).toString("hex");
         const issuedAt = new Date();
         const expires = new Date(issuedAt.getTime() + timeout);
