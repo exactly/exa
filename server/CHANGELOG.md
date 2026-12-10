@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.14.1
+
+### Patch Changes
+
+- [#2409](https://github.com/exactly/exa/pull/2409) [`ce901b5`](https://github.com/exactly/exa/commit/ce901b53e4c2d3f5dfa98e006fe7b65593950e02) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 👔 refund payments below minimum order
+
+- [#2404](https://github.com/exactly/exa/pull/2404) [`75f67d5`](https://github.com/exactly/exa/commit/75f67d5aab1a702601fdc1c05b2c2f69ceda7236) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ read pay persona with its lock
+
 ## 0.14.0
 
 ### Minor Changes
