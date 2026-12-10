@@ -1,4 +1,13 @@
-import { captureEvent, captureException, logger, setTag, setUser, withScope } from "@sentry/node";
+import {
+  captureEvent,
+  captureException,
+  logger,
+  Scope,
+  setTag,
+  setUser,
+  withIsolationScope,
+  withScope,
+} from "@sentry/node";
 import { DelayedError, UnrecoverableError } from "bullmq";
 import * as v from "valibot";
 import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
@@ -41,6 +50,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       if (!data.success) {
         throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(data.issues) });
       }
+      withIsolationScope(new Scope(), () => manteca.checkCredit());
       const { account, code, expireAt, refunded, timestamp, userOpHash } = data.output;
       const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
       span.setAttributes({

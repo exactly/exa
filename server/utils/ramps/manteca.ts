@@ -56,9 +56,11 @@ export default function manteca(key: string, url: string) {
     | undefined
     | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
+  let sampled = 0;
   return {
     acceptTermsAndConditions,
     balances,
+    checkCredit,
     convertBalanceToUsdc,
     createOrder,
     executePayment,
@@ -89,6 +91,34 @@ export default function manteca(key: string, url: string) {
   }
   async function balances(userAnyId: string) {
     return await request(BalancesResponse, `/crypto/v2/user-balances/${userAnyId}`, {}, undefined, "GET", 10_000);
+  }
+  function checkCredit() {
+    if (Date.now() - sampled < 60_000) return;
+    sampled = Date.now();
+    for (const [group, floor] of Object.entries({
+      WALLET_ARG: 1_000_000_000n,
+      CRYPTO_GLOBAL: 100_000_000n,
+      CRYPTO_ARG: 40_000_000n,
+    })) {
+      request(object({ USDT: optional(string(), "0") }), `/crypto/v2/accounting/net-balance?group=${group}`)
+        .then(({ USDT: balance }) => {
+          if (parseUnits(balance, 6) < floor) {
+            captureException(new Error("pay credit low"), {
+              level: "warning",
+              fingerprint: ["pay-credit-low", group],
+              tags: { group },
+              contexts: { credit: { group, balance } },
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          captureException(new Error("pay credit unavailable", { cause: error }), {
+            level: "error",
+            fingerprint: ["pay-credit-unavailable", group],
+            tags: { group },
+          });
+        });
+    }
   }
   async function convertBalanceToUsdc(userNumberId: string, against: string) {
     const userBalances = await balances(userNumberId);
@@ -1094,12 +1124,16 @@ export async function pay(
     refund,
     settlements,
     accept,
+    reject,
+    rejected,
   }: {
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
     lock: InferOutput<typeof PaymentLockResponse> | null | undefined;
     logs: Log[];
     nonce: bigint;
     refund: boolean;
+    reject: (rejection: string) => Promise<unknown>;
+    rejected: boolean;
     sender: Address;
     settlements: Record<string, [Address, ...Address[]]>;
     success: boolean;
@@ -1210,8 +1244,12 @@ export async function pay(
     }
     return { code: "invalid payment" };
   }
+  if (rejected) {
+    outcome("rejected", code);
+    return { code: "invalid payment" };
+  }
   await accept(lock);
-  return await ramp.executePayment(code, userOpHash).catch((error: unknown) => {
+  return await ramp.executePayment(code, userOpHash).catch(async (error: unknown) => {
     if (
       !(error instanceof ServiceError) ||
       error.status >= 500 ||
@@ -1231,6 +1269,7 @@ export async function pay(
       tags: { ...tags, cause: "rejected", ...(response.success && { rejection: response.output.internalStatus }) },
       contexts: { payment: { ...contexts.payment, code, status: error.status } },
     });
+    await reject(response.success ? response.output.internalStatus : String(error.status));
     return { code: "invalid payment" };
   });
 }
