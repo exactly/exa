@@ -430,7 +430,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
                 }))
               : undefined,
           ]);
-          extras.catch(() => undefined);
+          const settled = Promise.allSettled([extras]);
           const card = await details;
           if (!card) {
             await database.update(cards).set({ status: "DELETED" }).where(eq(cards.id, id));
@@ -438,7 +438,9 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
           }
           const { expirationMonth, expirationYear, limit, user } = card;
           if (user instanceof ServiceError && user.status === 404) return c.json({ code: "offboarded" }, 403);
-          const [pan, pin, challenge, provisioning] = await extras;
+          const [result] = await settled;
+          if (result.status === "rejected") throw result.reason;
+          const [pan, pin, challenge, provisioning] = result.value;
           if (user instanceof ServiceError) return c.json({ code: "no panda" }, 403);
           if (include("siwe") || include("webauthn") || include("provisioning")) c.header("Cache-Control", "no-store");
           if (sessionid) report(c, credentialId, { name: "card.details", type: "other" });

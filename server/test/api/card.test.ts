@@ -803,6 +803,84 @@ describe("authenticated", () => {
     });
   });
 
+  it("returns 404 no card without waiting for pending card extras", async () => {
+    const credentialId = "get-canceled-pending";
+    const cardId = "00000000-0000-4000-8000-0000000000f1";
+    await database.insert(credentials).values({
+      id: credentialId,
+      publicKey: new Uint8Array(),
+      account: padHex("0x40f1", { size: 20 }),
+      factory: exaAccountFactoryAddress,
+      pandaId: credentialId,
+    });
+    await database
+      .insert(cards)
+      .values({ id: cardId, credentialId, tenant: "OP", lastFour: "9991", productId: SIGNATURE_PRODUCT_ID });
+
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, status: "canceled" });
+    const getUser = vi.spyOn(panda, "getUser");
+    const getSecrets = vi.spyOn(panda, "getSecrets").mockReturnValueOnce(new Promise(() => undefined));
+    vi.spyOn(panda, "getPIN").mockResolvedValueOnce(pinTemplate);
+
+    const response = await appClient.index.$get(
+      { header: { sessionid: "fakeSession" } },
+      { headers: { "test-credential-id": credentialId } },
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({ code: "no card" });
+    await expect(
+      database.query.cards.findFirst({ columns: { status: true }, where: eq(cards.id, cardId) }),
+    ).resolves.toStrictEqual({ status: "DELETED" });
+    expect(getSecrets).toHaveBeenCalledExactlyOnceWith(cardId, "fakeSession");
+    expect(getUser).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 offboarded without waiting for pending card extras", async () => {
+    const credentialId = "get-lost-user-pending";
+    const cardId = "00000000-0000-4000-8000-0000000000f2";
+    await database.insert(credentials).values({
+      id: credentialId,
+      publicKey: new Uint8Array(),
+      account: padHex("0x40f2", { size: 20 }),
+      factory: exaAccountFactoryAddress,
+      pandaId: credentialId,
+    });
+    await database
+      .insert(cards)
+      .values({ id: cardId, credentialId, tenant: "OP", lastFour: "9992", productId: SIGNATURE_PRODUCT_ID });
+
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId });
+    vi.spyOn(panda, "getUser").mockRejectedValueOnce(new ServiceError("Panda", 404, "", "NotFoundError"));
+    const getSecrets = vi.spyOn(panda, "getSecrets").mockReturnValueOnce(new Promise(() => undefined));
+    vi.spyOn(panda, "getPIN").mockResolvedValueOnce(pinTemplate);
+
+    const response = await appClient.index.$get(
+      { header: { sessionid: "fakeSession" } },
+      { headers: { "test-credential-id": credentialId } },
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toStrictEqual({ code: "offboarded" });
+    await expect(
+      database.query.cards.findFirst({ columns: { status: true }, where: eq(cards.id, cardId) }),
+    ).resolves.toStrictEqual({ status: "ACTIVE" });
+    expect(getSecrets).toHaveBeenCalledExactlyOnceWith(cardId, "fakeSession");
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError) as ServiceError, {
+      level: "warning",
+      fingerprint: ["{{ default }}", "PandaNotFound"],
+      extra: {
+        cardId,
+        credentialId,
+        pandaId: credentialId,
+        status: "ACTIVE",
+        shouldCapture: true,
+        userIssue: "PandaNotFound",
+      },
+    });
+  });
+
   it("returns 403 offboarded when panda user is not found and secrets fail", async () => {
     const credentialId = "get-lost-user-secrets";
     const cardId = "00000000-0000-4000-8000-0000000000e4";
