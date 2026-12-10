@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { router } from "expo-router";
 
-import { Square, XStack, YStack } from "tamagui";
+import { getTokens, Square, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -13,6 +13,8 @@ import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
 
+import PayIcon from "./PayIcon";
+import payState from "./payState";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -43,9 +45,15 @@ export default function ActivityItem({
   stackProps?: React.ComponentProps<typeof XStack>;
 }) {
   const { data: country } = useQuery({ queryKey: ["user", "country"] });
-  const declined = item.type === "panda" && item.status === "declined";
-  const processing = item.type === "panda" && !declined && country === "US" && isProcessing(item.timestamp);
-  const refund = item.type === "panda" && item.usdAmount < 0;
+  const pay = item.type === "pay" ? payState(item) : undefined;
+  const declined = (item.type === "panda" && item.status === "declined") || pay === "failed";
+  const unconfirmed = pay === "unconfirmed";
+  const refundFailed = pay === "refundFailed";
+  const processing =
+    (item.type === "panda" && !declined && country === "US" && isProcessing(item.timestamp)) ||
+    pay === "processing" ||
+    pay === "refunding";
+  const refund = (item.type === "panda" && item.usdAmount < 0) || pay === "refunded";
   const {
     t,
     i18n: { language },
@@ -60,7 +68,7 @@ export default function ActivityItem({
       paddingBottom={isLast ? "s4" : "s3"}
       cursor="pointer"
       onPress={() => {
-        if (["card", "received", "sent", "repay", "panda"].includes(item.type)) {
+        if (["card", "pay", "received", "sent", "repay", "panda"].includes(item.type)) {
           router.push({ pathname: "/activity-details", params: { id: item.id } });
         }
       }}
@@ -87,27 +95,42 @@ export default function ActivityItem({
               secondary
               caption
               numberOfLines={1}
-              color={processing ? "interactiveOnBaseWarningSoft" : declined ? "uiErrorSecondary" : "uiNeutralSecondary"}
+              color={
+                processing
+                  ? "interactiveOnBaseWarningSoft"
+                  : declined || refundFailed
+                    ? "uiErrorSecondary"
+                    : "uiNeutralSecondary"
+              }
             >
               {declined
                 ? t("Payment failed")
-                : refund
-                  ? t("Refund")
-                  : processing
-                    ? t("Processing...")
-                    : (item.type === "card" || item.type === "panda") &&
-                      titleCase(
-                        [
-                          item.merchant.city,
-                          item.merchant.state,
-                          item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
-                        ]
-                          .filter((field) => field && field !== "null")
-                          .join(", ")
-                          .toLowerCase(),
-                      )}
+                : unconfirmed
+                  ? t("Payment unconfirmed")
+                  : refundFailed
+                    ? t("Refund failed")
+                    : refund
+                      ? pay
+                        ? t("Payment refunded")
+                        : t("Refund")
+                      : processing
+                        ? pay === "refunding"
+                          ? t("Refunding...")
+                          : t("Processing...")
+                        : (item.type === "card" || item.type === "panda") &&
+                          titleCase(
+                            [
+                              item.merchant.city,
+                              item.merchant.state,
+                              item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
+                            ]
+                              .filter((field) => field && field !== "null")
+                              .join(", ")
+                              .toLowerCase(),
+                          )}
               {item.type !== "card" &&
                 item.type !== "panda" &&
+                (!pay || pay === "completed") &&
                 "timestamp" in item &&
                 format(item.timestamp, "yyyy-MM-dd")}
             </Text>
@@ -120,7 +143,7 @@ export default function ActivityItem({
                   emphasized
                   subHeadline
                   textAlign="right"
-                  strikeThrough={declined}
+                  strikeThrough={item.type === "pay" ? refund : declined}
                   color="uiNeutralPrimary"
                 >
                   {`$${Math.abs(item.usdAmount).toLocaleString(language, {
@@ -132,7 +155,7 @@ export default function ActivityItem({
               </XStack>
               {"amount" in item && item.amount ? (
                 <Text sensitive secondary caption textAlign="right">
-                  {`${"currency" in item && item.currency ? item.currency : ""} ${Math.abs(item.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: "currency" in item && item.currency === "USDC" ? 2 : 8 })}`}
+                  {`${"currency" in item && item.currency ? item.currency : ""} ${Math.abs(item.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: item.type === "pay" || ("currency" in item && item.currency === "USDC") ? 2 : 8 })}`}
                 </Text>
               ) : null}
             </YStack>
@@ -145,6 +168,8 @@ export default function ActivityItem({
 
 function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
   switch (item.type) {
+    case "pay":
+      return <PayIcon state={payState(item)} size={getTokens().iconSize.lg.val} />;
     case "card":
       return <ShoppingCart color="uiNeutralPrimary" />;
     case "received":
@@ -183,6 +208,9 @@ function getActivityTitle(item: Item, t: TFunction) {
       break;
     case "repay":
       title = t("Debt payment");
+      break;
+    case "pay":
+      title = item.merchant?.name ?? t("Payment");
       break;
     default:
       title = undefined;
