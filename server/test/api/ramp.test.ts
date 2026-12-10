@@ -339,6 +339,33 @@ describe("ramp api", () => {
         });
       });
 
+      it("returns deposit info without quote when manteca has no price for the currency", async () => {
+        vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
+        const error = new Error("not supported currency");
+        vi.spyOn(manteca, "getQuote").mockRejectedValue(error);
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "ARS" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          depositInfo: [
+            {
+              beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
+              cbu: "0000234100000000000529",
+              depositAlias: "exa.ars",
+              displayName: "CVU",
+              estimatedProcessingTime: "300",
+              fee: "0.0",
+              network: "ARG_FIAT_TRANSFER",
+            },
+          ],
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns quote and deposit info for manteca USD", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1", sellRate: "1" });

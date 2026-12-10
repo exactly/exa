@@ -357,13 +357,8 @@ export default function route({
                 query.currency,
                 mantecaUser.exchange,
               );
-              return c.json(
-                {
-                  quote: (await manteca.getQuote(`USDC_${query.currency}`)) satisfies QuoteResponse,
-                  depositInfo,
-                },
-                200,
-              );
+              const quote = await manteca.getQuote(`USDC_${query.currency}`).catch(() => undefined);
+              return c.json({ quote: quote satisfies QuoteResponse, depositInfo }, 200);
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
