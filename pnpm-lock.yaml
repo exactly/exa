@@ -350,6 +350,7 @@ patchedDependencies:
   ponder@0.18.9: 35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0
   prool@0.2.17: c8576988b7c6649c8f0fa61ec9eef3064a03c2697e3c4ce9f214f76aa8fb565f
   react-native-wagmi-charts: 01b624302beee24f7d17d6ab83fd82ae869911a9fa21c4c8bd37b9b08ee74e27
+  redis-semaphore@6.0.0: a86bcbd45ee865ae8957cf66174465451f6fe4a3ca518373a113a8a9e1552ab3
   viem@2.58.8: 9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4
 
 importers:
@@ -1186,6 +1187,9 @@ importers:
       react:
         specifier: 'catalog:'
         version: 19.2.0
+      redis-semaphore:
+        specifier: ^6.0.0
+        version: 6.0.0(patch_hash=a86bcbd45ee865ae8957cf66174465451f6fe4a3ca518373a113a8a9e1552ab3)(ioredis@5.11.1)
       thai-rtgs:
         specifier: 0.1.3
         version: 0.1.3
@@ -14522,6 +14526,15 @@ packages:
   redis-parser@3.0.0:
     resolution: {integrity: sha512-DJnGAeenTdpMEH6uAJRK/uiyEIH9WVsUmoLwzudwGJUwZPp80PDBWPHXSAGNPwNvIXAbe7MSUB1zQFugFml66A==}
     engines: {node: '>=4'}
+
+  redis-semaphore@6.0.0:
+    resolution: {integrity: sha512-Ko1uzsjGWKkj8tlIGAGeJ5+DcOsTNh2PfXJj11PsB13Hb+5P9r3I3YAfC8qQMHJK4Z4b9AopXV6utKo5z/uzQw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      ioredis: ^4.1.0 || ^5 || ^6
+    peerDependenciesMeta:
+      ioredis:
+        optional: true
 
   refa@0.12.1:
     resolution: {integrity: sha512-J8rn6v4DBb2nnFqkqwy6/NnTYMcgLA+sLr0iIO41qpv0n+ngb7ksag2tMRl0inb1bbO/esUwzW1vbJi7K0sI0g==}
@@ -33923,6 +33936,12 @@ snapshots:
   redis-parser@3.0.0:
     dependencies:
       redis-errors: 1.2.0
+
+  redis-semaphore@6.0.0(patch_hash=a86bcbd45ee865ae8957cf66174465451f6fe4a3ca518373a113a8a9e1552ab3)(ioredis@5.11.1):
+    dependencies:
+      debug: 4.4.3
+    optionalDependencies:
+      ioredis: 5.11.1
 
   refa@0.12.1:
     dependencies:
