@@ -1385,7 +1385,7 @@ const PayActivity = pipe(
     return {
       ids: bodies.flatMap(({ withdraws }) => withdraws?.map(({ id }) => id) ?? []),
       createdAt: bodies[0]?.createdAt,
-      merchant: latest.paymentRecipientName === undefined ? undefined : { name: latest.paymentRecipientName },
+      merchant: latest.paymentRecipientName ? { name: latest.paymentRecipientName } : undefined,
       amount: latest.paymentAssetAmount === undefined ? undefined : Number(latest.paymentAssetAmount),
       currency: latest.paymentAsset,
       rate: latest.paymentPrice === undefined ? undefined : Number(latest.paymentPrice),
