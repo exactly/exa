@@ -365,9 +365,19 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns quote and deposit info for manteca BRL with pix details", async () => {
+      it("returns quote and the user's own pix account for manteca BRL", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, exchange: "BRAZIL" as const });
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.50", sellRate: "5.60" });
+        const brCode =
+          "00020126580014br.gov.bcb.pix0136a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d5204000053039865802BR5911Maria Silva6009Sao Paulo62070503***6304ABCD";
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            Response.json(
+              { address: "a1b2", status: "ACTIVE", qrCode: brCode, externalId: `${account.slice(2)}-BRL` },
+              { status: 200 },
+            ),
+          );
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "BRL" } },
@@ -379,17 +389,38 @@ describe("ramp api", () => {
           quote: { buyRate: "5.50", sellRate: "5.60" },
           depositInfo: [
             {
-              beneficiaryName: "JUST PAGAMENTOS LTDA", // cspell:ignore PAGAMENTOS LTDA
-              displayName: "PIX KEY",
-              estimatedProcessingTime: "300",
+              network: "PIX-BR",
+              displayName: "PIX BR",
+              beneficiaryName: "Maria Silva",
+              brCode,
               fee: "0.0",
-              merchantCity: "São Paulo",
-              network: "PIX",
-              pixKey: "100d6f24-c507-43a1-935c-ba3fb9d1c16d",
-              postalCode: "09751-000",
+              estimatedProcessingTime: "300",
             },
           ],
         });
+        expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+          `${env.MANTECA_API_URL}/wallet/v1/accounts/${account.slice(2)}-BRL`,
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 while the user's pix account is being prepared", async () => {
+        vi.spyOn(manteca, "getUser").mockResolvedValue({ ...mantecaUser, exchange: "BRAZIL" as const });
+        const getQuote = vi.spyOn(manteca, "getQuote");
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          Response.json({ status: 404, internalStatus: "ACCOUNT_NF" }, { status: 404 }),
+        );
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "BRL" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "account pending" });
+        expect(getQuote).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns the pay quote and minimum without manteca user", async () => {
@@ -1221,7 +1252,7 @@ describe("ramp api", () => {
   describe("onboarding", () => {
     describe("manteca", () => {
       it("onboards manteca successfully", async () => {
-        vi.spyOn(manteca, "onboarding").mockResolvedValue();
+        vi.spyOn(manteca, "onboarding").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$post(
           { json: { provider: "manteca" } },
@@ -1231,6 +1262,18 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(manteca.onboarding).toHaveBeenCalledWith(account, "ramp-test", persona);
+      });
+
+      it("returns pending while the manteca wallet is not active", async () => {
+        vi.spyOn(manteca, "onboarding").mockResolvedValueOnce("pending");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
       });
 
       it("returns 400 when manteca refuses onboarding for an inactive user", async () => {
@@ -1247,6 +1290,23 @@ describe("ramp api", () => {
         expect(onboarding).toHaveBeenCalledExactlyOnceWith(account, "ramp-test", persona);
         expect(inquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 and reports a pix account owned by someone else", async () => {
+        const error = new Error("owner conflict");
+        vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(error);
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not approved" });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "error",
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+        });
       });
 
       it("does not treat a non-error onboarding rejection as an expected refusal", async () => {

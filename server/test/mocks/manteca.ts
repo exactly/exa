@@ -17,6 +17,8 @@ const mock = vi.hoisted(() => {
     manteca: {
       acceptTermsAndConditions: (...parameters: Parameters<Manteca["acceptTermsAndConditions"]>) =>
         current().acceptTermsAndConditions(...parameters),
+      assignVirtualAccount: (...parameters: Parameters<Manteca["assignVirtualAccount"]>) =>
+        current().assignVirtualAccount(...parameters),
       balances: (...parameters: Parameters<Manteca["balances"]>) => current().balances(...parameters),
       checkCredit: (...parameters: Parameters<Manteca["checkCredit"]>) => current().checkCredit(...parameters),
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
@@ -43,6 +45,8 @@ const mock = vi.hoisted(() => {
       getTopUp: (...parameters: Parameters<Manteca["getTopUp"]>) => current().getTopUp(...parameters),
       getTransfer: (...parameters: Parameters<Manteca["getTransfer"]>) => current().getTransfer(...parameters),
       getUser: (...parameters: Parameters<Manteca["getUser"]>) => current().getUser(...parameters),
+      getVirtualAccount: (...parameters: Parameters<Manteca["getVirtualAccount"]>) =>
+        current().getVirtualAccount(...parameters),
       initiateOnboarding: (...parameters: Parameters<Manteca["initiateOnboarding"]>) =>
         current().initiateOnboarding(...parameters),
       lockPayment: (...parameters: Parameters<Manteca["lockPayment"]>) => current().lockPayment(...parameters),
