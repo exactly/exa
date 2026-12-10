@@ -45,6 +45,8 @@ export default function ProfileHeader() {
     : [t("Good evening!"), t("Good morning!"), t("Good afternoon!"), t("Good evening!")][
         Number(hour >= 5) + Number(hour >= 12) + Number(hour >= 20)
       ];
+  const [initial, setInitial] = useState(greeting);
+  if (initial !== undefined && initial !== greeting) setInitial(undefined);
   useEffect(() => {
     if (first) return;
     const timer = setInterval(() => setHour(new Date().getHours()), 60_000);
@@ -91,7 +93,7 @@ export default function ProfileHeader() {
                 />
               </View>
             </View>
-            <Greeting key={greeting} text={greeting} />
+            <Greeting key={greeting} text={greeting} enter={initial === undefined} />
           </View>
         </Pressable>
         <View display="flex" flexDirection="row" alignItems="center" gap="s4">
@@ -134,13 +136,13 @@ export default function ProfileHeader() {
   );
 }
 
-function Greeting({ text }: { text?: string }) {
+function Greeting({ enter, text }: { enter: boolean; text?: string }) {
   const [natural, setNatural] = useState<number>();
   const [width, setWidth] = useState<number>();
   return (
     <View
       transition={{ preset: "quick", properties: "opacity" }}
-      opacity="1 enter:0"
+      opacity={enter ? "1 enter:0" : 1}
       flexDirection="row"
       flexShrink={1}
       aria-hidden
