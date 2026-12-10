@@ -1129,6 +1129,9 @@ importers:
       ioredis:
         specifier: ^5.11.1
         version: 5.11.1
+      ipaddr.js:
+        specifier: ^2.5.0
+        version: 2.5.0
       iuliia:
         specifier: ^0.8.2
         version: 0.8.2
@@ -1150,6 +1153,9 @@ importers:
       to-jyutping:
         specifier: ^3.1.1
         version: 3.1.1
+      undici:
+        specifier: ^7.30.5
+        version: 7.30.5
       uuid:
         specifier: ^11.1.0
         version: 11.1.0
@@ -15455,6 +15461,10 @@ packages:
   undici@6.29.1:
     resolution: {integrity: sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==}
     engines: {node: '>=18.17'}
+
+  undici@7.30.5:
+    resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
+    engines: {node: '>=20.18.1'}
 
   undici@8.12.3:
     resolution: {integrity: sha512-+fdndUTwBP86cVjihTp21hZHo7d6oj1c/47XPA3lL8mM0XHs+C4EkcjmgRsFnFk2f/UONGDy9ItBItmXsLOQHw==}
@@ -34821,6 +34831,8 @@ snapshots:
   undici-types@7.18.2: {}
 
   undici@6.29.1: {}
+
+  undici@7.30.5: {}
 
   undici@8.12.3: {}
 
