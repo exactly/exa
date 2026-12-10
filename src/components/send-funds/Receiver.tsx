@@ -34,6 +34,7 @@ import { X } from "../../generated/icons/X";
 import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
 import queryClient from "../../utils/queryClient";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import Blocky from "../shared/Blocky";
 import ChainLogo from "../shared/ChainLogo";
@@ -70,7 +71,8 @@ export default function ReceiverSelection() {
     toast.success(enabled ? t("Advanced mode enabled") : t("Advanced mode disabled"));
   }
 
-  const form = useForm({ defaultValues: { receiver: "" } });
+  const restored = useDraft("send-funds/receiver", (): string => value);
+  const form = useForm({ defaultValues: { receiver: restored ?? "" } });
   useEffect(() => {
     if (typeof receiver !== "string") return;
     form.setFieldValue("receiver", receiver);

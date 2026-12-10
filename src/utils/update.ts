@@ -40,6 +40,7 @@ let current: string | undefined;
 let idle = false;
 let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
+const drafts = new Map<string, () => unknown>();
 
 export function check() {
   if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
@@ -87,6 +88,13 @@ export function cover({ native = false } = {}) {
     covers.delete(id);
   }
   return uncover;
+}
+
+export function draft(key: string, snapshot: () => unknown) {
+  drafts.set(key, snapshot);
+  return () => {
+    if (drafts.get(key) === snapshot) drafts.delete(key);
+  };
 }
 
 function busy() {
@@ -182,12 +190,15 @@ export function launch() {
 async function restart(route: string | undefined, fixed: boolean, boot: boolean, background: boolean) {
   const at = current;
   const away = () => !background || AppState.currentState === "background";
+  let detached = false;
   try {
     if (route) await remember(route);
+    for (const [key, snapshot] of drafts) queryClient.setQueryData(["draft", key], snapshot());
     await persist().catch(reportError);
     const held = boot && Platform.OS === "ios";
     if ((fixed || !route || current === at) && !busy() && away()) {
       if (held) {
+        detached = true;
         hold(true);
         if (!idle) {
           await new Promise<void>((resolve) => {
@@ -212,6 +223,7 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
   } catch (error: unknown) {
     reportError(error);
   }
+  if (!detached) for (const key of drafts.keys()) queryClient.removeQueries({ queryKey: ["draft", key], exact: true });
   if (route) await forget().catch(reportError);
   if (boot) hold(false);
   return false;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId } from "react";
+import React, { useCallback, useEffect, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { InputAccessoryView, Keyboard, Platform } from "react-native";
 
@@ -53,7 +53,9 @@ export default function TokenInput({
   token?: Token;
   usdValue?: number;
 }) {
-  const { Field, setFieldValue, getFieldValue } = useForm({ defaultValues: { amountInput: "" } });
+  const { Field, setFieldValue, getFieldValue } = useForm({
+    defaultValues: { amountInput: token && amount > 0n ? formatUnits(amount, token.decimals) : "" },
+  });
   const id = useId();
   const {
     t,
@@ -107,7 +109,10 @@ export default function TokenInput({
     }
   }, [isActive, amount, token, disabled, significantDecimals, setFieldValue, getFieldValue]);
 
+  const tokenRef = useRef(token);
   useEffect(() => {
+    if (tokenRef.current === token) return;
+    tokenRef.current = token;
     setFieldValue("amountInput", "");
   }, [setFieldValue, token]);
 

@@ -36,6 +36,8 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useCover from "../../utils/useCover";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useNetwork from "../../utils/useNetwork";
 import usePortfolio from "../../utils/usePortfolio";
@@ -71,9 +73,11 @@ export default function Repay() {
     (state: Record<string, boolean>, tool: string) => (state[tool] ? state : { ...state, [tool]: true }),
     {},
   );
-  const [manuallySelectedAsset, setManuallySelectedAsset] = useState<{ address?: Address; external: boolean }>({
-    external: true,
-  });
+  const { maturity: maturityQuery, asset: assetQuery, external: externalQuery } = useLocalSearchParams();
+  const manuallySelectedAsset = useMemo<{ address?: Address; external: boolean }>(() => {
+    const parsed = safeParse(Address, assetQuery);
+    return parsed.success ? { address: parsed.output, external: externalQuery === "true" } : { external: true };
+  }, [assetQuery, externalQuery]);
   const selectedAsset = useMemo(() => {
     if (manuallySelectedAsset.address) return manuallySelectedAsset;
     if (!assets[0]) return manuallySelectedAsset;
@@ -83,7 +87,8 @@ export default function Repay() {
       external: type === "external",
     };
   }, [manuallySelectedAsset, assets]);
-  const [selectedRepayAssets, setSelectedRepayAssets] = useState<bigint | undefined>();
+  const restored = useDraft(`pay/${String(maturityQuery)}`, (): bigint | undefined => selectedRepayAssets);
+  const [selectedRepayAssets, setSelectedRepayAssets] = useState(restored);
   const {
     markets,
     externalAsset,
@@ -109,7 +114,6 @@ export default function Repay() {
         : "crossRepay"
     : "none";
 
-  const { maturity: maturityQuery } = useLocalSearchParams();
   const maturity = useMemo(() => {
     const { success, output } = safeParse(
       pipe(string(), nonEmpty("no maturity"), digits("bad maturity"), transform(BigInt as (input: string) => bigint)),
@@ -550,9 +554,14 @@ export default function Repay() {
   const isSuccess = mode === "external" ? isExternalRepaySuccess : isRepaySuccess;
   const writeError = mode === "external" ? externalRepayError : writeContractError;
 
-  const handleAssetSelect = useCallback((address: Address, external: boolean) => {
-    setManuallySelectedAsset({ address, external });
-  }, []);
+  useCover(isPending || isSuccess || !!writeError);
+
+  const handleAssetSelect = useCallback(
+    (address: Address, external: boolean) => {
+      router.setParams({ asset: address, external: String(external) });
+    },
+    [router],
+  );
 
   const needsRoute = mode === "crossRepay" || mode === "external";
   const disabled =

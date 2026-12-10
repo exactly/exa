@@ -30,6 +30,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 import useInstallments from "../../utils/useInstallments";
 import useMarkets from "../../utils/useMarkets";
@@ -197,6 +198,8 @@ export default function Review() {
       : t("Funding request processing");
 
   const proposalManager = useProposalManager(chain.id);
+
+  useCover(processing || success || error);
 
   if (!market || !amount || !count || !maturity || !receiver || (markets && !assetMarket))
     return <Redirect href="/loan" />;

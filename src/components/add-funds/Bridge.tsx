@@ -69,7 +69,9 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
+import useCover from "../../utils/useCover";
 import useDeployments from "../../utils/useDeployments";
+import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
 import useReserve from "../../utils/useReserve";
@@ -98,6 +100,15 @@ export default function Bridge() {
     sender: Array.isArray(rawParameters.sender) ? rawParameters.sender[0] : rawParameters.sender,
     sourceChain: Array.isArray(rawParameters.sourceChain) ? rawParameters.sourceChain[0] : rawParameters.sourceChain,
     sourceToken: Array.isArray(rawParameters.sourceToken) ? rawParameters.sourceToken[0] : rawParameters.sourceToken,
+    destinationChain: Array.isArray(rawParameters.destinationChain)
+      ? rawParameters.destinationChain[0]
+      : rawParameters.destinationChain,
+    destinationToken: Array.isArray(rawParameters.destinationToken)
+      ? rawParameters.destinationToken[0]
+      : rawParameters.destinationToken,
+    destinationSource: Array.isArray(rawParameters.destinationSource)
+      ? rawParameters.destinationSource[0]
+      : rawParameters.destinationSource,
   };
   const {
     t,
@@ -114,15 +125,35 @@ export default function Bridge() {
 
   const { address: account } = useAccount();
 
-  const [selectedSource, setSelectedSource] = useState(() => {
+  const selectedSource = useMemo(() => {
     if (!params.sourceChain || !params.sourceToken) return;
     const chainId = Number(params.sourceChain);
     if (!Number.isInteger(chainId) || chainId <= 0) return;
     if (!isAddress(params.sourceToken)) return;
     return { chain: chainId, address: params.sourceToken.toLowerCase() };
-  });
-  const [selectedDestination, setSelectedDestination] = useState<{ address: string; chain: number; source: string }>();
-  const [requested, setRequested] = useState({ amount: 0n, whole: false });
+  }, [params.sourceChain, params.sourceToken]);
+  function setSelectedSource({ chain: chainId, address }: { address: string; chain: number }) {
+    if (chainId === selectedSource?.chain && address === selectedSource.address) return;
+    router.setParams({ sourceChain: String(chainId), sourceToken: address });
+  }
+  const selectedDestination = useMemo(() => {
+    const chainId = Number(params.destinationChain);
+    if (!params.destinationToken || !params.destinationSource || !Number.isInteger(chainId) || chainId <= 0) return;
+    return { address: params.destinationToken, chain: chainId, source: params.destinationSource };
+  }, [params.destinationChain, params.destinationToken, params.destinationSource]);
+  function setSelectedDestination({
+    address,
+    chain: chainId,
+    source,
+  }: {
+    address: string;
+    chain: number;
+    source: string;
+  }) {
+    router.setParams({ destinationChain: String(chainId), destinationToken: address, destinationSource: source });
+  }
+  const restored = useDraft("add-funds/bridge", (): { amount: bigint; whole: boolean } => requested);
+  const [requested, setRequested] = useState(restored ?? { amount: 0n, whole: false });
 
   const [bridgeStatus, setBridgeStatus] = useState<string | undefined>();
   const [refreshed, setRefreshed] = useState<string>();
@@ -913,6 +944,8 @@ export default function Bridge() {
         : isBridgeQuoteLoading || (!isTransfer && quoteExpired)
           ? t("Fetching best route...")
           : undefined;
+
+  useCover(processing);
 
   if (processing) {
     const status =

@@ -35,6 +35,7 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
 import { useWithdrawableDeposits } from "../../utils/useDeposits";
+import useDraft from "../../utils/useDraft";
 import usePortfolio from "../../utils/usePortfolio";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
@@ -51,18 +52,25 @@ export default function Amount() {
     t,
     i18n: { language },
   } = useTranslation();
-  const { asset: assetParameter, fromChain, toChain, toToken, receiver, ens, chainType } = useLocalSearchParams();
+  const {
+    asset: assetParameter,
+    fromChain,
+    toChain,
+    toToken,
+    receiver,
+    ens,
+    chainType,
+    mode: display,
+  } = useLocalSearchParams();
   const payParse = safeParse(Address, assetParameter);
   const payOverride = payParse.success ? payParse.output : undefined;
   const payChainParameter = typeof fromChain === "string" ? Number(fromChain) : chain.id;
   const destinationChain = typeof toChain === "string" ? Number(toChain) : chain.id;
 
   const inputRef = useRef<null | TamaguiElement>(null);
-  const [entry, setEntry] = useState<{ mode: "max" | "token" | "usd"; text: string; typed?: boolean }>({
-    mode: "usd",
-    text: "",
-  });
-  const [mode, setMode] = useState<"token" | "usd">("usd");
+  const restored = useDraft("send-funds/amount", (): Entry => entry);
+  const [entry, setEntry] = useState(restored ?? empty);
+  const mode = display === "token" ? "token" : "usd";
   const [room, setRoom] = useState(0);
   const [digits, setDigits] = useState(0);
   const [unit, setUnit] = useState(0);
@@ -393,7 +401,7 @@ export default function Amount() {
                 opacity="press:0.7"
                 onPress={() => {
                   selectionAsync().catch(reportError);
-                  setMode(mode === "usd" ? "token" : "usd");
+                  router.setParams({ mode: mode === "usd" ? "token" : undefined });
                 }}
               >
                 <ArrowDownUp size={20} color="interactiveBaseBrandDefault" />
@@ -688,3 +696,7 @@ function formatAmount(value: bigint, decimals: number, digits: number) {
   while (result.includes(".") && (result.endsWith("0") || result.endsWith("."))) result = result.slice(0, -1);
   return result;
 }
+
+const empty: Entry = { mode: "usd", text: "" };
+
+type Entry = { mode: "max" | "token" | "usd"; text: string; typed?: boolean };

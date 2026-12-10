@@ -296,6 +296,7 @@ export default wrap(function RootLayout() {
     if (__DEV__) return;
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") check().catch(reportError);
+      else if (state === "background") reload(undefined, { boot: true, background: true }).catch(reportError);
     });
     return () => {
       subscription.remove();

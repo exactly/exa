@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { getStringAsync } from "expo-clipboard";
@@ -24,6 +24,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import IconButton from "../shared/IconButton";
 import Input from "../shared/Input";
@@ -38,15 +39,17 @@ export default function Receiver() {
   const insets = useInsets();
   const { t } = useTranslation();
   const { address, isConnecting, isReconnecting } = useAccount();
-  const { market, amount, installments, maturity, receiver: preset } = parse(Loan, useLocalSearchParams());
+  const params = useLocalSearchParams();
+  const { market, amount, installments, maturity, receiver: preset } = parse(Loan, params);
   const { market: asset, markets } = useAsset(market);
   const symbol = asset?.symbol.slice(3) === "WETH" ? "ETH" : asset?.symbol.slice(3);
 
-  const [selected, setSelected] = useState<boolean>();
-  const external = selected ?? (preset !== undefined && preset !== address);
+  const external =
+    params.external === undefined ? preset !== undefined && preset !== address : params.external === "true";
 
+  const restored = useDraft("loan/receiver", (): string => receiver);
   const form = useForm({
-    defaultValues: { receiver: preset ?? "" },
+    defaultValues: { receiver: restored ?? preset ?? "" },
     onSubmit: ({ value }) => {
       const parsed = safeParse(Address, external ? value.receiver : address);
       if (!parsed.success) {
@@ -122,7 +125,7 @@ export default function Receiver() {
                 <XStack
                   backgroundColor={external ? "backgroundSoft" : "interactiveBaseBrandSoftDefault"}
                   onPress={() => {
-                    setSelected(false);
+                    router.setParams({ external: "false" });
                   }}
                   minHeight={72}
                   borderRadius="r4"
@@ -152,7 +155,7 @@ export default function Receiver() {
                 <XStack
                   backgroundColor={external ? "interactiveBaseBrandSoftDefault" : "backgroundSoft"}
                   onPress={() => {
-                    setSelected(true);
+                    router.setParams({ external: "true" });
                     form.setFieldValue("receiver", "");
                   }}
                   minHeight={72}

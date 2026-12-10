@@ -89,7 +89,9 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
 import useBeginKYC from "../../utils/useBeginKYC";
+import useCover from "../../utils/useCover";
 import useDeposits, { useNetworkMarkets } from "../../utils/useDeposits";
+import useDraft from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type ProtocolAsset } from "../../utils/usePortfolio";
@@ -160,8 +162,8 @@ export default function Swaps() {
     isFetching: isBalancesFetching,
     refetch: refetchBalances,
   } = useQuery(balancesOptions(account));
-  const [acknowledged, setAcknowledged] = useState(false);
   const [flips, setFlips] = useState(0);
+  const restored = useDraft("swaps", () => queryClient.getQueryData<Swap>(["swap"]));
   const { markets } = useMarkets();
   const beginKYC = useBeginKYC();
   const {
@@ -213,8 +215,17 @@ export default function Swaps() {
       tokenModalOpen,
       mode,
     },
-  } = useQuery<Swap>({ queryKey: ["swap"], queryFn: () => defaultSwap, initialData: defaultSwap, staleTime: Infinity });
-  const { filter } = useLocalSearchParams();
+  } = useQuery<Swap>({
+    queryKey: ["swap"],
+    queryFn: () => defaultSwap,
+    initialData: restored ?? defaultSwap,
+    staleTime: Infinity,
+  });
+  const { filter, acknowledged: acknowledgement } = useLocalSearchParams();
+  const acknowledged = acknowledgement === "true";
+  function acknowledge(value: boolean) {
+    if (value !== acknowledged) router.setParams({ acknowledged: value ? "true" : undefined });
+  }
   const fromChain = (fromToken?.token.chainId as number | undefined) ?? chain.id;
   const toChain = (toToken?.token.chainId as number | undefined) ?? chain.id;
   const crossChain = fromChain !== toChain;
@@ -442,7 +453,7 @@ export default function Swaps() {
   };
 
   function changeMode(next: "crypto" | "stocks") {
-    setAcknowledged(false);
+    acknowledge(false);
     updateSwap((old) => ({
       ...old,
       mode: next,
@@ -479,7 +490,7 @@ export default function Swaps() {
   };
   function maximize() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    setAcknowledged(false);
+    acknowledge(false);
     reset();
     updateSwap((old) => ({ ...old, fromAmount: available, whole: available > 0n, denied: [] }));
   }
@@ -1004,6 +1015,7 @@ export default function Swaps() {
     t,
   ]);
 
+  useCover(isSwapping || isSwapSuccess || !!writeContractError);
   if (!isSwapping && !isSwapSuccess && !writeContractError)
     return (
       <SafeView fullScreen backgroundColor="backgroundSoft">
@@ -1233,7 +1245,7 @@ export default function Swaps() {
                                   onPress={() => {
                                     selectionAsync().catch(reportError);
                                     if (debounceRef.current) clearTimeout(debounceRef.current);
-                                    setAcknowledged(false);
+                                    acknowledge(false);
                                     setFlips((count) => count + 1);
                                     updateSwap((old) => ({
                                       ...old,
@@ -1271,16 +1283,16 @@ export default function Swaps() {
                               max={paying && whole}
                               onTokenSelect={() => {
                                 updateSwap((old) => ({ ...old, tokenSelectionType: type, tokenModalOpen: true }));
-                                setAcknowledged(false);
+                                acknowledge(false);
                               }}
                               onFocus={() => {
-                                setAcknowledged(false);
+                                acknowledge(false);
                               }}
                               onChange={
                                 paying
                                   ? (value: bigint) => {
                                       handleAmountChange(value);
-                                      setAcknowledged(false);
+                                      acknowledge(false);
                                     }
                                   : undefined
                               }
@@ -1429,7 +1441,7 @@ export default function Swaps() {
                       alignItems="center"
                       cursor="pointer"
                       onPress={() => {
-                        setAcknowledged(!acknowledged);
+                        acknowledge(!acknowledged);
                       }}
                     >
                       <Checkbox danger={danger} checked={acknowledged}>

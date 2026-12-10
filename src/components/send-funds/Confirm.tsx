@@ -66,6 +66,7 @@ import { format } from "../../utils/precision";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
+import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
@@ -891,6 +892,8 @@ export default function Confirm() {
         },
       )
     : undefined;
+
+  useCover(pending || success || sendError);
 
   const invalidReceiver = !receiver || receiverHex === zeroAddress || (!routed && !receiverHex);
   if (invalidReceiver || !pay) {

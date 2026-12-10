@@ -27,6 +27,7 @@ import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
+import useDraft from "../../utils/useDraft";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -96,8 +97,9 @@ export default function EditRecipient() {
     },
   });
 
+  const restored = useDraft(`send-funds/edit-recipient/${String(id)}`, (): Record<string, string> => form.state.values);
   const form = useForm({
-    defaultValues,
+    defaultValues: { ...defaultValues, ...restored },
     onSubmit: ({ value }) => {
       if (typeof currency !== "string") return;
       const stripped = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ""));
