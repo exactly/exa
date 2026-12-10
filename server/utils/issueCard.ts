@@ -1,8 +1,8 @@
 import { captureException } from "@sentry/node";
 
-import { isBase } from "@exactly/common/generated/chain";
 import { PHYSICAL_SIGNATURE_PRODUCT_ID } from "@exactly/common/panda";
 
+import { home, type Tenant } from "./panda";
 import { cards } from "../database/schema";
 
 import type createPanda from "./panda";
@@ -20,6 +20,7 @@ export default async function issueCard({
   productId,
   shipping,
   source,
+  tenant = home(),
 }: {
   credentialId: string;
   database: NodePgDatabase<typeof schema>;
@@ -27,10 +28,11 @@ export default async function issueCard({
   holder: string;
   idempotencyKey?: string;
   known?: readonly string[];
-  panda: ReturnType<typeof createPanda>;
+  panda: ReturnType<ReturnType<typeof createPanda>["program"]>;
   productId: Parameters<ReturnType<typeof createPanda>["createCard"]>[1];
   shipping?: Parameters<ReturnType<typeof createPanda>["createCard"]>[6];
   source?: null | string;
+  tenant?: Tenant;
 }) {
   const card = await panda
     .getCards(holder)
@@ -62,7 +64,7 @@ export default async function issueCard({
     {
       id: card.id,
       credentialId,
-      tenant: isBase ? "BASE" : "OP",
+      tenant,
       lastFour: card.last4,
       status: productId === PHYSICAL_SIGNATURE_PRODUCT_ID ? "FROZEN" : "ACTIVE",
       productId,

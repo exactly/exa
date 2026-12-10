@@ -53,9 +53,10 @@ const readContract = publicClient.readContract;
 let worker: ReturnType<typeof creditWorker>;
 const traces = new Set<string>();
 let recorded: { parameters: Parameters<typeof captureException>; trace?: string }[] = [];
-const tenants = [
-  { isBase: false, own: "OP", other: "BASE" },
-  { isBase: true, own: "BASE", other: "OP" },
+const served = [
+  { isBase: false, tenant: "OP" },
+  { isBase: false, tenant: "BASE" },
+  { isBase: true, tenant: "BASE" },
 ] as const;
 const mocks = vi.hoisted(() => ({ isBase: vi.fn<(base: boolean) => boolean>() }));
 
@@ -225,12 +226,16 @@ describe("credit worker", () => {
       { id: "credit-frozen", mode: 1 },
       { id: "credit-installments", mode: 3 },
     ]);
-    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
-      userId: holder,
-      headings: t("Credit mode activated"),
-      contents: t("Your card is now in credit mode", { count: 2 }),
-      idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
-    });
+    expect(pushes(holder)).toStrictEqual([
+      [
+        {
+          userId: holder,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode", { count: 2 }),
+          idempotencyKey: v5(`https://exact.ly/credit/${holder}/${job.timestamp}`, v5.URL),
+        },
+      ],
+    ]);
     expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
       ["exa.autoCredit", true],
       ["exa.cards", expect.arrayContaining(["credit-active", "credit-frozen"])],
@@ -293,9 +298,9 @@ describe("credit worker", () => {
     expect(pushes(account)).toStrictEqual([]);
   });
 
-  it.each(tenants)("activates credit mode on cards of $own tenant", async ({ isBase, own }) => {
+  it.each(served)("activates credit mode on $tenant cards when base is $isBase", async ({ isBase, tenant }) => {
     mocks.isBase.mockReturnValue(isBase);
-    await database.update(cards).set({ tenant: own }).where(eq(cards.id, "credit-card"));
+    await database.update(cards).set({ tenant }).where(eq(cards.id, "credit-card"));
 
     const job = await jobFinished(account);
 
@@ -314,9 +319,9 @@ describe("credit worker", () => {
     ]);
   });
 
-  it.each(tenants)("does not change cards from $other tenant", async ({ isBase, other }) => {
-    mocks.isBase.mockReturnValue(isBase);
-    await database.update(cards).set({ tenant: other }).where(eq(cards.id, "credit-card"));
+  it("does not change op cards on the base stack", async () => {
+    mocks.isBase.mockReturnValue(true);
+    await database.update(cards).set({ tenant: "OP" }).where(eq(cards.id, "credit-card"));
 
     await jobFinished(account);
 
@@ -507,8 +512,8 @@ function users(setUser: ReturnType<typeof vi.fn>) {
   return setUser.mock.calls.filter(([user]) => [account, debit, empty, unknown].includes((user as { id: Address }).id));
 }
 
-function pushes(current: Address) {
-  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === current);
+function pushes(user: Address) {
+  return sendPushNotificationMock.mock.calls.filter(([{ userId }]) => userId === user);
 }
 
 function reads(spy: MockInstance<typeof publicClient.readContract>) {
