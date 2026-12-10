@@ -465,7 +465,11 @@ export default function Pay() {
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
             ? currency === "BRL"
               ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
-              : t("QR payments are available for verified accounts with an Argentine ID.")
+              : currency === "ARS"
+                ? t(
+                    "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
+                  )
+                : t("Verify your identity to pay this QR code.")
             : lockError instanceof APIError && lockError.text === "payer rejected"
               ? t("The ID on your account can't pay this QR code.")
               : lockError instanceof APIError &&
