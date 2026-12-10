@@ -169,7 +169,7 @@ function define({
 
 function modules(specs: Configs, common: readonly string[]) {
   return Object.fromEntries(
-    Object.entries(specs).map(([name, { env = {}, secrets = [], shared = [], signers = [], timeout = "60s" }]) => [
+    Object.entries(specs).map(([name, { env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
       name,
       { env, secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common], signers, timeout },
     ]),
