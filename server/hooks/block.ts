@@ -412,10 +412,12 @@ export default function hook({
                         let account:
                           | PromiseSettledResult<Awaited<ReturnType<typeof persona.getAccount<"basic">>> | undefined>
                           | undefined;
+                        let owner: PromiseSettledResult<null | string> | undefined;
                         if (args.success && code) {
-                          [lock, account] = await Promise.allSettled([
+                          [lock, account, owner] = await Promise.allSettled([
                             manteca.getPaymentLock(code),
                             settlements && persona.getAccount(credential.id, "basic"),
+                            redis.get(`pay:${code}`),
                           ]);
                           queued = await checks
                             .enqueue(
@@ -537,6 +539,8 @@ export default function hook({
                             pay(manteca, account, {
                               ...args,
                               lock,
+                              owner,
+                              credentialId: credential.id,
                               rejected,
                               sender,
                               settlements,
