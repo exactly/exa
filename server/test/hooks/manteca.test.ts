@@ -3692,7 +3692,7 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
-        data: { ...merchantWithdraw, userExternalId: "Exactly-chile" },
+        data: { ...merchantWithdraw, userExternalId: "Exactly-atlantis" },
       };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -4092,7 +4092,7 @@ describe("manteca hook", () => {
 
     it("rejects a user outside the company map as an invalid account address", async () => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
-      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "Exactly-chile" } };
+      const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, userExternalId: "Exactly-atlantis" } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
@@ -4102,7 +4102,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "invalid account address" });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
         level: "error",
-        contexts: { details: { rawAccount: "0xExactly-chile" } },
+        contexts: { details: { rawAccount: "0xExactly-atlantis" } },
       });
       expect(manteca.convertBalanceToUsdc).not.toHaveBeenCalled();
       expect(sendPushNotificationMock).not.toHaveBeenCalled();

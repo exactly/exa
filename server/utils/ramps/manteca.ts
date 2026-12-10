@@ -12,6 +12,7 @@ import {
   picklist,
   pipe,
   record,
+  regex,
   safeParse,
   string,
   transform,
@@ -451,22 +452,25 @@ export default function manteca(key: string, url: string) {
       "GET",
       10_000,
     ).catch((error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("PRICE_NF")) {
+        throw new Error("not supported currency", { cause: error });
+      }
       captureException(error, { level: "error" });
     });
     if (!quote) return;
     return { buyRate: quote.buy, sellRate: quote.sell };
   }
-  async function getSettlement(asset: string) {
-    const { [asset]: settlements } = await getSettlements();
+  async function getSettlement(currency: string) {
+    const { [entityOf(currency)]: settlements } = await getSettlements();
     if (!settlements) throw new Error("not supported currency");
     return settlements[0];
   }
   async function getSettlements() {
     const find = await getAddresses();
     return Object.fromEntries(
-      Object.entries(companies).flatMap(([asset, { entity }]) => {
+      entities.flatMap((entity) => {
         const [first, ...others] = find("SETTLEMENT", entity);
-        return first ? [[asset, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
+        return first ? [[entity, [first, ...others] satisfies [Address, ...Address[]]] as const] : [];
       }),
     );
   }
@@ -553,6 +557,10 @@ export default function manteca(key: string, url: string) {
           if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
           if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
           if (cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
+          if (error.status === 403 && cause.includes("PERMISSIONS") && /not enabled for qr payments/i.test(cause)) {
+            captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });
+            throw new Error("not supported currency", { cause: error });
+          }
           const rejection = cause.includes("legalId has wrong value")
             ? "INVALID_LEGAL_ID"
             : (["PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) => cause.includes(status));
@@ -710,14 +718,10 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
-  async function refundPayment(
-    userOpHash: string,
-    address: Address,
-    amount: bigint,
-    currency: (typeof payCurrencies)[number],
-  ) {
-    if (!refundCurrencies.includes(currency)) throw new Error("not supported currency");
-    const { user, entity } = companies[currency];
+  async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
+    const user = refundCurrencies.includes(currency) && principal(payCountry(currency));
+    if (!user) throw new Error("not supported currency");
+    const entity = entityOf(currency);
     const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
@@ -777,10 +781,10 @@ export default function manteca(key: string, url: string) {
       });
     return { created: true, ...withdraw };
   }
-  async function topUp(userOpHash: string, amount: bigint, currency: (typeof payCurrencies)[number]) {
+  async function topUp(userOpHash: string, amount: bigint, currency: string) {
     const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
-    const [address, ...others] = new Set((await getAddresses())("COLLECT", companies[currency].entity));
+    const [address, ...others] = new Set((await getAddresses())("COLLECT", entityOf(currency)));
     if (!address) throw new Error("missing collect address");
     if (others.length > 0) throw new Error("ambiguous collect address");
     await request(
@@ -789,7 +793,7 @@ export default function manteca(key: string, url: string) {
       {},
       {
         externalId: `topup-${userOpHash}`,
-        group: companies[currency].entity,
+        group: entityOf(currency),
         asset: "USDC",
         amount: formatUnits(amount, 6),
         network,
@@ -1167,16 +1171,22 @@ export function payDocument(
   return document && { legalId: document.id_number.value, legalIdNationality: document.id_issuing_country.value };
 }
 
-export const payCurrencies = ["ARS", "BRL"] as const;
-const companies = {
-  ARS: { user: "Exactly-argentina", entity: "WALLET_ARG" },
-  BRL: { user: "Exactly-brazil", entity: "CRYPTO_GLOBAL" },
-} as const satisfies Record<(typeof payCurrencies)[number], { entity: string; user: string }>;
-export function payCountry(currency: (typeof payCurrencies)[number]) {
-  return parse(string(), Principals.get(companies[currency].user));
+export const payCurrencies = pipe(string(), regex(/^[A-Z]{3}$/));
+export function payCountry(currency: string) {
+  return currency.slice(0, 2);
 }
-export const CompanyUser = picklist(Object.values(companies).map(({ user }) => user));
-export const refundCurrencies: (typeof payCurrencies)[number][] = ["ARS"];
+export function currenciesOf(countries: readonly string[]) {
+  return Intl.supportedValuesOf("currency").filter((currency) => countries.includes(payCountry(currency)));
+}
+const entities = ["WALLET_ARG", "CRYPTO_GLOBAL"] as const;
+export function entityOf(currency: string) {
+  return currency === "ARS" ? "WALLET_ARG" : "CRYPTO_GLOBAL";
+}
+function principal(country: string) {
+  return [...Principals].find(([, code]) => code === country)?.[0];
+}
+export const CompanyUser = picklist([...Principals.keys()]);
+export const refundCurrencies: string[] = ["ARS"];
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
@@ -1497,7 +1507,7 @@ export async function pay(
     }
     return { code: "invalid payment" };
   }
-  const { [lock.paymentAsset]: receivers } = settlements;
+  const { [entityOf(lock.paymentAsset)]: receivers } = settlements;
   if (!receivers) throw new Error("not supported currency");
   const assets = withdraws
     .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
