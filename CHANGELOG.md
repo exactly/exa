@@ -1,5 +1,14 @@
 # @exactly/mobile
 
+## 1.2.78
+
+### Patch Changes
+
+- [#2430](https://github.com/exactly/exa/pull/2430) [`28be5d7`](https://github.com/exactly/exa/commit/28be5d7873041ddd2c489c046033bd4f91e76b66) Thanks [@franm91](https://github.com/franm91)! - 🐛 chunk persisted query cache
+
+- Updated dependencies [[`4c10ca9`](https://github.com/exactly/exa/commit/4c10ca92ac24b52812c12f19857d80557ea039a8), [`b9a2c1b`](https://github.com/exactly/exa/commit/b9a2c1bcae41460046e61408cebcae25196b7f05)]:
+  - @exactly/server@0.15.1
+
 ## 1.2.77
 
 ### Patch Changes

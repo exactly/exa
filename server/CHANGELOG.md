@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.15.1
+
+### Patch Changes
+
+- [#2451](https://github.com/exactly/exa/pull/2451) [`4c10ca9`](https://github.com/exactly/exa/commit/4c10ca92ac24b52812c12f19857d80557ea039a8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 show unrecorded payments as completed
+
+- [#2429](https://github.com/exactly/exa/pull/2429) [`b9a2c1b`](https://github.com/exactly/exa/commit/b9a2c1bcae41460046e61408cebcae25196b7f05) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ redact panda personal data in sentry
+
 ## 0.15.0
 
 ### Minor Changes
