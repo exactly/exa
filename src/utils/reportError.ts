@@ -1,4 +1,4 @@
-import { captureException, withScope } from "@sentry/react-native";
+import { captureException, withActiveSpan, withScope, type Span } from "@sentry/react-native";
 import { BaseError, ContractFunctionRevertedError, HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 
 import revertReason from "@exactly/common/revertReason";
@@ -6,6 +6,11 @@ import rpcFingerprint from "@exactly/common/rpcFingerprint";
 import stableMessage from "@exactly/common/stableMessage";
 
 export default function reportError(error: unknown, hint?: Parameters<typeof captureException>[1]) {
+  const span = error instanceof Error ? requestSpans.get(error) : undefined;
+  return span ? withActiveSpan(span, () => report(error, hint)) : report(error, hint);
+}
+
+function report(error: unknown, hint?: Parameters<typeof captureException>[1]) {
   const parsed = parseError(error);
   const classification = classify(parsed);
   if (!classification.knownWarning) console.error(error); // eslint-disable-line no-console
@@ -56,6 +61,8 @@ export default function reportError(error: unknown, hint?: Parameters<typeof cap
   }
   return classification;
 }
+
+export const requestSpans = new WeakMap<object, Span>();
 
 const origin = ["{{ stack.module }}", "{{ stack.function }}"];
 const passkeyCancelledCodes = new Set(["ERR_USER_CANCELLED", "ERR_PASSKEY_REQUEST_FAILED"]);

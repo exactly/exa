@@ -2,6 +2,8 @@ import { AppState, Platform } from "react-native";
 import { get as assert, create } from "react-native-passkeys";
 
 import { sdk } from "@farcaster/miniapp-sdk";
+import { SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
+import { getActiveSpan, startInactiveSpan, withActiveSpan } from "@sentry/react-native";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
 import { onlineManager } from "@tanstack/react-query";
 import { getConnection, signMessage } from "@wagmi/core";
@@ -18,7 +20,7 @@ import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
-import reportError, { classifyError } from "./reportError";
+import reportError, { classifyError, requestSpans } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
@@ -126,12 +128,35 @@ const api = hc<ExaAPI>(base, {
       headers.set("Client-Fid", String(client.clientFid));
     }
     const method = init?.method ?? "GET";
+    const url = input instanceof Request ? input.url : String(input);
     const expires = queryClient.getQueryData<number>(["auth"]);
-    const response = await fetch(input, { ...init, headers }).catch(async (error: unknown) => {
-      const cause = init?.signal && expired.has(init.signal) ? new Error("request timed out") : error;
+    const root = getActiveSpan()
+      ? undefined
+      : startNewTrace(() =>
+          startInactiveSpan({
+            name: `${method} ${new URL(url).pathname}`,
+            op: "app.request",
+            attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
+          }),
+        );
+    const response = await (
+      root
+        ? withActiveSpan(root, () => [fetch(input, { ...init, headers })] as const)[0]
+        : fetch(input, { ...init, headers })
+    ).catch(async (error: unknown) => {
+      const timeout = init?.signal && expired.has(init.signal);
+      if (timeout) root?.setStatus({ code: 2, message: "deadline_exceeded" });
+      else root?.setStatus({ code: 2, message: init?.signal?.aborted ? "cancelled" : "internal_error" });
+      root?.end();
+      const cause = timeout ? new Error("request timed out") : error;
       if (classifyError(cause).network !== undefined) await ping();
-      throw new NetworkError(method, input instanceof Request ? input.url : String(input), cause);
+      throw new NetworkError(method, url, cause, root);
     });
+    if (root) {
+      setHttpStatus(root, response.status);
+      root.end();
+      requestSpans.set(response, root);
+    }
     answered();
     if (
       response.status === 401 &&

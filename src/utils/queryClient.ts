@@ -21,11 +21,12 @@ import chain from "@exactly/common/generated/chain";
 
 import { ping } from "./connectivity";
 import errorToast from "./errorToast";
-import reportError, { classifyError } from "./reportError";
+import reportError, { classifyError, requestSpans } from "./reportError";
 import { isAvailable as isOwnerAvailable } from "./wagmi/owner";
 import release from "../generated/release";
 
 import type { Activity } from "./server";
+import type { Span } from "@sentry/react-native";
 import type { PersistedClient } from "@tanstack/query-persist-client-core";
 
 const INVALIDATE_ON_UPGRADE = new Set([
@@ -438,15 +439,18 @@ export class APIError extends Error {
     this.endpoint = endpoint(method, response.url);
     this.text = text;
     this.name = "APIError";
+    const span = requestSpans.get(response);
+    if (span) requestSpans.set(this, span);
   }
 }
 
 export class NetworkError extends Error {
   endpoint: string;
-  constructor(method: string, url: string, cause: unknown) {
+  constructor(method: string, url: string, cause: unknown, span?: Span) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.endpoint = endpoint(method, url);
     this.name = "NetworkError";
+    if (span) requestSpans.set(this, span);
   }
 }
 
