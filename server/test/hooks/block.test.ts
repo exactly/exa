@@ -3389,6 +3389,7 @@ describe("pay", () => {
           mantecaWebhookKey: "manteca",
           onesignal: createOnesignal("onesignal"),
           pay,
+          redis,
           sardine: createSardine("sardine", "https://sardine.test"),
           segment: createSegment("segment"),
         }).app,
