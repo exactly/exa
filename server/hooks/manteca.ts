@@ -48,6 +48,7 @@ import { Address } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
+import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   CompanyUser,
@@ -73,6 +74,7 @@ import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
 const unavailable = "unavailable" as const;
 
@@ -245,6 +247,7 @@ export default function hook({
   mantecaWebhookKey,
   onesignal,
   pay,
+  redis,
   sardine,
   segment,
 }: {
@@ -253,6 +256,7 @@ export default function hook({
   mantecaWebhookKey: string;
   onesignal: ReturnType<typeof createOnesignal>;
   pay: ReturnType<typeof createPay>;
+  redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
@@ -329,6 +333,7 @@ export default function hook({
       function send(job: Awaited<typeof check>, linkBack: boolean) {
         const code = job?.data.code;
         if (!code) return;
+        emit(redis, job.data.account);
         const attributes = {
           "pay.code": code,
           "pay.userOpHash": userOpHash,

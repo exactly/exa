@@ -30,6 +30,7 @@ import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
+import { listen, subscribe } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
@@ -47,6 +48,7 @@ const mantecaHook = createMantecaHook({
   mantecaWebhookKey: "manteca",
   onesignal: createOnesignal("onesignal"),
   pay,
+  redis,
   sardine: createSardine("sardine", "https://sardine.test"),
   segment: createSegment("segment"),
 });
@@ -302,6 +304,25 @@ describe("manteca hook", () => {
         expect.objectContaining({ name: "MethodNotFoundRpcError" }),
         { level: "warning" },
       );
+    });
+
+    it("publishes a pay event to the account of a payment", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const events = listen(redis);
+      onTestFinished(async () => {
+        await events.close();
+      });
+      await events.ready;
+      const received = vi.fn<() => void>();
+      onTestFinished(subscribe(account, received, () => undefined) ?? (() => undefined));
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(withdraw) },
+        json: withdraw as never,
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(received).toHaveBeenCalledOnce());
     });
 
     it("answers a webhook of a payment before a slow check read and sends its span after", async () => {
@@ -1213,6 +1234,7 @@ describe("manteca hook", () => {
           mantecaWebhookKey: "manteca",
           onesignal: createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'),
           pay: queue,
+          redis,
           sardine: createSardine("sardine", "https://sardine.test"),
           segment: createSegment("segment"),
         }).app,

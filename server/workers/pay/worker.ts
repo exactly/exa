@@ -7,6 +7,7 @@ import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { attempts, inWindow, name, type Job } from "./job";
+import { emit } from "../../utils/events";
 import { decodeNonceKey, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
@@ -17,7 +18,11 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
   return createWorker<Job>({
     attempts,
     bullmq,
+    completed(job) {
+      emit(bullmq, job.data.account);
+    },
     failed(job, error) {
+      if (job) emit(bullmq, job.data.account);
       withScope((scope) => {
         if (job) scope.setUser({ id: job.data.account });
         captureException(error, {

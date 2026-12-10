@@ -20,6 +20,7 @@ import type * as BullMQ from "bullmq";
 export default function worker<Job extends { sentryBaggage?: string; sentryTrace?: string }, Ready = unknown>({
   attempts,
   bullmq,
+  completed,
   failed,
   name,
   process,
@@ -27,6 +28,7 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
 }: {
   attempts: number;
   bullmq: Redis;
+  completed?: (job: BullMQ.Job<Job>) => void;
   failed: (job: BullMQ.Job<Job> | undefined, error: Error) => void;
   name: string;
   process: (job: BullMQ.Job<Job>, span: Span, token?: string) => Promise<void>;
@@ -86,6 +88,7 @@ export default function worker<Job extends { sentryBaggage?: string; sentryTrace
     },
     { connection: bullmq, limiter: { max: 10, duration: 1000 }, autorun: !check },
   )
+    .on("completed", (job) => completed?.(job))
     .on("failed", (job, error) => {
       if (job && job.attemptsMade < (job.opts.attempts ?? attempts) && !(error instanceof UnrecoverableError)) return;
       const scope = scopes.get(error);

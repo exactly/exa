@@ -25,6 +25,7 @@ import supervise, { own } from "./supervise";
 import createAlchemy from "./utils/alchemy";
 import androidFingerprints from "./utils/android/fingerprints";
 import appOrigin, { origins, related } from "./utils/appOrigin";
+import { drain, listen } from "./utils/events";
 import createIntercom from "./utils/intercom";
 import createMaturity from "./utils/maturity";
 import createOnesignal from "./utils/onesignal";
@@ -115,6 +116,7 @@ const hooks = {
       mantecaWebhookKey: parse(pipe(string("manteca webhook"), nonEmpty("manteca webhook")), env.MANTECA_WEBHOOKS_KEY),
       onesignal,
       pay,
+      redis,
       sardine,
       segment,
     }),
@@ -190,6 +192,7 @@ const enabledWorkers = Object.entries(workers)
   .filter(([name]) => !disabled.has(name))
   .map(([, create]) => create());
 
+const events = listen(redis);
 const app = new Hono();
 app.use(trimTrailingSlash());
 app.route("/api", api.app);
@@ -511,8 +514,10 @@ export const close = supervise(
       own(
         {
           app,
+          drain,
           ready: Promise.all([
             api.ready,
+            events.ready,
             allow.ready(),
             credit.ready(),
             poke.ready(),
@@ -525,6 +530,7 @@ export const close = supervise(
           ]),
         },
         () => allow.close(),
+        () => events.close(),
         () => credit.close(),
         ...enabledWorkers.map((worker) => () => worker.close()),
         () => poke.close(),

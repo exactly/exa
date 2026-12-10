@@ -66,6 +66,7 @@ import t, { f } from "../i18n";
 import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
+import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
 import { decodeNonceKey, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
@@ -432,7 +433,10 @@ export default function hook({
                               },
                             );
                         }
-                        if (!settlements) return;
+                        if (!settlements) {
+                          emit(redis, sender);
+                          return;
+                        }
                         const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
                         span.setAttribute("pay.refund", refund ? "automatic" : "manual");
                         function report(error: unknown) {
@@ -540,6 +544,7 @@ export default function hook({
                             span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
                             report(error);
                           });
+                        emit(redis, sender);
                       },
                     ),
                   );

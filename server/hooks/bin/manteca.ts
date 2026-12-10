@@ -32,7 +32,7 @@ supervise(
     secret("manteca-segment-write-key", secrets).then((key) => createSegment(key)),
   ]).then(([database, provider, mantecaWebhookKey, onesignal, [redis, pay], sardine, segment]) =>
     own(
-      manteca({ database, manteca: provider, mantecaWebhookKey, onesignal, pay, sardine, segment }),
+      manteca({ database, manteca: provider, mantecaWebhookKey, onesignal, pay, redis, sardine, segment }),
       () => database.$client.end(),
       async () => (redis.status === "ready" ? pay.close().finally(() => redis.quit()) : redis.disconnect()),
       () => secrets.close(),

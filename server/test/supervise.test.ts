@@ -131,6 +131,24 @@ describe("supervise", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  it("drains open streams before the server finishes closing", async () => {
+    const drain = vi.fn<() => void>();
+    let closed: ((error?: Error) => void) | undefined;
+    mocks.serverClose.mockImplementation((listener) => {
+      closed = listener;
+    });
+    superviseApp({ ...createHandle(), drain });
+    await vi.waitFor(() => expect(serve).toHaveBeenCalledOnce());
+
+    signal("SIGTERM");
+
+    await vi.waitFor(() => expect(drain).toHaveBeenCalledOnce());
+    expect(mocks.close).not.toHaveBeenCalled();
+    closed?.();
+    await vi.waitFor(() => expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(0));
+    expect(mocks.close).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["service", new ServiceError("Panda", 400, '{"message":"void card"}'), ["{{ default }}", "Panda400", "void card"]],
     [
@@ -482,5 +500,6 @@ function serverError(error: Error) {
 type Handle = {
   check?: boolean;
   close(): Promise<void>;
+  drain?(): void;
   ready: Promise<unknown>;
 };

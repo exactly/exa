@@ -3167,6 +3167,7 @@ describe("pay", () => {
     const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
     const getSettlement = vi.spyOn(manteca, "getSettlement");
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+    const publish = vi.spyOn(redis, "publish");
 
     const response = await appClient.index.$post(
       withLogs([
@@ -3181,6 +3182,7 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
+    expect(publish).toHaveBeenCalledExactlyOnceWith("pay", account);
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
     expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay-onchain", "basic");
@@ -3277,11 +3279,12 @@ describe("pay", () => {
 
   it("marks a payment whose lock expired as not executed on its span", async () => {
     const traced = randomUUID();
-    const { receipt, operation, withdraw } = await payOnchain("block-pay-trace-expired", traced);
+    const { account, receipt, operation, withdraw } = await payOnchain("block-pay-trace-expired", traced);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
     vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const executePayment = vi.spyOn(manteca, "executePayment");
+    const publish = vi.spyOn(redis, "publish");
     const spans = recordSpans();
 
     const response = await appClient.index.$post(
@@ -3297,6 +3300,7 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     expect(executePayment).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledExactlyOnceWith("pay", account);
     const ended = spans();
     expectNotExecuted(ended, "expired", { "pay.code": traced, "pay.userOpHash": operation.args.userOpHash });
     expect(ended.find(({ op }) => op === "pay.execute")?.trace_id).toBe(traced.replaceAll("-", ""));
@@ -4384,12 +4388,17 @@ describe("pay", () => {
       ]),
     );
     const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+    const publish = vi.spyOn(redis, "publish");
 
     const response = await appClient.index.$post(
       withLogs([payment, withdrawLog({ receiver: settlement, owner: next, hash })]),
     );
 
     expect(response.status).toBe(500);
+    expect(publish.mock.calls).toStrictEqual([
+      ["pay", payer],
+      ["pay", next],
+    ]);
     expect(enqueue).toHaveBeenCalledTimes(2);
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ account: payer, code }), userOpHash, 900_000);
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ account: next, code }), nextHash, 900_000);
@@ -4597,10 +4606,12 @@ describe("pay", () => {
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ ARS: [settlement] });
     mockLock(new Response("internal", { status: 500 }));
     const getSynthetic = vi.spyOn(manteca, "getSynthetic");
+    const publish = vi.spyOn(redis, "publish");
 
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(500);
+    expect(publish).toHaveBeenCalledExactlyOnceWith("pay", payer);
     expect(getSynthetic).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
@@ -4746,6 +4757,7 @@ describe("pay", () => {
           mantecaWebhookKey: "manteca",
           onesignal: createOnesignal("onesignal"),
           pay,
+          redis,
           sardine: createSardine("sardine", "https://sardine.test"),
           segment: createSegment("segment"),
         }).app,
@@ -5107,10 +5119,12 @@ describe("pay", () => {
       const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "COMPLETED" });
       const refundPayment = vi.spyOn(manteca, "refundPayment");
+      const publish = vi.spyOn(bullmq, "publish");
 
       await appClient.index.$post(withLogs([payment]));
       await run();
 
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith("pay", payer));
       expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(recorded);
       expect(publicClient.request).not.toHaveBeenCalledWith(
         expect.objectContaining({ method: "eth_getUserOperationReceipt" }),
@@ -7037,10 +7051,12 @@ describe("pay", () => {
       const setScopeUser = await spyScopeSetUser();
       const error = new Error("pay lock valid");
       const job = { attemptsMade: attempts - 1, data: { account: payer }, id: opHash, name: "pay", opts: { attempts } };
+      const publish = vi.spyOn(bullmq, "publish");
 
       worker.queue.emit("failed", job as Job<Check>, error, "active");
       worker.queue.emit("failed", { ...job, attemptsMade: attempts } as Job<Check>, error, "active");
 
+      expect(publish).toHaveBeenCalledExactlyOnceWith("pay", payer);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "error",
         contexts: { refund: { account: payer, userOpHash: opHash, attempts } },
@@ -7052,9 +7068,11 @@ describe("pay", () => {
     it("reports a failure outside a check", async () => {
       const setScopeUser = await spyScopeSetUser();
       const error = new Error("connection lost");
+      const publish = vi.spyOn(bullmq, "publish");
 
       worker.queue.emit("failed", undefined, error, "active");
 
+      expect(publish).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "error",
         contexts: {

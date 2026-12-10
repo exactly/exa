@@ -174,7 +174,16 @@ describe("hook bin", () => {
     },
     {
       accounts: [],
-      config: { database, manteca, mantecaWebhookKey: "manteca-webhooks-key", onesignal, pay: queue, sardine, segment },
+      config: {
+        database,
+        manteca,
+        mantecaWebhookKey: "manteca-webhooks-key",
+        onesignal,
+        pay: queue,
+        redis: expect.any(Redis) as Redis,
+        sardine,
+        segment,
+      },
       load: () => import("../../hooks/bin/manteca"),
       name: "manteca",
       secrets: [
