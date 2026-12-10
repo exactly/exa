@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   array,
   boolean,
+  is,
   nullish,
   object,
   optional,
@@ -48,10 +49,12 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
+import type { identificationClasses, IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
 export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
+export const transfer = "transfer-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -70,6 +73,7 @@ export default function manteca(key: string, url: string) {
     getDepositDetails,
     getLimits,
     getMinimum,
+    getOwner,
     getPaymentLock,
     getProvider,
     getRampSynthetic,
@@ -79,10 +83,12 @@ export default function manteca(key: string, url: string) {
     getSettlements,
     getSynthetic,
     getTopUp,
+    getTransfer,
     getUser,
     initiateOnboarding,
     lockPayment,
     onboarding,
+    rampOn,
     refundPayment,
     topUp,
     uploadIdentityFile,
@@ -365,6 +371,18 @@ export default function manteca(key: string, url: string) {
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
+  async function getOwner(address: string) {
+    const { externalId } = await request(
+      AccountResponse,
+      `/wallet/v1/accounts/${encodeURIComponent(address)}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    );
+    const owner = safeParse(Address, `0x${externalId?.split("-")[0]}`);
+    return owner.success ? owner.output : undefined;
+  }
   async function getRampSynthetic(id: string) {
     return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
   }
@@ -373,6 +391,9 @@ export default function manteca(key: string, url: string) {
   }
   async function getTopUp(userOpHash: string) {
     return await getWithdraw(`topup-${userOpHash}`);
+  }
+  async function getTransfer(id: string) {
+    return await request(TransferResponse, `/wallet/v1/transfers/${id}`, {}, undefined, "GET", 10_000);
   }
   async function getWithdraw(externalId: string) {
     return await request(WithdrawResponse, `/crypto/v2/withdraws/${externalId}`, {}, undefined, "GET", 10_000).catch(
@@ -491,8 +512,22 @@ export default function manteca(key: string, url: string) {
     return await request(PaymentLockResponse, "/crypto/v2/payment-locks", {}, lock, "POST", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string") {
-          if (error.cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
-          if (error.cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          const { cause } = error;
+          if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          if (cause.includes("PAYMENT_DESTINATION")) throw new Error("invalid pay", { cause: error });
+          const rejection = cause.includes("legalId has wrong value")
+            ? "INVALID_LEGAL_ID"
+            : (["PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) =>
+                cause.includes(status),
+              );
+          if (rejection) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": rejection });
+            captureException(new Error(rejection), {
+              level: "warning",
+              fingerprint: ["pay-payer-rejected", rejection],
+            });
+            throw new Error("payer rejected", { cause: error });
+          }
         }
         throw error;
       },
@@ -589,6 +624,55 @@ export default function manteca(key: string, url: string) {
     for (const result of results) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
+  }
+  async function rampOn(account: Address, tin: string, id: string, against: string, againstAmount: string) {
+    const network = supportedChains[chain.id];
+    if (!network) throw new Error("not supported chain id");
+    const externalId = `${transfer}${id}`;
+    return await request(
+      SyntheticResponse,
+      "/crypto/v2/synthetics/ramp-on",
+      {},
+      {
+        externalId,
+        userAnyId: account.replace("0x", ""),
+        asset: "USDC",
+        against,
+        againstAmount,
+        balanceSource: "VIRTUAL_ACCOUNT",
+        destination: {
+          address: account,
+          network,
+          declaration: {
+            ownerCategory: "NON_VASP", // cspell:ignore VASP
+            type: "SELF_CUSTODY",
+            holder: { personType: "REAL", isNational: against === "BRL", legalId: tin },
+          },
+        },
+      },
+      "POST",
+      10_000,
+    ).catch(async (error: unknown) => {
+      if (error instanceof ServiceError && typeof error.cause === "string") {
+        if (error.cause.includes("SYNTHETIC_EXISTS") || error.cause.includes("DUPLICATE_REQUEST")) {
+          const synthetic = await getSynthetic(externalId);
+          if (synthetic) return synthetic;
+        }
+        const { cause } = error;
+        const rejection = (
+          [
+            ["BLOCKED_UIF", "blocked uif"],
+            ["MIN_SIZE", "invalid order size"],
+            ["NO_FUNDS", "no funds"],
+            ["OPERATION_BLOCKED", "operation blocked"],
+            ["USER_BLOCKED", "user blocked"],
+            ["USER_NEEDS_EXTRA_DOC", "user needs extra doc"],
+          ] as const
+        ).find(([code]) => cause.includes(code));
+        if (rejection) throw new Error(rejection[1], { cause: error });
+      }
+      throw error;
+    });
   }
   async function refundPayment(
     userOpHash: string,
@@ -947,7 +1031,7 @@ export const PaymentLockResponse = object({
   userId: string(),
   userNumberId: string(),
   userExternalId: optional(string()),
-  sender: optional(object({ legalId: string() })),
+  sender: optional(object({ legalId: string(), legalIdNationality: nullish(string()) })),
   paymentRecipientName: optional(string()),
   paymentRecipientLegalId: optional(string()),
   paymentAssetAmount: string(),
@@ -985,10 +1069,12 @@ export const RampSyntheticResponse = object({
   id: string(),
   userExternalId: string(),
   userNumberId: string(),
+  details: optional(object({ assetAmountOperated: optional(string()), againstAmountOperated: optional(string()) }), {}),
   stages: record(
     string(),
     object({
       stageType: string(),
+      against: nullish(string()),
       legalEntity: nullish(string()),
       assetToRefund: nullish(string()),
       amountToRefund: nullish(string()),
@@ -999,6 +1085,9 @@ export const RampSyntheticResponse = object({
 });
 
 export const DepositResponse = object({ network: nullish(string()) });
+
+const AccountResponse = object({ externalId: nullish(string()) });
+const TransferResponse = object({ to: nullish(string()) });
 
 const CompanyResponse = object({
   banking: object({
@@ -1300,10 +1389,13 @@ export async function pay(
     return { code: lock === null ? "expired lock" : "invalid payment" };
   }
   const personaAccount = await persona.getAccount(credentialId, "basic");
-  const document = personaAccount?.attributes.fields.documents.value.find(
-    ({ value }) => value.id_class.value === "id" && value.id_issuing_country.value === "AR",
-  )?.value;
-  if (!document || !lock.sender || legalId(document.id_number.value) !== legalId(lock.sender.legalId)) {
+  const payer = lock.sender;
+  if (
+    !payer ||
+    !payerDocuments(personaAccount?.attributes.fields.documents.value ?? [], lock.paymentAsset).some((document) =>
+      isSender(document, payer),
+    )
+  ) {
     outcome("payer", code);
     if (paid > 0n) {
       captureException(new Error("pay not executed"), {
@@ -1384,6 +1476,40 @@ export function extend(body: object) {
     hashes: sql`${transactions.hashes} || ARRAY[${zeroHash}]::text[]`,
     payload: sql`jsonb_set(${transactions.payload}, '{bodies}', COALESCE(${transactions.payload}->'bodies', '[]'::jsonb) || ${JSON.stringify([{ ...body, createdAt: new Date().toISOString() }])}::jsonb)`,
   };
+}
+
+export function payerDocuments(
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  currency = "ARS",
+) {
+  if (!is(picklist(payCurrencies), currency)) return [];
+  return (
+    { ARS: ["id"], BRL: ["id", "pp"] } satisfies Record<
+      (typeof payCurrencies)[number],
+      readonly (typeof identificationClasses)[number][]
+    >
+  )[currency].flatMap((idClass) =>
+    documents
+      .toReversed()
+      .filter(
+        ({ value }) =>
+          value.id_class.value === idClass &&
+          (currency === "ARS" || idClass === "pp"
+            ? value.id_issuing_country.value === "AR"
+            : value.id_issuing_country.value !== "BR"),
+      )
+      .map(({ value }) => ({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value })),
+  );
+}
+
+export function isSender(
+  document: { legalId: string; legalIdNationality: string },
+  sender: { legalId: string; legalIdNationality?: null | string },
+) {
+  return (
+    legalId(document.legalId) === legalId(sender.legalId) &&
+    (!sender.legalIdNationality || document.legalIdNationality === sender.legalIdNationality)
+  );
 }
 
 export async function findOperation(hash: string | undefined) {
