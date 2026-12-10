@@ -1,5 +1,31 @@
 # @exactly/mobile
 
+## 1.2.75
+
+### Patch Changes
+
+- [#2355](https://github.com/exactly/exa/pull/2355) [`15bcbea`](https://github.com/exactly/exa/commit/15bcbea0b74a637838b1ed53b667db645daa5382) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ expose nested links to accessibility
+
+- [#2396](https://github.com/exactly/exa/pull/2396) [`18e73aa`](https://github.com/exactly/exa/commit/18e73aaf3ada079bac839b3a346609ad9083c55d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 disable stocks intro sheet
+
+- [#1627](https://github.com/exactly/exa/pull/1627) [`25d70ba`](https://github.com/exactly/exa/commit/25d70ba9b1b68e0e7ef84901424e4a59f2c6a923) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 patch expo router history traversal
+
+- [#2349](https://github.com/exactly/exa/pull/2349) [`597858f`](https://github.com/exactly/exa/commit/597858f84796a812e9c02550eadec42b994b9473) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 draw chart baseline on flat prices
+
+- [#2354](https://github.com/exactly/exa/pull/2354) [`02a328c`](https://github.com/exactly/exa/commit/02a328c11a675b1c23034ec5af5110e31653663e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 read history id from navigation entry
+
+- [#2347](https://github.com/exactly/exa/pull/2347) [`fb8c7eb`](https://github.com/exactly/exa/commit/fb8c7eb859ab5f6d049fce902be42c465e3b7938) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 report missing host object rejections as info
+
+- [#2274](https://github.com/exactly/exa/pull/2274) [`5e5c017`](https://github.com/exactly/exa/commit/5e5c017cb188a816012f905f69f64d5f54c29112) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ expose disabled state on buttons
+
+- [#2364](https://github.com/exactly/exa/pull/2364) [`6845130`](https://github.com/exactly/exa/commit/684513070ac304f34076897a629b3e58277e5575) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 fit credit limit row inside card
+
+- [#1627](https://github.com/exactly/exa/pull/1627) [`bb26747`](https://github.com/exactly/exa/commit/bb26747e55aa9f4be0e571d7a3d5c01c8dd64dd4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 fix web history after closing nested flows
+
+- Updated dependencies [[`b6d7a04`](https://github.com/exactly/exa/commit/b6d7a04eb5853dc879097557db98834ec1e79e1b), [`f449741`](https://github.com/exactly/exa/commit/f449741411808d5c28ee5da60e75085eb9601107), [`01f2578`](https://github.com/exactly/exa/commit/01f257842049cb6adbd907f3e52d1874b1a6b450), [`a3def42`](https://github.com/exactly/exa/commit/a3def42f7f129e27d2a9017db740a10eb22d7f04), [`1380dbb`](https://github.com/exactly/exa/commit/1380dbbca8e0b8b438987ee264176cf66eebafc7), [`fdb0063`](https://github.com/exactly/exa/commit/fdb0063da3384acdffb2a15e30c6ce58d25843c9), [`8394778`](https://github.com/exactly/exa/commit/8394778c145038f0db43237da38ab11b23f57555), [`b19d5c6`](https://github.com/exactly/exa/commit/b19d5c6c5782411268a21d264cd5d96b5237c0fa), [`15a3f07`](https://github.com/exactly/exa/commit/15a3f074c70b1dfec161a2003fc0b26a2eea464d), [`a2627a9`](https://github.com/exactly/exa/commit/a2627a96ebea267b0ae3969f822b187330bb4975), [`133e814`](https://github.com/exactly/exa/commit/133e814d3f0d31ff9feef883ed9c9195e1bd0fd2)]:
+  - @exactly/server@0.13.0
+  - @exactly/common@0.0.35
+
 ## 1.2.74
 
 ### Patch Changes

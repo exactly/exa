@@ -1,5 +1,13 @@
 # @exactly/common
 
+## 0.0.35
+
+### Patch Changes
+
+- [#2402](https://github.com/exactly/exa/pull/2402) [`1380dbb`](https://github.com/exactly/exa/commit/1380dbbca8e0b8b438987ee264176cf66eebafc7) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔧 update alchemy networks
+
+- [#2415](https://github.com/exactly/exa/pull/2415) [`15a3f07`](https://github.com/exactly/exa/commit/15a3f074c70b1dfec161a2003fc0b26a2eea464d) Thanks [@pikonha](https://github.com/pikonha)! - 🔧 update alchemy networks
+
 ## 0.0.34
 
 ### Patch Changes

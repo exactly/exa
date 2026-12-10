@@ -1,5 +1,29 @@
 # @exactly/server
 
+## 0.13.0
+
+### Minor Changes
+
+- [#2358](https://github.com/exactly/exa/pull/2358) [`a2627a9`](https://github.com/exactly/exa/commit/a2627a96ebea267b0ae3969f822b187330bb4975) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ decide pay availability by time zone
+
+### Patch Changes
+
+- [#2397](https://github.com/exactly/exa/pull/2397) [`b6d7a04`](https://github.com/exactly/exa/commit/b6d7a04eb5853dc879097557db98834ec1e79e1b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 pair bridge customer on email conflict
+
+- [#2350](https://github.com/exactly/exa/pull/2350) [`f449741`](https://github.com/exactly/exa/commit/f449741411808d5c28ee5da60e75085eb9601107) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 trace ramps end to end
+
+- [#2342](https://github.com/exactly/exa/pull/2342) [`01f2578`](https://github.com/exactly/exa/commit/01f257842049cb6adbd907f3e52d1874b1a6b450) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🎨 inline ramp error codes
+
+- [#2425](https://github.com/exactly/exa/pull/2425) [`a3def42`](https://github.com/exactly/exa/commit/a3def42f7f129e27d2a9017db740a10eb22d7f04) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧵 answer card errors without waiting for extras
+
+- [`fdb0063`](https://github.com/exactly/exa/commit/fdb0063da3384acdffb2a15e30c6ce58d25843c9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 validate webhook destinations
+
+- [#2357](https://github.com/exactly/exa/pull/2357) [`8394778`](https://github.com/exactly/exa/commit/8394778c145038f0db43237da38ab11b23f57555) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 make bridge onboarding idempotent
+
+- [#2397](https://github.com/exactly/exa/pull/2397) [`b19d5c6`](https://github.com/exactly/exa/commit/b19d5c6c5782411268a21d264cd5d96b5237c0fa) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ keep email out of sentry
+
+- [#2394](https://github.com/exactly/exa/pull/2394) [`133e814`](https://github.com/exactly/exa/commit/133e814d3f0d31ff9feef883ed9c9195e1bd0fd2) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ read pay status before its lock
+
 ## 0.12.0
 
 ### Minor Changes
