@@ -1,0 +1,9 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- pressKey: Home
+- runFlow:
+    when: { platform: android }
+    commands:
+      - assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
+- launchApp: { stopApp: false }
+- assertTrue: '${http.get("http://localhost:3000/e2e/updates/launched?n=" + output.update.n).ok}'
