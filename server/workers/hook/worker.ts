@@ -57,7 +57,7 @@ export default function worker({
       }
       const { requestBody: payload } = await panda.program(data.output.tenant).getWebhook(id);
       if (payload.resource === "transaction" && payload.action === "requested") return;
-      if (payload.resource === "dispute" || payload.resource === "company") return;
+      if (payload.resource !== "card" && payload.resource !== "transaction" && payload.resource !== "user") return;
       if (payload.resource === "card" && payload.action === "notification") return;
       const user = await (payload.resource === "user"
         ? database.query.credentials.findFirst({

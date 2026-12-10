@@ -6,7 +6,8 @@ import "../mocks/sentry";
 import { enableTracing, failedTraces } from "../mocks/traceClient";
 import "../mocks/wallet";
 
-import { captureException, captureMessage, getClient, setTag, setUser, spanToJSON } from "@sentry/node";
+import * as core from "@sentry/core";
+import { captureException, captureMessage, getClient, setContext, setTag, setUser, spanToJSON } from "@sentry/node";
 import { serialize } from "@wagmi/core";
 import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
 import { Queue, type Job } from "bullmq";
@@ -73,6 +74,7 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
+import { business } from "@exactly/common/tenants";
 import { Address, type Hash } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
@@ -85,9 +87,11 @@ import remember, { limit, key as liquidity } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
 import createPanda, * as Panda from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
+import { deferred, edits, finalizing, payouts, replaced, retired } from "../../utils/ramps/panda";
 import redis from "../../utils/redis";
-import createSardine, { session } from "../../utils/sardine";
+import createSardine, { ramp, session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
+import ServiceError from "../../utils/ServiceError";
 import traceClient, { type CallFrame } from "../../utils/traceClient";
 import wallet from "../../utils/wallet";
 import createHookQueue from "../../workers/hook/queue";
@@ -9991,6 +9995,1575 @@ describe("dispute", () => {
   });
 });
 
+describe("payment routes", () => {
+  beforeAll(async () => {
+    await database.update(credentials).set({ pandaId: "cred" }).where(eq(credentials.id, "cred"));
+  });
+
+  it("returns ok on microDeposit", async () => {
+    const events = listen(account);
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: { resource: "microDeposit", action: "created", body: { id: "route-id" }, id: "webhook-id" },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(events).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each(["created", "updated"])("refreshes the user ramps when a route is %s", async (action) => {
+    const events = listen(account);
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action,
+        body: { ...activeRoute("route-id", "hook-pa-7"), userId: "cred" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  describe("with an edit in review", () => {
+    beforeEach(async () => {
+      await redis.set(edits("hook-pa-2"), "hook-pa-1");
+      await redis.set(replaced("hook-pa-1"), "hook-pa-2");
+      vi.spyOn(panda, "program").mockReturnValue(panda);
+      vi.spyOn(panda, "getTransfers").mockResolvedValue([]);
+      vi.spyOn(panda, "getPaymentAccounts").mockResolvedValue([
+        rampAccount("hook-pa-1", "checking"),
+        rampAccount("hook-pa-2", "savings"),
+      ] as Awaited<ReturnType<typeof panda.getPaymentAccounts>>);
+      vi.spyOn(panda, "getPaymentRoutes").mockResolvedValue([
+        activeRoute("route-1", "hook-pa-1"),
+        activeRoute("route-2", "hook-pa-2"),
+      ]);
+    });
+
+    afterEach(async () => {
+      await redis.del(
+        edits("hook-pa-2"),
+        edits("hook-pa-3"),
+        replaced("hook-pa-1"),
+        payouts("hook-pa-1"),
+        deferred("hook-pa-2"),
+      );
+    });
+
+    it("finishes the edit when the replacement route turns active", async () => {
+      const events = listen(account);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBe("hook-pa-1");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(setContext).toHaveBeenCalledWith("panda", {
+        id: "webhook-id",
+        resource: "paymentRoute",
+        action: "updated",
+        body: { id: "route-2", status: "active" },
+      });
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("resumes the finish on redelivery after it stopped past the claim", async () => {
+      await redis.rename(edits("hook-pa-2"), finalizing("hook-pa-2"));
+      onTestFinished(() => redis.del(finalizing("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("hands a newer edit over when the finish resumes after panda deleted the original", async () => {
+      await redis.rename(edits("hook-pa-2"), finalizing("hook-pa-2"));
+      await redis.set(edits("hook-pa-3"), "hook-pa-1");
+      await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+      onTestFinished(() => redis.del(finalizing("hook-pa-2"), replaced("hook-pa-2")).then(() => undefined));
+      vi.mocked(panda.getPaymentAccounts).mockResolvedValue([
+        rampAccount("hook-pa-2", "savings"),
+        rampAccount("hook-pa-3", "checking"),
+      ] as Awaited<ReturnType<typeof panda.getPaymentAccounts>>);
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue([activeRoute("route-2", "hook-pa-2")]);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBe("hook-pa-3");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(
+      (["edit link", "finish record"] as const).flatMap((state) =>
+        ["external account not found", "transfer in use", "pending route", "not active route"].map(
+          (message) => [state, message] as const,
+        ),
+      ),
+    )("keeps the %s when panda fails a read with a message that reads %s", async (state, message) => {
+      if (state === "finish record") {
+        await redis.rename(edits("hook-pa-2"), finalizing("hook-pa-2"));
+        onTestFinished(() => redis.del(finalizing("hook-pa-2")).then(() => undefined));
+      }
+      vi.mocked(panda.getPaymentAccounts).mockRejectedValue(new ServiceError("Panda", 400, message));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(500);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe(state === "edit link" ? "hook-pa-1" : null);
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBe(state === "finish record" ? "hook-pa-1" : null);
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-2");
+    });
+
+    it("keeps the finish record until a newer edit is handed over", async () => {
+      onTestFinished(() => redis.del(finalizing("hook-pa-2"), replaced("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-1");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const evaluate = redis.eval.bind(redis);
+      let failing = true;
+      vi.spyOn(redis, "eval").mockImplementation(((...call: Parameters<typeof redis.eval>) => {
+        if (failing && call[2] === replaced("hook-pa-1") && call[3] === finalizing("hook-pa-2")) {
+          failing = false;
+          return Promise.reject(new Error("redis down"));
+        }
+        return evaluate(...call);
+      }) as never);
+      const delivery = {
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      } as const;
+
+      const failed = await appClient.index.$post(delivery);
+      const record = await redis.get(finalizing("hook-pa-2"));
+      vi.mocked(panda.getPaymentAccounts).mockResolvedValue([
+        rampAccount("hook-pa-2", "savings"),
+        rampAccount("hook-pa-3", "checking"),
+      ] as Awaited<ReturnType<typeof panda.getPaymentAccounts>>);
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue([activeRoute("route-2", "hook-pa-2")]);
+      const redelivered = await appClient.index.$post(delivery);
+
+      expect(failed.status).toBe(500);
+      expect(record).toBe("hook-pa-1");
+      expect(redelivered.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBe("hook-pa-3");
+    });
+
+    it("hands over the edit current at the handover when a newer edit replaces it during the finish", async () => {
+      onTestFinished(() =>
+        redis.del(edits("hook-pa-4"), finalizing("hook-pa-2"), replaced("hook-pa-2")).then(() => undefined),
+      );
+      vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-1");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const evaluate = redis.eval.bind(redis);
+      vi.spyOn(redis, "eval").mockImplementation((async (...call: Parameters<typeof redis.eval>) => {
+        if (call[2] === replaced("hook-pa-1") && call[3] === finalizing("hook-pa-2")) {
+          await redis.del(edits("hook-pa-3"));
+          await redis.set(edits("hook-pa-4"), "hook-pa-1");
+          await redis.set(replaced("hook-pa-1"), "hook-pa-4");
+        }
+        return evaluate(...call);
+      }) as never);
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-4"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBe("hook-pa-4");
+    });
+
+    it.each([
+      ["has not listed it yet", []],
+      ["still lists it as pending", [{ ...activeRoute("route-2", "hook-pa-2"), status: "pending" as const }]],
+    ])("finishes the edit with the activated route while panda %s", async (_, listed) => {
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue([activeRoute("route-1", "hook-pa-1"), ...listed]);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("finishes the edit with the listed route when the webhook leaves out the route details", async () => {
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: {
+            id: "route-2",
+            status: "active",
+            destination: { address: { type: "paymentAccount", id: "hook-pa-2" } },
+            userId: "cred",
+          },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("leaves the original to a newer edit that takes it over during the finish", async () => {
+      vi.mocked(panda.getPaymentAccounts).mockImplementation(async () => {
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return [rampAccount("hook-pa-1", "checking"), rampAccount("hook-pa-2", "savings")] as Awaited<
+          ReturnType<typeof panda.getPaymentAccounts>
+        >;
+      });
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-3");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the activated route settles on another network", { source: { currency: "usdc", rail: "base" } as const }, []],
+      [
+        "panda lists the activated route as deleted",
+        {},
+        [{ ...activeRoute("route-2", "hook-pa-2"), status: "deleted" as const }],
+      ],
+    ])("keeps the edit in review on a new route when %s", async (_, activated, listed) => {
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue([activeRoute("route-1", "hook-pa-1"), ...listed]);
+      const createRoute = vi
+        .spyOn(panda, "createPaymentRoute")
+        .mockResolvedValue({ ...activeRoute("route-3", "hook-pa-2"), status: "pending" });
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), ...activated, userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(createRoute).toHaveBeenCalledOnce();
+      expect(deleteRoute).not.toHaveBeenCalled();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-2");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["", false],
+      [" past a stale finish record", true],
+    ])("drops an older replacement that turns active after a newer edit%s", async (_, stale) => {
+      await redis.set(edits("hook-pa-3"), "hook-pa-1");
+      await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+      if (stale) await redis.set(finalizing("hook-pa-2"), "hook-pa-0");
+      onTestFinished(() => redis.del(finalizing("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-2");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-2");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-3");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["keeps the older replacement linked and retired", "route", 0],
+      ["marks the older replacement retired", "account", 1],
+    ] as const)("%s when panda refuses to drop its %s", async (_, refused, deletes) => {
+      await redis.set(edits("hook-pa-3"), "hook-pa-1");
+      await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+      onTestFinished(() => redis.del(retired("hook-pa-2")).then(() => undefined));
+      const conflict = new ServiceError("Panda", 409, "conflict");
+      const deleteRoute = vi
+        .spyOn(panda, "deletePaymentRoute")
+        .mockImplementation(() => (refused === "route" ? Promise.reject(conflict) : Promise.resolve({})));
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockRejectedValue(conflict);
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-2");
+      expect(deleteAccount).toHaveBeenCalledTimes(deletes);
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe(refused === "route" ? "hook-pa-1" : null);
+      await expect(redis.exists(retired("hook-pa-2"))).resolves.toBe(1);
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-3");
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(conflict, { level: "error" });
+    });
+
+    it("hands a newer edit over to the replacement it finishes", async () => {
+      onTestFinished(() => redis.del(replaced("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-1");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBe("hook-pa-3");
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("leaves a newer edit alone when it moved to another contact before the handover", async () => {
+      onTestFinished(() => redis.del(edits("hook-pa-3"), replaced("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-4");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-4");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-3");
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("leaves a newer edit alone when another edit replaced it before the handover", async () => {
+      onTestFinished(() =>
+        redis.del(edits("hook-pa-3"), replaced("hook-pa-1"), replaced("hook-pa-2")).then(() => undefined),
+      );
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-1");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const evaluate = redis.eval.bind(redis);
+      vi.spyOn(redis, "eval").mockImplementation((async (...call: Parameters<typeof redis.eval>) => {
+        if (call[2] === replaced("hook-pa-1") && call[3] === finalizing("hook-pa-2")) {
+          await redis.set(replaced("hook-pa-1"), "hook-pa-5");
+        }
+        return evaluate(...call);
+      }) as never);
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-5");
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the newer edit of the replacement it finishes", async () => {
+      await redis.set(replaced("hook-pa-2"), "hook-pa-4");
+      onTestFinished(() => redis.del(edits("hook-pa-3"), replaced("hook-pa-2")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-3"), "hook-pa-1");
+        await redis.set(replaced("hook-pa-1"), "hook-pa-3");
+        return {};
+      });
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBe("hook-pa-4");
+      await expect(redis.get(edits("hook-pa-3"))).resolves.toBe("hook-pa-1");
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps a repeated edit link without handing the replacement it finishes over to itself", async () => {
+      const evaluate = redis.eval.bind(redis);
+      vi.spyOn(redis, "eval").mockImplementation((async (...call: Parameters<typeof redis.eval>) => {
+        if (call[2] === replaced("hook-pa-1") && call[3] === finalizing("hook-pa-2")) {
+          await redis.set(edits("hook-pa-2"), "hook-pa-1");
+          await redis.set(replaced("hook-pa-1"), "hook-pa-2");
+        }
+        return evaluate(...call);
+      }) as never);
+      vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(replaced("hook-pa-2"))).resolves.toBeNull();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("drops the link a handover left on the replacement it finishes", async () => {
+      onTestFinished(() => redis.del(replaced("hook-pa-0")).then(() => undefined));
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockImplementation(async () => {
+        await redis.set(edits("hook-pa-2"), "hook-pa-0");
+        await redis.set(replaced("hook-pa-0"), "hook-pa-2");
+        return {};
+      });
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledExactlyOnceWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledExactlyOnceWith("hook-pa-1");
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-0"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the replacement when another webhook finishes the edit first", async () => {
+      const get = redis.get.bind(redis);
+      vi.spyOn(redis, "get").mockImplementation((async (key: string) => {
+        if (key === replaced("hook-pa-1")) await redis.del(edits("hook-pa-2"), replaced("hook-pa-1"));
+        return get(key);
+      }) as never);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["finishes", "settled", "settled", 1],
+      ["finishes", "processing", "settled", 1],
+      ["keeps", "processing", "processing", 0],
+    ] as const)(
+      "%s the edit when panda lists the payout to the original as %s after a %s webhook",
+      async (_, listed, status, deletes) => {
+        const events = listen(account);
+        const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+        const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockResolvedValue({});
+        vi.mocked(panda.getTransfers).mockResolvedValue([
+          {
+            id: "transfer-1",
+            transfer: { status: listed, destination: { address: { type: "paymentAccount", id: "hook-pa-1" } } },
+          },
+        ] as Awaited<ReturnType<typeof panda.getTransfers>>);
+        await redis.hset(payouts("hook-pa-1"), "transfer-1", "pending");
+        await redis.set(deferred("hook-pa-2"), "1");
+        const response = await appClient.index.$post({
+          header: { signature: "panda-signature" },
+          json: {
+            resource: "transactionTransfer",
+            action: status === "settled" ? "completed" : "updated",
+            body: {
+              id: "transfer-1",
+              transfer: {
+                userId: "cred",
+                source: { amount: "50.00", currency: "usdc" },
+                destination: { amount: "49.75", currency: "usd", address: { type: "paymentAccount", id: "hook-pa-1" } },
+                status,
+              },
+            },
+            id: "webhook-id",
+          },
+        });
+
+        expect(response.status).toBe(200);
+        expect(deleteRoute).toHaveBeenCalledTimes(deletes);
+        expect(deleteAccount).toHaveBeenCalledTimes(deletes);
+        await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe(deletes ? null : "hook-pa-2");
+        await expect(redis.get(deferred("hook-pa-2"))).resolves.toBe(deletes ? null : "1");
+        expect(events.mock.calls).toStrictEqual(deletes ? [["ramp"]] : []);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(core.captureException).not.toHaveBeenCalled();
+      },
+    );
+
+    it("leaves the edit to the list when the payout ends before panda lists the replacement as active", async () => {
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue([
+        activeRoute("route-1", "hook-pa-1"),
+        { ...activeRoute("route-2", "hook-pa-2"), status: "pending" },
+      ]);
+      await redis.hset(payouts("hook-pa-1"), "transfer-1", "pending");
+      await redis.set(deferred("hook-pa-2"), "1");
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "transactionTransfer",
+          action: "completed",
+          body: {
+            id: "transfer-1",
+            transfer: {
+              userId: "cred",
+              source: { amount: "50.00", currency: "usdc" },
+              destination: { amount: "49.75", currency: "usd", address: { type: "paymentAccount", id: "hook-pa-1" } },
+              status: "settled",
+            },
+          },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(deferred("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-2");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("notifies the payout once and leaves the edit to the list when its resume fails", async () => {
+      vi.mocked(panda.getTransfers).mockRejectedValue(new Error("panda down"));
+      await redis.set(deferred("hook-pa-2"), "1");
+      const events = listen(account);
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "transactionTransfer",
+          action: "completed",
+          body: {
+            id: "transfer-1",
+            transfer: {
+              userId: "cred",
+              source: { amount: "50.00", currency: "usdc" },
+              destination: { amount: "49.75", currency: "usd", address: { type: "paymentAccount", id: "hook-pa-1" } },
+              status: "settled",
+            },
+          },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ topic: "panda-transfer/transfer-1" }),
+      );
+      expect(sardine.customer).toHaveBeenCalledWith(
+        ramp("panda", "offramp", {
+          account,
+          credentialId: "cred",
+          id: "transfer-1",
+          usdc: 50,
+          fiat: { amount: 49.75, currency: "usd" },
+        }),
+      );
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ messageId: "transfer-1", event: "Offramp" }),
+      );
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBe("hook-pa-2");
+      await expect(redis.get(deferred("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.hget(payouts("hook-pa-1"), "transfer-1")).resolves.toBe("completed");
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("panda down"), { level: "error" });
+      expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+    });
+
+    it("keeps the original while a payout to it is in flight", async () => {
+      vi.mocked(panda.getTransfers).mockResolvedValue([
+        {
+          id: "transfer-1",
+          transfer: { status: "pending", destination: { address: { type: "paymentAccount", id: "hook-pa-1" } } },
+        },
+      ] as Awaited<ReturnType<typeof panda.getTransfers>>);
+      const events = listen(account);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+      await expect(redis.get(deferred("hook-pa-2"))).resolves.toBe("1");
+      expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the original is gone", [rampAccount("hook-pa-2", "savings")], [activeRoute("route-2", "hook-pa-2")], null],
+      ["the replacement is gone", [rampAccount("hook-pa-1", "checking")], [activeRoute("route-1", "hook-pa-1")], null],
+      [
+        "panda already lists the activated route as frozen",
+        [rampAccount("hook-pa-1", "checking"), rampAccount("hook-pa-2", "savings")],
+        [activeRoute("route-1", "hook-pa-1"), { ...activeRoute("route-2", "hook-pa-2"), status: "frozen" as const }],
+        "hook-pa-1",
+      ],
+    ])("deletes nothing when %s", async (_, accounts, routes, link) => {
+      vi.mocked(panda.getPaymentAccounts).mockResolvedValue(
+        accounts as Awaited<ReturnType<typeof panda.getPaymentAccounts>>,
+      );
+      vi.mocked(panda.getPaymentRoutes).mockResolvedValue(routes);
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute");
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: {
+            ...activeRoute("route-2", "hook-pa-2"),
+            userId: "cred",
+          },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteRoute).not.toHaveBeenCalled();
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe(link);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails so panda retries when the edit cannot be checked", async () => {
+      vi.mocked(panda.getTransfers).mockRejectedValue(new Error("panda down"));
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(500);
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+    });
+
+    it("keeps the finish record when panda fails to delete the original after its routes", async () => {
+      onTestFinished(() => redis.del(finalizing("hook-pa-2"), retired("hook-pa-1")).then(() => undefined));
+      const unavailable = new ServiceError("Panda", 503, "unavailable");
+      const deleteRoute = vi.spyOn(panda, "deletePaymentRoute").mockResolvedValue({});
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount").mockRejectedValueOnce(unavailable);
+      const delivery = {
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), userId: "cred" },
+          id: "webhook-id",
+        },
+      } as const;
+
+      const failed = await appClient.index.$post(delivery);
+      const record = await redis.get(finalizing("hook-pa-2"));
+      const link = await redis.get(edits("hook-pa-2"));
+      const mark = await redis.get(retired("hook-pa-1"));
+      deleteAccount.mockResolvedValue({});
+      const redelivered = await appClient.index.$post(delivery);
+
+      expect(failed.status).toBe(500);
+      expect(record).toBe("hook-pa-1");
+      expect(link).toBeNull();
+      expect(mark).toBe("1");
+      expect(redelivered.status).toBe(200);
+      expect(deleteRoute).toHaveBeenCalledWith("route-1");
+      expect(deleteAccount).toHaveBeenCalledTimes(2);
+      await expect(redis.get(finalizing("hook-pa-2"))).resolves.toBeNull();
+      await expect(redis.get(replaced("hook-pa-1"))).resolves.toBeNull();
+      await expect(redis.exists(retired("hook-pa-1"))).resolves.toBe(0);
+    });
+
+    it("keeps the original when the replacement route is frozen", async () => {
+      const deleteAccount = vi.spyOn(panda, "deletePaymentAccount");
+      const response = await appClient.index.$post({
+        header: { signature: "panda-signature" },
+        json: {
+          resource: "paymentRoute",
+          action: "updated",
+          body: { ...activeRoute("route-2", "hook-pa-2"), status: "frozen", userId: "cred" },
+          id: "webhook-id",
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(deleteAccount).not.toHaveBeenCalled();
+      await expect(redis.get(edits("hook-pa-2"))).resolves.toBe("hook-pa-1");
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).not.toHaveBeenCalled();
+    });
+  });
+
+  it("refreshes the company ramps when its route changes", async () => {
+    const events = listen(account);
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    const getCompany = vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "cred",
+      name: "Company",
+    });
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action: "updated",
+        body: { id: "route-id", userId: null, companyId: "company", status: "deactivated" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+    expect(getCompany).toHaveBeenCalledExactlyOnceWith("company");
+    expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("keeps the contact edit of a company payout without a panda customer", async () => {
+    await database.insert(credentials).values({
+      id: "payout-company",
+      publicKey: new Uint8Array(),
+      account: deriveAddress(exaAccountFactoryAddress, { x: padHex("0x5e8"), y: zeroHash }),
+      factory: exaAccountFactoryAddress,
+      salt: business,
+    });
+    await redis.set(replaced("hook-pa-8"), "hook-pa-9");
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "payout-company",
+      name: "Company",
+    });
+    const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- no application
+    const getPaymentAccounts = vi.spyOn(panda, "getPaymentAccounts");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "transactionTransfer",
+        action: "completed",
+        body: {
+          id: "company-payout",
+          transfer: {
+            userId: null,
+            companyId: "company",
+            source: { amount: "50.00", currency: "usdc" },
+            destination: { amount: "49.75", currency: "usd", address: { type: "paymentAccount", id: "hook-pa-8" } },
+            status: "failed",
+          },
+        },
+        id: "webhook-id",
+      },
+    });
+    const link = await redis.get(replaced("hook-pa-8"));
+    await redis.del(replaced("hook-pa-8"), payouts("hook-pa-8"));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(link).toBe("hook-pa-9");
+    expect(getCompanyApplication).toHaveBeenCalledExactlyOnceWith("payout-company");
+    expect(getPaymentAccounts).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("answers a company payout and leaves its contact edit to the list when the customer lookup fails", async () => {
+    await database.insert(credentials).values({
+      id: "lookup-company",
+      publicKey: new Uint8Array(),
+      account: deriveAddress(exaAccountFactoryAddress, { x: padHex("0x2315"), y: zeroHash }),
+      factory: exaAccountFactoryAddress,
+      salt: business,
+    });
+    await redis.set(replaced("hook-pa-8"), "hook-pa-9");
+    await redis.set(deferred("hook-pa-9"), "1");
+    onTestFinished(() => redis.del(replaced("hook-pa-8"), payouts("hook-pa-8")).then(() => undefined));
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "lookup-company",
+      name: "Company",
+    });
+    const unavailable = new Error("panda down");
+    vi.spyOn(panda, "getCompanyApplication").mockRejectedValue(unavailable);
+    const getPaymentAccounts = vi.spyOn(panda, "getPaymentAccounts");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "transactionTransfer",
+        action: "completed",
+        body: {
+          id: "lookup-payout",
+          transfer: {
+            userId: null,
+            companyId: "company",
+            source: { amount: "50.00", currency: "usdc" },
+            destination: { amount: "49.75", currency: "usd", address: { type: "paymentAccount", id: "hook-pa-8" } },
+            status: "failed",
+          },
+        },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await expect(redis.get(replaced("hook-pa-8"))).resolves.toBe("hook-pa-9");
+    await expect(redis.get(deferred("hook-pa-9"))).resolves.toBeNull();
+    expect(getPaymentAccounts).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(unavailable, { level: "error" });
+  });
+
+  it("refreshes the ramps of a company without a panda customer", async () => {
+    const companyAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x5e7"), y: zeroHash });
+    await database.insert(credentials).values({
+      id: "route-company",
+      publicKey: new Uint8Array(),
+      account: companyAccount,
+      factory: exaAccountFactoryAddress,
+    });
+    const events = listen(companyAccount);
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: { line1: "1 Main St", city: "Springfield", region: "IL", postalCode: "62701", countryCode: "US" },
+      externalId: "route-company",
+      name: "Company",
+    });
+    const getPaymentAccounts = vi.spyOn(panda, "getPaymentAccounts");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: {
+        resource: "paymentRoute",
+        action: "updated",
+        body: { ...activeRoute("route-id", "hook-pa-7"), userId: null, companyId: "company" },
+        id: "webhook-id",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(getPaymentAccounts).not.toHaveBeenCalled();
+    expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unknown user", { userId: "unknown" }],
+    ["no user or company", {}],
+  ])("ignores a route change for %s", async (_, body) => {
+    const events = listen(account);
+    const getCompany = vi.spyOn(panda, "getCompany");
+    const response = await appClient.index.$post({
+      header: { signature: "panda-signature" },
+      json: { resource: "paymentRoute", action: "updated", body: { id: "route-id", ...body }, id: "webhook-id" },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompany).not.toHaveBeenCalled();
+    expect(events).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
+describe("transfer", () => {
+  const companyAddress = {
+    line1: "1 Main St",
+    city: "Springfield",
+    region: "IL",
+    postalCode: "62701",
+    countryCode: "US",
+  };
+  const transferAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex("0x7a7"), y: zeroHash });
+  const onramp = {
+    header: { signature: "panda-signature" },
+    json: {
+      resource: "transactionTransfer",
+      action: "created",
+      id: "transfer-webhook",
+      body: {
+        id: "transfer-onramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "100.00", currency: "usd" },
+          destination: { amount: "99.50", currency: "usdc" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+  const offramp = {
+    ...onramp,
+    json: {
+      ...onramp.json,
+      body: {
+        id: "transfer-offramp",
+        transfer: {
+          userId: "transfer-user",
+          source: { amount: "50.00", currency: "usdc" },
+          destination: { amount: "49.75", currency: "usd" },
+          status: "processing",
+        },
+      },
+    },
+  } as const;
+
+  const payoutBody = {
+    id: "payout",
+    transfer: {
+      ...offramp.json.body.transfer,
+      destination: {
+        ...offramp.json.body.transfer.destination,
+        address: { type: "paymentAccount", id: "transfer-account" },
+      },
+    },
+  } as const;
+
+  function payout(action: "completed" | "created" | "updated", id: string, status = "processing") {
+    return appClient.index.$post({
+      ...offramp,
+      json: { ...offramp.json, action, body: { ...payoutBody, id, transfer: { ...payoutBody.transfer, status } } },
+    });
+  }
+
+  beforeAll(async () => {
+    await database.insert(credentials).values({
+      id: "transfer-cred",
+      publicKey: new Uint8Array(),
+      account: transferAccount,
+      factory: exaAccountFactoryAddress,
+      pandaId: "transfer-user",
+      source: "transfer-source",
+    });
+  });
+
+  beforeEach(() => {
+    sardine.customer.mockClear();
+    segment.track.mockClear();
+  });
+
+  it("notifies received onramp funds", async () => {
+    const response = await appClient.index.$post(onramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Funds received"),
+      contents: t("We received your {{amount}} {{asset}} transfer.", { amount: f("100.00"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/created", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(setUser).toHaveBeenCalledWith({ id: transferAccount });
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("notifies offramp in progress", async () => {
+    const response = await appClient.index.$post(offramp);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdrawal in progress"),
+      contents: t("Your funds are on the way to your bank"),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/created", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(setContext).toHaveBeenCalledWith("panda", {
+      id: "transfer-webhook",
+      resource: "transactionTransfer",
+      action: "created",
+      body: { id: "transfer-offramp", status: "processing" },
+    });
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("tracks settled onramp", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Deposited funds"),
+      contents: t("{{amount}} {{asset}} deposited", { amount: f("99.50"), asset: "USDC" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "onramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-onramp",
+        usdc: 99.5,
+        fiat: { amount: 100, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      messageId: "transfer-onramp",
+      event: "Onramp",
+      properties: { currency: "usd", amount: 100, provider: "panda", source: "transfer-source", usdcAmount: 99.5 },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("tracks settled offramp", async () => {
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        action: "completed",
+        body: { ...offramp.json.body, transfer: { ...offramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{asset}} withdrawn", { amount: f("49.75"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-offramp/completed", v5.URL),
+      topic: "panda-transfer/transfer-offramp",
+    });
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+      ramp("panda", "offramp", {
+        account: transferAccount,
+        credentialId: "transfer-cred",
+        id: "transfer-offramp",
+        usdc: 50,
+        fiat: { amount: 49.75, currency: "usd" },
+      }),
+    );
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      messageId: "transfer-offramp",
+      event: "Offramp",
+      properties: { currency: "usd", amount: 49.75, provider: "panda", source: "transfer-source", usdcAmount: 50 },
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("captures push and sardine failures", async () => {
+    const pushError = new Error("push");
+    const sardineError = new Error("sardine");
+    sendPushNotificationMock.mockRejectedValueOnce(pushError);
+    sardine.customer.mockRejectedValueOnce(sardineError);
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action: "completed",
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, status: "settled" } },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(captureException).toHaveBeenCalledWith(pushError, { level: "error" });
+      expect(captureException).toHaveBeenCalledWith(sardineError, { level: "error" });
+    });
+  });
+
+  it.each([
+    ["updated", "processing", "99.50"],
+    ["completed", "refunded", "99.50"],
+    ["completed", "settled", undefined],
+  ] as const)("skips %s %s transfer with amount %s", async (action, status, amount) => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        action,
+        body: {
+          ...onramp.json.body,
+          transfer: { ...onramp.json.body.transfer, status, destination: { amount, currency: "usdc" } },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores transfers without a customer", async () => {
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("notifies company transfers", async () => {
+    const program = vi.spyOn(panda, "program").mockReturnValue(panda);
+    const getCompany = vi
+      .spyOn(panda, "getCompany")
+      .mockResolvedValue({ address: companyAddress, externalId: "transfer-cred", name: "Company" });
+    const { transfer } = onramp.json.body;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        body: {
+          ...onramp.json.body,
+          transfer: {
+            ...transfer,
+            userId: null,
+            companyId: "company",
+            destination: { ...transfer.destination, amount: null },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(program).toHaveBeenCalledExactlyOnceWith("BASE");
+    expect(getCompany).toHaveBeenCalledExactlyOnceWith("company");
+    expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+      userId: transferAccount,
+      headings: t("Funds received"),
+      contents: t("We received your {{amount}} {{asset}} transfer.", { amount: f("100.00"), asset: "USD" }),
+      idempotencyKey: v5("https://exact.ly/panda-transfer/transfer-onramp/created", v5.URL),
+      topic: "panda-transfer/transfer-onramp",
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("skips the company application for a company payout without a contact edit", async () => {
+    await database.insert(credentials).values({
+      id: "transfer-business",
+      publicKey: new Uint8Array(),
+      account: deriveAddress(exaAccountFactoryAddress, { x: padHex("0xb5"), y: zeroHash }),
+      factory: exaAccountFactoryAddress,
+      salt: business,
+    });
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({
+      address: companyAddress,
+      externalId: "transfer-business",
+      name: "Company",
+    });
+    const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication");
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        action: "completed",
+        body: {
+          ...payoutBody,
+          id: "business-payout",
+          transfer: {
+            ...payoutBody.transfer,
+            userId: null,
+            companyId: "company",
+            status: "settled",
+            destination: {
+              ...payoutBody.transfer.destination,
+              address: { type: "paymentAccount", id: "business-account" },
+            },
+          },
+        },
+      },
+    });
+    await redis.del(payouts("business-account"));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompanyApplication).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores company transfers without an external id", async () => {
+    vi.spyOn(panda, "program").mockReturnValue(panda);
+    vi.spyOn(panda, "getCompany").mockResolvedValue({ address: companyAddress, externalId: null, name: "Company" });
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer: { ...transfer, companyId: "company" } } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores transfers without a user or company", async () => {
+    const getCompany = vi.spyOn(panda, "getCompany");
+    const { userId: _, ...transfer } = onramp.json.body.transfer;
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: { ...onramp.json, body: { ...onramp.json.body, transfer } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompany).not.toHaveBeenCalled();
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("fails with unknown user", async () => {
+    const response = await appClient.index.$post({
+      ...onramp,
+      json: {
+        ...onramp.json,
+        body: { ...onramp.json.body, transfer: { ...onramp.json.body.transfer, userId: "unknown" } },
+      },
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({ code: "user not found" });
+    expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("tracks payouts to a payment account until they complete", async () => {
+    const key = payouts("transfer-account");
+    await payout("created", "payout-1");
+    await payout("completed", "payout-2");
+    await payout("updated", "payout-2");
+    await expect(redis.hgetall(key)).resolves.toStrictEqual({ "payout-1": "pending", "payout-2": "completed" }); // cspell:ignore hgetall
+    await expect(redis.ttl(key)).resolves.toBeGreaterThan(0);
+
+    await payout("completed", "payout-1");
+    await expect(redis.hgetall(key)).resolves.toStrictEqual({ "payout-1": "completed", "payout-2": "completed" });
+    await redis.del(key);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancelled", "expired", "failed", "refunded", "settled"])(
+    "releases a payout that ends as %s without completing",
+    async (status) => {
+      const key = payouts("transfer-account");
+      await payout("created", "payout-ended", "pending");
+      await payout("updated", "payout-ended", "awaiting_transfer");
+      await expect(redis.hget(key, "payout-ended")).resolves.toBe("pending");
+
+      await payout("updated", "payout-ended", status);
+      await expect(redis.hget(key, "payout-ended")).resolves.toBe("completed");
+      await redis.del(key);
+      expect(captureException).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a payout held for review pending", async () => {
+    const key = payouts("transfer-account");
+    await payout("created", "payout-held", "pending");
+    await payout("updated", "payout-held", "pending_review");
+    await expect(redis.hget(key, "payout-held")).resolves.toBe("pending");
+    await redis.del(key);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores payouts to a payment account without an id", async () => {
+    const response = await appClient.index.$post({
+      ...offramp,
+      json: {
+        ...offramp.json,
+        body: {
+          ...payoutBody,
+          id: "payout-no-id",
+          transfer: {
+            ...payoutBody.transfer,
+            destination: { ...payoutBody.transfer.destination, address: { type: "paymentAccount" } },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(payouts("undefined"))).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("ignores payouts without a payment account", async () => {
+    const response = await appClient.index.$post(offramp);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(payouts("undefined"))).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("traces every webhook of a ramp in one trace", async () => {
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const settled = (body: typeof offramp.json.body | typeof onramp.json.body) => ({
+      ...onramp.json,
+      action: "completed",
+      body: { ...body, transfer: { ...body.transfer, status: "settled" } },
+    });
+
+    const responses = await Promise.all(
+      [onramp.json, settled(onramp.json.body), offramp.json, settled(offramp.json.body)].map((json) =>
+        appClient.index.$post({ ...onramp, json: json as never }),
+      ),
+    );
+
+    expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200]);
+    expect(
+      spans
+        .filter(({ op }) => op?.startsWith("panda.transfer."))
+        .map(({ data, description, op, status, trace_id: trace }) => ({
+          description,
+          op,
+          status,
+          trace,
+          data: data["ramp.id"],
+        }))
+        .toSorted((a, b) => String(a.data).localeCompare(String(b.data)) || (a.op ?? "").localeCompare(b.op ?? "")),
+    ).toStrictEqual(
+      [
+        ["transfer-offramp", "processing"],
+        ["transfer-offramp", "settled"],
+        ["transfer-onramp", "processing"],
+        ["transfer-onramp", "settled"],
+      ].map(([id = "", status]) => ({
+        description: `panda.transfer.${status}`,
+        op: `panda.transfer.${status}`,
+        status: "ok",
+        trace: keccak256(toBytes(id)).slice(2, 34),
+        data: id,
+      })),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
 describe("concurrency", () => {
   let owner2: WalletClient<ReturnType<typeof http>, typeof chain, ReturnType<typeof privateKeyToAccount>>;
   let account2: Address;
@@ -14380,6 +15953,7 @@ function spyRiskSpan() {
   return assessed.promise;
 }
 
+vi.mock("@sentry/core", { spy: true });
 vi.mock("@sentry/node", { spy: true });
 const pandaLogger = vi.hoisted(() => vi.fn());
 
@@ -14400,4 +15974,33 @@ afterAll(() => Promise.all([refund.close(), hookQueue.close()]));
 
 function amountHash(amount: bigint) {
   return padHex(toHex(amount), { size: 32 });
+}
+
+function rampAccount(id: string, bankAccountType: string) {
+  return {
+    id,
+    type: "externalFiatAccount",
+    nickname: "John Doe",
+    externalFiatAccount: {
+      beneficiaryType: "individual",
+      beneficiaryFirstName: "John",
+      beneficiaryLastName: "Doe",
+      currency: "usd",
+      rail: "ach",
+      thirdParty: false,
+      accountNumber: "1210002481111",
+      routingNumber: "121000248",
+      bankAccountType,
+    },
+  };
+}
+
+function activeRoute(id: string, paymentAccountId: string) {
+  return {
+    id,
+    status: "active" as const,
+    source: { currency: "usdc", rail: "optimism" },
+    destination: { currency: "usd", rail: "ach", address: { type: "paymentAccount" as const, id: paymentAccountId } },
+    depositAddresses: [{ type: "onchain" as const, rail: "optimism", address: padHex("0x1", { size: 20 }) }],
+  };
 }
