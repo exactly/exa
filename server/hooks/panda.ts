@@ -142,11 +142,9 @@ export default function hook({
   const app = new Hono().post(
     "/",
     async (_, next) => {
-      getIsolationScope().addEventProcessor((event) => {
-        if (event.request?.data !== undefined) event.request.data = scrub(event.request.data);
-        event.contexts = scrub(event.contexts);
-        return event;
-      });
+      getIsolationScope().addEventProcessor((event) =>
+        Object.assign(event, scrub({ request: event.request, contexts: event.contexts })),
+      );
       await next();
     },
     vValidator("header", v.object({ signature: v.string() }), async (r, c) => {
@@ -1586,7 +1584,7 @@ function scrub<T>(value: T) {
 }
 
 function redact(this: unknown, key: string, value: unknown): unknown {
-  if (sensitive(key, value) || (["input", "message", "received", "value"].includes(key) && leaks(this))) {
+  if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
     return "[redacted]";
   }
   if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;

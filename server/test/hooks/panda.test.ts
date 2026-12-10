@@ -6,7 +6,7 @@ import "../mocks/sentry";
 import "../mocks/wallet";
 
 import { serve } from "@hono/node-server";
-import { parseEnvelope } from "@sentry/core";
+import { parseEnvelope, type Integration } from "@sentry/core";
 import {
   captureException,
   captureMessage,
@@ -27,7 +27,7 @@ import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { once } from "node:events";
 import { v5 } from "uuid";
-import { parse } from "valibot";
+import { literal, number, object, parse, safeParse, union } from "valibot";
 import {
   BaseError,
   ContractFunctionExecutionError,
@@ -8319,6 +8319,42 @@ describe("sentry events", () => {
     for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
   });
 
+  it("redacts union issues under a personal field", async () => {
+    const { amount, ...spend } = authorization.json.body.spend;
+    const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
+    const { issues } = safeParse(object({ email: union([number(), literal("x")]) }), { email: "mail@mail.com" });
+
+    const { status, events } = await exported(payload, ({ type }) => type === undefined, {
+      name: "UnionIssues",
+      processEvent: (event) =>
+        event.type === undefined ? { ...event, contexts: { ...event.contexts, union: { issues } } } : event,
+    });
+
+    expect(amount).toBe(900);
+    expect(status).toBe(400);
+    const event = events.find(({ type }) => type === undefined);
+    expect(event?.contexts?.union).toMatchObject({ issues: [{ input: "[redacted]", issues: "[redacted]" }] });
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
+  it("redacts an event without contexts", async () => {
+    const { amount, ...spend } = authorization.json.body.spend;
+    const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
+
+    const { status, events } = await exported(payload, ({ type }) => type === undefined, {
+      name: "DropContexts",
+      processEvent: ({ contexts, ...event }) => (event.type === undefined ? event : { ...event, contexts }),
+    });
+
+    expect(amount).toBe(900);
+    expect(status).toBe(400);
+    const event = events.find(({ type }) => type === undefined);
+    expect(JSON.parse(String(event?.request?.data))).toMatchObject({
+      body: { spend: { userEmail: "[redacted]", userFirstName: "[redacted]", userLastName: "[redacted]" } },
+    });
+    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+  });
+
   it("redacts postal addresses and phones and keeps onchain addresses", async () => {
     const payload = {
       ...company.json,
@@ -8361,7 +8397,7 @@ describe("sentry events", () => {
 
 const personal = ["David", "Mayer", "mail@mail.com", "CiQAmdPUf"];
 
-async function exported(json: object | string, match?: (event: Event) => boolean) {
+async function exported(json: object | string, match?: (event: Event) => boolean, ...extra: Integration[]) {
   const events: Event[] = [];
   const previous = getClient();
   if (!previous) throw new Error("no client");
@@ -8372,6 +8408,7 @@ async function exported(json: object | string, match?: (event: Event) => boolean
       requestDataIntegration(),
       nodeContextIntegration(),
       httpServerSpansIntegration({ ignoreStatusCodes: [] }),
+      ...extra,
     ],
     dsn: "https://key@sentry.test/1",
     transport: (options) =>
