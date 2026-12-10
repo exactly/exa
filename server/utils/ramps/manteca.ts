@@ -66,6 +66,7 @@ export default function manteca(key: string, url: string) {
   let sampled = 0;
   return {
     acceptTermsAndConditions,
+    assignVirtualAccount,
     balances,
     checkCredit,
     convertBalanceToUsdc,
@@ -88,6 +89,7 @@ export default function manteca(key: string, url: string) {
     getTopUp,
     getTransfer,
     getUser,
+    getVirtualAccount,
     initiateOnboarding,
     lockPayment,
     onboarding,
@@ -101,6 +103,39 @@ export default function manteca(key: string, url: string) {
 
   async function acceptTermsAndConditions(userAnyId: string) {
     return await request(object({}), `/crypto/v2/onboarding-actions/accept-tyc`, {}, { userAnyId }, "POST", 10_000);
+  }
+  async function assignVirtualAccount(account: Address, currency: (typeof virtualCurrencies)[number]) {
+    return await request(
+      AccountResponse,
+      "/wallet/v1/user-actions/assign-virtual-account",
+      {},
+      { userAnyId: account.replace("0x", ""), asset: currency, externalId: virtualAccountId(account, currency) },
+      "POST",
+      10_000,
+    ).catch(async (error: unknown) => {
+      switch (internalStatus(error)) {
+        case "BANK_ACCOUNT_EXISTS": {
+          const existing = await getVirtualAccount(account, currency);
+          if (existing) return existing;
+          throw new Error("owner conflict", { cause: error });
+        }
+        case "USER_STATUS":
+          throw new Error("wallet not active", { cause: error });
+        case "OWNER_CONFLICT":
+          throw new Error("owner conflict", { cause: error });
+      }
+      if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+      const assigned = await getVirtualAccount(account, currency).catch((error_: unknown) => {
+        captureException(error_, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "manteca virtual account read-back"],
+        });
+        return null;
+      });
+      if (!assigned) throw error;
+      captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca virtual account timeout"] });
+      return assigned;
+    });
   }
   async function balances(userAnyId: string) {
     return await request(BalancesResponse, `/crypto/v2/user-balances/${userAnyId}`, {}, undefined, "GET", 10_000);
@@ -318,8 +353,34 @@ export default function manteca(key: string, url: string) {
     if (!mantecaUser) {
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
+    const known = currenciesByExchange[mantecaUser.exchange];
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
+      switch (walletStatus(mantecaUser)) {
+        case "ONBOARDING":
+          return { onramp: { currencies: known }, status: "ONBOARDING" as const };
+        case "INACTIVE":
+        case "UNKNOWN":
+          return { onramp: { currencies: known }, status: "CONTACT_SUPPORT" as const };
+      }
+      const accounts = await Promise.all(
+        known.filter(isVirtual).map((currency) =>
+          getVirtualAccount(account, currency).catch((error: unknown) => {
+            captureException(error, { level: "error" });
+          }),
+        ),
+      );
+      for (const virtual of accounts) {
+        if (virtual === null) return { onramp: { currencies: known }, status: "NOT_STARTED" as const };
+        switch (virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN")) {
+          case "PENDING":
+          case "UNKNOWN":
+            return { onramp: { currencies: known }, status: "ONBOARDING" as const };
+          case "FAILED":
+          case "INACTIVE":
+            return { onramp: { currencies: known }, status: "CONTACT_SUPPORT" as const };
+        }
+      }
       const exchange = mantecaUser.exchange;
       const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
         captureException(error, { level: "error" });
@@ -351,7 +412,7 @@ export default function manteca(key: string, url: string) {
     if (status === "INACTIVE") {
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
-    if (status === "UNKNOWN") return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+    if (status === "UNKNOWN") return { onramp: { currencies: known }, status: "CONTACT_SUPPORT" as const };
     const statuses = new Map<string, (typeof onboardingTaskStatus)[number]>();
     const tasks: { required?: boolean; status: (typeof onboardingTaskStatus)[number]; step: string }[] = [];
     for (const [step, { required, status: value }] of Object.entries(mantecaUser.onboarding)) {
@@ -369,7 +430,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has failed tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+      return { onramp: { currencies: known }, status: "CONTACT_SUPPORT" as const };
     }
     const repeatable = new Set<string>(["IDENTITY_VALIDATION", "TYC_ACCEPTANCE"] satisfies (keyof InferOutput<
       typeof UserOnboardingTasks
@@ -380,7 +441,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has expired tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+      return { onramp: { currencies: known }, status: "CONTACT_SUPPORT" as const };
     }
     const hasPendingTasks = tasks.some(
       (task) => task.required && (task.status === "PENDING" || task.status === "EXPIRED") && repeatable.has(task.step),
@@ -391,7 +452,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has pending tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "NOT_STARTED" as const };
+      return { onramp: { currencies: known }, status: "NOT_STARTED" as const };
     }
     if (
       !tasks.some((task) => task.status === "IN_PROGRESS") &&
@@ -403,7 +464,7 @@ export default function manteca(key: string, url: string) {
         contexts: { onboarding: mantecaUser.onboarding },
       });
     }
-    return { onramp: { currencies }, status: "ONBOARDING" as const };
+    return { onramp: { currencies: known }, status: "ONBOARDING" as const };
   }
   async function getOwner(address: string) {
     const { externalId } = await request(
@@ -531,6 +592,22 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
+  async function getVirtualAccount(account: Address, currency: (typeof virtualCurrencies)[number]) {
+    return await request(
+      AccountResponse,
+      `/wallet/v1/accounts/${virtualAccountId(account, currency)}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).then(
+      (virtual) => (virtual.externalId === virtualAccountId(account, currency) ? virtual : null),
+      (error: unknown) => {
+        if (internalStatus(error) === "ACCOUNT_NF") return null;
+        throw error;
+      },
+    );
+  }
   async function initiateOnboarding(user: InferInput<typeof UserOnboarding>) {
     return await request(NewUserResponse, "/crypto/v2/onboarding-actions/initial", {}, user, "POST", 10_000);
   }
@@ -554,13 +631,43 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
+  async function activate(account: Address, user: InferInput<typeof UserResponse>) {
+    switch (walletStatus(user)) {
+      case "ONBOARDING":
+        return "pending" as const;
+      case "INACTIVE":
+      case "UNKNOWN":
+        throw new Error("manteca user inactive");
+    }
+    for (const currency of currenciesByExchange[user.exchange].filter(isVirtual)) {
+      const pending = await assignVirtualAccount(account, currency).then(
+        ({ status: assigned }) => {
+          if (!assigned) return true;
+          switch (classify("virtual account", virtualAccountStatuses, assigned, "UNKNOWN")) {
+            case "ACTIVE":
+              return false;
+            case "FAILED":
+            case "INACTIVE":
+              throw new Error("manteca user inactive");
+            default:
+              return true;
+          }
+        },
+        (error: unknown) => {
+          if (error instanceof Error && error.message === "wallet not active") return true;
+          throw error;
+        },
+      );
+      if (pending) return "pending" as const;
+    }
+  }
   async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
     const externalId = account.replace("0x", "");
     if (supportedChains[chain.id] !== "OPTIMISM") throw new Error("not supported chain id");
 
     const mantecaUser = await getUser(account);
     const status = mantecaUser && classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
-    if (mantecaUser && status === "ACTIVE" && onboarded(mantecaUser)) return;
+    if (mantecaUser && status === "ACTIVE" && onboarded(mantecaUser)) return await activate(account, mantecaUser);
     if (status === "INACTIVE" || status === "UNKNOWN") throw new Error("manteca user inactive");
     const personaAccount = await persona.getAccount(credentialId, "manteca");
     if (!personaAccount) throw new Error("no persona account");
@@ -625,7 +732,7 @@ export default function manteca(key: string, url: string) {
         return { user: created };
       });
       const newStatus = classify("user", userStatuses, user.status, "UNKNOWN");
-      if (newStatus === "ACTIVE" && onboarded(user)) return;
+      if (newStatus === "ACTIVE" && onboarded(user)) return await activate(account, user);
       if (newStatus === "INACTIVE" || newStatus === "UNKNOWN") throw new Error("manteca user inactive");
     }
 
@@ -932,8 +1039,11 @@ export default function manteca(key: string, url: string) {
   async function withdrawOrder(withdraw: InferInput<typeof Withdraw>) {
     return await request(WithdrawResponse, "/crypto/v2/withdraws", {}, withdraw, "POST", 10_000);
   }
-  // eslint-disable-next-line unicorn/consistent-function-scoping
-  function getDepositDetails(currency: (typeof mantecaCurrencies)[number], exchange: (typeof exchanges)[number]) {
+  async function getDepositDetails(
+    account: Address,
+    currency: (typeof mantecaCurrencies)[number],
+    exchange: (typeof exchanges)[number],
+  ) {
     const network = `${currency}-${exchange}` as const;
     switch (network) {
       case "ARS-ARGENTINA":
@@ -960,19 +1070,30 @@ export default function manteca(key: string, url: string) {
             network: "ARG_FIAT_TRANSFER",
           } as const,
         ];
-      case "BRL-BRAZIL":
-        return [
-          {
-            beneficiaryName: "JUST PAGAMENTOS LTDA", // cspell:ignore PAGAMENTOS LTDA
-            merchantCity: "São Paulo",
-            displayName: "PIX KEY",
-            estimatedProcessingTime: "300",
-            fee: "0.0",
-            network: "PIX",
-            pixKey: "100d6f24-c507-43a1-935c-ba3fb9d1c16d", // gitleaks:allow public PIX deposit key; not a credential
-            postalCode: "09751-000",
-          } as const,
-        ];
+      case "BRL-BRAZIL": {
+        const virtual = await getVirtualAccount(account, "BRL");
+        const status = virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN");
+        const beneficiaryName = virtual?.qrCode && merchant(virtual.qrCode);
+        if (status === "ACTIVE" && virtual?.qrCode && beneficiaryName) {
+          return [
+            {
+              network: "PIX-BR",
+              displayName: "PIX BR",
+              beneficiaryName,
+              brCode: virtual.qrCode,
+              fee: "0.0",
+              estimatedProcessingTime: "300",
+            } as const,
+          ];
+        }
+        if (status && status !== "PENDING") {
+          captureException(new Error("virtual account unavailable"), {
+            level: "error",
+            contexts: { details: { currency, status, qrCode: !!virtual.qrCode } },
+          });
+        }
+        throw new Error("account pending");
+      }
       default:
         captureException(new Error("manteca not supported currency"), {
           level: "error",
@@ -1115,7 +1236,11 @@ export const RampSyntheticResponse = object({
 
 export const DepositResponse = object({ network: nullish(string()) });
 
-const AccountResponse = object({ externalId: nullish(string()) });
+const AccountResponse = object({
+  externalId: nullish(string()),
+  qrCode: nullish(string()),
+  status: nullish(string()),
+});
 const TransferResponse = object({ to: nullish(string()) });
 
 const CompanyResponse = object({
@@ -1297,6 +1422,9 @@ export const nationalities: Record<CountryCode, string> = {
 
 export const mantecaCurrencies = ["ARS", "USD", "BRL"] as const satisfies readonly (typeof currencies)[number][];
 
+export const virtualCurrencies = ["BRL"] as const satisfies readonly (typeof mantecaCurrencies)[number][];
+export const virtualAccountStatuses = ["PENDING", "ACTIVE", "FAILED", "INACTIVE"] as const;
+
 export const currenciesByExchange: Record<(typeof exchanges)[number], (typeof mantecaCurrencies)[number][]> = {
   ARGENTINA: ["ARS", "USD"],
   CHILE: [],
@@ -1344,6 +1472,7 @@ export const UserResponse = object({
   externalId: optional(string()),
   sessionId: optional(string()),
   status: string(),
+  platformStatus: optional(object({ WALLET: optional(string()) })),
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
   exchange: picklist(exchanges),
   onboarding: UserOnboardingTasks,
@@ -1602,6 +1731,36 @@ export function decodeNonceKey(nonce: bigint) {
   if (!key.startsWith(nonceKeyPrefix)) return;
   const id = key.slice(nonceKeyPrefix.length);
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+}
+
+export function isVirtual(currency: string): currency is (typeof virtualCurrencies)[number] {
+  return new Set<string>(virtualCurrencies).has(currency);
+}
+
+function walletStatus(user: InferInput<typeof UserResponse>) {
+  const wallet = user.platformStatus?.WALLET;
+  if (wallet === undefined || !currenciesByExchange[user.exchange].some((currency) => isVirtual(currency))) return;
+  return classify("wallet platform", userStatuses, wallet, "UNKNOWN");
+}
+
+export function virtualAccountId(account: Address, currency: (typeof virtualCurrencies)[number]) {
+  return `${account.replace("0x", "")}-${currency}`;
+}
+
+function internalStatus(error: unknown) {
+  if (!(error instanceof ServiceError)) return;
+  const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
+  return response.success ? response.output.internalStatus : undefined;
+}
+
+function merchant(code: string) {
+  for (let index = 0; index + 4 <= code.length; ) {
+    const size = code.slice(index + 2, index + 4);
+    if (!/^\d{2}$/.test(size)) return;
+    const length = Number(size);
+    if (code.slice(index, index + 2) === "59") return code.slice(index + 4, index + 4 + length) || undefined;
+    index += 4 + length;
+  }
 }
 
 function legalId(value: string) {

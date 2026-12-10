@@ -2432,10 +2432,6 @@ describe("manteca hook", () => {
 
     it.each([
       ["VIRTUAL_ACCOUNT_DEPOSIT_DETECTED", deposit],
-      [
-        "VIRTUAL_ACCOUNT_STATUS_UPDATE",
-        { address: deposit.to, status: "ACTIVE", currency: "BRL", externalId: `${userExternalId}-BRL` },
-      ],
       ["VIRTUAL_ACCOUNT_WITHDRAW_STATUS", { ...deposit, type: "WITHDRAW", externalId: `transfer-${deposit.id}` }],
     ])("accepts %s", async (event, data) => {
       const getOwner = vi.spyOn(manteca, "getOwner");
@@ -4365,7 +4361,7 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {
+    it("tracks an active brazilian without notifying until the pix account is active", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
 
       await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
@@ -4373,7 +4369,7 @@ describe("manteca hook", () => {
       });
 
       expect(segment.track).toHaveBeenCalledExactlyOnceWith(tracked);
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -4643,6 +4639,223 @@ describe("manteca hook", () => {
       );
       expect(vi.mocked(segment.track).mock.calls).toStrictEqual(trackedCount ? [[tracked]] : []);
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when the wallet of a user is updated", () => {
+    const brazilian = { exchange: "BRAZIL", platformStatus: { CRIPTO: "ACTIVE", WALLET: "ACTIVE" } }; // cspell:ignore CRIPTO
+
+    it("assigns the pix account of an active brazilian", async () => {
+      const assign = vi
+        .spyOn(manteca, "assignVirtualAccount")
+        .mockResolvedValue({ externalId: `${userExternalId}-BRL`, status: "PENDING" });
+
+      await expect(deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(assign).toHaveBeenCalledExactlyOnceWith(account, "BRL");
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("notifies when the assigned pix account is already active", async () => {
+      vi.spyOn(manteca, "assignVirtualAccount").mockResolvedValue({
+        externalId: `${userExternalId}-BRL`,
+        status: "ACTIVE",
+      });
+
+      await expect(deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Fiat onramp activated"),
+        contents: t("Your fiat onramp account has been activated"),
+        idempotencyKey: v5(`https://exact.ly/manteca-account/${userExternalId}-BRL/active`, v5.URL),
+      });
+    });
+
+    it("reads the user status when the wallet platform is missing", async () => {
+      const assign = vi.spyOn(manteca, "assignVirtualAccount").mockResolvedValue({ status: "PENDING" });
+
+      await expect(
+        deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile({ ...brazilian, platformStatus: undefined }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(assign).toHaveBeenCalledExactlyOnceWith(account, "BRL");
+    });
+
+    it.each([
+      ["a wallet in onboarding", { platformStatus: { CRIPTO: "ACTIVE", WALLET: "ONBOARDING" } }], // cspell:ignore CRIPTO
+      ["an exchange without pix accounts", { exchange: "ARGENTINA" }],
+    ])("assigns nothing for %s", async (_, overrides) => {
+      const assign = vi.spyOn(manteca, "assignVirtualAccount");
+
+      await expect(
+        deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile({ ...brazilian, ...overrides }) }),
+      ).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(assign).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("warns and assigns nothing for an unknown exchange", async () => {
+      const assign = vi.spyOn(manteca, "assignVirtualAccount");
+
+      await expect(
+        deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile({ ...brazilian, exchange: "URUGUAY" }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(assign).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "exchange", "URUGUAY"],
+        contexts: { manteca: { field: "exchange", value: "URUGUAY" } },
+      });
+    });
+
+    it("reports an owner conflict without retrying", async () => {
+      const error = new Error("owner conflict");
+      vi.spyOn(manteca, "assignVirtualAccount").mockRejectedValue(error);
+
+      await expect(deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile(brazilian) })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "error",
+        contexts: { details: { currency: "BRL" } },
+      });
+    });
+
+    it("fails the delivery when the wallet is not active for manteca yet", async () => {
+      vi.spyOn(manteca, "assignVirtualAccount").mockRejectedValue(new Error("wallet not active"));
+      const payload = { event: "USER_WALLET_STATUS_UPDATE", data: profile(brazilian) };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(500);
+    });
+
+    it("reports a wallet update without external id as an invalid account address", async () => {
+      const assign = vi.spyOn(manteca, "assignVirtualAccount");
+
+      await expect(
+        deliver({ event: "USER_WALLET_STATUS_UPDATE", data: profile({ ...brazilian, externalId: undefined }) }),
+      ).resolves.toStrictEqual({ code: "invalid account address" });
+
+      expect(assign).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid account address"), {
+        level: "error",
+        contexts: {
+          details: {
+            event: "USER_WALLET_STATUS_UPDATE",
+            id: "user123",
+            exchange: "BRAZIL",
+            status: "ACTIVE",
+            platformStatus: { WALLET: "ACTIVE" },
+            userExternalId: undefined,
+          },
+        },
+      });
+    });
+  });
+
+  describe("when a virtual account status is updated", () => {
+    const externalId = `${userExternalId}-BRL`;
+    const update = (overrides: object = {}) => ({
+      event: "VIRTUAL_ACCOUNT_STATUS_UPDATE",
+      data: { address: "a1b2", alias: "EXA.USER.BRL", platform: "WALLET", status: "ACTIVE", externalId, ...overrides },
+    });
+
+    it("notifies the owner when the pix account is active", async () => {
+      await expect(deliver(update())).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Fiat onramp activated"),
+        contents: t("Your fiat onramp account has been activated"),
+        idempotencyKey: v5(`https://exact.ly/manteca-account/${externalId}/active`, v5.URL),
+      });
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("captures activation notification errors", async () => {
+      const error = new Error("push failed");
+      sendPushNotificationMock.mockRejectedValueOnce(error);
+
+      await expect(deliver(update())).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitUntil(() => vi.mocked(captureException).mock.calls.some(([captured]) => captured === error));
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    });
+
+    it("waits while the pix account is pending", async () => {
+      await expect(deliver(update({ status: "PENDING" }))).resolves.toStrictEqual({ code: "ok" });
+
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each(["FAILED", "INACTIVE"])("reports a %s pix account", async (status) => {
+      vi.mocked(captureEvent).mockReturnValueOnce("event");
+
+      await expect(deliver(update({ status }))).resolves.toStrictEqual({ code: "ok" });
+
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+        message: "MantecaVirtualAccountUnavailable",
+        level: "error",
+        tags: { status },
+        contexts: { details: { currency: "BRL" } },
+      });
+    });
+
+    it("warns on an unknown status", async () => {
+      await expect(deliver(update({ status: "BLOCKED" }))).resolves.toStrictEqual({ code: "ok" });
+
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "virtual account", "BLOCKED"],
+        contexts: { manteca: { field: "virtual account", value: "BLOCKED" } },
+      });
+    });
+
+    it("ignores an account without external id", async () => {
+      await expect(deliver(update({ externalId: null }))).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an external id that is no account", { externalId: "va5-probe-brl" }],
+      ["a currency without pix accounts", { externalId: `${userExternalId}-ARS` }],
+    ])("warns on an account with %s", async (_, overrides) => {
+      const { data } = update(overrides);
+
+      await expect(deliver(update(overrides))).resolves.toStrictEqual({ code: "unknown virtual account" });
+
+      expect(setUser).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown virtual account"), {
+        level: "warning",
+        contexts: { details: { externalId: data.externalId, status: "ACTIVE" } },
+      });
     });
   });
 
