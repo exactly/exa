@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 
 import type { toast } from "@tamagui/toast";
 
@@ -68,11 +69,13 @@ function serializeClient(client: PersistedClient) {
   }
   return serialize(client);
 }
+const storage =
+  Platform.OS === "android" ? { getItem: getCache, setItem: setCache, removeItem: removeCache } : AsyncStorage;
 export const persister = createAsyncStoragePersister({
   key,
   serialize: serializeClient,
   deserialize: versionAwareDeserialize,
-  storage: AsyncStorage,
+  storage,
   throttleTime: 0,
 });
 const failing = new WeakSet<Query<unknown, unknown>>();
@@ -169,7 +172,7 @@ if (typeof window !== "undefined") {
 
 export function persist() {
   if (!restored) return Promise.resolve();
-  return AsyncStorage.setItem(
+  return storage.setItem(
     key,
     serializeClient({ timestamp: Date.now(), buster: release, clientState: dehydrate(queryClient, dehydrateOptions) }),
   );
@@ -472,3 +475,43 @@ declare module "@tanstack/react-query" {
 function endpoint(method: string, url: string) {
   return `${method} ${url.replaceAll(/^[a-z]+:\/\/[^/]+|[?#].*$/gi, "").replaceAll(/\/[^/]*\d[^/]*/g, "/:id")}`;
 }
+
+async function getCache(name: string) {
+  const value = await AsyncStorage.getItem(name);
+  const keys = Array.from(
+    { length: Number(/^chunks:(\d+)$/.exec(value ?? "")?.[1] ?? 0) },
+    (_, index) => `${name}.${index}`,
+  );
+  try {
+    const stale = await AsyncStorage.getAllKeys().then((stored) =>
+      stored.filter((row) => row.startsWith(`${name}.`) && !keys.includes(row)),
+    );
+    if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+  } catch (error: unknown) {
+    reportError(error);
+  }
+  if (keys.length === 0) return value;
+  const chunks = await AsyncStorage.multiGet(keys).then((rows) =>
+    keys.map((chunk) => rows.find(([row]) => row === chunk)?.[1]),
+  );
+  return chunks.every((chunk) => typeof chunk === "string") ? chunks.join("") : null;
+}
+function setCache(name: string, value: string) {
+  if (value.length <= limit || new TextEncoder().encode(value).length < 1_900_000) {
+    return AsyncStorage.setItem(name, value);
+  }
+  const chunks: [string, string][] = [];
+  for (let start = 0; start < value.length; ) {
+    const end = start + limit - ((value.codePointAt(start + limit - 1) ?? 0) > 0xff_ff ? 1 : 0);
+    chunks.push([`${name}.${chunks.length}`, value.slice(start, end)]);
+    start = end;
+  }
+  return AsyncStorage.multiSet([...chunks, [name, `chunks:${chunks.length}`]]);
+}
+function removeCache(name: string) {
+  return AsyncStorage.getAllKeys().then((stored) =>
+    AsyncStorage.multiRemove(stored.filter((row) => row === name || row.startsWith(`${name}.`))),
+  );
+}
+
+const limit = 500_000;
