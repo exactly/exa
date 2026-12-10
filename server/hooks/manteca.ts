@@ -68,6 +68,7 @@ import {
   withdrawStatuses,
 } from "../utils/ramps/manteca";
 import { eventTime, ramp } from "../utils/sardine";
+import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
 import { refunding } from "../workers/pay/job";
@@ -200,11 +201,16 @@ const Payload = variant("event", [
         exchange: string(),
         legalId: string(),
         message: string(),
-        payload: object({ limit: number(), operatedAmount: number(), timeframe: string() }),
+        payload: object({
+          limit: union([number(), string()]),
+          operatedAmount: union([number(), string()]),
+          timeframe: string(),
+        }),
       }),
       object({
         type: literal("OPERATION_LIMIT_UPDATED"),
         exchange: string(),
+        legalId: optional(unknown()),
         message: string(),
         payload: object({
           expirationTime: string(),
@@ -219,7 +225,7 @@ const Payload = variant("event", [
         payload: object({ platform: string(), expirationDate: nullish(string()) }),
       }),
       object({ type: literal("USER_UNBLOCKED"), exchange: nullish(string()), payload: object({ platform: string() }) }),
-      object({ type: string(), exchange: nullish(string()) }),
+      object({ type: string(), exchange: nullish(string()), legalId: optional(unknown()) }),
     ]),
   }),
   object({
@@ -455,6 +461,9 @@ export default function hook({
               ...("payload" in payload.data && payload.data.payload),
             },
           },
+          ...(payload.data.type === "OPERATION_LIMIT_UPDATED" && {
+            tags: { legalId: "legalId" in payload.data && !!payload.data.legalId },
+          }),
         });
         return c.json({ code: "ok" }, 200);
       }
@@ -834,7 +843,11 @@ export default function hook({
           }
           if (payload.data.status === "CANCELLED") {
             captureException(new Error("order cancelled"), { level: "error", contexts: { details: { account } } });
-            await manteca.convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true });
+            await manteca
+              .convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true })
+              .catch(async (error: unknown) =>
+                hold(error, account, onesignal, "order", { id: payload.data.id, asset: payload.data.against }),
+              );
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "COMPLETED") {
@@ -1012,15 +1025,43 @@ async function handleDepositDetected(
             })
             .catch((error: unknown) => captureException(error, { level: "error" }));
         })
-        .catch((error: unknown) => {
-          if (error instanceof Error && error.message.includes("invalid order size")) {
-            // TODO send a push notification to the user
-            captureEvent({ message: "MantecaInvalidOrderSize", level: "error", contexts: { data } });
-            return;
-          }
-          throw error;
-        });
+        .catch(async (error: unknown) =>
+          hold(error, account, onesignal, "deposit", { id: data.id, amount: data.amount, asset: data.asset }),
+        );
   }
+}
+
+async function hold(
+  error: unknown,
+  account: Address,
+  onesignal: ReturnType<typeof createOnesignal>,
+  kind: "deposit" | "order",
+  details: { amount?: string; asset: string; id: string },
+) {
+  if (!(error instanceof Error) || error instanceof ServiceError) throw error;
+  if (error.message === "invalid order size") {
+    // TODO send a push notification to the user
+    captureEvent({ message: "MantecaInvalidOrderSize", level: "error", contexts: { [kind]: details } });
+    return;
+  }
+  if (error.message !== "blocked uif" && error.message !== "user needs extra doc") throw error;
+  captureEvent({
+    message: "MantecaDepositHeld",
+    level: "error",
+    tags: { reason: error.message },
+    contexts: { [kind]: details },
+  });
+  await onesignal.sendPushNotification({
+    userId: account,
+    headings: t("Deposit on hold"),
+    contents: t(
+      error.message === "blocked uif"
+        ? "Manteca needs proof of your source of funds to convert your {{asset}}. Contact support."
+        : "Manteca needs additional documents to convert your {{asset}}. Contact support.",
+      { asset: details.asset },
+    ),
+    idempotencyKey: v5(`https://exact.ly/manteca-${kind}/${details.id}/blocked`, v5.URL),
+  });
 }
 
 async function revert(
