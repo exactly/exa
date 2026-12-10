@@ -482,14 +482,23 @@ export default function route({
         description: `
 Onboard the authenticated user in \`provider\`.
 
-Returns \`pending\` while a verification is in review. When the provider needs more information, returns \`400\` with the persona inquiry to complete in \`inquiryId\` and \`sessionToken\`.
+Returns \`pending\` while a verification is in review. When manteca needs a liveness check, returns \`liveness required\` with the link to open in \`url\`, or \`liveness pending\` while the link is not ready yet. When the provider needs more information, returns \`400\` with the persona inquiry to complete in \`inquiryId\` and \`sessionToken\`.
         `,
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
           200: {
             description: "Onboarding started",
-            content: { "application/json": { schema: resolver(object({ code: picklist(["ok", "pending"]) })) } },
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({ code: picklist(["ok", "pending", "liveness pending"]) }),
+                    object({ code: literal("liveness required"), url: string() }),
+                  ]),
+                ),
+              },
+            },
           },
           400: {
             description: "Onboarding not available",
@@ -554,9 +563,10 @@ Returns \`pending\` while a verification is in review. When the provider needs m
           case "manteca":
             if (accountType === "business") return c.json({ code: "not supported" }, 400);
             try {
-              if ((await manteca.onboarding(account, credentialId, persona)) === "pending") {
-                return c.json({ code: "pending" }, 200);
-              }
+              const result = await manteca.onboarding(account, credentialId, persona, redis);
+              if (result === "pending") return c.json({ code: "pending" }, 200);
+              if (result === "not ready") return c.json({ code: "liveness pending" }, 200);
+              if (result) return c.json({ code: "liveness required", url: result.url }, 200);
             } catch (error) {
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
