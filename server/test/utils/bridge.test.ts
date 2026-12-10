@@ -94,6 +94,12 @@ describe("bridge utils", () => {
       await expect(bridge.getCustomer("cust-123")).rejects.toThrow("internal error");
     });
 
+    it("throws on a not found body without 404", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(502, "not_found"));
+
+      await expect(bridge.getCustomer("cust-123")).rejects.toThrow("not_found");
+    });
+
     it("preserves associated person requirements without throwing", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         fetchResponse({ ...activeCustomer, status: "awaiting_ubo", endorsements: [associatedPersonEndorsement] }),
@@ -438,7 +444,8 @@ describe("bridge utils", () => {
     });
 
     it("skips onboarding when the business credential has a customer", async () => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const getInquiry = vi.spyOn(persona, "getInquiry");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(activeCustomer));
       vi.mocked(captureException).mockClear();
 
       await expect(
@@ -449,7 +456,124 @@ describe("bridge utils", () => {
           customerId: "cust-1",
         }),
       ).resolves.toBeUndefined();
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+        "https://bridge.test/customers/cust-1",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(getInquiry).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("replaces a customer that bridge no longer has", async () => {
+      await database.update(credentials).set({ bridgeId: "cust-gone" }).where(eq(credentials.id, "cred-1"));
+      vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(businessInquiry);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchError(404, "not_found"))
+        .mockResolvedValueOnce(fetchResponse({ id: "customer-1", status: "not_started" }));
+      vi.mocked(captureException).mockClear();
+
+      await expect(
+        bridge.onboarding({
+          accountType: "business",
+          acceptedTermsId: "agreement-1",
+          credentialId: "cred-1",
+          customerId: "cust-gone",
+        }),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        1,
+        "https://bridge.test/customers/cust-gone",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        2,
+        "https://bridge.test/customers",
+        expect.objectContaining({
+          body: JSON.stringify({
+            business_legal_name: "Example LLC",
+            client_reference_id: "cred-1",
+            email: "business@example.com",
+            endorsements: ["base", "sepa"],
+            signed_agreement_id: "agreement-1",
+            type: "business",
+          }),
+          method: "POST",
+        }),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge customer replaced"), {
+        contexts: { bridge: { credentialId: "cred-1", stale: "cust-gone", bridgeId: "customer-1" } },
+        level: "warning",
+      });
+      await expect(
+        database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+      ).resolves.toStrictEqual({ bridgeId: "customer-1" });
+    });
+
+    it("keeps a customer that another onboarding replaced first", async () => {
+      await database.update(credentials).set({ bridgeId: "customer-2" }).where(eq(credentials.id, "cred-1"));
+      vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(businessInquiry);
+      vi.mocked(captureException).mockClear();
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchError(404, "not_found"))
+        .mockResolvedValueOnce(fetchResponse({ id: "customer-1", status: "not_started" }));
+
+      await expect(
+        bridge.onboarding({
+          accountType: "business",
+          acceptedTermsId: "agreement-1",
+          credentialId: "cred-1",
+          customerId: "cust-gone",
+        }),
+      ).resolves.toBeUndefined();
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(
+        database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+      ).resolves.toStrictEqual({ bridgeId: "customer-2" });
+    });
+
+    it("keeps the stored customer when bridge fails to answer", async () => {
+      const getInquiry = vi.spyOn(persona, "getInquiry");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(500, "internal error"));
+      vi.mocked(captureException).mockClear();
+
+      await expect(
+        bridge.onboarding({
+          accountType: "business",
+          acceptedTermsId: "agreement-1",
+          credentialId: "cred-1",
+          customerId: "cust-1",
+        }),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+        "https://bridge.test/customers/cust-1",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(getInquiry).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "internal error" }), {
+        contexts: { bridge: { credentialId: "cred-1", bridgeId: "cust-1" } },
+        level: "warning",
+      });
+    });
+
+    it.each(["offboarded", "rejected", "paused"])("keeps a stored %s customer", async (status) => {
+      const getInquiry = vi.spyOn(persona, "getInquiry");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status }));
+      vi.mocked(captureException).mockClear();
+
+      await expect(
+        bridge.onboarding({
+          accountType: "business",
+          acceptedTermsId: "agreement-1",
+          credentialId: "cred-1",
+          customerId: "cust-1",
+        }),
+      ).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(getInquiry).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -579,12 +703,31 @@ describe("bridge utils", () => {
     });
 
     describe("with existing customer", () => {
-      it("throws when customer not found", async () => {
-        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(404, "not_found"));
+      it("returns NOT_STARTED when customer is gone", async () => {
+        vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({ data: [incompletePersonaAccount] });
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(fetchError(404, "not_found"))
+          .mockResolvedValueOnce(fetchResponse({ url: "https://tos.link/agree" }));
+        vi.mocked(captureException).mockClear();
 
         await expect(
           bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-bad" }),
-        ).rejects.toThrow("bad bridge id");
+        ).resolves.toStrictEqual({
+          status: "NOT_STARTED",
+          tosLink: "https://tos.link/agree",
+          onramp: { currencies: [...baseCurrencies, "USD", "EUR"] },
+          offramp: { currencies: [...baseCurrencies, "USD", "EUR"] },
+        });
+        expect(fetchSpy).toHaveBeenNthCalledWith(
+          1,
+          "https://bridge.test/customers/cust-bad",
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge customer not found"), {
+          contexts: { bridge: { bridgeId: "cust-bad" } },
+          level: "warning",
+        });
       });
 
       it("returns NOT_AVAILABLE when customer is offboarded", async () => {
@@ -3351,7 +3494,8 @@ describe("bridge utils", () => {
 
   describe("onboarding", () => {
     it("skips onboarding when customerId exists", async () => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const getAccount = vi.spyOn(persona, "getAccount");
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse(activeCustomer));
       vi.mocked(captureException).mockClear();
 
       await expect(
@@ -3362,7 +3506,11 @@ describe("bridge utils", () => {
           acceptedTermsId: "terms-1",
         }),
       ).resolves.toBeUndefined();
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+        "https://bridge.test/customers/cust-1",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(getAccount).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -4301,6 +4449,91 @@ describe("bridge utils", () => {
         await expect(
           database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
         ).resolves.toStrictEqual({ bridgeId: claimed ?? bridgeId });
+      } finally {
+        await database.update(credentials).set({ bridgeId }).where(eq(credentials.id, "cred-1"));
+      }
+    });
+
+    it("replaces a consumer customer that bridge no longer has", async () => {
+      const { bridgeId } = (await database.query.credentials.findFirst({
+        columns: { bridgeId: true },
+        where: eq(credentials.id, "cred-1"),
+      })) ?? { bridgeId: null };
+      await database.update(credentials).set({ bridgeId: "cust-gone" }).where(eq(credentials.id, "cred-1"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
+      vi.mocked(captureException).mockClear();
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchError(404, "not_found"))
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(fetchResponse({ id: "cust-replaced", status: "not_started" }));
+      try {
+        await expect(
+          bridge.onboarding({
+            accountType: "consumer",
+            credentialId: "cred-1",
+            customerId: "cust-gone",
+            acceptedTermsId: "terms-1",
+          }),
+        ).resolves.toBeUndefined();
+        expect(fetchSpy).toHaveBeenCalledTimes(4);
+        expect(fetchSpy).toHaveBeenNthCalledWith(
+          1,
+          "https://bridge.test/customers/cust-gone",
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          "https://bridge.test/customers",
+          expect.objectContaining({ method: "POST" }),
+        );
+        expect(JSON.parse(fetchSpy.mock.calls[3]?.[1]?.body as string)).toMatchObject({
+          type: "individual",
+          client_reference_id: "cred-1",
+          email: "test@example.com",
+          signed_agreement_id: "terms-1",
+        });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge customer replaced"), {
+          contexts: { bridge: { credentialId: "cred-1", stale: "cust-gone", bridgeId: "cust-replaced" } },
+          level: "warning",
+        });
+        await expect(
+          database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+        ).resolves.toStrictEqual({ bridgeId: "cust-replaced" });
+      } finally {
+        await database.update(credentials).set({ bridgeId }).where(eq(credentials.id, "cred-1"));
+      }
+    });
+
+    it("keeps the stale customer when its email is still taken", async () => {
+      const { bridgeId } = (await database.query.credentials.findFirst({
+        columns: { bridgeId: true },
+        where: eq(credentials.id, "cred-1"),
+      })) ?? { bridgeId: null };
+      await database.update(credentials).set({ bridgeId: "cust-gone" }).where(eq(credentials.id, "cred-1"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(enabledPersonaAccount);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
+      vi.mocked(captureException).mockClear();
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchError(404, "not_found"))
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(blobResponse())
+        .mockResolvedValueOnce(fetchError(400, '{"message":"A customer with this email already exists"}'))
+        .mockResolvedValueOnce(fetchResponse({ count: 0, data: [] }));
+      try {
+        await expect(
+          bridge.onboarding({
+            accountType: "consumer",
+            credentialId: "cred-1",
+            customerId: "cust-gone",
+            acceptedTermsId: "terms-1",
+          }),
+        ).rejects.toThrow("email already exists");
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(
+          database.query.credentials.findFirst({ columns: { bridgeId: true }, where: eq(credentials.id, "cred-1") }),
+        ).resolves.toStrictEqual({ bridgeId: "cust-gone" });
       } finally {
         await database.update(credentials).set({ bridgeId }).where(eq(credentials.id, "cred-1"));
       }

@@ -1,5 +1,5 @@
 import { captureException, setContext, withScope } from "@sentry/core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { alpha2ToAlpha3 } from "i18n-iso-countries";
 import crypto from "node:crypto";
 import {
@@ -616,7 +616,12 @@ export default function bridge(key: string, url: string) {
   async function getCustomer(customerId: string) {
     return await request(CustomerResponse, `/customers/${customerId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
+        if (
+          error instanceof ServiceError &&
+          error.status === 404 &&
+          typeof error.cause === "string" &&
+          error.cause.includes("not_found")
+        ) {
           return;
         }
         throw error;
@@ -962,9 +967,14 @@ export default function bridge(key: string, url: string) {
       ].filter(({ network }) => network !== nativeNetwork[supportedChain].network),
     };
 
-    if (params.customerId) {
-      const bridgeUser = await getCustomer(params.customerId);
-      if (!bridgeUser) throw new Error("bad bridge id");
+    const bridgeUser = params.customerId ? await getCustomer(params.customerId) : undefined;
+    if (params.customerId && !bridgeUser) {
+      captureException(new Error("bridge customer not found"), {
+        contexts: { bridge: { bridgeId: params.customerId } },
+        level: "warning",
+      });
+    }
+    if (bridgeUser) {
       switch (bridgeUser.status) {
         case "offboarded":
           captureException(new Error("bridge user not available"), { contexts: { bridgeUser }, level: "warning" });
@@ -1417,7 +1427,16 @@ export default function bridge(key: string, url: string) {
     persona: ReturnType<typeof createPersona>,
     screen: () => Promise<void>,
   ) {
-    if (params.customerId) return;
+    if (params.customerId) {
+      const stored = await getCustomer(params.customerId).then(Boolean, (error: unknown) => {
+        captureException(error, {
+          contexts: { bridge: { credentialId: params.credentialId, bridgeId: params.customerId } },
+          level: "warning",
+        });
+        return true;
+      });
+      if (stored) return;
+    }
 
     if (!supportedChains[chain.id]) {
       captureException(new Error("bridge not supported chain id"), { contexts: { chain }, level: "error" });
@@ -1427,6 +1446,7 @@ export default function bridge(key: string, url: string) {
       throw new Error("not supported account type");
     }
 
+    let customer: { id: string };
     switch (params.accountType) {
       case "business": {
         const inquiry = await persona.getInquiry(params.credentialId, BUSINESS_TEMPLATE);
@@ -1454,7 +1474,7 @@ export default function bridge(key: string, url: string) {
           }),
           inquiry.attributes.fields,
         );
-        const customer = await createCustomer(
+        customer = await createCustomer(
           {
             business_legal_name: profile["business-name"],
             client_reference_id: params.credentialId,
@@ -1465,10 +1485,6 @@ export default function bridge(key: string, url: string) {
           },
           crypto.randomUUID(),
         ).catch((error: unknown) => claimCustomer(error, profile["primary-contact-email"], params.credentialId));
-        await database
-          .update(credentials)
-          .set({ bridgeId: customer.id })
-          .where(eq(credentials.id, params.credentialId));
         break;
       }
       case "consumer": {
@@ -1573,7 +1589,7 @@ export default function bridge(key: string, url: string) {
         );
         const romanizedAddress = latinAddress(address, countryCode);
         const idempotencyKey = crypto.randomUUID();
-        const customer = await createCustomer(
+        customer = await createCustomer(
           {
             type: "individual",
             client_reference_id: params.credentialId,
@@ -1609,12 +1625,24 @@ export default function bridge(key: string, url: string) {
         ).catch((error: unknown) =>
           claimCustomer(error, personaAccount.attributes["email-address"], params.credentialId),
         );
-        await database
-          .update(credentials)
-          .set({ bridgeId: customer.id })
-          .where(eq(credentials.id, params.credentialId));
         break;
       }
+    }
+    const updated = await database
+      .update(credentials)
+      .set({ bridgeId: customer.id })
+      .where(
+        and(
+          eq(credentials.id, params.credentialId),
+          params.customerId ? eq(credentials.bridgeId, params.customerId) : undefined,
+        ),
+      )
+      .returning({ id: credentials.id });
+    if (params.customerId && updated.length > 0) {
+      captureException(new Error("bridge customer replaced"), {
+        contexts: { bridge: { credentialId: params.credentialId, stale: params.customerId, bridgeId: customer.id } },
+        level: "warning",
+      });
     }
   }
   async function removeExternalAccount(customer: InferOutput<typeof CustomerResponse>, externalAccountId: string) {
