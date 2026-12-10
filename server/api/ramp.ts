@@ -26,6 +26,7 @@ import {
   picklist,
   pipe,
   safeParse,
+  someItem,
   string,
   toLowerCase,
   transform,
@@ -1098,7 +1099,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -1159,8 +1160,9 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           return c.json({ id: completed.output, status: "COMPLETED" } satisfies InferOutput<typeof Payment>, 200);
         }
         const executed = await manteca.getSynthetic(userOpHash);
-        const lock = executed ? undefined : await manteca.getPaymentLock(code);
-        const synthetic = executed ?? (lock ? null : await manteca.getSynthetic(userOpHash));
+        const rejected = is(PayRejected, recorded?.payload);
+        const lock = executed || rejected ? undefined : await manteca.getPaymentLock(code);
+        const synthetic = executed ?? (lock || rejected ? null : await manteca.getSynthetic(userOpHash));
         if (synthetic && synthetic.status !== "CANCELLED") {
           return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
         }
@@ -1511,6 +1513,14 @@ const PayCompleted = pipe(
       : undefined,
   ),
 );
+
+const PayRejected = object({
+  type: literal("pay"),
+  bodies: pipe(
+    array(object({ rejected: optional(string()) })),
+    someItem(({ rejected }) => rejected !== undefined),
+  ),
+});
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 

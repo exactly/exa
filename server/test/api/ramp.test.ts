@@ -4267,6 +4267,91 @@ describe("ramp api", () => {
         });
 
         it.each([
+          ["refunding while its refund check is pending", "2449218", null, { status: "REFUNDING" }],
+          [
+            "expired while the refund check of a payment to another settlement is pending",
+            "0",
+            null,
+            { status: "EXPIRED" },
+          ],
+          [
+            "refunded once its refund is sent",
+            "2449218",
+            { id: "refund", numberId: "100069658", amount: "2.449218", status: "EXECUTED" as const },
+            { status: "REFUNDED" },
+          ],
+        ] as const)(
+          "returns a payment manteca refused as %s without a lock read",
+          async (_, amount, refund, payment) => {
+            await save([{ rejected: "DEBT_BLOCKED" }], new Date(), "ramp-test", userOpHash);
+            await pay.enqueue(
+              { account, amount, code, timestamp: Math.floor(Date.now() / 1000) },
+              userOpHash,
+              3_600_000,
+            );
+            vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
+            vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+            const getBlock = vi.spyOn(publicClient, "getBlock");
+            const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+            const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+            const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(refund);
+
+            const response = await appClient.pay[":userOpHash"]
+              .$get({ param: { userOpHash } }, { headers: { "test-credential-id": "ramp-test" } })
+              .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual(payment);
+            expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
+            expect(getPaymentLock).not.toHaveBeenCalled();
+            expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+            expect(getBlock).not.toHaveBeenCalled();
+            expect(captureException).not.toHaveBeenCalled();
+          },
+        );
+
+        it("returns the synthetic of a payment manteca refused after executing it", async () => {
+          await save([{ rejected: "DEBT_BLOCKED" }], new Date(), "ramp-test", userOpHash);
+          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+          const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+          vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "COMPLETED" });
+          const getRefund = vi.spyOn(manteca, "getRefund");
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ id: "synthetic", status: "COMPLETED" });
+          expect(getPaymentLock).not.toHaveBeenCalled();
+          expect(getRefund).not.toHaveBeenCalled();
+        });
+
+        it("returns 404 for a payment manteca refused before its refund check is queued", async () => {
+          await save([{ rejected: "DEBT_BLOCKED" }], new Date(), "ramp-test", userOpHash);
+          vi.spyOn(publicClient, "request").mockResolvedValueOnce({
+            ...operation(account, nonce),
+            receipt: { blockNumber: "0x2a" },
+          });
+          vi.spyOn(publicClient, "getBlock").mockResolvedValueOnce({
+            timestamp: BigInt(Math.floor(Date.now() / 1000) - 60),
+          } as Awaited<ReturnType<typeof publicClient.getBlock>>);
+          const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+          vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+          vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+          const response = await appClient.pay[":userOpHash"].$get(
+            { param: { userOpHash } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(404);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
+          expect(getPaymentLock).not.toHaveBeenCalled();
+        });
+
+        it.each([
           ["a running payment", [{ synthetic: "synthetic" }, { status: "ACTIVE" }], "ramp-test"],
           ["a completed payment without synthetic", [{ status: "COMPLETED" }], "ramp-test"],
           [
