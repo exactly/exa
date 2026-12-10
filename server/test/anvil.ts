@@ -252,7 +252,13 @@ async function start(dump = false) {
           .transactions[0].contractAddress,
         Object.values(
           parse(
-            object({ returns: object({ plugin: object({ value: Address }), v0Plugin: object({ value: Address }) }) }),
+            object({
+              returns: object({
+                plugin: object({ value: Address }),
+                v0Plugin: object({ value: Address }),
+                rotationPlugin: object({ value: Address }),
+              }),
+            }),
             JSON.parse(legacy_),
           ).returns,
         ).map(({ value }) => value),
