@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import CardActivity from "./CardActivity";
 import DeclinedActivity from "./DeclinedActivity";
+import PayActivity from "./PayActivity";
 import ReceivedActivity from "./ReceivedActivity";
 import RepayActivity from "./RepayActivity";
 import SentActivity from "./SentActivity";
@@ -77,6 +78,7 @@ export default function ActivityDetails() {
     <GradientScrollView variant="neutral" stickyHeader>
       <Back />
       {item.type === "card" && <CardActivity item={item} />}
+      {item.type === "pay" && <PayActivity item={item} />}
       {item.type === "received" && <ReceivedActivity item={item} />}
       {item.type === "repay" && <RepayActivity item={item} />}
       {item.type === "sent" && <SentActivity item={item} />}
