@@ -490,7 +490,7 @@ export default function manteca(key: string, url: string) {
     }
 
     if (!mantecaUser) {
-      await initiateOnboarding({
+      const { user } = await initiateOnboarding({
         email: personaAccount.attributes["email-address"],
         legalId: personaAccount.attributes.fields.tin.value,
         externalId,
@@ -514,7 +514,7 @@ export default function manteca(key: string, url: string) {
           isFep: false,
           work: personaAccount.attributes.fields.economic_activity.value,
         },
-      }).catch((error: unknown) => {
+      }).catch(async (error: unknown) => {
         if (
           error instanceof ServiceError &&
           typeof error.cause === "string" &&
@@ -522,8 +522,20 @@ export default function manteca(key: string, url: string) {
         ) {
           throw new Error("invalid legal id", { cause: error });
         }
-        throw error;
+        if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+        const created = await getUser(account).catch((error_: unknown) => {
+          captureException(error_, {
+            level: "warning",
+            fingerprint: ["{{ default }}", "manteca onboarding read-back"],
+          });
+          return null;
+        });
+        if (!created) throw error;
+        captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca onboarding timeout"] });
+        return { user: created };
       });
+      if (user.status === "ACTIVE") return;
+      if (user.status === "INACTIVE") throw new Error("manteca user inactive");
     }
 
     const document = await persona.getDocument(identityDocument.id_document_id.value);

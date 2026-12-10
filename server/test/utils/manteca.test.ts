@@ -757,6 +757,161 @@ describe("manteca utils", () => {
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
     });
 
+    it("continues onboarding when initiate times out after creating the user", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchResponse(mockOnboardingUser))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/front" }))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/back" }))
+        .mockResolvedValueOnce(mockFetchResponse({}));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.stringMatching(/\/onboarding-actions\/initial$/),
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        3,
+        expect.stringContaining(`/users/${account.slice(2)}`),
+        expect.objectContaining({ method: "GET" }),
+      );
+      for (const side of ["FRONT", "BACK"]) {
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/\/onboarding-actions\/upload-identity-image$/),
+          expect.objectContaining({ method: "POST", body: expect.stringContaining(`"side":"${side}"`) as never }),
+        );
+      }
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/\/onboarding-actions\/accept-tyc$/),
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding timeout"],
+      });
+    });
+
+    it("stops when initiate times out and the user is already active", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding timeout"],
+      });
+    });
+
+    it("throws when initiate times out and the user is inactive", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchResponse(mockInactiveUser));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("manteca user inactive");
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding timeout"],
+      });
+    });
+
+    it("throws timeout when initiate times out and the read-back fails", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchError(500, "internal error"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBe(timeout);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca onboarding read-back"],
+      });
+    });
+
+    it("throws other initiate errors without reading the user again", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchError(500, "internal error"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws non-error initiate rejections without reading the user again", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce("socket closed");
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBe("socket closed");
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws timeout when initiate times out without creating the user", async () => {
+      const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockRejectedValueOnce(timeout)
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBe(timeout);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("skips initiateOnboarding for existing onboarding user", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(mockOnboardingUser))
