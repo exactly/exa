@@ -2,14 +2,14 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { getTokens, ScrollView, View, XStack, YStack } from "tamagui";
+import { getTokens, View, XStack, YStack } from "tamagui";
 
 import chain, { chains } from "@exactly/common/generated/chain";
 
 import Callout from "./Callout";
 import ChainLogo from "./ChainLogo";
 import IconButton from "./IconButton";
-import ModalSheet, { Inset } from "./ModalSheet";
+import ModalSheet, { Scroll } from "./ModalSheet";
 import SafeView from "./SafeView";
 import Text from "./Text";
 import Logo from "../../assets/images/logo.svg";
@@ -43,7 +43,7 @@ export default function CopyAddressSheet({
   const address = overrideAddress ?? accountAddress;
   return (
     <ModalSheet open={open} onClose={onClose} disableDrag scrollsUnderInset>
-      <ScrollView showsVerticalScrollIndicator={false} maxHeight="web:100vh">
+      <Scroll>
         <SafeView
           borderTopLeftRadius="r4"
           borderTopRightRadius="r4"
@@ -64,8 +64,7 @@ export default function CopyAddressSheet({
             <Networks address={address} onClose={onClose} />
           )}
         </SafeView>
-        <Inset />
-      </ScrollView>
+      </Scroll>
     </ModalSheet>
   );
 }
