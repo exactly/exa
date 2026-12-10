@@ -1185,7 +1185,7 @@ function widget(templateId: string) {
     [BUSINESS_TEMPLATE]: [
       html`<h1>Getting started</h1>
         <p>We need some information to start the verification process.</p>
-        ${field("Company name", "business_name")}
+        ${field("Primary contact email", "primary_contact_email")} ${field("Company name", "business_name")}
         ${select("Industry", "company_industry_naics", [
           ["Select an industry...", ""],
           ["Software and IT services", "541511"],
@@ -1195,8 +1195,7 @@ function widget(templateId: string) {
         ${field("Company tax ID", "company_tax_id")}
         <button>Continue</button>`,
       html`${address("Company address", 2, "street_2")} ${field("Company description", "company_description")}
-        ${field("URL", "company_website", "https://...")} ${field("Primary contact email", "primary_contact_email")}
-        <button>Continue</button>`,
+        ${field("URL", "company_website", "https://...")} <button>Continue</button>`,
       html`${ubo} ${field("UBO's name", "ubo_name_1")} ${field("UBO's last name", "ubo_last_name_1")}
         <p>Birth Date</p>
         ${select("Month", "month", [

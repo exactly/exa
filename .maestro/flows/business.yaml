@@ -6,12 +6,14 @@ env:
 - assertVisible: Help center
 - tapOn: Continue
 - tapOn: { id: Close }
+- tapOn: Primary contact email
+- inputText: a@e2e.exa
 - tapOn: Company name
 - inputText: "Exa Approved\tSoftware\tBrazil\t1\t1"
 - pressKey: Enter
 - tapOn: .*edit address manually
 - tapOn: Street address
-- inputText: "Rua 1\t\tNatal\tRN\t59000000\tSoftware\thttps://exa.app\ta@e2e.exa"
+- inputText: "Rua 1\t\tNatal\tRN\t59000000\tSoftware\thttps://exa.app"
 - pressKey: Enter
 - tapOn: UBO's name
 - inputText: "Ana\tLee\tJan\t1\t1990\tBrazil\t12345678909\tBrazil\t"
