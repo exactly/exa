@@ -286,6 +286,10 @@ export default function Pay() {
       ? lockError.asset
       : undefined) ??
     scanned?.currency;
+  const device =
+    lockError instanceof APIError && "country" in lockError && typeof lockError.country === "string"
+      ? lockError.country
+      : undefined;
   const symbol = currency ? getSymbol(currency) : "$";
   const rate = valid
     ? parseAmount(locked.amount, 8) > 0n
@@ -522,9 +526,13 @@ export default function Pay() {
         title={t("We couldn't process this QR code")}
         description={
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
-            ? currency === "BRL"
+            ? currency === "BRL" && device === "BR"
               ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
-              : t("QR payments are available for verified accounts with an Argentine ID.")
+              : currency === "ARS" && device === "AR"
+                ? t(
+                    "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
+                  )
+                : t("Verify your identity to pay this QR code.")
             : lockError instanceof APIError && lockError.text === "payer rejected"
               ? t("The ID on your account can't pay this QR code.")
               : lockError instanceof APIError && lockError.text === "merchant blocked"
