@@ -1,5 +1,12 @@
 # @exactly/mobile
 
+## 1.2.76
+
+### Patch Changes
+
+- Updated dependencies [[`a903ce0`](https://github.com/exactly/exa/commit/a903ce0a06c0ce30880b8de3c5ee9f3f87fcc722), [`71b9f97`](https://github.com/exactly/exa/commit/71b9f97e78c0df2c1c8168ecdcc82ca1c99927c0), [`7876514`](https://github.com/exactly/exa/commit/7876514e2dc0b681cad54537db1d613d60cb8cae), [`ec66f38`](https://github.com/exactly/exa/commit/ec66f38336e07a2128122b54756bb481a32c8821), [`2283793`](https://github.com/exactly/exa/commit/2283793456b5cd1b5368af1e0673865d6a221c84), [`86a61d9`](https://github.com/exactly/exa/commit/86a61d9fbb1f99a5514a3e4d8985160d7e667a8a)]:
+  - @exactly/server@0.14.0
+
 ## 1.2.75
 
 ### Patch Changes

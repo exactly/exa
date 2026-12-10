@@ -1,5 +1,23 @@
 # @exactly/server
 
+## 0.14.0
+
+### Minor Changes
+
+- [#2411](https://github.com/exactly/exa/pull/2411) [`2283793`](https://github.com/exactly/exa/commit/2283793456b5cd1b5368af1e0673865d6a221c84) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream pay events
+
+- [#2330](https://github.com/exactly/exa/pull/2330) [`86a61d9`](https://github.com/exactly/exa/commit/86a61d9fbb1f99a5514a3e4d8985160d7e667a8a) Thanks [@pikonha](https://github.com/pikonha)! - ✨ show pay in activity
+
+### Patch Changes
+
+- [#2403](https://github.com/exactly/exa/pull/2403) [`a903ce0`](https://github.com/exactly/exa/commit/a903ce0a06c0ce30880b8de3c5ee9f3f87fcc722) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 screen bridge onramp with sardine
+
+- [#2436](https://github.com/exactly/exa/pull/2436) [`71b9f97`](https://github.com/exactly/exa/commit/71b9f97e78c0df2c1c8168ecdcc82ca1c99927c0) Thanks [@pikonha](https://github.com/pikonha)! - 🚑️ lock pay without time zone
+
+- [#2403](https://github.com/exactly/exa/pull/2403) [`7876514`](https://github.com/exactly/exa/commit/7876514e2dc0b681cad54537db1d613d60cb8cae) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🛂 screen bridge onboarding with sardine
+
+- [#2330](https://github.com/exactly/exa/pull/2330) [`ec66f38`](https://github.com/exactly/exa/commit/ec66f38336e07a2128122b54756bb481a32c8821) Thanks [@pikonha](https://github.com/pikonha)! - 🗃️ let transactions belong to credentials
+
 ## 0.13.0
 
 ### Minor Changes
