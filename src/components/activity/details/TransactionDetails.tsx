@@ -77,7 +77,7 @@ export default function TransactionDetails({
             </XStack>
           </XStack>
         )}
-        {item.timestamp && item.type !== "card" && (
+        {item.timestamp && item.type !== "card" && item.type !== "pay" && (
           <>
             <XStack justifyContent="space-between">
               <Text emphasized footnote color="uiNeutralSecondary">
