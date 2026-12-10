@@ -4,7 +4,7 @@ import { AppState, Linking, Platform } from "react-native";
 
 import { toast } from "@tamagui/toast";
 
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { getConnection, switchChain } from "@wagmi/core";
 import { base } from "viem/chains";
 import { useConnect } from "wagmi";
@@ -34,7 +34,8 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
   useEffect(() => () => cancelProvidersRef.current?.(), []);
   const { mutateAsync: connectExa } = useConnect();
   const { mutateAsync: connectOwner } = useConnect({ config: ownerConfig });
-  const { mutate: signIn, ...mutation } = useMutation({
+  const { mutate, ...mutation } = useMutation({
+    mutationKey: ["auth"],
     mutationFn: async ({ method, register, hints }: { hints?: string[]; method: AuthMethod; register?: boolean }) => {
       queryClient.setQueryData(["method"], isPasskeyEnabled ? method : "siwe");
       if (method === "siwe") {
@@ -72,6 +73,10 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       );
     },
   });
+  function signIn(variables: Parameters<typeof mutate>[0]) {
+    if (queryClient.isMutating({ mutationKey: ["auth"] }) > 0) return;
+    mutate(variables);
+  }
   function retry(settings = false) {
     cancelProvidersRef.current?.();
     if (!mutation.variables) return;
@@ -114,6 +119,7 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
       },
     },
     ...mutation,
+    isPending: useIsMutating({ mutationKey: ["auth"] }) > 0,
   };
 }
 
