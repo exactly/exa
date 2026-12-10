@@ -681,7 +681,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, or the server doesn't settle its currency, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient and the currency of the destination as \`asset\`. A destination in a currency without settlement returns \`400\`.
 
@@ -758,8 +758,8 @@ A lock whose \`amount\` is below the minimum order returns \`400\` with \`invali
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
 
-        const country = c.req.valid("header")?.["time-zone"];
-        if (!country || !payCurrencies.some((currency) => payCountry(currency) === country)) {
+        const country = c.req.valid("header")?.["time-zone"] ?? "AR";
+        if (!payCurrencies.some((currency) => payCountry(currency) === country)) {
           return c.json({ code: "not available" }, 400);
         }
         const [personaAccount, countries] = await Promise.all([
@@ -1089,7 +1089,7 @@ const PayHeaders = optional(
     "time-zone": optional(
       pipe(
         string(),
-        transform((zone) => getCountryCode(zone)),
+        transform((zone) => getCountryCode(zone) ?? ""),
       ),
     ),
   }),
