@@ -72,6 +72,7 @@ import t, { f } from "../i18n";
 import { headerValidator } from "../utils/alchemy";
 import appOrigin from "../utils/appOrigin";
 import ensClient from "../utils/ensClient";
+import { refresh } from "../utils/liquidity";
 import listen from "../utils/listen";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient, { alchemyClient } from "../utils/publicClient";
@@ -1031,6 +1032,7 @@ export default function hook({
                   ));
 
               parent.setStatus({ code: SPAN_STATUS_OK });
+              refresh(database, redis, account, chainId);
               if (proposalType === ProposalType.Withdraw || proposalType === ProposalType.Redeem) {
                 if (isWETHMarket(chainId, market)) {
                   await skipNonce().catch((nonceError: unknown) => {
@@ -1058,7 +1060,9 @@ export default function hook({
                 if (assets === undefined) {
                   captureException(new Error("missing withdraw event"), {
                     level: "error",
-                    contexts: { proposal: { account, market, nonce: Number(nonce), hash: receipt?.transactionHash } },
+                    contexts: {
+                      proposal: { account, chainId, market, nonce: Number(nonce), hash: receipt?.transactionHash },
+                    },
                   });
                 }
                 const manager = parseEventLogs({
@@ -1178,7 +1182,10 @@ export default function hook({
                       });
                       return false;
                     });
-                  if (skipped) return redis.zrem("proposals", message);
+                  if (skipped) {
+                    refresh(database, redis, account, chainId);
+                    return redis.zrem("proposals", message);
+                  }
                 } else {
                   captureException(error, {
                     level: "error",
@@ -1280,6 +1287,7 @@ export default function hook({
                 return redis.zrem("withdraw", message);
               }
               parent.setStatus({ code: SPAN_STATUS_OK });
+              refresh(database, redis, account, chain.id);
               startSpan(
                 { name: "send withdraw notification", op: "notification.send", attributes: { account, receiver } },
                 () =>
