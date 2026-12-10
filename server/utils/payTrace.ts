@@ -29,6 +29,7 @@ export function payTrace(code: string | undefined) {
     baggage: dynamicSamplingContextToSentryBaggageHeader({
       ...(client && getDynamicSamplingContextFromClient(traceId, client)),
       trace_id: traceId,
+      transaction: "pay",
       sampled: "true",
       sample_rate: "1",
       sample_rand: String(Number.parseInt(spanId.slice(3), 16) / 2 ** 52),
