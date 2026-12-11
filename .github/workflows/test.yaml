@@ -232,6 +232,13 @@ jobs:
           path: .maestro/node_modules/.cache/metamask
           key: metamask-${{ hashFiles('.maestro/package.json', '.maestro/subflows/metamask.yaml') }}
           restore-keys: metamask-
+      - if: matrix.method == 'brave'
+        id: brave
+        uses: actions/cache/restore@v6
+        with:
+          path: .maestro/node_modules/.cache/brave
+          key: brave-${{ hashFiles('.maestro/package.json') }}
+          restore-keys: brave-
       - run: GITHUB_STEP_SUMMARY= pnpm nx e2e:${{ matrix.method }} e2e --flow=${{ matrix.flow }} --screen=${{ matrix.screen }} ${{ matrix.app && format('--app={0}', matrix.app) }} --skip-nx-cache
         name: e2e
       - if: ${{ !cancelled() && matrix.method == 'metamask' && steps.metamask.outputs.cache-hit != 'true' && hashFiles('.maestro/node_modules/.cache/metamask/hash') != '' }}
@@ -239,6 +246,11 @@ jobs:
         with:
           path: .maestro/node_modules/.cache/metamask
           key: ${{ steps.metamask.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && matrix.method == 'brave' && steps.brave.outputs.cache-hit != 'true' && hashFiles('.maestro/node_modules/.cache/brave/hash') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .maestro/node_modules/.cache/brave
+          key: ${{ steps.brave.outputs.cache-primary-key }}
       - if: always()
         name: shutdown
         id: shutdown
