@@ -87,6 +87,7 @@ beforeEach(() => {
   vi.doMock("../../hooks/manteca", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/panda", () => ({ default: mocks.hook }));
   vi.doMock("../../hooks/persona", () => ({ default: mocks.hook }));
+  vi.doMock("../../hooks/sponsor", () => ({ default: mocks.hook }));
   vi.doMock("../../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
@@ -267,6 +268,13 @@ describe("hook bin", () => {
       name: "chat",
       secrets: ["redis-url", "chat-whatsapp-app-secret", "chat-whatsapp-verify-token"],
     },
+    {
+      accounts: [],
+      config: { database, signingKey: "sponsor-token" },
+      load: () => import("../../hooks/bin/sponsor"),
+      name: "sponsor",
+      secrets: ["sponsor-postgres-url", "sponsor-token"],
+    },
   ])(
     "resolves config before constructing and supervising the $name hook",
     async ({ accounts, config, load, name, secrets }) => {
@@ -341,6 +349,17 @@ describe("hook bin", () => {
 
     await handle.ready;
     await handle.close();
+  });
+
+  it("releases the database and secrets when the sponsor hook closes", async () => {
+    await import("../../hooks/bin/sponsor");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing sponsor hook");
+
+    await handle.close();
+
+    expect(database.$client.end).toHaveBeenCalledOnce();
+    expect(mocks.closeSecrets).toHaveBeenCalledOnce();
   });
 
   it("disconnects redis without waiting for the pay queue when the manteca hook closes before redis is ready", async () => {
