@@ -218,7 +218,7 @@ async function start(dump = false) {
     return () => Promise.resolve();
   }
 
-  const [exaBusinessTenant, refunder, exaPlugin, legacyPlugins, release] = await Promise.all([
+  const [exaBusinessTenant, refunder, exaPlugin, legacyPlugins, releases] = await Promise.all([
     readFile("node_modules/@exactly/plugin/broadcast/ExaBusinessTenant.s.sol/31337/run-latest.json", "utf8"),
     readFile("node_modules/@exactly/plugin/broadcast/Refunder.s.sol/31337/run-latest.json", "utf8"),
     readFile("node_modules/@exactly/plugin/broadcast/ExaPlugin.s.sol/31337/run-latest.json", "utf8"),
@@ -239,8 +239,12 @@ async function start(dump = false) {
             JSON.parse(legacy_),
           ).returns,
         ).map(({ value }) => value),
-        parse(object({ returns: object({ release: object({ value: Address }) }) }), JSON.parse(bob_)).returns.release
-          .value,
+        Object.values(
+          parse(
+            object({ returns: object({ release: object({ value: Address }), isolated: object({ value: Address }) }) }),
+            JSON.parse(bob_),
+          ).returns,
+        ).map(({ value }) => value),
       ] as const,
   );
 
@@ -301,7 +305,7 @@ async function start(dump = false) {
 
   for (const address of signers) {
     await anvilClient.setBalance({ address, value: 10n ** 24n });
-    for (const contract of [exaPlugin, ...legacyPlugins, release, refunder]) {
+    for (const contract of [exaPlugin, ...legacyPlugins, ...releases, refunder]) {
       await anvilClient.waitForTransactionReceipt({
         hash: await anvilClient.writeContract({
           address: contract,
