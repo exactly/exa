@@ -18,10 +18,10 @@ import shortenHex from "@exactly/common/shortenHex";
 
 import { AlertTriangle } from "../../../generated/icons/AlertTriangle";
 import { Copy } from "../../../generated/icons/Copy";
-import { ShoppingCart } from "../../../generated/icons/ShoppingCart";
 import reportError from "../../../utils/reportError";
 import Image from "../../shared/Image";
 import Text from "../../shared/Text";
+import CategoryIcon from "../CategoryIcon";
 
 import type { PandaActivity } from "@exactly/server/api/activity";
 
@@ -53,7 +53,7 @@ export default function DeclinedActivity({ item }: { item: PandaActivity }) {
             {item.merchant.icon ? (
               <Image source={{ uri: item.merchant.icon }} width={52} height={52} contentFit="contain" />
             ) : (
-              <ShoppingCart size={48} color="uiNeutralPrimary" strokeWidth={2} />
+              <CategoryIcon mcc={item.merchant.mcc} size={48} color="uiNeutralPrimary" strokeWidth={2} />
             )}
           </Square>
         </XStack>

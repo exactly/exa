@@ -13,6 +13,7 @@ import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
 
+import CategoryIcon from "./CategoryIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -162,7 +163,7 @@ function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
             <Image source={{ uri: item.merchant.icon }} width={26} height={26} contentFit="contain" />
           </Square>
         );
-      return <ShoppingCart color="uiNeutralPrimary" />;
+      return <CategoryIcon mcc={item.merchant.mcc} color="uiNeutralPrimary" />;
     default:
       return <SquareDashed color="uiNeutralPrimary" />;
   }

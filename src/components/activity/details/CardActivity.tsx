@@ -10,10 +10,10 @@ import PurchaseDetails from "./PurchaseDetails";
 import TransactionDetails from "./TransactionDetails";
 import { ClockAlert } from "../../../generated/icons/ClockAlert";
 import { Import } from "../../../generated/icons/Import";
-import { ShoppingCart } from "../../../generated/icons/ShoppingCart";
 import isProcessing from "../../../utils/isProcessing";
 import Image from "../../shared/Image";
 import Text from "../../shared/Text";
+import CategoryIcon from "../CategoryIcon";
 
 import type { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "@exactly/server/api/activity";
 
@@ -43,7 +43,7 @@ export default function CardActivity({
                 <Image source={{ uri: item.merchant.icon }} width={52} height={52} contentFit="contain" />
               </Square>
             ) : (
-              <ShoppingCart size={48} color="uiNeutralPrimary" strokeWidth={2} />
+              <CategoryIcon mcc={item.merchant.mcc} size={48} color="uiNeutralPrimary" strokeWidth={2} />
             )}
           </Square>
         </XStack>
