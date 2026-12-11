@@ -7,7 +7,6 @@ import {
   getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
-  getIsolationScope,
   getRootSpan,
   getSpanStatusFromHttpCode,
   logger,
@@ -396,7 +395,6 @@ export default function hook({
       ) {
         return validatorHook({ code: "bad manteca", status: 200, debug })(result, c);
       }
-      getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
       captureException(new Error("bad manteca"), {
         fingerprint: ["{{ default }}", "bad manteca"],
         contexts: {
@@ -427,16 +425,6 @@ export default function hook({
                   : payload.event === "VIRTUAL_ACCOUNT_TRANSFER_REVERTED"
                     ? ["transfer", `${transfer}${payload.data.transferId}`, undefined, "reverted"]
                     : [];
-      if (
-        external?.startsWith(offramp) ||
-        (payload.event === "WITHDRAW_STATUS_UPDATE" &&
-          "network" in payload.data &&
-          (payload.data.network === "BANK_TRANSFER" ||
-            payload.data.network === "BREB" ||
-            payload.data.network === "PIX"))
-      ) {
-        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
-      }
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
       const hash = keccak256(toBytes(id));

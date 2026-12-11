@@ -1,7 +1,6 @@
 import {
   captureException,
   getActiveSpan,
-  getIsolationScope,
   getRootSpan,
   logger,
   setUser,
@@ -1308,10 +1307,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
       }),
       bodyLimit({
         maxSize: 1024,
-        onError: (c) => {
-          getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
-          return c.json({ code: "bad offramp" }, 400);
-        },
+        onError: (c) => c.json({ code: "bad offramp" }, 400),
       }),
       vValidator(
         "json",
@@ -1335,7 +1331,6 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         ]),
         (result, c) => {
           if (result.success) return;
-          getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
           captureException(new Error("bad offramp"), {
             fingerprint: ["{{ default }}", "bad offramp"],
             contexts: {
@@ -1351,7 +1346,6 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         ]),
       ),
       async (c) => {
-        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
         const { credentialId } = c.req.valid("cookie");
         const request = c.req.valid("json");
         const span = getActiveSpan();
