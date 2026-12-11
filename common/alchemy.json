@@ -556,7 +556,8 @@
   "3313939": {
     "network": "APECHAIN_TESTNET",
     "slug": "apechain-testnet",
-    "testnet": true
+    "testnet": true,
+    "webhooks": true
   },
   "5042002": {
     "network": "ARC_TESTNET",
