@@ -57,7 +57,7 @@ export default function Scan() {
           <XStack
             role="button"
             tabIndex={0}
-            aria-label={t("Pay QR from {{flags}}", { flags })}
+            aria-label={t("Pay with QR at stores in {{flags}}", { flags })}
             alignItems="center"
             gap="s2"
             paddingVertical="s4"
@@ -71,7 +71,7 @@ export default function Scan() {
             }}
           >
             <Text footnote emphasized color="grayscaleLight1">
-              {t("Pay QR from {{flags}}", { flags })}
+              {t("Pay with QR at stores in {{flags}}", { flags })}
             </Text>
             <ChevronRight size={getTokens().iconSize.md.val} color={getTokens().color.grayscaleLight1.val} />
           </XStack>
