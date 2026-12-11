@@ -1,7 +1,14 @@
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Platform, StyleSheet } from "react-native";
-import { Easing, useAnimatedStyle, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
+import {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
 import { impactAsync, ImpactFeedbackStyle, notificationAsync, NotificationFeedbackType } from "expo-haptics";
@@ -665,6 +672,11 @@ export default function Confirm() {
     erc20TransferSimulation,
     transferEstimate,
   ]);
+  useEffect(() => {
+    if (sendReady || submitted || pending) return;
+    cancelAnimation(hold);
+    hold.value = 0;
+  }, [hold, pending, sendReady, submitted]);
 
   const hash = receipt?.transactionHash;
   const proposal = useMemo(
