@@ -158,7 +158,7 @@ jobs:
           - { flow: eth, method: brave, screen: 760x946 }
           - { flow: external, method: webauthn, screen: 600x608 }
           - { flow: onboarding, method: webauthn, screen: 500x1200 }
-          - { flow: pix, method: webauthn, screen: 500x857 }
+          - { flow: pix, method: webauthn, screen: 500x857, tz: America/Sao_Paulo }
           - { flow: portfolio, method: webauthn, screen: 720x500 }
           - { flow: swap, method: webauthn, screen: 740x880 }
           - { flow: transfer, method: webauthn, screen: 760x600 }
@@ -241,6 +241,7 @@ jobs:
           restore-keys: brave-
       - run: GITHUB_STEP_SUMMARY= pnpm nx e2e:${{ matrix.method }} e2e --flow=${{ matrix.flow }} --screen=${{ matrix.screen }} ${{ matrix.app && format('--app={0}', matrix.app) }} --skip-nx-cache
         name: e2e
+        env: { TZ: "${{ matrix.tz || 'UTC' }}" }
       - if: ${{ !cancelled() && matrix.method == 'metamask' && steps.metamask.outputs.cache-hit != 'true' && hashFiles('.maestro/node_modules/.cache/metamask/hash') != '' }}
         uses: actions/cache/save@v6
         with:

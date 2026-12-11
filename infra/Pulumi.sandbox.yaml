@@ -3,5 +3,5 @@ config:
   gcp:project: exa-dev
   exa:activityMinimum: 1
   exa:blockMinimum: 1
-  exa:disabled: [api, bridge, chat, panda, pax, pay]
+  exa:disabled: [api, bridge, chat, pax, pay]
   exa:whatsappPhoneNumberId: "1287864854409817"
