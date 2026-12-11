@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.4
+
+### Patch Changes
+
+- [#2475](https://github.com/exactly/exa/pull/2475) [`b3d7962`](https://github.com/exactly/exa/commit/b3d796271a1f6e71767d266f96133cd5ec7bc75a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 enable activity on every stack
+
 ## 0.6.3
 
 ### Patch Changes

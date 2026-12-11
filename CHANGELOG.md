@@ -1,5 +1,34 @@
 # @exactly/mobile
 
+## 1.2.81
+
+### Patch Changes
+
+- [#2408](https://github.com/exactly/exa/pull/2408) [`a518a13`](https://github.com/exactly/exa/commit/a518a13516088c170d3eb1ce3c958342e083f478) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 prompt local currency on purchases abroad
+
+- [#2481](https://github.com/exactly/exa/pull/2481) [`afc9834`](https://github.com/exactly/exa/commit/afc98347a5d2f28e948929bfb204a9cd5c5b38f2) Thanks [@franm91](https://github.com/franm91)! - 🐛 cancel send hold when no longer ready
+
+- [#2453](https://github.com/exactly/exa/pull/2453) [`1cc026f`](https://github.com/exactly/exa/commit/1cc026faed19ad636dc46cb8fa4ab4bf1f5686a6) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 show deposit logos from saved network data
+
+- [#2484](https://github.com/exactly/exa/pull/2484) [`5ca443a`](https://github.com/exactly/exa/commit/5ca443a6d6ff70fa99e67d30e60060503d75c8e8) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🩹 round price change to shown precision
+
+- [#2408](https://github.com/exactly/exa/pull/2408) [`1f96d78`](https://github.com/exactly/exa/commit/1f96d78706ff0b5bdaf2114bfe0454c132e5fe5c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 show estimated cost of merchant conversion
+
+- [#2335](https://github.com/exactly/exa/pull/2335) [`292df8a`](https://github.com/exactly/exa/commit/292df8ad17731d6702aa8d5d858908333da17bcc) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ show cross-chain bridges until funds arrive
+
+- [#2483](https://github.com/exactly/exa/pull/2483) [`8ea6380`](https://github.com/exactly/exa/commit/8ea63808d2d3ad9733ddbac41f238eba42091161) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ♿️ render conversion learn more as button
+
+- [#2488](https://github.com/exactly/exa/pull/2488) [`b2db099`](https://github.com/exactly/exa/commit/b2db0999c36f171eb6a3a75b213996be5712e702) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 hide unchecked remote networks
+
+- [#2453](https://github.com/exactly/exa/pull/2453) [`74e4f97`](https://github.com/exactly/exa/commit/74e4f975332d00ac21e1fa03d050b2edb8170b67) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💫 fade greeting only on change
+
+- [#2453](https://github.com/exactly/exa/pull/2453) [`52f59a2`](https://github.com/exactly/exa/commit/52f59a2b30d00ac755c6b7c95e3efc6c400d44ea) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 restyle portfolio logo stack
+
+- [#2483](https://github.com/exactly/exa/pull/2483) [`d30c0ae`](https://github.com/exactly/exa/commit/d30c0ae35ec5938fcf972e22310d090207580909) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 defer local currency sheet behind open sheets
+
+- Updated dependencies [[`b7d751a`](https://github.com/exactly/exa/commit/b7d751a609f1208c9b6a9b22ea3db84257c3f902), [`6a30158`](https://github.com/exactly/exa/commit/6a30158fe9d953629fb315cdcbe9189818eb9f27), [`461952f`](https://github.com/exactly/exa/commit/461952f6e8d2f9345b2fc64b77b393d6d0d87b0e), [`c113fc9`](https://github.com/exactly/exa/commit/c113fc964e52f8f51be7d15abc8a5ffa5e158330), [`8b2cc79`](https://github.com/exactly/exa/commit/8b2cc79e0b163b5548712ab6d8008cc014095cec)]:
+  - @exactly/server@0.18.0
+
 ## 1.2.80
 
 ### Patch Changes

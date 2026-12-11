@@ -1,5 +1,21 @@
 # @exactly/server
 
+## 0.18.0
+
+### Minor Changes
+
+- [#2408](https://github.com/exactly/exa/pull/2408) [`c113fc9`](https://github.com/exactly/exa/commit/c113fc964e52f8f51be7d15abc8a5ffa5e158330) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ estimate merchant conversion markup in activity
+
+### Patch Changes
+
+- [#2479](https://github.com/exactly/exa/pull/2479) [`b7d751a`](https://github.com/exactly/exa/commit/b7d751a609f1208c9b6a9b22ea3db84257c3f902) Thanks [@franm91](https://github.com/franm91)! - 🐛 accept bridge deposits restricted status
+
+- [#2480](https://github.com/exactly/exa/pull/2480) [`6a30158`](https://github.com/exactly/exa/commit/6a30158fe9d953629fb315cdcbe9189818eb9f27) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 decline spends held by proposals
+
+- [#2491](https://github.com/exactly/exa/pull/2491) [`461952f`](https://github.com/exactly/exa/commit/461952f6e8d2f9345b2fc64b77b393d6d0d87b0e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 👔 skip funds received push on own withdraws
+
+- [#2408](https://github.com/exactly/exa/pull/2408) [`8b2cc79`](https://github.com/exactly/exa/commit/8b2cc79e0b163b5548712ab6d8008cc014095cec) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 estimate merchant conversion cost in push
+
 ## 0.17.0
 
 ### Minor Changes
