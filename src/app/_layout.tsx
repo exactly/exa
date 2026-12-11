@@ -30,7 +30,6 @@ import {
   extraErrorDataIntegration,
   feedbackIntegration,
   init,
-  reactNativeTracingIntegration,
   reactNavigationIntegration,
   setContext,
   wrap,
@@ -162,7 +161,6 @@ init({
   enableNativeFramesTracking: !isRunningInExpoGo(),
   enableUserInteractionTracing: true,
   integrations: [
-    reactNativeTracingIntegration({ traceFetch: true }),
     routingInstrumentation,
     userFeedback,
     extraErrorDataIntegration(),

@@ -347,6 +347,7 @@ patchedDependencies:
   prool@0.2.17: c8576988b7c6649c8f0fa61ec9eef3064a03c2697e3c4ce9f214f76aa8fb565f
   react-native-wagmi-charts: 01b624302beee24f7d17d6ab83fd82ae869911a9fa21c4c8bd37b9b08ee74e27
   viem@2.58.8: 9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4
+  whatwg-fetch@3.6.20: 4f49e7dcf89facd8ec2b4658feec221aad50ee202f22fac01d29cea032cac243
 
 importers:
 
@@ -19476,7 +19477,7 @@ snapshots:
       react: 19.2.0
       react-native: 0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10)
       stacktrace-parser: 0.1.11
-      whatwg-fetch: 3.6.20
+      whatwg-fetch: 3.6.20(patch_hash=4f49e7dcf89facd8ec2b4658feec221aad50ee202f22fac01d29cea032cac243)
     optionalDependencies:
       react-dom: 19.2.0(react@19.2.0)
 
@@ -33348,7 +33349,7 @@ snapshots:
       scheduler: 0.27.0
       semver: 7.7.4
       stacktrace-parser: 0.1.11
-      whatwg-fetch: 3.6.20
+      whatwg-fetch: 3.6.20(patch_hash=4f49e7dcf89facd8ec2b4658feec221aad50ee202f22fac01d29cea032cac243)
       ws: 7.5.14(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       yargs: 17.7.2
     optionalDependencies:
@@ -35329,7 +35330,7 @@ snapshots:
       yaeti: 0.0.6
     optional: true
 
-  whatwg-fetch@3.6.20: {}
+  whatwg-fetch@3.6.20(patch_hash=4f49e7dcf89facd8ec2b4658feec221aad50ee202f22fac01d29cea032cac243): {}
 
   whatwg-url-minimum@0.1.1: {}
 

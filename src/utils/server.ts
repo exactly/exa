@@ -141,7 +141,7 @@ const api = hc<ExaAPI>(base, {
             attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
           }),
         );
-    let response = await (
+    const response = await (
       root
         ? withActiveSpan(root, () => [fetch(input, { ...init, headers })] as const)[0]
         : fetch(input, { ...init, headers })
@@ -157,6 +157,7 @@ const api = hc<ExaAPI>(base, {
     if (root) {
       setHttpStatus(root, response.status);
       root.end();
+      requestSpans.set(response, root);
     }
     answered();
     if (
@@ -164,12 +165,10 @@ const api = hc<ExaAPI>(base, {
       expires !== undefined &&
       (expires !== issued?.expires || Date.now() - issued.at > 5 * 60_000)
     ) {
-      const { status, statusText, headers: responseHeaders, url: responseURL } = response;
-      const text = await response.text().catch(() => "");
-      response = Object.defineProperty(new Response(text, { status, statusText, headers: responseHeaders }), "url", {
-        value: responseURL,
-      });
-      const body = (await new Response(text).json().catch(() => undefined)) as undefined | { code?: unknown };
+      const body = (await response
+        .clone()
+        .json()
+        .catch(() => undefined)) as undefined | { code?: unknown };
       if (
         body?.code === "unauthorized" &&
         queryClient.getQueryData<number>(["auth"]) === expires &&
@@ -181,7 +180,6 @@ const api = hc<ExaAPI>(base, {
         }
       }
     }
-    if (root) requestSpans.set(response, root);
     if (!response.ok && !response.headers.get("content-type")?.startsWith("application/json")) {
       throw new APIError(method, response);
     }
