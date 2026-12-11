@@ -58,9 +58,9 @@ import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
-import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
 import clientIP from "../utils/clientIP";
+import { canRetry } from "../utils/kyc";
 import { BusinessApplicationError } from "../utils/panda";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
