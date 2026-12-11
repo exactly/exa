@@ -6,7 +6,12 @@ import "../mocks/sentry";
 import "../mocks/wallet";
 
 import { serve } from "@hono/node-server";
-import { parseEnvelope, type Integration } from "@sentry/core";
+import {
+  parseEnvelope,
+  type Integration,
+  type SerializedStreamedSpan,
+  type SerializedStreamedSpanContainer,
+} from "@sentry/core";
 import {
   captureException,
   captureMessage,
@@ -274,9 +279,12 @@ describe("card operations", () => {
           code: "card not found",
           rejectionCode: "UNKNOWN",
         });
-        const span = spans.find(({ description }) => description === "panda.tx.requested");
-        expect(span).toHaveProperty("status", "not_found");
-        expect(span?.data).not.toHaveProperty("http.response.status_code");
+        const span = spans.find(({ name }) => name === "panda.tx.requested");
+        expect(span).toMatchObject({
+          status: "error",
+          attributes: expect.objectContaining({ "sentry.status.message": "not_found" }) as unknown,
+        });
+        expect(span?.attributes).not.toHaveProperty("http.response.status_code");
       });
 
       it("fails with frozen card", async () => {
@@ -1421,8 +1429,12 @@ describe("card operations", () => {
             },
           });
 
-          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
-            expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+          expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.collateral")).toStrictEqual([
+            expect.objectContaining({
+              name: "query collateral",
+              status: "ok",
+              attributes: expect.objectContaining({ "sentry.op": "exa.collateral" }) as unknown,
+            }),
           ]);
           expect(segment.track.mock.calls).toStrictEqual([
             [
@@ -1501,11 +1513,14 @@ describe("card operations", () => {
             expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
             expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
           );
-          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+          expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.collateral")).toStrictEqual([
             expect.objectContaining({
-              description: "query collateral",
-              op: "exa.collateral",
-              status: "internal_error",
+              name: "query collateral",
+              status: "error",
+              attributes: expect.objectContaining({
+                "sentry.op": "exa.collateral",
+                "sentry.status.message": "internal_error",
+              }) as unknown,
             }),
           ]);
           expect(segment.track).toHaveBeenCalledExactlyOnceWith({
@@ -1591,8 +1606,12 @@ describe("card operations", () => {
           },
         });
 
-        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
-          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "ok" }),
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({
+            name: "query deposit",
+            status: "ok",
+            attributes: expect.objectContaining({ "sentry.op": "exa.deposit" }) as unknown,
+          }),
         ]);
         expect(response.status).toBe(557);
         await expect(response.json()).resolves.toStrictEqual({
@@ -1646,8 +1665,12 @@ describe("card operations", () => {
           expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
           expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
         );
-        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
-          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "ok" }),
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({
+            name: "query deposit",
+            status: "ok",
+            attributes: expect.objectContaining({ "sentry.op": "exa.deposit" }) as unknown,
+          }),
         ]);
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
@@ -1690,8 +1713,15 @@ describe("card operations", () => {
           expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
           expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
         );
-        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([
-          expect.objectContaining({ description: "query deposit", op: "exa.deposit", status: "internal_error" }),
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.deposit")).toStrictEqual([
+          expect.objectContaining({
+            name: "query deposit",
+            status: "error",
+            attributes: expect.objectContaining({
+              "sentry.op": "exa.deposit",
+              "sentry.status.message": "internal_error",
+            }) as unknown,
+          }),
         ]);
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
@@ -1730,7 +1760,7 @@ describe("card operations", () => {
           expect.objectContaining({ message: "tx reverted" }),
           expect.objectContaining({ level: "error", tags: { unhandled: true } }),
         );
-        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([]);
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.deposit")).toStrictEqual([]);
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
       });
@@ -1768,7 +1798,7 @@ describe("card operations", () => {
           expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectCredit" }),
           expect.objectContaining({ fingerprint: ["{{ default }}", "Panic"] }),
         );
-        expect(spans.filter(({ op }) => op === "exa.deposit")).toStrictEqual([]);
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.deposit")).toStrictEqual([]);
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
       });
@@ -1821,8 +1851,12 @@ describe("card operations", () => {
             expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
             expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
           );
-          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
-            expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+          expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.collateral")).toStrictEqual([
+            expect.objectContaining({
+              name: "query collateral",
+              status: "ok",
+              attributes: expect.objectContaining({ "sentry.op": "exa.collateral" }) as unknown,
+            }),
           ]);
           expect(segment.track).toHaveBeenCalledExactlyOnceWith({
             userId: outsider,
@@ -1999,8 +2033,12 @@ describe("card operations", () => {
           expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
           expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
         );
-        expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
-          expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.collateral")).toStrictEqual([
+          expect.objectContaining({
+            name: "query collateral",
+            status: "ok",
+            attributes: expect.objectContaining({ "sentry.op": "exa.collateral" }) as unknown,
+          }),
         ]);
         expect(segment.track).toHaveBeenCalledExactlyOnceWith({
           userId: mixed,
@@ -2110,8 +2148,12 @@ describe("card operations", () => {
         });
 
         expect(captureException).not.toHaveBeenCalled();
-        expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
-          expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+        expect(spans.filter(({ attributes }) => attributes["sentry.op"] === "exa.collateral")).toStrictEqual([
+          expect.objectContaining({
+            name: "query collateral",
+            status: "ok",
+            attributes: expect.objectContaining({ "sentry.op": "exa.collateral" }) as unknown,
+          }),
         ]);
         expect(segment.track.mock.calls).toStrictEqual([
           [
@@ -2255,14 +2297,14 @@ describe("card operations", () => {
         ]);
         expect(
           spans
-            .filter(({ op }) => op?.startsWith("panda.tx."))
-            .map(({ data, description, op, status, trace_id: trace }) => ({
-              description,
-              event: data["panda.event"],
-              op,
-              status,
+            .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("panda.tx."))
+            .map(({ attributes, name, status, trace_id: trace }) => ({
+              description: name,
+              event: attributes["panda.event"],
+              op: attributes["sentry.op"],
+              status: attributes["sentry.status.message"] ?? status,
               trace,
-              transaction: data["panda.transaction"],
+              transaction: attributes["panda.transaction"],
             })),
         ).toStrictEqual(
           [
@@ -2278,7 +2320,10 @@ describe("card operations", () => {
             transaction: id,
           })),
         );
-        expect(spans.find(({ op }) => op === "exa.collect")).toHaveProperty("trace_id", traceId);
+        expect(spans.find(({ attributes }) => attributes["sentry.op"] === "exa.collect")).toHaveProperty(
+          "trace_id",
+          traceId,
+        );
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -2651,14 +2696,14 @@ describe("card operations", () => {
       it.each([
         [
           "BR",
-          900,
-          t("You paid about {{extra}} extra", { extra: f(9 - 9 / 1.133, "USD") }),
-          "You paid about $1.06 extra",
+          990,
+          t("You paid about {{extra}} extra", { extra: f(9.9 - 9.9 / 1.133, "USD") }),
+          "You paid about $1.16 extra",
           t(
             "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about {{price}}",
-            { count: 0, amount: f(9, "USD"), merchantName: "99999", price: f(9 / 1.133, "USD") },
+            { count: 0, amount: f(9.9, "USD"), merchantName: "99999", price: f(9.9 / 1.133, "USD") },
           ),
-          "$9.00 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about $7.94",
+          "$9.90 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about $8.74",
         ],
         [
           "IT",
@@ -3953,10 +3998,10 @@ describe("card operations", () => {
         });
 
         expect(completeResponse.status).toBe(569);
-        expect(spans.find(({ description }) => description === "panda.tx.completed")).toHaveProperty(
-          "status",
-          "internal_error",
-        );
+        expect(spans.find(({ name }) => name === "panda.tx.completed")).toMatchObject({
+          status: "error",
+          attributes: expect.objectContaining({ "sentry.status.message": "internal_error" }) as unknown,
+        });
         expect(updateUser).not.toHaveBeenCalled();
         expect(pandaLogger).not.toHaveBeenCalledWith("suspicious-user:%j", expect.anything());
         expect(track).toHaveBeenCalledWith({
@@ -9332,15 +9377,18 @@ describe("sentry events", () => {
     await database.update(credentials).set({ pandaId: "cred" }).where(eq(credentials.id, "cred"));
   });
 
-  it("redacts personal fields of a user webhook and keeps the rest", async () => {
-    const { status, events } = await exported(userUpdated.json);
+  it("redacts personal fields of a failed user webhook and keeps the rest", async () => {
+    const json = { ...userUpdated.json, body: { ...userUpdated.json.body, id: "cred" } };
+    hookQueue.enqueue.mockRejectedValueOnce(new Error("queue down"));
 
-    expect(status).toBe(404);
-    const span = events.find(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http");
+    const { status, events, spans } = await exported(json, ({ type }) => type === undefined);
+
+    expect(status).toBe(569);
+    const event = events.find(({ type }) => type === undefined);
     const body = {
-      ...userUpdated.json,
+      ...json,
       body: {
-        ...userUpdated.json.body,
+        ...json.body,
         firstName: "[redacted]",
         lastName: "[redacted]",
         email: "[redacted]",
@@ -9348,16 +9396,17 @@ describe("sentry events", () => {
         applicationCompletionLink: "[redacted]",
       },
     };
-    expect(JSON.parse(String(span?.request?.data))).toStrictEqual(body);
-    expect(span?.contexts?.panda).toStrictEqual(body);
-    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+    expect(JSON.parse(String(event?.request?.data))).toStrictEqual(body);
+    expect(event?.contexts?.panda).toStrictEqual(body);
+    expect(JSON.parse(String(served(spans)?.attributes["http.request.body.data"]?.value))).toStrictEqual(body);
+    for (const value of personal) expect(JSON.stringify({ events, spans })).not.toContain(value);
   });
 
   it("redacts personal fields of a rejected transaction in the body and the validation context", async () => {
     const { amount, ...spend } = authorization.json.body.spend;
     const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
 
-    const { status, events } = await exported(payload, ({ type }) => type === undefined);
+    const { status, events, spans } = await exported(payload, ({ type }) => type === undefined);
 
     expect(amount).toBe(900);
     expect(status).toBe(400);
@@ -9370,13 +9419,13 @@ describe("sentry events", () => {
       },
     };
     expect(JSON.parse(String(event?.request?.data))).toStrictEqual(redacted);
-    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+    for (const value of personal) expect(JSON.stringify({ events, spans })).not.toContain(value);
   });
 
   it("redacts the value of a personal field of the wrong shape in the validation issues", async () => {
     const payload = { ...userUpdated.json, body: { ...userUpdated.json.body, firstName: 1_234_567 } };
 
-    const { status, events } = await exported(payload, ({ type }) => type === undefined);
+    const { status, events, spans } = await exported(payload, ({ type }) => type === undefined);
 
     expect(status).toBe(400);
     const event = events.find(({ type }) => type === undefined);
@@ -9384,7 +9433,7 @@ describe("sentry events", () => {
       issues: [{ input: "[redacted]", received: "[redacted]", message: "[redacted]" }],
       flatten: { nested: { "body.firstName": "[redacted]" } },
     });
-    expect(JSON.stringify(events)).not.toContain("1234567");
+    expect(JSON.stringify({ events, spans })).not.toContain("1234567");
   });
 
   it("redacts a stringified body in error contexts and keeps network addresses", async () => {
@@ -9408,7 +9457,7 @@ describe("sentry events", () => {
       ),
     );
 
-    const { status, events } = await exported(json, ({ type }) => type === undefined);
+    const { status, events, spans } = await exported(json, ({ type }) => type === undefined);
 
     expect(status).toBe(569);
     const event = events.find(({ type }) => type === undefined);
@@ -9425,7 +9474,7 @@ describe("sentry events", () => {
         value: 1,
       },
     });
-    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+    for (const value of personal) expect(JSON.stringify({ events, spans })).not.toContain(value);
   });
 
   it("redacts union issues under a personal field", async () => {
@@ -9433,7 +9482,7 @@ describe("sentry events", () => {
     const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
     const { issues } = safeParse(object({ email: union([number(), literal("x")]) }), { email: "mail@mail.com" });
 
-    const { status, events } = await exported(payload, ({ type }) => type === undefined, {
+    const { status, events, spans } = await exported(payload, ({ type }) => type === undefined, {
       name: "UnionIssues",
       processEvent: (event) =>
         event.type === undefined ? { ...event, contexts: { ...event.contexts, union: { issues } } } : event,
@@ -9443,14 +9492,14 @@ describe("sentry events", () => {
     expect(status).toBe(400);
     const event = events.find(({ type }) => type === undefined);
     expect(event?.contexts?.union).toMatchObject({ issues: [{ input: "[redacted]", issues: "[redacted]" }] });
-    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+    for (const value of personal) expect(JSON.stringify({ events, spans })).not.toContain(value);
   });
 
   it("redacts an event without contexts", async () => {
     const { amount, ...spend } = authorization.json.body.spend;
     const payload = { ...authorization.json, body: { ...authorization.json.body, spend } };
 
-    const { status, events } = await exported(payload, ({ type }) => type === undefined, {
+    const { status, events, spans } = await exported(payload, ({ type }) => type === undefined, {
       name: "DropContexts",
       processEvent: ({ contexts, ...event }) => (event.type === undefined ? event : { ...event, contexts }),
     });
@@ -9461,7 +9510,47 @@ describe("sentry events", () => {
     expect(JSON.parse(String(event?.request?.data))).toMatchObject({
       body: { spend: { userEmail: "[redacted]", userFirstName: "[redacted]", userLastName: "[redacted]" } },
     });
-    for (const value of personal) expect(JSON.stringify(events)).not.toContain(value);
+    for (const value of personal) expect(JSON.stringify({ events, spans })).not.toContain(value);
+  });
+
+  it("redacts postal addresses and phones of a rejected company and keeps onchain addresses", async () => {
+    const payload = {
+      ...company.json,
+      id: 1,
+      body: {
+        ...company.json.body,
+        address: { line1: "Fake Street 123", postalCode: "1000" },
+        representatives: [{ address: "Fake Street 123, 1000" }],
+        registeredOffice: { line1: "Fake Street 123", line2: "Floor 2", postalCode: "1000", country: "AR" },
+        shipping: { line1: "Fake Street 123", city: "Buenos Aires" },
+        billing: { line1: "Fake Street 123", city: "Buenos Aires" },
+        contact: { phoneCountryCode: "54", phoneNumber: "11 4321-8765" },
+        wallet: { address: account },
+      },
+    };
+
+    const { status, events, spans } = await exported(payload, ({ type }) => type === undefined);
+
+    expect(status).toBe(400);
+    const event = events.find(({ type }) => type === undefined);
+    const body = {
+      ...payload,
+      body: {
+        ...payload.body,
+        address: "[redacted]",
+        representatives: [{ address: "[redacted]" }],
+        registeredOffice: { line1: "[redacted]", line2: "[redacted]", postalCode: "[redacted]", country: "AR" },
+        shipping: "[redacted]",
+        billing: "[redacted]",
+        contact: { phoneCountryCode: "[redacted]", phoneNumber: "[redacted]" },
+        wallet: { address: account },
+      },
+    };
+    expect(JSON.parse(String(event?.request?.data))).toStrictEqual(body);
+    expect(JSON.parse(String(served(spans)?.attributes["http.request.body.data"]?.value))).toStrictEqual(body);
+    for (const value of ["Fake Street", "Floor 2", "Buenos Aires", "11 4321-8765"]) {
+      expect(JSON.stringify({ events, spans })).not.toContain(value);
+    }
   });
 
   it("redacts postal addresses and phones and keeps onchain addresses", async () => {
@@ -9480,11 +9569,10 @@ describe("sentry events", () => {
       },
     };
 
-    const { status, events } = await exported(payload);
+    const { status, events, spans } = await exported(payload);
 
     expect(status).toBe(200);
-    const span = events.find(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http");
-    const body = {
+    expect(JSON.parse(String(served(spans)?.attributes["http.request.body.data"]?.value))).toStrictEqual({
       ...payload,
       body: {
         ...payload.body,
@@ -9496,12 +9584,26 @@ describe("sentry events", () => {
         contact: { phoneCountryCode: "[redacted]", phoneNumber: "[redacted]" },
         wallet: { address: account },
       },
-    };
-    expect(JSON.parse(String(span?.request?.data))).toStrictEqual(body);
-    expect(span?.contexts?.panda).toStrictEqual(body);
+    });
     for (const value of ["Fake Street", "Floor 2", "Buenos Aires", "11 4321-8765"]) {
-      expect(JSON.stringify(events)).not.toContain(value);
+      expect(JSON.stringify({ events, spans })).not.toContain(value);
     }
+  });
+
+  it("redacts personal fields of a transaction webhook on every span", async () => {
+    const { spans } = await exported(authorization.json);
+
+    const bodies = spans.flatMap(({ attributes }) => {
+      const body = attributes["http.request.body.data"]?.value;
+      return typeof body === "string" ? [JSON.parse(body) as unknown] : [];
+    });
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const body of bodies) {
+      expect(body).toMatchObject({
+        body: { spend: { userEmail: "[redacted]", userFirstName: "[redacted]", userLastName: "[redacted]" } },
+      });
+    }
+    for (const value of personal) expect(JSON.stringify(spans)).not.toContain(value);
   });
 });
 
@@ -9509,6 +9611,7 @@ const personal = ["David", "Mayer", "mail@mail.com", "CiQAmdPUf"];
 
 async function exported(json: object | string, match?: (event: Event) => boolean, ...extra: Integration[]) {
   const events: Event[] = [];
+  const spans: SerializedStreamedSpan[] = [];
   const previous = getClient();
   if (!previous) throw new Error("no client");
   const client = new NodeClient({
@@ -9524,7 +9627,8 @@ async function exported(json: object | string, match?: (event: Event) => boolean
     transport: (options) =>
       createTransport(options, ({ body }) => {
         for (const [{ type }, item] of parseEnvelope(body)[1]) {
-          if (type === "event" || type === "transaction") events.push(item as Event);
+          if (type === "event") events.push(item as Event);
+          if (type === "span") spans.push(...(item as SerializedStreamedSpanContainer).items);
         }
         return Promise.resolve({});
       }),
@@ -9546,14 +9650,15 @@ async function exported(json: object | string, match?: (event: Event) => boolean
     }),
   );
   await vi.waitFor(() => {
-    if (
-      !events.some(({ contexts }) => contexts?.trace?.origin === "auto.http.otel.http") ||
-      (match && !events.some((event) => match(event)))
-    ) {
+    if (!served(spans) || (match && !events.some((event) => match(event)))) {
       throw new Error("not exported");
     }
   });
-  return { status: response.status, events };
+  return { status: response.status, events, spans };
+}
+
+function served(spans: SerializedStreamedSpan[]) {
+  return spans.find(({ name }) => name === "POST /hooks/panda");
 }
 
 const authorization = {
@@ -9838,15 +9943,16 @@ const userResponseTemplate = {
 function spyRiskSpan() {
   const assessed = Promise.withResolvers<[string | undefined, Record<string, unknown>]>();
   const off = getClient()?.on("spanEnd", (span) => {
-    const { op, data } = spanToJSON(span);
-    if (!op?.startsWith("tx.risk.")) return;
+    const { attributes } = spanToJSON(span);
+    const op = attributes["sentry.op"];
+    if (typeof op !== "string" || !op.startsWith("tx.risk.")) return;
     assessed.resolve([
       op,
       {
-        "exa.level": data["exa.level"],
-        "exa.score": data["exa.score"],
-        "exa.status": data["exa.status"],
-        "exa.aml": data["exa.aml"],
+        "exa.level": attributes["exa.level"],
+        "exa.score": attributes["exa.score"],
+        "exa.status": attributes["exa.status"],
+        "exa.aml": attributes["exa.aml"],
       },
     ]);
   });
