@@ -14,6 +14,7 @@ import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, { alchemyChains, chains, pricePreviewerAbi, pricePreviewerCode } from "@exactly/common/generated/chain";
 
 import { isStock, marketOpen, type Allowlists } from "./lifi";
+import { afterPriority, laneFetch } from "./priority";
 import useAllowlists from "./useAllowlists";
 
 export const ranges = { "1D": 24 * 60 * 60, "1W": 7 * 24 * 60 * 60, "1M": 30 * 24 * 60 * 60 } as const;
@@ -75,13 +76,15 @@ export function useHistory(
     enabled: fallback,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
-    meta: { warnError: () => true },
-    queryFn: async () => {
+    meta: { background: true, warnError: () => true },
+    queryFn: async ({ signal }) => {
+      await afterPriority(signal);
       const url = alchemyChains.get(token.chainId)?.rpcUrls.alchemy.http[0];
       if (!url || !alchemyAPIKey) return null;
       const now = Math.floor(Date.now() / 1000);
-      const response = await fetch(`https://api.g.alchemy.com/prices/v1/${alchemyAPIKey}/tokens/historical`, {
+      const response = await laneFetch(`https://api.g.alchemy.com/prices/v1/${alchemyAPIKey}/tokens/historical`, {
         method: "POST",
+        signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ...(token.address === zeroAddress
