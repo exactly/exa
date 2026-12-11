@@ -24,6 +24,7 @@ import GettingStarted from "./GettingStarted";
 import HomeActions from "./HomeActions";
 import HomeDisclaimer from "./HomeDisclaimer";
 import InstallmentsSheet from "./InstallmentsSheet";
+import LocalCurrencySheet from "./LocalCurrencySheet";
 import PayModeSheet from "./PayModeSheet";
 import PortfolioSummary from "./PortfolioSummary";
 import PromoSheet from "./PromoSheet";
@@ -165,6 +166,18 @@ export default function Home() {
   const spotlightVisible = !!card && card.mode > 0 && !spotlightShown && focused;
   const promoSheetOpen =
     isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && !spotlightVisible && focused;
+  const [abroad] =
+    activity?.flatMap((item) =>
+      item.type === "panda" && item.markup && item.usdAmount > 0 && item.status !== "declined" && item.merchant.country
+        ? [item.merchant.country]
+        : [],
+    ) ?? [];
+  const { data: localCurrencySeen } = useQuery<boolean>({
+    queryKey: ["settings", "local-currency", abroad],
+    enabled: !!abroad,
+  });
+  const localCurrencyOpen =
+    !!abroad && localCurrencySeen === false && focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
@@ -434,12 +447,18 @@ export default function Home() {
             }}
             onModeChange={handleModeChange}
           />
+          <LocalCurrencySheet
+            open={localCurrencyOpen}
+            onClose={() => queryClient.setQueryData(["settings", "local-currency", abroad], true)}
+          />
           <PromoSheet
             open={promoSheetOpen}
             onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
             onActionPress={openInstallments}
           />
-          <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen} />
+          <ArrivalSheet
+            focused={focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen && !localCurrencyOpen}
+          />
           <CreditLimitSheet
             open={creditLimitSheetOpen}
             onClose={() => {

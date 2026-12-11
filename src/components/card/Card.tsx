@@ -390,6 +390,13 @@ export default function Card() {
                     />
                   )}
                 <PluginUpgrade />
+                {cardDetails && (
+                  <InfoAlert
+                    title={t(
+                      "When a terminal asks, always pay in local currency. Paying in dollars can cost up to 18% more.",
+                    )}
+                  />
+                )}
                 <AnimatedView layout={LinearTransition} alignItems="center" gap="s4" width="100%">
                   <ExaCard
                     revealing={isRevealing || isGeneratingCard || beginKYC.isPending}
