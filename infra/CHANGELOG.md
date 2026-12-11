@@ -1,5 +1,11 @@
 # @exactly/infra
 
+## 0.6.5
+
+### Patch Changes
+
+- [#2476](https://github.com/exactly/exa/pull/2476) [`57628a7`](https://github.com/exactly/exa/commit/57628a744705929e5c712515680dc83b076a535b) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 enable block on every stack
+
 ## 0.6.4
 
 ### Patch Changes

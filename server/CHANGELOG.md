@@ -1,5 +1,15 @@
 # @exactly/server
 
+## 0.19.0
+
+### Minor Changes
+
+- [#2361](https://github.com/exactly/exa/pull/2361) [`65aa22b`](https://github.com/exactly/exa/commit/65aa22bc871c02b317241be0ff581d05167cf12f) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ find alchemy webhooks by name
+
+### Patch Changes
+
+- [#2492](https://github.com/exactly/exa/pull/2492) [`34369a0`](https://github.com/exactly/exa/commit/34369a092f1c3605d9706c8e009920f5a50f84bc) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 trace sardine risk on bridge onramp
+
 ## 0.18.0
 
 ### Minor Changes

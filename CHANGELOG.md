@@ -1,5 +1,12 @@
 # @exactly/mobile
 
+## 1.2.82
+
+### Patch Changes
+
+- Updated dependencies [[`65aa22b`](https://github.com/exactly/exa/commit/65aa22bc871c02b317241be0ff581d05167cf12f), [`34369a0`](https://github.com/exactly/exa/commit/34369a092f1c3605d9706c8e009920f5a50f84bc)]:
+  - @exactly/server@0.19.0
+
 ## 1.2.81
 
 ### Patch Changes
