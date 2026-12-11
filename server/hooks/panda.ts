@@ -1,18 +1,13 @@
 import { vValidator } from "@hono/valibot-validator";
-import {
-  dynamicSamplingContextToSentryBaggageHeader,
-  getDynamicSamplingContextFromClient,
-  normalize,
-} from "@sentry/core";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
+import { dynamicSamplingContextToSentryBaggageHeader, getDynamicSamplingContextFromClient } from "@sentry/core";
 import {
   captureException,
   captureMessage,
   continueTrace,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   getSpanStatusFromHttpCode,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
   setTag,
   setUser,
@@ -22,7 +17,6 @@ import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { v5 } from "uuid";
 import * as v from "valibot";
@@ -35,7 +29,6 @@ import {
   encodeFunctionData,
   erc20Abi,
   getContractError,
-  isAddress,
   isAddressEqual,
   keccak256,
   maxUint256,
@@ -146,12 +139,6 @@ export default function hook({
   const wallet = createWallet(settler);
   const app = new Hono().post(
     "/",
-    async (_, next) => {
-      getIsolationScope().addEventProcessor((event) =>
-        Object.assign(event, scrub({ request: event.request, contexts: event.contexts })),
-      );
-      await next();
-    },
     vValidator("header", v.object({ signature: v.string() }), async (r, c) => {
       if (!r.success) return c.text("bad request", 400);
       const payload = await c.req.arrayBuffer();
@@ -187,7 +174,7 @@ export default function hook({
       setTag("panda.action", payload.action);
       const jsonBody = await c.req.json(); // eslint-disable-line @typescript-eslint/no-unsafe-assignment
       setContext("panda", jsonBody); // eslint-disable-line @typescript-eslint/no-unsafe-argument
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
+      getActiveSpan()?.setAttribute(SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
 
       if (payload.resource !== "transaction") {
         if (payload.resource === "dispute") return c.json({ code: "ok" });
@@ -262,7 +249,7 @@ export default function hook({
       }
 
       setTag("panda.status", payload.body.spend.status);
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.tx.${payload.action}`);
+      getActiveSpan()?.setAttribute(SENTRY_OP, `panda.tx.${payload.action}`);
 
       switch (payload.action) {
         case "requested": {
@@ -638,13 +625,13 @@ export default function hook({
                 (payload.body.spend.authorizedAmount &&
                   payload.body.spend.amount < payload.body.spend.authorizedAmount)))
           ) {
-            getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.refund");
+            getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.refund");
             const refundAmountUsd =
               (() => {
                 if (payload.body.spend.status === "reversed") return -payload.body.spend.authorizationUpdateAmount;
                 if (payload.body.spend.amount < 0) return -payload.body.spend.amount;
                 if (!payload.body.spend.authorizedAmount) throw new Error("authorized amount not found");
-                getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.partial");
+                getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.partial");
                 return payload.body.spend.authorizedAmount - payload.body.spend.amount;
               })() / 100;
             const refundAmount = Math.round(refundAmountUsd * 1e6);
@@ -738,7 +725,7 @@ export default function hook({
 
           if (payload.body.spend.status === "declined") {
             getActiveSpan()?.setAttributes({
-              [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "panda.tx.declined",
+              [SENTRY_OP]: "panda.tx.declined",
               ...(payload.body.spend.declinedReason && { "span.description": payload.body.spend.declinedReason }),
             });
             const mutex = getMutex(account);
@@ -835,7 +822,7 @@ export default function hook({
             return c.json({ code: "ok" });
           }
           if (payload.body.spend.status !== "pending" && payload.action !== "completed") return c.json({ code: "ok" });
-          getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.collect");
+          getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.collect");
 
           const mutex = getMutex(account);
           let claim: Awaited<ReturnType<typeof claimMutex>>;
@@ -1342,12 +1329,12 @@ async function prepareCollection(
           return payload.body.spend.authorizationUpdateAmount;
         case "completed": {
           if (!(await isCreated(database, payload.body.id, payload.body.spend.cardId))) {
-            getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.force");
+            getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.force");
             return payload.body.spend.amount;
           }
-          getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.settlement");
+          getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.settlement");
           const capture = payload.body.spend.amount - (payload.body.spend.authorizedAmount ?? 0);
-          if (capture > 0) getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.over");
+          if (capture > 0) getActiveSpan()?.setAttribute(SENTRY_OP, "panda.tx.capture.over");
           return capture;
         }
         case "created":
@@ -1663,56 +1650,3 @@ function cardEntry(spend: {
     ...(spend.threeDSecure && { authentication: { method: "3ds" } }),
   };
 }
-
-function scrub<T>(value: T) {
-  return JSON.parse(JSON.stringify(normalize(value), redact)) as T;
-}
-
-function redact(this: unknown, key: string, value: unknown): unknown {
-  if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
-    return "[redacted]";
-  }
-  if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    const redacted = JSON.stringify(parsed, redact);
-    return redacted === JSON.stringify(parsed) ? value : redacted;
-  } catch {
-    return "[redacted]";
-  }
-}
-
-function leaks(holder: unknown): boolean {
-  if (typeof holder !== "object" || holder === null) return false;
-  if ("key" in holder && typeof holder.key === "string" && sensitive(holder.key)) return true;
-  return "path" in holder && Array.isArray(holder.path) && holder.path.some((item) => leaks(item));
-}
-
-function sensitive(key: string, value?: unknown) {
-  return (
-    key.split(".").some((part) => personal.has(part)) &&
-    !(key === "address" && typeof value === "string" && (isAddress(value, { strict: false }) || isIP(value) !== 0))
-  );
-}
-
-const personal = new Set([
-  "address",
-  "applicationCompletionLink",
-  "applicationExternalVerificationLink",
-  "billing",
-  "birthDate",
-  "email",
-  "firstName",
-  "ipAddress",
-  "lastName",
-  "line1",
-  "line2",
-  "nationalId",
-  "phoneCountryCode",
-  "phoneNumber",
-  "postalCode",
-  "shipping",
-  "userEmail",
-  "userFirstName",
-  "userLastName",
-]);

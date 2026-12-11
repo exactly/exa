@@ -1,13 +1,7 @@
 // cspell:ignore hget hset
 import { vValidator } from "@hono/valibot-validator";
-import {
-  captureException,
-  getActiveSpan,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
-  setContext,
-  setTag,
-  setUser,
-} from "@sentry/node";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
+import { captureException, getActiveSpan, setContext, setTag, setUser } from "@sentry/node";
 import createDebug from "debug";
 import { inArray } from "drizzle-orm";
 import { Hono } from "hono";
@@ -144,7 +138,7 @@ export default function hook({
       if (!chain) throw new Error("unsupported activity network");
       setContext("alchemy", payload);
       setTag("alchemy.network", payload.event.network);
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.activity");
+      getActiveSpan()?.setAttribute(SENTRY_OP, "alchemy.activity");
       if (!factoryChains.has(chain.id)) {
         captureException(new Error("activity without factory"), {
           level: "fatal",
