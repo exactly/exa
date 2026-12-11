@@ -58,6 +58,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTes
 import deriveAddress from "@exactly/common/deriveAddress";
 import chain, {
   auditorAbi,
+  auditorAddress,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
@@ -72,6 +73,7 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address, type Hash } from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import database, { cards, credentials, transactions } from "../../database";
@@ -1391,10 +1393,80 @@ describe("card operations", () => {
           );
         });
 
-        it("declines collection", async () => {
+        it("declines collection with insufficient funds", async () => {
+          const spans: ReturnType<typeof spanToJSON>[] = [];
+          const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+          onTestFinished(() => off?.());
           await database
             .insert(cards)
             .values([{ id: "drain", credentialId: "cred", tenant: "OP", lastFour: "5678", mode: 0 }]);
+          const transactionId = crypto.randomUUID();
+
+          const response = await appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              body: {
+                ...authorization.json.body,
+                id: transactionId,
+                spend: { ...authorization.json.body.spend, cardId: "drain" },
+              },
+            },
+          });
+
+          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+            expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+          ]);
+          expect(segment.track.mock.calls).toStrictEqual([
+            [
+              {
+                userId: account,
+                event: "AuthorizationRejected",
+                properties: expect.objectContaining({
+                  cardMode: 0,
+                  declinedReason: 'The contract function "collectDebit" reverted.',
+                }) as unknown,
+              },
+            ],
+            [
+              {
+                userId: account,
+                event: "AuthorizationRejected",
+                properties: expect.objectContaining({ cardMode: 0, declinedReason: "panda-error" }) as unknown,
+              },
+            ],
+          ]);
+          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "drain")).toStrictEqual([
+            [expect.objectContaining({ customerId: "cred", card: { id: "drain" } })],
+          ]);
+          expect(sendPushNotificationMock).not.toHaveBeenCalled();
+          expect(response.status).toBe(557);
+          await expect(response.json()).resolves.toStrictEqual({
+            code: "InsufficientAccountLiquidity",
+            rejectionCode: "INSUFFICIENT_FUNDS",
+          });
+          expect(captureException).not.toHaveBeenCalled();
+          await expect(
+            database.query.transactions.findFirst({ where: eq(transactions.id, transactionId) }),
+          ).resolves.toMatchObject({
+            cardId: "drain",
+            payload: {
+              bodies: [
+                {
+                  action: "requested",
+                  status: "declined",
+                  body: { spend: { declinedReason: "InsufficientAccountLiquidity" } },
+                },
+              ],
+            },
+          });
+        });
+
+        it("reports collection as reverted when the collateral is unavailable", async () => {
+          const spans: ReturnType<typeof spanToJSON>[] = [];
+          const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+          onTestFinished(() => off?.());
+          const read = vi.spyOn(publicClient, "readContract").mockRejectedValueOnce(new Error("unavailable"));
 
           const response = await appClient.index.$post({
             ...authorization,
@@ -1404,11 +1476,38 @@ describe("card operations", () => {
             },
           });
 
-          expect(response.status).toBe(550);
+          expect(read).toHaveBeenCalledWith(
+            expect.objectContaining({ address: auditorAddress, functionName: "accountMarkets", args: [account] }),
+          );
           expect(captureException).toHaveBeenCalledWith(
-            expect.objectContaining({ name: "ContractFunctionExecutionError" }),
+            expect.objectContaining({ message: "unavailable" }),
+            expect.objectContaining({ level: "error" }),
+          );
+          expect(captureException).toHaveBeenCalledWith(
+            expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
             expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
           );
+          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+            expect.objectContaining({
+              description: "query collateral",
+              op: "exa.collateral",
+              status: "internal_error",
+            }),
+          ]);
+          expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+            userId: account,
+            event: "AuthorizationRejected",
+            properties: expect.objectContaining({
+              cardMode: 0,
+              declinedReason: 'The contract function "collectDebit" reverted.',
+            }) as unknown,
+          });
+          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "drain")).toStrictEqual([
+            [expect.objectContaining({ customerId: "cred", card: { id: "drain" } })],
+          ]);
+          expect(sendPushNotificationMock).not.toHaveBeenCalled();
+          expect(response.status).toBe(550);
+          await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
         });
       });
     });
@@ -1657,6 +1756,72 @@ describe("card operations", () => {
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
       });
+
+      describe("with withdraw proposal", () => {
+        beforeAll(async () => {
+          await anvilClient.setBalance({ address: holder.address, value: 10n ** 24n });
+          await anvilClient.waitForTransactionReceipt({
+            hash: await createWalletClient({ chain, transport: http(), account: holder }).writeContract({
+              address: outsider,
+              functionName: "execute",
+              args: [
+                outsider,
+                0n,
+                encodeFunctionData({
+                  abi: exaPluginAbi,
+                  functionName: "propose",
+                  args: [
+                    marketUSDCAddress,
+                    1_000_000n,
+                    ProposalType.Withdraw,
+                    encodeAbiParameters([{ type: "address" }], [holder.address]),
+                  ],
+                }),
+              ],
+              abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+            }),
+          });
+        });
+
+        it("reports debit within deposit as reverted", async () => {
+          const spans: ReturnType<typeof spanToJSON>[] = [];
+          const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+          onTestFinished(() => off?.());
+
+          const response = await appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              body: {
+                ...authorization.json.body,
+                spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 500 },
+              },
+            },
+          });
+
+          expect(captureException).toHaveBeenCalledWith(
+            expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+            expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
+          );
+          expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+            expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+          ]);
+          expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+            userId: outsider,
+            event: "AuthorizationRejected",
+            properties: expect.objectContaining({
+              cardMode: 0,
+              declinedReason: 'The contract function "collectDebit" reverted.',
+            }) as unknown,
+          });
+          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "outsider")).toStrictEqual([
+            [expect.objectContaining({ customerId: "outsider", card: { id: "outsider" } })],
+          ]);
+          expect(sendPushNotificationMock).not.toHaveBeenCalled();
+          expect(response.status).toBe(550);
+          await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+        });
+      });
     });
 
     describe("with usdc deposit covered by other collateral", () => {
@@ -1721,6 +1886,235 @@ describe("card operations", () => {
           rejectionCode: "INSUFFICIENT_FUNDS",
         });
         expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("with withdraw proposal on deposit outside collateral", () => {
+      const holder = privateKeyToAccount(generatePrivateKey());
+      const mixed = deriveAddress(exaAccountFactoryAddress, { x: padHex(holder.address), y: zeroHash });
+
+      beforeAll(async () => {
+        await database.transaction(async (tx) => {
+          await tx
+            .insert(credentials)
+            .values([{ id: "mixed", publicKey: new Uint8Array(), account: mixed, factory: exaAccountFactoryAddress }]);
+          await tx
+            .insert(cards)
+            .values([{ id: "mixed", credentialId: "mixed", tenant: "OP", lastFour: "4323", mode: 0 }]);
+        });
+        await keeper.exaSend(
+          { name: "create account", op: "exa.account" },
+          {
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(holder.address), y: 0n }]],
+          },
+        );
+        await keeper.exaSend(
+          { name: "mint usdc", op: "tx.mint" },
+          { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [mixed, 10_000_000n] },
+        );
+        await keeper.exaSend(
+          { name: "poke", op: "exa.poke" },
+          { address: mixed, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+        );
+        await keeper.exaSend(
+          { name: "mint weth", op: "tx.mint" },
+          { address: wethAddress, abi: mockERC20Abi, functionName: "mint", args: [keeper.account.address, 10n ** 18n] },
+        );
+        await keeper.exaSend(
+          { name: "approve weth", op: "tx.approve" },
+          { address: wethAddress, abi: erc20Abi, functionName: "approve", args: [marketWETHAddress, 10n ** 18n] },
+        );
+        await keeper.exaSend(
+          { name: "deposit weth", op: "tx.deposit" },
+          { address: marketWETHAddress, abi: marketAbi, functionName: "deposit", args: [10n ** 18n, mixed] },
+        );
+        await anvilClient.setBalance({ address: holder.address, value: 10n ** 24n });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await createWalletClient({ chain, transport: http(), account: holder }).writeContract({
+            address: mixed,
+            functionName: "execute",
+            args: [
+              mixed,
+              0n,
+              encodeFunctionData({
+                abi: exaPluginAbi,
+                functionName: "propose",
+                args: [
+                  marketWETHAddress,
+                  10n ** 17n,
+                  ProposalType.Withdraw,
+                  encodeAbiParameters([{ type: "address" }], [holder.address]),
+                ],
+              }),
+            ],
+            abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+          }),
+        });
+      });
+
+      afterEach(() => Panda.getMutex(mixed)?.release());
+
+      it("reports debit within collateral as reverted", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "mixed", amount: 100 },
+            },
+          },
+        });
+
+        expect(captureException).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "ContractFunctionExecutionError", functionName: "collectDebit" }),
+          expect.objectContaining({ fingerprint: ["{{ default }}", "InsufficientLiquidity"] }),
+        );
+        expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+          expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+        ]);
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: mixed,
+          event: "AuthorizationRejected",
+          properties: expect.objectContaining({
+            cardMode: 0,
+            declinedReason: 'The contract function "collectDebit" reverted.',
+          }) as unknown,
+        });
+        expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "mixed")).toStrictEqual([
+          [expect.objectContaining({ customerId: "mixed", card: { id: "mixed" } })],
+        ]);
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(response.status).toBe(550);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
+      });
+    });
+
+    describe("with borrow proposal on market outside collateral", () => {
+      const holder = privateKeyToAccount(generatePrivateKey());
+      const borrower = deriveAddress(exaAccountFactoryAddress, { x: padHex(holder.address), y: zeroHash });
+
+      beforeAll(async () => {
+        await database.transaction(async (tx) => {
+          await tx
+            .insert(credentials)
+            .values([
+              { id: "borrower", publicKey: new Uint8Array(), account: borrower, factory: exaAccountFactoryAddress },
+            ]);
+          await tx
+            .insert(cards)
+            .values([{ id: "borrower", credentialId: "borrower", tenant: "OP", lastFour: "4324", mode: 0 }]);
+        });
+        await keeper.exaSend(
+          { name: "create account", op: "exa.account" },
+          {
+            address: exaAccountFactoryAddress,
+            abi: exaAccountFactoryAbi,
+            functionName: "createAccount",
+            args: [0n, [{ x: hexToBigInt(holder.address), y: 0n }]],
+          },
+        );
+        await keeper.exaSend(
+          { name: "mint usdc", op: "tx.mint" },
+          { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [borrower, 10_000_000n] },
+        );
+        await keeper.exaSend(
+          { name: "poke", op: "exa.poke" },
+          { address: borrower, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+        );
+        await anvilClient.setBalance({ address: holder.address, value: 10n ** 24n });
+        await anvilClient.waitForTransactionReceipt({
+          hash: await createWalletClient({ chain, transport: http(), account: holder }).writeContract({
+            address: borrower,
+            functionName: "execute",
+            args: [
+              borrower,
+              0n,
+              encodeFunctionData({
+                abi: exaPluginAbi,
+                functionName: "propose",
+                args: [
+                  marketWETHAddress,
+                  10n ** 17n,
+                  ProposalType.BorrowAtMaturity,
+                  encodeAbiParameters(
+                    [
+                      {
+                        type: "tuple",
+                        components: [
+                          { name: "maturity", type: "uint256" },
+                          { name: "maxAssets", type: "uint256" },
+                          { name: "receiver", type: "address" },
+                        ],
+                      },
+                    ],
+                    [{ maturity: BigInt(MATURITY_INTERVAL) * 4096n, maxAssets: 10n ** 18n, receiver: holder.address }],
+                  ),
+                ],
+              }),
+            ],
+            abi: [...exaPluginAbi, ...upgradeableModularAccountAbi],
+          }),
+        });
+      });
+
+      afterEach(() => Panda.getMutex(borrower)?.release());
+
+      it("declines debit with insufficient funds", async () => {
+        const spans: ReturnType<typeof spanToJSON>[] = [];
+        const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+        onTestFinished(() => off?.());
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            body: {
+              ...authorization.json.body,
+              spend: { ...authorization.json.body.spend, cardId: "borrower", amount: 100 },
+            },
+          },
+        });
+
+        expect(captureException).not.toHaveBeenCalled();
+        expect(spans.filter(({ op }) => op === "exa.collateral")).toStrictEqual([
+          expect.objectContaining({ description: "query collateral", op: "exa.collateral", status: "ok" }),
+        ]);
+        expect(segment.track.mock.calls).toStrictEqual([
+          [
+            {
+              userId: borrower,
+              event: "AuthorizationRejected",
+              properties: expect.objectContaining({
+                cardMode: 0,
+                declinedReason: 'The contract function "collectDebit" reverted.',
+              }) as unknown,
+            },
+          ],
+          [
+            {
+              userId: borrower,
+              event: "AuthorizationRejected",
+              properties: expect.objectContaining({ cardMode: 0, declinedReason: "panda-error" }) as unknown,
+            },
+          ],
+        ]);
+        expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "borrower")).toStrictEqual([
+          [expect.objectContaining({ customerId: "borrower", card: { id: "borrower" } })],
+        ]);
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
+        expect(response.status).toBe(557);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "InsufficientAccountLiquidity",
+          rejectionCode: "INSUFFICIENT_FUNDS",
+        });
       });
     });
   });

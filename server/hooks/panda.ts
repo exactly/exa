@@ -36,6 +36,7 @@ import {
   erc20Abi,
   getContractError,
   isAddress,
+  isAddressEqual,
   keccak256,
   maxUint256,
   padHex,
@@ -47,6 +48,7 @@ import {
 
 import {
   auditorAbi,
+  auditorAddress,
   exaPluginAbi,
   exaPluginAddress,
   exaPreviewerAbi,
@@ -59,6 +61,7 @@ import {
   usdcAddress,
 } from "@exactly/common/generated/chain";
 import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
+import ProposalType from "@exactly/common/ProposalType";
 import revertReason from "@exactly/common/revertReason";
 import { Address, type Hash, type Hex } from "@exactly/common/validation";
 import { MATURITY_INTERVAL, splitInstallments } from "@exactly/lib";
@@ -496,6 +499,47 @@ export default function hook({
                       }
                     // falls through
                     case "InsufficientAccountLiquidity":
+                      throw new PandaError(
+                        "InsufficientAccountLiquidity",
+                        557 as UnofficialStatusCode,
+                        "INSUFFICIENT_FUNDS",
+                      );
+                    case "InsufficientLiquidity":
+                      if (
+                        await startSpan({ name: "query collateral", op: "exa.collateral" }, async () => {
+                          const [marketMap, markets, pending] = await Promise.all([
+                            publicClient.readContract({
+                              address: auditorAddress,
+                              abi: auditorAbi,
+                              functionName: "accountMarkets",
+                              args: [account],
+                            }),
+                            publicClient.readContract({
+                              address: auditorAddress,
+                              abi: auditorAbi,
+                              functionName: "allMarkets",
+                            }),
+                            publicClient.readContract({
+                              address: exaPreviewerAddress,
+                              abi: exaPreviewerAbi,
+                              functionName: "pendingProposals",
+                              args: [account],
+                            }),
+                          ]);
+                          return pending.some(
+                            ({ proposal: { market, proposalType } }) =>
+                              ![ProposalType.BorrowAtMaturity, ProposalType.RollDebt].includes(proposalType) &&
+                              (marketMap &
+                                (1n << BigInt(markets.findIndex((listed) => isAddressEqual(listed, market))))) ===
+                                0n,
+                          );
+                        }).catch((error: unknown) => {
+                          captureException(error, { level: "error" });
+                          return true;
+                        })
+                      ) {
+                        break;
+                      }
                       throw new PandaError(
                         "InsufficientAccountLiquidity",
                         557 as UnofficialStatusCode,
