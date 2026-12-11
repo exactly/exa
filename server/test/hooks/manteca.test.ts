@@ -2333,6 +2333,7 @@ describe("manteca hook", () => {
 
     it("tracks a merchant refund without a payment job", async () => {
       vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(payer));
+      await record();
       await post(refund({}));
 
       await expectTracked("PayRefund", `pay-refund/${id}/${at}`, {
@@ -2376,7 +2377,22 @@ describe("manteca hook", () => {
             contexts: { refund: { userOpHash: id, refund: "EXECUTED", withdraw: "withdraw", amount: "5.925629" } },
           }),
       ],
-      ["merchant refund", () => refund({}), expectUnbundled],
+      [
+        "merchant refund",
+        () => refund({}),
+        () =>
+          expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+            [
+              new Error("pay transaction not found"),
+              {
+                level: "warning",
+                tags: { userOpHash: id },
+                contexts: { refund: { userOpHash: id, refundedAt: at } },
+              },
+            ],
+            [methodNotFound, { level: "warning" }],
+          ]),
+      ],
     ])("doesn't track a %s without a payment job nor an operation", async (_, payload, expectCaptures) => {
       const getJob = vi.spyOn(pay, "getJob");
       const findCredential = vi.spyOn(database.query.credentials, "findFirst");
