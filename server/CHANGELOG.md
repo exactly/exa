@@ -1,5 +1,19 @@
 # @exactly/server
 
+## 0.21.0
+
+### Minor Changes
+
+- [#2474](https://github.com/exactly/exa/pull/2474) [`422f14f`](https://github.com/exactly/exa/commit/422f14fbe1876152ed1fde592b80263e2a6be514) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream proposal events
+
+- [#2473](https://github.com/exactly/exa/pull/2473) [`e299f96`](https://github.com/exactly/exa/commit/e299f96732b269c7cfbfef32e68c7dba23aa5c14) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream activity events
+
+- [#2482](https://github.com/exactly/exa/pull/2482) [`a5d58c3`](https://github.com/exactly/exa/commit/a5d58c3a31679baf563a10dc693e79d6e23ad3e3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream kyc events from panda and business inquiries
+
+- [#2494](https://github.com/exactly/exa/pull/2494) [`661694c`](https://github.com/exactly/exa/commit/661694cb605bdfc47b5d9e3d83ac550d508d6a17) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream card events
+
+- [#2472](https://github.com/exactly/exa/pull/2472) [`4fc7560`](https://github.com/exactly/exa/commit/4fc756052ac85a8dfd997e733bec1b3a0edd90a3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ stream ramp and kyc events
+
 ## 0.20.0
 
 ### Minor Changes

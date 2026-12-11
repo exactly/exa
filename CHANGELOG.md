@@ -1,5 +1,22 @@
 # @exactly/mobile
 
+## 1.2.84
+
+### Patch Changes
+
+- [#2472](https://github.com/exactly/exa/pull/2472) [`3a9f31e`](https://github.com/exactly/exa/commit/3a9f31e80b3cd6147ab37421338f65afc1c23902) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ stream ramp onboarding status
+
+- [#2494](https://github.com/exactly/exa/pull/2494) [`52570bf`](https://github.com/exactly/exa/commit/52570bf78866c778f67b5b05b524f8ec1d18c8ff) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ stream card updates
+
+- [#2474](https://github.com/exactly/exa/pull/2474) [`49ba16a`](https://github.com/exactly/exa/commit/49ba16a63b75b5f304475a9f13b075bb8219adc9) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ stream pending proposals
+
+- [#2473](https://github.com/exactly/exa/pull/2473) [`719e02b`](https://github.com/exactly/exa/commit/719e02b9c919040d69fe942cdf0883c15e09cb7e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ stream incoming funds
+
+- [#2482](https://github.com/exactly/exa/pull/2482) [`989abe3`](https://github.com/exactly/exa/commit/989abe32a3280de52240e0b6a8eec77409de81d1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ stream kyc and business steps
+
+- Updated dependencies [[`422f14f`](https://github.com/exactly/exa/commit/422f14fbe1876152ed1fde592b80263e2a6be514), [`e299f96`](https://github.com/exactly/exa/commit/e299f96732b269c7cfbfef32e68c7dba23aa5c14), [`a5d58c3`](https://github.com/exactly/exa/commit/a5d58c3a31679baf563a10dc693e79d6e23ad3e3), [`661694c`](https://github.com/exactly/exa/commit/661694cb605bdfc47b5d9e3d83ac550d508d6a17), [`4fc7560`](https://github.com/exactly/exa/commit/4fc756052ac85a8dfd997e733bec1b3a0edd90a3)]:
+  - @exactly/server@0.21.0
+
 ## 1.2.83
 
 ### Patch Changes
