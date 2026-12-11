@@ -1,7 +1,23 @@
-import { digits, is, object, pipe, string, type InferOutput } from "valibot";
+import {
+  array,
+  digits,
+  is,
+  literal,
+  object,
+  optional,
+  picklist,
+  pipe,
+  safeParse,
+  someItem,
+  string,
+  transform,
+  union,
+  type InferOutput,
+} from "valibot";
 
-import { payCountry, payCurrencies } from "../../utils/ramps/manteca";
+import { payCountry, payCurrencies, syntheticStatuses } from "../../utils/ramps/manteca";
 
+import type createManteca from "../../utils/ramps/manteca";
 import type { PaymentLockResponse } from "../../utils/ramps/manteca";
 import type { Address, Hash } from "@exactly/common/validation";
 import type { Job as BullJob } from "bullmq";
@@ -65,4 +81,77 @@ export function refunding(check: BullJob<Job> | undefined) {
   const amount =
     open && is(object({ amount: pipe(string(), digits()) }), check.data) ? BigInt(check.data.amount) : undefined;
   return !open || amount === 0n ? "none" : "pending";
+}
+
+export const Payment = union([
+  object({ id: string(), status: picklist(syntheticStatuses) }),
+  object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]) }),
+]);
+
+const PayCompleted = pipe(
+  object({
+    type: literal("pay"),
+    bodies: array(
+      object({
+        refundedAt: optional(string()),
+        status: optional(picklist(syntheticStatuses)),
+        synthetic: optional(string()),
+      }),
+    ),
+  }),
+  transform(({ bodies }) =>
+    bodies.some(({ status }) => status === "COMPLETED") && bodies.every(({ refundedAt }) => refundedAt === undefined)
+      ? bodies.findLast(({ synthetic }) => synthetic !== undefined)?.synthetic
+      : undefined,
+  ),
+);
+
+const PayRejected = object({
+  type: literal("pay"),
+  bodies: pipe(
+    array(object({ rejected: optional(string()) })),
+    someItem(({ rejected }) => rejected !== undefined),
+  ),
+});
+
+const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
+
+export async function getPayment(
+  manteca: Pick<ReturnType<typeof createManteca>, "getPaymentLock" | "getRefund" | "getSynthetic">,
+  getJob: (userOpHash: Hash) => Promise<BullJob<Job> | undefined>,
+  {
+    code,
+    payload,
+    success,
+    timestamp,
+    userOpHash,
+  }: {
+    code: string;
+    payload?: () => Promise<unknown>;
+    success: boolean;
+    timestamp: () => Promise<number>;
+    userOpHash: Hash;
+  },
+): Promise<InferOutput<typeof Payment> | undefined> {
+  if (!success) return { status: "FAILED" };
+  const recorded = await payload?.();
+  const completed = safeParse(PayCompleted, recorded);
+  if (completed.success && completed.output) return { id: completed.output, status: "COMPLETED" };
+  const rejected = is(PayRejected, recorded);
+  const executed = await manteca.getSynthetic(userOpHash);
+  if (executed && executed.status !== "CANCELLED") return { id: executed.id, status: executed.status };
+  const job = await getJob(userOpHash);
+  const live = !executed && !rejected && !job?.finishedOn;
+  const lock = live ? await manteca.getPaymentLock(code) : undefined;
+  const synthetic = executed ?? (live && !lock ? await manteca.getSynthetic(userOpHash) : null);
+  if (synthetic && synthetic.status !== "CANCELLED") return { id: synthetic.id, status: synthetic.status };
+  if (lock && !synthetic) return;
+  const refund = await manteca.getRefund(userOpHash);
+  if (refund) return { status: refundStatus[refund.status] };
+  if (!job && !synthetic) {
+    return inWindow(Date.now(), await timestamp()) ? undefined : { status: "EXPIRED" };
+  }
+  const automatic = refunding(job);
+  if (synthetic && automatic === "none") return { id: synthetic.id, status: synthetic.status };
+  return { status: automatic === "none" ? "EXPIRED" : "REFUNDING" };
 }

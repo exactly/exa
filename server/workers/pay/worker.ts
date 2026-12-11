@@ -16,7 +16,8 @@ import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, inWindow, name, summarize, type Job } from "./job";
+import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
+import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
 import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
@@ -27,11 +28,32 @@ import type { Job as BullJob } from "bullmq";
 import type { Redis } from "ioredis";
 
 export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: ReturnType<typeof createManteca> }) {
-  return createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">({
+  const publishing = new Set<Promise<unknown>>();
+  function publish(job: BullJob<Job>, result?: string) {
+    const userOpHash = v.parse(v.pipe(v.string(), v.toLowerCase(), Hash), job.id);
+    const { synthetic } = job.data;
+    const sent = (
+      result === "completed" && synthetic
+        ? Promise.resolve({ id: synthetic, status: "COMPLETED" as const })
+        : getPayment(manteca, () => Promise.resolve(job), {
+            code: job.data.code,
+            success: result !== "reverted",
+            timestamp: () => Promise.resolve(job.data.timestamp),
+            userOpHash,
+          })
+    )
+      .then(
+        (payment) => payment && emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } }),
+        (error: unknown) => captureException(error, { level: "error" }),
+      )
+      .finally(() => publishing.delete(sent));
+    publishing.add(sent);
+  }
+  const created = createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">({
     attempts,
     bullmq,
     completed(job, result) {
-      emit(bullmq, job.data.account, "pay");
+      publish(job, result);
       withScope((scope) => {
         scope.setUser({ id: job.data.account });
         sendPayRoot(
@@ -51,7 +73,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       });
     },
     failed(job, error) {
-      if (job) emit(bullmq, job.data.account, "pay");
+      if (job) publish(job);
       withScope((scope) => {
         if (job) {
           scope.setUser({ id: job.data.account });
@@ -382,6 +404,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
     },
   });
+  return own(created, () => Promise.allSettled(publishing));
 }
 
 function started({ data }: BullJob<Job>) {

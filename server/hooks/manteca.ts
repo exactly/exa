@@ -45,7 +45,7 @@ import {
 } from "valibot";
 import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
 
-import { Address } from "@exactly/common/validation";
+import { Address, Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
@@ -72,7 +72,7 @@ import { eventTime, ramp } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
-import { describe, refunding, type Job } from "../workers/pay/job";
+import { describe, getPayment, refunding, type Job } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
@@ -316,6 +316,13 @@ export default function hook({
   segment: ReturnType<typeof createSegment>;
 }) {
   const checks = new WeakMap<object, ReturnType<typeof pay.getJob>>();
+  const reads = new WeakMap<
+    object,
+    {
+      synthetic: Awaited<ReturnType<typeof manteca.getSynthetic>> | typeof unavailable;
+      withdraw: Awaited<ReturnType<typeof manteca.getRefund>> | typeof unavailable;
+    }
+  >();
   const app = new Hono().post(
     "/",
     headerValidator(mantecaWebhookKey),
@@ -393,7 +400,50 @@ export default function hook({
       function send(job: Awaited<typeof check>, linkBack: boolean) {
         const code = job?.data.code;
         if (!code) return;
-        emit(redis, job.data.account, "pay");
+        const { account, timestamp } = job.data;
+        const hash = parse(Hash, userOpHash);
+        const synthetic =
+          !prefix &&
+          payload.event === "SYNTHETIC_STATUS_UPDATE" &&
+          payload.data.status &&
+          payload.data.status !== "CANCELLED"
+            ? { id: payload.data.id, status: payload.data.status }
+            : undefined;
+        const sent = (
+          synthetic
+            ? Promise.resolve(synthetic)
+            : getPayment(
+                {
+                  getPaymentLock: (lockCode) => manteca.getPaymentLock(lockCode),
+                  getRefund: (id) => {
+                    const known = reads.get(c)?.withdraw;
+                    return known === undefined || known === unavailable
+                      ? manteca.getRefund(id)
+                      : Promise.resolve(known);
+                  },
+                  getSynthetic: (id) => {
+                    const known = reads.get(c)?.synthetic;
+                    return known === undefined || known === unavailable
+                      ? manteca.getSynthetic(id)
+                      : Promise.resolve(known);
+                  },
+                },
+                () => Promise.resolve(job),
+                {
+                  code,
+                  payload: () =>
+                    database.query.transactions
+                      .findFirst({ where: eq(transactions.id, hash), columns: { payload: true } })
+                      .then((recorded) => recorded?.payload),
+                  success: true,
+                  timestamp: () => Promise.resolve(timestamp),
+                  userOpHash: hash,
+                },
+              )
+        ).then(
+          (payment) => payment && emit(redis, account, "pay", { data: { userOpHash: hash, ...payment } }),
+          (error: unknown) => captureException(error, { level: "error" }),
+        );
         const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
         const name = [prefix, traced?.kind, traced?.status].filter(Boolean).join(" ");
         inPayTrace(code, () => {
@@ -409,6 +459,7 @@ export default function hook({
           span.end(end);
           logger.info("pay hook", { ...attributes, "pay.hook": name });
         });
+        return sent;
       }
       if (!lookup.done) {
         read
@@ -417,7 +468,7 @@ export default function hook({
         return;
       }
       try {
-        send(lookup.job, true);
+        send(lookup.job, true)?.catch((error: unknown) => captureException(error, { level: "warning" }));
       } catch (error: unknown) {
         captureException(error, { level: "warning" });
       }
@@ -484,17 +535,20 @@ export default function hook({
               within("withdraw", manteca.getRefund(userOpHash)),
               within("synthetic", manteca.getSynthetic(userOpHash)),
               within("check", Promise.resolve(checks.get(c))),
-            ]).then(([withdraw, synthetic, check]) => ({
-              withdraw,
-              synthetic,
-              automatic:
-                (withdraw && withdraw !== unavailable) ||
-                (synthetic && synthetic !== unavailable && synthetic.status !== "CANCELLED")
-                  ? "none"
-                  : withdraw === unavailable || synthetic === unavailable || check === unavailable
-                    ? unavailable
-                    : refunding(check),
-            })),
+            ]).then(([withdraw, synthetic, check]) => {
+              reads.set(c, { synthetic, withdraw });
+              return {
+                withdraw,
+                synthetic,
+                automatic:
+                  (withdraw && withdraw !== unavailable) ||
+                  (synthetic && synthetic !== unavailable && synthetic.status !== "CANCELLED")
+                    ? "none"
+                    : withdraw === unavailable || synthetic === unavailable || check === unavailable
+                      ? unavailable
+                      : refunding(check),
+              };
+            }),
         ]);
         if (operation && operation !== unavailable) setUser({ id: operation.sender });
         trackPayment(
