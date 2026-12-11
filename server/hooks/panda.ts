@@ -208,12 +208,16 @@ export default function hook({
               ? payload.body.userId
               : payload.body.card.userId
             : payload.body.id;
+        let account: Address | undefined;
         if (pandaId) {
           const user = await database.query.credentials.findFirst({
             columns: { account: true },
             where: eq(credentials.pandaId, pandaId),
           });
-          if (user) setUser({ id: user.account });
+          if (user) {
+            account = v.parse(Address, user.account);
+            setUser({ id: account });
+          }
           if (payload.resource !== "card" || payload.action !== "notification") {
             if (!user) return c.json({ code: "user not found" }, 404);
             if (payload.resource === "user") emit(redis, v.parse(Address, user.account), "kyc");
@@ -253,6 +257,7 @@ export default function hook({
             }
           }
         }
+        if (account && payload.resource === "card" && payload.action !== "notification") emit(redis, account, "card");
         return c.json({ code: "ok" });
       }
 
@@ -801,6 +806,7 @@ export default function hook({
                 569 as UnofficialStatusCode,
               );
             }
+            emit(redis, account, "card");
             return c.json({ code: "ok" });
           }
           if (payload.body.spend.amount < 0) {
@@ -891,6 +897,7 @@ export default function hook({
                   569 as UnofficialStatusCode,
                 );
               }
+              emit(redis, account, "card");
               return c.json({ code: "ok" });
             }
             try {
@@ -942,27 +949,28 @@ export default function hook({
                     });
                     if (tx?.cardId !== payload.body.spend.cardId) throw new Error("transaction card mismatch");
                   },
-                  onReceipt: (receipt) =>
-                    receipt.status === "reverted"
-                      ? undefined
-                      : webhook
-                          .enqueue(
-                            {
-                              account,
-                              receipt: {
-                                blockNumber: Number(receipt.blockNumber),
-                                transactionHash: receipt.transactionHash,
-                              },
-                            },
-                            payload.id,
-                          )
-                          .catch((error: unknown) =>
-                            captureException(error, {
-                              level: "error",
-                              tags: { queue: hookName, job: hookName },
-                              extra: { id: payload.id },
-                            }),
-                          ),
+                  onReceipt: (receipt) => {
+                    if (receipt.status === "reverted") return;
+                    emit(redis, account, "card", receipt.blockNumber);
+                    return webhook
+                      .enqueue(
+                        {
+                          account,
+                          receipt: {
+                            blockNumber: Number(receipt.blockNumber),
+                            transactionHash: receipt.transactionHash,
+                          },
+                        },
+                        payload.id,
+                      )
+                      .catch((error: unknown) =>
+                        captureException(error, {
+                          level: "error",
+                          tags: { queue: hookName, job: hookName },
+                          extra: { id: payload.id },
+                        }),
+                      );
+                  },
                 },
               );
               collected = true;

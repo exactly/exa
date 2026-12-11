@@ -880,6 +880,7 @@ describe("card operations", () => {
       });
 
       it("authorizes negative amount", async () => {
+        const events = await listen(account);
         const feedback = vi.spyOn(sardine, "feedback");
         const authorizationResponse = await appClient.index.$post({
           ...authorization,
@@ -915,6 +916,8 @@ describe("card operations", () => {
             feedback: { type: "authorization", status: "approved" },
           }),
         );
+        await flush();
+        expect(events).not.toHaveBeenCalled();
       });
 
       it("fails when tracing", async () => {
@@ -2155,6 +2158,7 @@ describe("card operations", () => {
       });
 
       it("clears debit", async () => {
+        const events = await listen(account);
         const cardId = "debits";
         const id = crypto.randomUUID();
         await database
@@ -2191,6 +2195,9 @@ describe("card operations", () => {
             },
           },
           id,
+        );
+        await vi.waitFor(() =>
+          expect(events).toHaveBeenCalledExactlyOnceWith("card", String(purchaseReceipt.blockNumber)),
         );
       });
 
@@ -3631,6 +3638,7 @@ describe("card operations", () => {
             },
           },
         });
+        const published = await listen(account);
         const completeResponse = await appClient.index.$post({
           ...authorization,
           json: {
@@ -3665,6 +3673,7 @@ describe("card operations", () => {
           amount: capture,
           authorizedAmount: hold,
         });
+        await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("card"));
       });
 
       it("reports settlement collection failures", async () => {
@@ -4577,6 +4586,7 @@ describe("card notification", () => {
   });
 
   it("returns ok with known user", async () => {
+    const events = await listen(account);
     const response = await appClient.index.$post({
       header: { signature: "panda-signature" },
       json: {
@@ -4596,6 +4606,8 @@ describe("card notification", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledWith({ id: account });
+    await flush();
+    expect(events).not.toHaveBeenCalled();
   });
 
   it("returns ok with null userId", async () => {
@@ -4665,6 +4677,7 @@ describe("card notification", () => {
 
 describe("card updated", () => {
   it("deletes canceled card", async () => {
+    const events = await listen(account);
     const id = crypto.randomUUID();
     await database.insert(cards).values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392" }]);
 
@@ -4689,6 +4702,7 @@ describe("card updated", () => {
     });
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
     expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
   });
 
   it("skips tracking already deleted card", async () => {
@@ -4843,6 +4857,7 @@ describe("concurrency", () => {
     });
 
     it("releases mutex when authorization is declined", async () => {
+      const events = await listen(account2);
       const getMutex = vi.spyOn(Panda, "getMutex");
       const cardId = `${account2}-card`;
       const spendAuthorization = await appClient.index.$post({
@@ -4876,6 +4891,7 @@ describe("concurrency", () => {
       expect(mutex?.isLocked()).toBe(false);
       expect(spendAuthorization.status).toBe(200);
       expect(collectSpendAuthorization.status).toBe(200);
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
     });
 
     it("releases mutex when authorization is declined without the authorized mode", async () => {

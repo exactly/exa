@@ -5,7 +5,7 @@ import { Address } from "@exactly/common/validation";
 
 import type { Redis } from "ioredis";
 
-const kinds = ["activity", "kyc", "pay", "proposal", "ramp"] as const;
+const kinds = ["activity", "card", "kyc", "pay", "proposal", "ramp"] as const;
 const Kind = picklist(kinds);
 export type Kind = (typeof kinds)[number];
 

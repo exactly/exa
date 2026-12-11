@@ -49,6 +49,7 @@ import createRefund from "../../workers/refund/queue";
 import refundWorker from "../../workers/refund/worker";
 import { connect } from "../../workers/worker";
 import anvilClient from "../anvilClient";
+import listen from "../events";
 import { finished, tip } from "../redis";
 
 import type * as P from "../../utils/panda";
@@ -315,6 +316,7 @@ describe("refund worker", () => {
     const requestBody = webhook("wh-authorized", { amount: 500, authorizedAmount: 1500, status: "pending" });
     const track = vi.spyOn(segment, "track").mockReturnValue();
     const feedback = vi.spyOn(sardine, "feedback");
+    const published = await listen(account);
 
     await jobFinished("wh-authorized");
     const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, "wh-authorized") });
@@ -367,6 +369,8 @@ describe("refund worker", () => {
       { account, receipt: { blockNumber: expect.any(Number) as number, transactionHash: transaction?.hashes[0] } },
       "wh-authorized",
     );
+    const block = String(hook.enqueue.mock.calls[0]?.[0].receipt?.blockNumber);
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("card", block));
     expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       headings: t("Refund processed"),
