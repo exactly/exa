@@ -10,4 +10,8 @@ env:
 - assertVisible: { id: "0x000000000000000000000000000000000000bEEF" }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
+- assertTrue: '${http.post("http://localhost:3000/e2e/pay", { body: output.credential }).ok}'
+- tapOn: Home
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: "ARS 14,000.00", center: true } }
+- tapOn: Home
 - runFlow: ../subflows/storeCoverage.yaml

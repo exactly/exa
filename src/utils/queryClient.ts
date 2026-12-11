@@ -52,6 +52,7 @@ export function triage(error: unknown) {
     case "bad kyc":
     case "transfer not found":
       return "warn";
+    case "missing amount":
     case "no kyc":
     case "not started":
       return "drop";
@@ -154,6 +155,7 @@ const dehydrateOptions = {
       "deeplink",
       "deposits",
       "ens",
+      "funding",
       "prices",
       "send",
       "subdivisions",
@@ -163,7 +165,7 @@ const dehydrateOptions = {
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
-    !(queryKey[0] === "ramp" && (queryKey[1] === "kyc-tokens" || queryKey[1] === "repair")) &&
+    !(queryKey[0] === "ramp" && (queryKey[1] === "kyc-tokens" || queryKey[1] === "repair" || queryKey[1] === "pay")) &&
     !(queryKey[0] === "readContract" && (queryKey[1] as { functionName?: string }).functionName === "prices") &&
     !((queryKey[0] === "exa" || queryKey[0] === "create3") && state.data === false),
 };
@@ -197,6 +199,7 @@ queryClient.setQueryDefaults(["credential"], {
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
+queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["update"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["readContract"], {
@@ -478,6 +481,8 @@ export class NetworkError extends Error {
   }
 }
 
+export type EventKind = "pay";
+
 declare module "@tanstack/react-query" {
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- module augmentation requires interface merging
   interface Register {
@@ -486,6 +491,7 @@ declare module "@tanstack/react-query" {
     };
     queryMeta: {
       dropError?: (error: unknown) => boolean | undefined;
+      events?: readonly EventKind[];
       persist?: (data: never) => unknown;
       reportOnce?: boolean;
       warnError?: (error: unknown) => boolean | undefined;

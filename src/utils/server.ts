@@ -1,6 +1,8 @@
 import { AppState, Platform } from "react-native";
 import { get as assert, create } from "react-native-passkeys";
 
+import { getCalendars } from "expo-localization";
+
 import { sdk } from "@farcaster/miniapp-sdk";
 import { SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
 import { getActiveSpan, startInactiveSpan, withActiveSpan } from "@sentry/react-native";
@@ -19,12 +21,15 @@ import { Credential } from "@exactly/common/validation";
 import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
+import { traceRequest } from "./payTrace";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
 
+import type { Hex } from "@exactly/common/validation";
 import type { ExaAPI } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
+import type { Span } from "@sentry/react-native";
 import type { InferOutput } from "valibot";
 
 let issued: undefined | { at: number; expires: number };
@@ -125,6 +130,8 @@ const api = hc<ExaAPI>(base, {
     const headers = new Headers(init?.headers);
     if (Platform.OS !== "web" && i18n.language) headers.set("Accept-Language", i18n.language);
     if (Platform.OS === "ios") headers.set("Client-Platform", Platform.OS);
+    const { timeZone } = getCalendars()[0];
+    if (timeZone) headers.set("time-zone", timeZone);
     if (await sdk.isInMiniApp()) {
       const { client } = await sdk.context;
       headers.set("Client-Fid", String(client.clientFid));
@@ -562,7 +569,8 @@ async function getActivity(
 queryClient.setQueryDefaults(["activity"], {
   staleTime: 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
-  queryFn: () => getActivity(),
+  queryFn: () => getActivity({ include: ["card", "pay", "received", "repay", "sent"] }),
+  meta: { events: ["pay"] },
 });
 queryClient.setQueryDefaults(["activity", "card"], {
   queryFn: async () => {
@@ -632,9 +640,97 @@ export async function getBridgeLink(
   return queryClient.fetchQuery({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
 }
 
+export async function getPayAvailability() {
+  await auth();
+  const response = await api.ramp.pay.$get();
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
+export async function addPayTaxId(tin: string) {
+  await auth();
+  const response = await api.ramp.pay.tax.$post({ json: { tin } });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("POST", response, code);
+  }
+  return response.json();
+}
+
+export async function startPayDocument() {
+  await auth();
+  const response = await api.ramp.pay.document.$post();
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("POST", response, code);
+  }
+  return response.json();
+}
+
 export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {
   await auth();
   const response = await api.ramp.quote.$get({ query });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
+export async function lockPayment(pay: string, amount?: string, parent?: Span) {
+  await auth();
+  const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, "http.client", (headers) =>
+    api.ramp.pay.$post({ json: { pay, amount } }, { headers }),
+  );
+  if (response.status === 200) return response.json();
+  if (response.status === 206) return { ...(await response.json()), code: undefined };
+  const body = await response.json();
+  throw Object.assign(
+    new APIError("POST", response, body.code),
+    "asset" in body && { asset: body.asset },
+    "userOpHash" in body && { userOpHash: body.userOpHash },
+  );
+}
+
+export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayAvailability>>["currencies"]) {
+  const results = await Promise.allSettled(
+    currencies.map(async (currency) => ({
+      currency,
+      response: await getRampQuote({ provider: "manteca", currency, direction: "pay" }),
+    })),
+  );
+  const [first] = results;
+  if (first?.status === "rejected" && results.every(({ status }) => status === "rejected")) throw first.reason;
+  return {
+    rates: Object.fromEntries(
+      results.flatMap((result) =>
+        result.status === "fulfilled" ? [[result.value.currency, result.value.response.quote?.sellRate] as const] : [],
+      ),
+    ),
+    min: results
+      .map((result) =>
+        result.status === "fulfilled" && "min" in result.value.response ? result.value.response.min : undefined,
+      )
+      .find((min) => min !== undefined),
+  };
+}
+
+export async function getPayment(userOpHash: Hex, parent?: Span) {
+  await auth();
+  const route = api.ramp.pay[":userOpHash"];
+  const response = await traceRequest(
+    parent,
+    `GET ${route.$url({ param: { userOpHash } }).href}`,
+    "http.client",
+    (headers) => route.$get({ param: { userOpHash } }, { headers }),
+  );
+  if (response.status === 404) {
+    const { code } = await response.json();
+    return code === "payment not found" ? { status: "NOT_FOUND" as const } : null;
+  }
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
