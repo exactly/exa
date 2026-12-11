@@ -47,11 +47,12 @@ import {
 } from "valibot";
 import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
 
+import { business } from "@exactly/common/tenants";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
-import { emit } from "../utils/events";
+import { emit, emitLatest } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   classify,
@@ -973,7 +974,16 @@ export default function hook({
         captureException(new Error("credential not found"), { level: "error", contexts: { details: { account } } });
         return c.json({ code: "credential not found" }, 200);
       }
-      emit(redis, account, "ramp");
+      if (
+        (payload.event === "ORDER_STATUS_UPDATE" ||
+          payload.event === "USER_CRIPTO_STATUS_UPDATE" ||
+          payload.event === "USER_ONBOARDING_UPDATE") &&
+        parse(Address, credential.salt) !== business
+      ) {
+        emitLatest(redis, account, "ramp", "manteca", () =>
+          manteca.getState(account).then((state) => ({ manteca: state })),
+        ).catch((error: unknown) => captureException(error, { level: "error" }));
+      }
 
       switch (payload.event) {
         case "DEPOSIT_DETECTED":

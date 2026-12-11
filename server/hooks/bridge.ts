@@ -25,7 +25,7 @@ import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
-import { emit } from "../utils/events";
+import { emitLatest } from "../utils/events";
 import { bridgeCurrencies, publicKey } from "../utils/ramps/bridge";
 import { ramp } from "../utils/sardine";
 import { tenant } from "../utils/segment";
@@ -80,6 +80,21 @@ export default function hook({
       level: blocked ? "warning" : "error",
       contexts: { details: { bridgeId, credentialId, level } },
     });
+  }
+  function publish(credential: { account: string; id: string; salt: string }, customerId: string) {
+    emitLatest(redis, parse(Address, credential.account), "ramp", "bridge", () =>
+      bridge
+        .getProvider(
+          {
+            accountType: parse(Address, credential.salt) === business ? "business" : "consumer",
+            credentialId: credential.id,
+            customerId,
+            links: false,
+          },
+          persona,
+        )
+        .then((state) => ({ bridge: state })),
+    ).catch((error: unknown) => captureException(error, { level: "error" }));
   }
   const app = new Hono().post(
     "/",
@@ -246,10 +261,10 @@ export default function hook({
       switch (payload.event_type) {
         case "customer.updated": {
           const credential = await database.query.credentials.findFirst({
-            columns: { account: true },
+            columns: { account: true, id: true, salt: true },
             where: eq(credentials.bridgeId, payload.event_object.id),
           });
-          if (credential) emit(redis, parse(Address, credential.account), "ramp");
+          if (credential) publish(credential, payload.event_object.id);
           return c.json({ code: "ok" }, 200);
         }
         case "customer.created":
@@ -346,7 +361,7 @@ export default function hook({
       }
       const account = parse(Address, credential.account);
       setUser({ id: account });
-      emit(redis, account, "ramp");
+      if (payload.event_type === "customer.updated.status_transitioned") publish(credential, bridgeId);
 
       switch (payload.event_type) {
         case "customer.updated.status_transitioned":

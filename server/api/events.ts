@@ -41,6 +41,8 @@ An event that carries data sends JSON with the new state in \`data\` and, for an
 
 \`pay\` data is the payment as \`GET /ramp/pay/{userOpHash}\` returns it, with its \`userOpHash\`. Statuses of one payment can arrive out of order: keep \`REFUNDED\` and \`FAILED\` over any later status, and \`COMPLETED\` over any later status but \`REFUNDING\` and \`REFUNDED\`, since a completed payment can be refunded.
 
+\`ramp\` data has the provider whose onboarding or limits changed, \`manteca\` or \`bridge\`, as \`GET /ramp\` returns it without \`provider\`, since its key names it, and with two differences: \`manteca\` leaves out \`onramp.currencies\` for a user that has not started, is onboarding or needs support, since they depend on the country of the request, and \`bridge\` links are empty, since they depend on the screen that asks for them: an empty link means that one is needed.
+
 Get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event. A comment line is sent every 30 seconds to keep idle connections open. The stream ends after four to five minutes, or earlier when the session expires. Send a \`client\` id that stays the same while the app runs and differs between apps and browser tabs: a newer stream with the same \`client\` may end the earlier one. Reconnect with backoff when the stream ends.
       `,
       tags: ["Events"],
