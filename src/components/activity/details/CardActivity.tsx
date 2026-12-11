@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "react-native";
 
 import { Square, XStack, YStack } from "tamagui";
 
@@ -94,17 +95,16 @@ export default function CardActivity({
                       "This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less.",
                     )}
               </Text>
-              <Text
-                emphasized
-                footnote
-                color="interactiveOnBaseWarningSoft"
-                cursor="pointer"
+              <Pressable
+                role="button"
                 onPress={() => {
                   setLearn(true);
                 }}
               >
-                {t("Learn more")}
-              </Text>
+                <Text emphasized footnote color="interactiveOnBaseWarningSoft">
+                  {t("Learn more")}
+                </Text>
+              </Pressable>
             </YStack>
           </XStack>
         )}
