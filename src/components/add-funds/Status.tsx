@@ -118,7 +118,7 @@ export default function Status() {
             )) ?? null
         : skipToken,
     gcTime: 0,
-    meta: { events: ["kyc", "ramp"] },
+    meta: { events: ["kyc", "ramp"], rerun: true },
   });
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
