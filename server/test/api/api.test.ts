@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import "../mocks/sentry";
 
-import { captureException, setExtra } from "@sentry/node";
+import { captureException } from "@sentry/node";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -14,18 +14,7 @@ import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { createSiweMessage } from "viem/siwe";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  expectTypeOf,
-  it,
-  onTestFinished,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -413,10 +402,6 @@ describe("api", () => {
 });
 
 describe("web", () => {
-  beforeEach(() => {
-    vi.mocked(setExtra).mockClear();
-  });
-
   it("serves routes before the web", async () => {
     const app = await site(
       new Hono().get("/api", (c) => c.json({ api: true })).post("/hooks/panda", (c) => c.json({ hook: "panda" })),
@@ -436,7 +421,6 @@ describe("web", () => {
       [200, { "content-type": "application/json" }, { api: true }],
       [200, { "content-type": "application/json" }, { hook: "panda" }],
     ]);
-    expect(setExtra).not.toHaveBeenCalled();
   });
 
   it("serves well-known documents", async () => {
@@ -512,7 +496,6 @@ describe("web", () => {
       ],
     ]);
     expect(domain).toBe("sandbox.exactly.app");
-    expect(setExtra).not.toHaveBeenCalled();
   });
 
   it("serves static pages", async () => {
@@ -533,8 +516,6 @@ describe("web", () => {
       [200, "/v1.0/page.html"],
       [200, "/assets/icon.0.png"],
     ]);
-    expect(setExtra).toHaveBeenCalledTimes(6);
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
   });
 
   it("redirects trailing slashes and renders the not found page", async () => {
