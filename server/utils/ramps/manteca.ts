@@ -50,6 +50,7 @@ import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
 import type { AccountOutput, IdentityDocument } from "../persona";
+import type { Redis } from "ioredis";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -346,8 +347,13 @@ export default function manteca(key: string, url: string) {
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
       switch (walletStatus(mantecaUser)) {
-        case "ONBOARDING":
-          return { onramp: { currencies }, status: "ONBOARDING" as const };
+        case "ONBOARDING": {
+          const steps = walletSteps(mantecaUser);
+          return {
+            onramp: { currencies },
+            status: steps.data || steps.liveness ? ("NOT_STARTED" as const) : ("ONBOARDING" as const),
+          };
+        }
         case "INACTIVE":
         case "UNKNOWN":
           return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
@@ -616,10 +622,16 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  async function activate(account: Address, user: InferInput<typeof UserResponse>) {
+  async function activate(
+    account: Address,
+    user: InferInput<typeof UserResponse>,
+    credentialId: string,
+    persona: ReturnType<typeof createPersona>,
+    redis: Redis,
+  ) {
     switch (walletStatus(user)) {
       case "ONBOARDING":
-        return "pending" as const;
+        return (await walletOnboarding(user, credentialId, persona, redis)) ?? ("pending" as const);
       case "INACTIVE":
       case "UNKNOWN":
         throw new Error("manteca user inactive");
@@ -646,13 +658,20 @@ export default function manteca(key: string, url: string) {
       if (pending) return "pending" as const;
     }
   }
-  async function onboarding(account: Address, credentialId: string, persona: ReturnType<typeof createPersona>) {
+  async function onboarding(
+    account: Address,
+    credentialId: string,
+    persona: ReturnType<typeof createPersona>,
+    redis: Redis,
+  ) {
     const externalId = account.replace("0x", "");
     if (supportedChains[chain.id] !== "OPTIMISM") throw new Error("not supported chain id");
 
     const mantecaUser = await getUser(account);
     const status = mantecaUser && classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
-    if (mantecaUser && status === "ACTIVE" && onboarded(mantecaUser)) return await activate(account, mantecaUser);
+    if (mantecaUser && status === "ACTIVE" && onboarded(mantecaUser)) {
+      return await activate(account, mantecaUser, credentialId, persona, redis);
+    }
     if (status === "INACTIVE" || status === "UNKNOWN") throw new Error("manteca user inactive");
     const personaAccount = await persona.getAccount(credentialId, "manteca");
     if (!personaAccount) throw new Error("no persona account");
@@ -695,6 +714,7 @@ export default function manteca(key: string, url: string) {
           isPep: false,
           isFep: false,
           work: personaAccount.attributes.fields.economic_activity.value,
+          ...(getExchange(countryCode) === "BRAZIL" && { address: getAddress(personaAccount) }),
         },
       }).catch(async (error: unknown) => {
         if (
@@ -717,7 +737,7 @@ export default function manteca(key: string, url: string) {
         return { user: created };
       });
       const newStatus = classify("user", userStatuses, user.status, "UNKNOWN");
-      if (newStatus === "ACTIVE" && onboarded(user)) return await activate(account, user);
+      if (newStatus === "ACTIVE" && onboarded(user)) return await activate(account, user, credentialId, persona, redis);
       if (newStatus === "INACTIVE" || newStatus === "UNKNOWN") throw new Error("manteca user inactive");
     }
 
@@ -745,6 +765,74 @@ export default function manteca(key: string, url: string) {
     for (const result of results) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
+  }
+  async function walletOnboarding(
+    user: InferInput<typeof UserResponse>,
+    credentialId: string,
+    persona: ReturnType<typeof createPersona>,
+    redis: Redis,
+  ) {
+    const steps = walletSteps(user);
+    if (!steps.data && !steps.liveness) return;
+    const cache = `manteca:wallet:${user.numberId}`;
+    const link = steps.liveness ? await redis.get(cache).catch(skipCache) : null;
+    const result = await walletActions(user, link ? { ...steps, liveness: false } : steps, credentialId, persona);
+    if (link) return { url: link };
+    if (result && result !== "not ready") await redis.set(cache, result.url, "EX", 300).catch(skipCache);
+    return result;
+  }
+  async function walletActions(
+    user: InferInput<typeof UserResponse>,
+    steps: ReturnType<typeof walletSteps>,
+    credentialId: string,
+    persona: ReturnType<typeof createPersona>,
+  ) {
+    const userAnyId = user.externalId ?? user.numberId;
+    if (steps.data) {
+      if (user.onboarding.BASIC_PERSONAL_DATA_DEFINITION_VA?.status === "FAILED") {
+        captureException(new Error("manteca personal data failed"), { level: "warning" });
+      }
+      const personaAccount = await persona.getAccount(credentialId, "manteca");
+      if (!personaAccount) throw new Error("no persona account");
+      await request(
+        object({}),
+        "/wallet/v1/onboarding-actions/define-personal-data",
+        {},
+        {
+          userAnyId,
+          personalData: {
+            nationality: getNationality(personaAccount.attributes["country-code"]),
+            address: getAddress(personaAccount),
+          },
+        },
+        "POST",
+        10_000,
+      ).catch((error: unknown) => {
+        if (internalStatus(error) !== "USER_IS_ACTIVE") throw error;
+      });
+    }
+    if (!steps.liveness) return;
+    return await request(
+      object({ url: string() }),
+      "/wallet/v1/onboarding-actions/perform-external-liveness",
+      {},
+      { userAnyId },
+      "POST",
+      10_000,
+    ).then(
+      (link) => link,
+      (error: unknown) => {
+        switch (internalStatus(error)) {
+          case "USER_STATUS":
+            captureException(error, { level: "warning" });
+            return "not ready" as const;
+          case "LIVENESS_URL_NOT_READY":
+          case "LIVENESS_RESTART_FAILED":
+            return "not ready" as const;
+        }
+        throw error;
+      },
+    );
   }
   async function rampOn(account: Address, tin: string, id: string, against: string, againstAmount: string) {
     const network = supportedChains[chain.id];
@@ -1486,6 +1574,7 @@ export const UserOnboarding = object({
     address: optional(
       object({
         street: string(),
+        numeration: optional(string()),
         postalCode: optional(string()),
         locality: optional(string()),
         province: optional(string()),
@@ -1726,6 +1815,50 @@ function walletStatus(user: InferInput<typeof UserResponse>) {
   const wallet = user.platformStatus?.WALLET;
   if (wallet === undefined || !currenciesByExchange[user.exchange].some((currency) => isVirtual(currency))) return;
   return classify("wallet platform", userStatuses, wallet, "UNKNOWN");
+}
+
+function skipCache(error: unknown) {
+  captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca-wallet-cache"] });
+  return null;
+}
+
+function walletSteps({ onboarding }: InferInput<typeof UserResponse>) {
+  const { BASIC_PERSONAL_DATA_DEFINITION_VA: data, EXTERNAL_LIVENESS_VALIDATION: liveness } = onboarding;
+  return {
+    data: data?.status !== "COMPLETED" && data?.status !== "IN_PROGRESS",
+    liveness: liveness?.status !== "COMPLETED",
+  };
+}
+
+function getAddress({
+  attributes,
+}: {
+  attributes: Record<"address-city" | "address-postal-code" | "address-street-1" | "address-subdivision", string> & {
+    "address-street-2": null | string;
+  };
+}) {
+  const street = attributes["address-street-1"].trim();
+  const comma = street.indexOf(",");
+  const match = comma === -1 ? null : streetNumber(street.slice(comma + 1));
+  return {
+    street: match ? street.slice(0, comma).trim() : street,
+    numeration: match?.number ?? "S/N",
+    postalCode: attributes["address-postal-code"].replaceAll(/\D/g, ""),
+    locality: attributes["address-city"],
+    province: attributes["address-subdivision"].replace(/^.*-/u, ""),
+    floor: "",
+    apartment: [match?.rest, attributes["address-street-2"]].filter(Boolean).join(", "),
+  };
+}
+
+function streetNumber(line: string) {
+  const match = /^([\d.]+)([a-z]?)(?=$|[\s,-])(.*)$/iu.exec(line.trim().replace(/^n[º°o]?\.?\s*(?=\d)/iu, ""));
+  if (!match) return null;
+  const [, digits, letter, rest] = match as unknown as [string, string, string, string];
+  const [head, ...groups] = digits.replace(/\.+$/u, "").split(".") as [string, ...string[]];
+  if (!/^\d+$/.test(head)) return null;
+  if (groups.length > 0 && (head.length > 3 || letter || !groups.every((group) => /^\d{3}$/.test(group)))) return null;
+  return { number: `${head}${groups.join("")}${letter}`, rest: rest.replace(/^[\s,-]*/u, "").trim() };
 }
 
 export function virtualAccountId(account: Address, currency: (typeof virtualCurrencies)[number]) {

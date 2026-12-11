@@ -1,3 +1,4 @@
+// cspell:ignore apto bloco exemplo fundos paulista sete setembro número
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/core";
@@ -18,6 +19,7 @@ import createManteca, {
   payDocument,
   refundCurrencies,
 } from "../../utils/ramps/manteca";
+import redis from "../../utils/redis";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
@@ -49,7 +51,7 @@ const ramp = createManteca("manteca", "https://manteca.test");
 const manteca = {
   ...ramp,
   onboarding: (account: Parameters<typeof ramp.onboarding>[0], credentialId: string) =>
-    ramp.onboarding(account, credentialId, persona),
+    ramp.onboarding(account, credentialId, persona, redis),
 };
 
 async function check(instance = createManteca("manteca", "https://manteca.test")) {
@@ -912,7 +914,6 @@ describe("manteca utils", () => {
       });
 
       it.each([
-        ["ONBOARDING", "ONBOARDING"],
         ["INACTIVE", "CONTACT_SUPPORT"],
         ["SUSPENDED", "CONTACT_SUPPORT"],
       ])("answers a %s wallet with %s", async (wallet, provider) => {
@@ -983,6 +984,96 @@ describe("manteca utils", () => {
         await expect(manteca.getProvider(account, "BR")).resolves.toMatchObject({ status: "ACTIVE" });
         expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
       });
+    });
+
+    it.each([
+      [
+        "its personal data is missing",
+        { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "PENDING" } },
+        "NOT_STARTED",
+      ],
+      [
+        "its liveness is pending",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+          EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "PENDING" },
+        },
+        "NOT_STARTED",
+      ],
+      [
+        "it has no liveness task",
+        { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" } },
+        "NOT_STARTED",
+      ],
+      [
+        "its liveness is in progress",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+          EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "IN_PROGRESS" },
+        },
+        "NOT_STARTED",
+      ],
+      [
+        "its personal data failed after the liveness",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "FAILED" },
+          EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+        },
+        "NOT_STARTED",
+      ],
+      [
+        "its personal data is in review",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "IN_PROGRESS" },
+          EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+        },
+        "ONBOARDING",
+      ],
+      [
+        "both steps are done",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+          EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+        },
+        "ONBOARDING",
+      ],
+    ])("returns the wallet onboarding of an active brazilian when %s", async (_, onboarding, status) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          ...mockActiveUser,
+          exchange: "BRAZIL",
+          platformStatus: { WALLET: "ONBOARDING" },
+          onboarding,
+        }),
+      );
+
+      await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
+        onramp: { currencies: ["BRL"] },
+        status,
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an active wallet", { exchange: "BRAZIL", platformStatus: { WALLET: "ACTIVE" } }, 3],
+      ["an exchange without virtual accounts", { platformStatus: { WALLET: "ONBOARDING" } }, 2],
+    ])("skips the wallet onboarding for %s", async (_, overrides, calls) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, ...overrides }))
+        .mockResolvedValueOnce(
+          calls === 3
+            ? mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId: `${account.slice(2)}-BRL` })
+            : mockFetchResponse([]),
+        )
+        .mockResolvedValueOnce(mockFetchResponse([]));
+
+      await expect(manteca.getProvider(account, calls === 3 ? "BR" : "AR")).resolves.toMatchObject({
+        status: "ACTIVE",
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(calls);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns no limits when limits response is empty", async () => {
@@ -1460,17 +1551,6 @@ describe("manteca utils", () => {
       await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
     });
 
-    it("answers pending without assigning while the wallet is onboarding", async () => {
-      const fetchSpy = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(
-          mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL", platformStatus: { WALLET: "ONBOARDING" } }),
-        );
-
-      await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
-      expect(fetchSpy).toHaveBeenCalledOnce();
-    });
-
     it.each(["INACTIVE", "SUSPENDED"])("refuses onboarding of a %s wallet", async (wallet) => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
@@ -1910,6 +1990,422 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
 
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+    });
+
+    describe("for an active brazilian whose wallet is onboarding", () => {
+      const brazilian = {
+        ...mockPersonaAccount,
+        attributes: {
+          ...mockPersonaAccount.attributes,
+          "country-code": "BR",
+          "address-street-1": "Rua Exemplo, 100",
+          "address-street-2": "apto 12",
+          "address-city": "São Paulo",
+          "address-subdivision": "BR-SP",
+          "address-postal-code": "01000-000",
+        },
+      };
+      const wallet = {
+        ...mockActiveUser,
+        exchange: "BRAZIL",
+        externalId: account.slice(2),
+        platformStatus: { WALLET: "ONBOARDING" },
+      };
+      const missing = { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "PENDING" } };
+      const defined = {
+        BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+        EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "FAILED" },
+      };
+      const url = "https://liveness.manteca.dev/session/9f2c1b7a3d";
+
+      beforeEach(async () => {
+        await redis.del("manteca:wallet:456");
+      });
+
+      it("gives the same link back for a while instead of asking again", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchResponse({ url }))
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }));
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("sends missing personal data, then reuses the saved link", async () => {
+        const saved = "https://liveness.manteca.dev/session/old";
+        await redis.set("manteca:wallet:456", saved, "EX", 300);
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }))
+          .mockResolvedValueOnce({
+            ok: true,
+            status: 204,
+            arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+          } as Response);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(brazilian);
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url: saved });
+        expect(fetchSpy.mock.calls.map(([input]) => input)).toStrictEqual([
+          `https://manteca.test/crypto/v2/users/${account.slice(2)}`,
+          "https://manteca.test/wallet/v1/onboarding-actions/define-personal-data",
+        ]);
+        await expect(redis.get("manteca:wallet:456")).resolves.toBe(saved);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("asks manteca for the link when the saved one can't be read", async () => {
+        const error = new Error("redis down");
+        vi.spyOn(redis, "get").mockRejectedValueOnce(error);
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "manteca-wallet-cache"],
+        });
+      });
+
+      it("gives the link back when it can't be saved", async () => {
+        const error = new Error("redis down");
+        vi.spyOn(redis, "set").mockRejectedValueOnce(error);
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "manteca-wallet-cache"],
+        });
+      });
+
+      it("saves nothing after a link that was not ready", async () => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(
+            mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "LIVENESS_URL_NOT_READY" })),
+          );
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("not ready");
+        await expect(redis.exists("manteca:wallet:456")).resolves.toBe(0);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("answers pending without a link once the liveness is done", async () => {
+        await redis.set("manteca:wallet:456", url, "EX", 300);
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          mockFetchResponse({
+            ...wallet,
+            onboarding: {
+              BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "COMPLETED" },
+              EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+            },
+          }),
+        );
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("saves nothing after a failed request", async () => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+        await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
+        await expect(redis.exists("manteca:wallet:456")).resolves.toBe(0);
+      });
+
+      it("sends the address and nationality, then returns the liveness link", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }))
+          .mockResolvedValueOnce({
+            ok: true,
+            status: 204,
+            arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+          } as Response)
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+        const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(brazilian);
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+
+        expect(getAccount).toHaveBeenCalledExactlyOnceWith(credentialId, "manteca");
+        expect(fetchSpy.mock.calls[1]?.[0]).toBe(
+          "https://manteca.test/wallet/v1/onboarding-actions/define-personal-data",
+        );
+        expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+          userAnyId: account.slice(2),
+          personalData: {
+            nationality: "Brasil",
+            address: {
+              street: "Rua Exemplo",
+              numeration: "100",
+              postalCode: "01000000",
+              locality: "São Paulo",
+              province: "SP",
+              floor: "",
+              apartment: "apto 12",
+            },
+          },
+        });
+        expect(fetchSpy.mock.calls[2]?.[0]).toBe(
+          "https://manteca.test/wallet/v1/onboarding-actions/perform-external-liveness",
+        );
+        expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({ userAnyId: account.slice(2) });
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("sends a street without number as without number", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing, externalId: undefined }))
+          .mockResolvedValueOnce(mockFetchResponse({}))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...brazilian,
+          attributes: {
+            ...brazilian.attributes,
+            "address-street-1": "Rua Sete de Setembro",
+            "address-street-2": null,
+            "address-subdivision": "SP",
+          },
+        });
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+
+        expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+          userAnyId: "456",
+          personalData: {
+            nationality: "Brasil",
+            address: {
+              street: "Rua Sete de Setembro",
+              numeration: "S/N",
+              postalCode: "01000000",
+              locality: "São Paulo",
+              province: "SP",
+              floor: "",
+              apartment: "",
+            },
+          },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["Rua Exemplo, 100 - apto 12", null, "Rua Exemplo", "100", "apto 12"],
+        ["Rua Exemplo, nº 100", "bloco B", "Rua Exemplo", "100", "bloco B"],
+        ["Av. Paulista, 1000 - Bela Vista", null, "Av. Paulista", "1000", "Bela Vista"],
+        ["Rua Exemplo, 100, Bloco B", "apto 3", "Rua Exemplo", "100", "Bloco B, apto 3"],
+        ["Rua 7", null, "Rua 7", "S/N", ""],
+        ["Rua Exemplo, sem número", null, "Rua Exemplo, sem número", "S/N", ""],
+        ["Rua 7 de Setembro, 1.234", null, "Rua 7 de Setembro", "1234", ""],
+        ["Rua L, 10.000 - fundos", null, "Rua L", "10000", "fundos"],
+        ["Rua Exemplo, 100/302", null, "Rua Exemplo, 100/302", "S/N", ""],
+        ["Rua Exemplo, 100.5", null, "Rua Exemplo, 100.5", "S/N", ""],
+        ["Rua Exemplo, 1234.567", null, "Rua Exemplo, 1234.567", "S/N", ""],
+        ["Rua Exemplo, .5", null, "Rua Exemplo, .5", "S/N", ""],
+        ["Rua Exemplo, 12b", null, "Rua Exemplo", "12b", ""],
+        ["Rua Exemplo, 1.234a", null, "Rua Exemplo, 1.234a", "S/N", ""],
+        ["Rua Exemplo, 100.", null, "Rua Exemplo", "100", ""],
+        ["Rua Exemplo, 100. Apto 3", null, "Rua Exemplo", "100", "Apto 3"],
+      ])("splits %s", async (line, complement, street, numeration, apartment) => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }))
+          .mockResolvedValueOnce(mockFetchResponse({}))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...brazilian,
+          attributes: { ...brazilian.attributes, "address-street-1": line, "address-street-2": complement },
+        });
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+
+        expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
+          personalData: { address: { street, numeration, apartment } },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("keeps going when manteca already has the personal data", async () => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }))
+          .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "USER_IS_ACTIVE" })))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(brazilian);
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a rejected request", mockFetchError(400, JSON.stringify({ status: 400, internalStatus: "INVALID_PARAMS" }))],
+        ["a non-json error", mockFetchError(500, "internal")],
+      ])("fails on %s while sending the personal data", async (_, response) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }))
+          .mockResolvedValueOnce(response);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(brazilian);
+
+        await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
+      });
+
+      it("fails without a persona account", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: missing }));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+
+        await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("no persona account");
+      });
+
+      it("returns a new liveness link once the personal data is in", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+        const getAccount = vi.spyOn(persona, "getAccount");
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each(["LIVENESS_URL_NOT_READY", "LIVENESS_RESTART_FAILED"])(
+        "answers not ready when manteca answers %s",
+        async (internalStatus) => {
+          vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+            .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus })));
+
+          await expect(manteca.onboarding(account, credentialId)).resolves.toBe("not ready");
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
+
+      it("reports a user manteca refuses the liveness to", async () => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "USER_STATUS" })));
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("not ready");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
+      });
+
+      it("returns a new liveness link while the last one is in progress", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            mockFetchResponse({
+              ...wallet,
+              onboarding: { ...defined, EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "IN_PROGRESS" } },
+            }),
+          )
+          .mockResolvedValueOnce(mockFetchResponse({ url }));
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toStrictEqual({ url });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("sends the personal data again when it failed after the liveness", async () => {
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            mockFetchResponse({
+              ...wallet,
+              onboarding: {
+                BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status: "FAILED" },
+                EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+              },
+            }),
+          )
+          .mockResolvedValueOnce(mockFetchResponse({}));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(brazilian);
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca personal data failed"), {
+          level: "warning",
+        });
+        expect(fetchSpy.mock.calls[1]?.[0]).toBe(
+          "https://manteca.test/wallet/v1/onboarding-actions/define-personal-data",
+        );
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        [
+          "another conflict",
+          mockFetchError(409, JSON.stringify({ status: 409, internalStatus: "LIVENESS_METHOD_LOCKED" })),
+        ],
+        ["a non-json error", mockFetchError(500, "internal")],
+      ])("fails on %s while asking for the liveness link", async (_, response) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(mockFetchResponse({ ...wallet, onboarding: defined }))
+          .mockResolvedValueOnce(response);
+
+        await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
+      });
+
+      it.each(["IN_PROGRESS", "COMPLETED"])("waits once the liveness is done and the data is %s", async (status) => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          mockFetchResponse({
+            ...wallet,
+            onboarding: {
+              BASIC_PERSONAL_DATA_DEFINITION_VA: { required: false, status },
+              EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "COMPLETED" },
+            },
+          }),
+        );
+
+        await expect(manteca.onboarding(account, credentialId)).resolves.toBe("pending");
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+
+    it("sends the address of a new brazilian user", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchResponse({ user: { ...mockOnboardingUser, exchange: "BRAZIL" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/front" }))
+        .mockResolvedValueOnce(mockFetchResponse({ url: "https://presigned.url/back" }))
+        .mockResolvedValueOnce(mockFetchResponse({}));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+        ...mockPersonaAccount,
+        attributes: {
+          ...mockPersonaAccount.attributes,
+          "country-code": "BR",
+          "address-street-1": "Av. Paulista, 1000",
+          "address-subdivision": "SP",
+          "address-postal-code": "01310-100",
+          "address-city": "São Paulo",
+        },
+      });
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      const body = JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string) as { personalData: { address: unknown } };
+      expect(body.personalData.address).toStrictEqual({
+        street: "Av. Paulista",
+        numeration: "1000",
+        postalCode: "01310100",
+        locality: "São Paulo",
+        province: "SP",
+        floor: "",
+        apartment: "",
+      });
     });
 
     it("handles female sex mapping", async () => {
