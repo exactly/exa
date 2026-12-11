@@ -48,10 +48,12 @@ import {
   formatUnits,
   getAddress,
   http,
+  HttpRequestError,
   isAddressEqual,
   multicall3Abi,
   parseAbi,
   sha256,
+  TimeoutError,
   zeroAddress,
   type Address,
 } from "viem";
@@ -713,23 +715,42 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
       const at = Date.now();
       const url = alchemyURLs[id];
       try {
-        if (url) {
-          const [tokens, native] = await Promise.all([
-            rpc(url, "alchemy_getTokenBalances", [account, "erc20"], signal),
-            rpc(url, "eth_getBalance", [account, "latest"], signal),
-          ]);
-          if (tokens && typeof native === "string" && (typeof tokens === "string" || !tokens.pageKey)) {
-            const held: Holding[] = [];
-            const balance = BigInt(native);
-            if (balance > 0n) held.push({ address: zeroAddress, amount: balance });
-            if (typeof tokens !== "string") {
-              for (const { contractAddress, tokenBalance } of tokens.tokenBalances) {
-                if (!tokenBalance) continue;
-                const amount = BigInt(tokenBalance);
-                if (amount > 0n) held.push({ address: contractAddress, amount });
+        if (url && !unsupported.has(id)) {
+          try {
+            const [first, native] = await Promise.all([
+              rpc(url, "alchemy_getTokenBalances", [account, "erc20"], signal),
+              rpc(url, "eth_getBalance", [account, "latest"], signal),
+            ]);
+            if (first === unsupportedMethod) unsupported.add(id);
+            else if (first && typeof native === "string") {
+              const held: Holding[] = [];
+              const balance = BigInt(native);
+              if (balance > 0n) held.push({ address: zeroAddress, amount: balance });
+              const listed = (tokensByChain[id] ?? []).filter(({ address }) => address !== zeroAddress);
+              for (const page of typeof first !== "string" && first.pageKey
+                ? await Promise.all(
+                    Array.from({ length: Math.ceil(listed.length / 100) }, (_, chunk) =>
+                      rpc(
+                        url,
+                        "alchemy_getTokenBalances",
+                        [account, listed.slice(chunk * 100, chunk * 100 + 100).map(({ address }) => address)],
+                        signal,
+                      ),
+                    ),
+                  )
+                : [first]) {
+                if (!page || page === unsupportedMethod) throw new Error("missing token balances");
+                if (typeof page === "string") continue;
+                for (const { contractAddress, tokenBalance } of page.tokenBalances) {
+                  if (!tokenBalance) continue;
+                  const amount = BigInt(tokenBalance);
+                  if (amount > 0n) held.push({ address: contractAddress, amount });
+                }
               }
+              return [id, held, at] as const;
             }
-            return [id, held, at] as const;
+          } catch (error) {
+            if (id !== chain.id) throw error;
           }
         }
         const listed = tokensByChain[id] ?? [];
@@ -737,7 +758,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
         const client = createPublicClient({
           transport: fallback(
             rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 5000, fetchOptions: { signal } })),
-            { retryCount: 3, retryDelay: 300 },
+            { retryCount: 1, retryDelay: 300 },
           ),
         });
         return await Promise.all(
@@ -766,7 +787,6 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
       } catch (error) {
         if (id === chain.id) throw error;
         failures.push({ active: AppState.currentState === "active", error, id });
-        return [id, [], at] as const;
       }
     }),
   );
@@ -834,15 +854,47 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
 }
 
 async function rpc(url: string, method: string, params: unknown[], signal: AbortSignal) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal,
-  });
-  if (!response.ok) return;
-  return parse(Balances, await response.json()).result;
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  const timeout = setTimeout(
+    () => controller.abort(new TimeoutError({ body: { method }, url: url.slice(0, url.lastIndexOf("/")) })),
+    15_000,
+  );
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: controller.signal,
+    });
+    if (response.status === 400) {
+      const body = safeParse(
+        object({ error: nullish(object({ code: number(), message: string() })) }),
+        await response.json().catch(() => undefined),
+      );
+      const error = body.success ? body.output.error : undefined;
+      return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
+    }
+    if (!response.ok) {
+      throw new HttpRequestError({
+        url: url.slice(0, url.lastIndexOf("/")),
+        status: response.status,
+        body: { method },
+      });
+    }
+    return parse(Balances, await response.json()).result;
+  } catch (error) {
+    throw controller.signal.aborted && !signal.aborted ? controller.signal.reason : error;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abort);
+  }
 }
+
+const unsupportedMethod = Symbol("unsupported method");
+const unsupported = new Set<number>();
 
 const alchemyURLs = Object.fromEntries(
   [...alchemyChains.values()].map(({ id, rpcUrls }) => [id, `${rpcUrls.alchemy.http[0]}/${alchemyAPIKey}`]),
