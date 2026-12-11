@@ -175,7 +175,7 @@ export default function AssetSelection() {
       ),
     [chains, reached],
   );
-  const { unsupported: gated } = useDestinations(receiver, remote);
+  const { unsupported: gated, isLoading: checking } = useDestinations(receiver, remote);
   const targets = useMemo(() => new Set([...reached].filter((id) => !gated.includes(id))), [gated, reached]);
 
   const compatible = useCallback(
@@ -626,6 +626,7 @@ export default function AssetSelection() {
                     />
                   );
                 })}
+                {checking && !isTokensPending && !isTokensError && <Skeleton width="100%" height={40} />}
               </YStack>
             )}
           </YStack>
