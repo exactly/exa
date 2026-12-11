@@ -100,24 +100,21 @@ describe("alchemy", () => {
     expect(fetch).toHaveBeenCalledTimes(7);
   });
 
-  it("lists and finds the active webhook for the compiled network", async () => {
+  it("lists webhooks", async () => {
     const hooks = [
       webhook("inactive", chain.alchemyNetwork, false),
       webhook("other", "ETH_MAINNET"),
       webhook("unknown", "BNB_TESTNET"),
       { ...webhook("mined"), webhook_type: "MINED_TRANSACTION" },
-      { ...webhook("graphql"), webhook_type: "GRAPHQL" as const },
+      { ...webhook("graphql"), name: "block:31337", webhook_type: "GRAPHQL" as const },
       webhook("activity"),
     ];
     vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(Response.json({ data: hooks })));
     const alchemy = createAlchemy("key");
 
     await expect(alchemy.getWebhooks()).resolves.toStrictEqual(hooks);
-    await expect(alchemy.findWebhook(({ webhook_type }) => webhook_type === "ADDRESS_ACTIVITY")).resolves.toStrictEqual(
-      webhook("activity"),
-    );
 
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenNthCalledWith(1, "https://dashboard.alchemy.com/api/team-webhooks", {
       headers: { "Content-Type": "application/json", "X-Alchemy-Token": "key" },
     });
@@ -163,6 +160,21 @@ describe("alchemy", () => {
         webhook_url: "https://example.com/activity",
       },
     ]);
+  });
+
+  it("deletes webhooks", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+    const alchemy = createAlchemy("key");
+
+    await alchemy.deleteWebhook("stale");
+    await expect(alchemy.deleteWebhook("stale")).rejects.toStrictEqual(new ServiceError("Alchemy", 503, "unavailable"));
+
+    expect(fetch).toHaveBeenNthCalledWith(1, "https://dashboard.alchemy.com/api/delete-webhook?webhook_id=stale", {
+      headers: { "Content-Type": "application/json", "X-Alchemy-Token": "key" },
+      method: "DELETE",
+    });
   });
 
   it("lists paginated webhook addresses", async () => {

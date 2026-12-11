@@ -1,4 +1,4 @@
-import { createWebhook, findWebhook, headerValidator } from "../mocks/alchemy";
+import { createWebhook, deleteWebhook, getWebhooks, headerValidator } from "../mocks/alchemy";
 import "../mocks/auth";
 import sendPushNotificationMock from "../mocks/onesignal";
 import * as segment from "../mocks/segment";
@@ -114,7 +114,7 @@ import createBlockHook from "../../hooks/block";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import authenticate from "../../middleware/auth";
-import createAlchemy from "../../utils/alchemy";
+import createAlchemy, { blockName } from "../../utils/alchemy";
 import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
 import createOnesignal from "../../utils/onesignal";
@@ -167,7 +167,6 @@ const defaults = {
   redis,
   segment: createSegment("segment"),
 };
-vi.mocked(findWebhook).mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined -- create path
 const blockHook = createBlockHook(defaults);
 const appClient = testClient(blockHook.app);
 
@@ -179,81 +178,173 @@ beforeAll(async () => {
 afterAll(() => Promise.all([checks.close(), results.close(), pay.close()]));
 
 describe("initialization", () => {
-  const existing: NonNullable<Awaited<ReturnType<typeof findWebhook>>> = {
+  const existing: Awaited<ReturnType<typeof getWebhooks>>[number] = {
     id: "existing",
     is_active: true,
+    name: blockName,
     network: "ANVIL",
     signing_key: "existing-signing-key",
     webhook_type: "GRAPHQL",
-    webhook_url: "http://localhost:8081/hooks/block",
+    webhook_url: `${appOrigin}/hooks/block`,
   };
 
-  it("starts with a discovered key when reconciliation fails", async () => {
+  it("rolls back a partial subscription behind the previous webhook", async () => {
     const error = new Error("creation failed");
-    vi.mocked(findWebhook).mockResolvedValueOnce(existing);
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      {
+        ...existing,
+        webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update("previous").digest("hex")}`,
+      },
+    ]);
     vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    vi.mocked(deleteWebhook).mockClear();
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
     expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
-    expect(captureException).toHaveBeenCalledWith(error, { level: "warning" });
+    expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
+    expect(deleteWebhook.mock.calls).toStrictEqual([["mock-webhook-id"]]);
   });
 
-  it("keeps both keys when the old webhook deletion fails", async () => {
-    vi.mocked(findWebhook).mockResolvedValueOnce(existing);
-    const { fetch } = globalThis;
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
-      (input instanceof Request ? input.url : String(input)).startsWith(
-        "https://dashboard.alchemy.com/api/delete-webhook",
-      )
-        ? Promise.resolve(new Response("unavailable", { status: 503 }))
-        : fetch(input, init),
-    );
+  it("warns when a rollback deletion fails", async () => {
+    const error = new Error("creation failed");
+    const unavailable = new ServiceError("Alchemy", 503, "unavailable");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
+    vi.mocked(createWebhook).mockRejectedValueOnce(error);
+    vi.mocked(deleteWebhook).mockRejectedValueOnce(unavailable);
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(createWebhook).toHaveBeenCalledOnce();
-    expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key, "mock-signing-key"]));
-    expect(captureException).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "Alchemy503", message: "unavailable", status: 503 }),
-      { level: "warning" },
-    );
+    expect(captureException).toHaveBeenCalledWith(unavailable, { level: "warning" });
+    expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
   });
 
-  it("keeps a webhook whose url carries its query hash", async () => {
-    await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
-    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+  it("keeps every key when an old webhook deletion fails", async () => {
+    const unavailable = new ServiceError("Alchemy", 503, "unavailable");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([existing]);
     vi.mocked(createWebhook).mockClear();
-    vi.mocked(findWebhook).mockResolvedValueOnce({ ...existing, webhook_url: options.webhook_url });
+    for (const key of ["proposals-key", "withdrawals-key"]) {
+      vi.mocked(createWebhook).mockImplementationOnce(({ webhook_type, webhook_url }) =>
+        Promise.resolve({ ...existing, id: key, signing_key: key, webhook_type, webhook_url }),
+      );
+    }
+    vi.mocked(deleteWebhook).mockRejectedValueOnce(unavailable);
     const currentHook = createBlockHook(defaults);
 
     await expect(currentHook.ready).resolves.toBeDefined();
-    expect(options.webhook_url).toBe(
-      `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+    expect(createWebhook).toHaveBeenCalledTimes(2);
+    expect(headerValidator).toHaveBeenLastCalledWith(
+      new Set([existing.signing_key, "proposals-key", "withdrawals-key"]),
     );
-    const { plugins, managers } = await factoryEmitters();
-    expect(options.graphql_query.query).toContain(
-      `addresses: ${JSON.stringify(
-        [...new Set([exaPluginAddress, proposalManagerAddress, marketUSDCAddress, ...plugins, ...managers])].toSorted(),
-      )}`,
-    );
-    expect(options.graphql_query.query).toContain(`"${withdrawTopic}" # Withdraw`);
-    expect(options.graphql_query.query).toMatch(/transaction \{\s+hash\s+\}/);
-    expect(createWebhook).not.toHaveBeenCalled();
-    expect(headerValidator).toHaveBeenLastCalledWith(new Set([existing.signing_key]));
-    const predicate = vi.mocked(findWebhook).mock.lastCall?.[0];
-    expect(
-      [
-        { ...existing, webhook_url: `${appOrigin}/hooks/block` },
-        { ...existing, webhook_url: options.webhook_url },
-        { ...existing, webhook_url: `${appOrigin}/hooks/blocks` },
-        { ...existing, webhook_type: "ADDRESS_ACTIVITY" as const, webhook_url: options.webhook_url },
-      ].map((webhook) => predicate?.(webhook)),
-    ).toStrictEqual([true, true, false, false]);
+    expect(captureException).toHaveBeenCalledWith(unavailable, { level: "warning" });
   });
 
-  it("watches a plugin whose proposal manager read reverts", async () => {
+  it("fails without a named block webhook", async () => {
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      { ...existing, name: undefined },
+      { ...existing, name: "activity:31337" },
+    ]);
+    vi.mocked(createWebhook).mockClear();
+    const currentHook = createBlockHook({ ...defaults, blockKey: "block-key" });
+
+    await expect(currentHook.ready).rejects.toThrow("missing block webhook");
+    expect(createWebhook).not.toHaveBeenCalled();
+  });
+
+  it("creates subscriptions at the url of the named webhook", async () => {
+    vi.mocked(getWebhooks).mockResolvedValueOnce([{ ...existing, webhook_url: "https://moved.test/block" }]);
+    vi.mocked(createWebhook).mockClear();
+    vi.mocked(deleteWebhook).mockClear();
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).resolves.toBeDefined();
+    expect(createWebhook.mock.calls.map(([{ name, webhook_url }]) => [name, webhook_url.split("?")[0]])).toStrictEqual([
+      [blockName, "https://moved.test/block"],
+      [blockName, "https://moved.test/block"],
+    ]);
+    expect(deleteWebhook.mock.calls).toStrictEqual([[existing.id]]);
+  });
+
+  it.each([0, 1])("fails and keeps subscription %i when its counterpart cannot be created", async (index) => {
+    vi.mocked(createWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+    const kept = vi.mocked(createWebhook).mock.calls[index]?.[0].webhook_url;
+    if (!kept) throw new Error("missing webhook");
+    const error = new Error("creation failed");
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      { ...existing, id: "kept", signing_key: "kept-key", webhook_url: kept },
+    ]);
+    vi.mocked(createWebhook).mockClear().mockRejectedValueOnce(error);
+    vi.mocked(deleteWebhook).mockClear();
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).rejects.toBe(error);
+    expect(createWebhook).toHaveBeenCalledOnce();
+    expect(createWebhook).not.toHaveBeenCalledWith(expect.objectContaining({ webhook_url: kept }));
+    expect(deleteWebhook).not.toHaveBeenCalled();
+    expect(headerValidator).toHaveBeenLastCalledWith(new Set(["kept-key"]));
+  });
+
+  it("subscribes proposals from any address and withdrawals from the usdc market", async () => {
+    vi.mocked(createWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+
+    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([options]) => {
+      if (!("graphql_query" in options)) throw new Error("missing query");
+      expect(options).toStrictEqual({
+        name: blockName,
+        webhook_type: "GRAPHQL",
+        webhook_url: `${appOrigin}/hooks/block?query=${createHash("sha256").update(options.graphql_query.query).digest("hex")}`,
+        graphql_query: { skip_empty_messages: true, query: options.graphql_query.query },
+      });
+      expect(options.graphql_query.query).toMatch(/transaction \{\s+hash\s+\}/);
+      return options.graphql_query.query;
+    });
+    expect(proposals).toContain("addresses: []");
+    expect(proposals).toContain('"0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7" # Proposed\n');
+    expect(proposals).toContain(
+      '"0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)',
+    );
+    expect(proposals).not.toContain(withdrawTopic);
+    expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDCAddress])}`);
+    expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
+    expect(withdrawals).not.toContain("# Proposed");
+  });
+
+  it("keeps named webhooks whose urls carry their query hashes and retires the others", async () => {
+    vi.mocked(createWebhook).mockClear();
+    await createBlockHook(defaults).ready;
+    const [proposals, withdrawals] = vi.mocked(createWebhook).mock.calls.map(([{ webhook_url }]) => webhook_url);
+    if (!proposals || !withdrawals) throw new Error("missing webhooks");
+    vi.mocked(createWebhook).mockClear();
+    vi.mocked(deleteWebhook).mockClear();
+    vi.mocked(getWebhooks).mockResolvedValueOnce([
+      { ...existing, id: "stale", signing_key: "stale-key", webhook_url: `${appOrigin}/hooks/block` },
+      { ...existing, id: "proposals", signing_key: "proposals-key", webhook_url: proposals },
+      {
+        ...existing,
+        id: "duplicate",
+        signing_key: "duplicate-key",
+        webhook_url: proposals.replace(appOrigin, "https://moved.test"),
+      },
+      { ...existing, id: "withdrawals", signing_key: "withdrawals-key", webhook_url: withdrawals },
+      { ...existing, id: "unnamed", signing_key: "unnamed-key", name: undefined },
+      { ...existing, id: "other", signing_key: "other-key", name: "block:10" },
+      { ...existing, id: "activity", signing_key: "activity-key", webhook_type: "ADDRESS_ACTIVITY" as const },
+      { ...existing, id: "inactive", signing_key: "inactive-key", is_active: false },
+      { ...existing, id: "network", signing_key: "network-key", network: "OPT_MAINNET" },
+    ]);
+    const currentHook = createBlockHook(defaults);
+
+    await expect(currentHook.ready).resolves.toBeDefined();
+    expect(createWebhook).not.toHaveBeenCalled();
+    expect(deleteWebhook.mock.calls).toStrictEqual([["stale"], ["duplicate"]]);
+    expect(headerValidator).toHaveBeenLastCalledWith(
+      new Set(["stale-key", "proposals-key", "duplicate-key", "withdrawals-key"]),
+    );
+  });
+
+  it("trusts a plugin whose proposal manager read reverts", async () => {
     const { plugins } = await factoryEmitters();
     const { readContract } = publicClient;
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
@@ -261,18 +352,13 @@ describe("initialization", () => {
         ? Promise.reject(new ExecutionRevertedError())
         : readContract(parameters),
     );
-    await createBlockHook(defaults).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
-    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+    const currentHook = createBlockHook(defaults);
+    await currentHook.ready;
 
-    expect(options.graphql_query.query).toContain(
-      `addresses: ${JSON.stringify(
-        [...new Set([exaPluginAddress, proposalManagerAddress, marketUSDCAddress, ...plugins])].toSorted(),
-      )}`,
-    );
+    expect(await trusted(currentHook, [...plugins, padHex("0xbad", { size: 20 })])).toStrictEqual(plugins);
   });
 
-  it("watches the legacy factories and plugins on optimism", async () => {
+  it("trusts the legacy factories and plugins on optimism", async () => {
     const bytecode = await anvilClient.getCode({ address: exaAccountFactoryAddress });
     if (!bytecode) throw new Error("missing factory");
     await anvilClient.setCode({
@@ -283,32 +369,19 @@ describe("initialization", () => {
       ) as Hex,
     });
     onTestFinished(() => anvilClient.setCode({ address: legacyFactory, bytecode: "0x" }));
-    await createBlockHook({ ...defaults, chainId: optimism.id }).ready;
-    const options = vi.mocked(createWebhook).mock.lastCall?.[0];
-    if (!options || !("graphql_query" in options)) throw new Error("missing webhook");
+    const currentHook = createBlockHook({ ...defaults, chainId: optimism.id });
+    await currentHook.ready;
 
-    const { plugins, managers } = await factoryEmitters();
-    expect(options.graphql_query.query).toContain(
-      `addresses: ${JSON.stringify(
-        [
-          ...new Set([
-            exaPluginAddress,
-            proposalManagerAddress,
-            marketUSDCAddress,
-            legacyFactoryPlugin,
-            ...legacyPlugins,
-            ...plugins,
-            ...managers,
-          ]),
-        ].toSorted(),
-      )}`,
-    );
+    expect(await trusted(currentHook, [legacyFactoryPlugin, ...legacyPlugins])).toStrictEqual([
+      legacyFactoryPlugin,
+      ...legacyPlugins,
+    ]);
   });
 
-  it("fails without a signing key when initialization fails", async () => {
-    const error = new Error("discovery failed");
-    vi.mocked(findWebhook).mockRejectedValueOnce(error);
-    const currentHook = createBlockHook(defaults);
+  it("fails when listing webhooks fails", async () => {
+    const error = new Error("listing failed");
+    vi.mocked(getWebhooks).mockRejectedValueOnce(error);
+    const currentHook = createBlockHook({ ...defaults, blockKey: "block-key" });
 
     await expect(currentHook.ready).rejects.toBe(error);
   });
@@ -3011,6 +3084,7 @@ describe("legacy withdraw", () => {
     const response = await appClient.index.$post(legacyPayload(1_500_000n, withdrawAccount, zeroAddress));
 
     expect(response.status).toBe(200);
+    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(
       zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(withdrawAccount)),
     ).toStrictEqual([]);
@@ -10371,6 +10445,30 @@ function expectNotExecuted(
     ...attributes,
     "pay.outcome": outcome,
   });
+}
+
+async function trusted(hook: ReturnType<typeof createBlockHook>, emitters: readonly Address[]) {
+  const setAttribute = spySetAttribute();
+  const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
+  const logs = emitters.map((emitter) => ({ emitter, account: privateKeyToAccount(generatePrivateKey()).address }));
+  const payload = blockPayloadWith(
+    logs.map(({ emitter, account }) => ({
+      topics: encodeEventTopics({
+        abi: [proposed],
+        args: { account, nonce: 0n, market: marketUSDCAddress },
+      }) as [Hex, ...Hex[]],
+      data: encodeAbiParameters(
+        proposed.inputs.filter(({ indexed }) => !indexed),
+        [ProposalType.Withdraw, 1n, encodeAbiParameters([{ type: "address" }], [account]), 1n],
+      ),
+      account: { address: emitter },
+    })),
+  );
+  payload.json.event.data.block.number = Number(await publicClient.getBlockNumber({ cacheTime: 0 }));
+  const response = await testClient(hook.app).index.$post(payload);
+  expect(response.status).toBe(200);
+  const unknown = setAttribute.mock.calls.find(([key]) => key === "exa.unknown")?.[1] as undefined | unknown[];
+  return logs.filter(({ account }) => unknown?.includes(account)).map(({ emitter }) => emitter);
 }
 
 function spySetAttribute() {

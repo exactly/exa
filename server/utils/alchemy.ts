@@ -15,7 +15,7 @@ export default function alchemy(key: string) {
   return {
     addWebhookAddresses,
     createWebhook,
-    findWebhook,
+    deleteWebhook,
     getWebhookAddresses,
     getWebhooks,
     headers,
@@ -33,16 +33,11 @@ export default function alchemy(key: string) {
     );
   }
 
-  async function findWebhook(predicate: (webhook: Webhook) => unknown) {
-    const webhooks = await getWebhooks();
-    return webhooks.find((hook) => hook.is_active && hook.network === chain.alchemyNetwork && predicate(hook));
-  }
-
   async function createWebhook(
     options: (
       | { addresses: string[]; webhook_type: "ADDRESS_ACTIVITY" }
       | { graphql_query: { query: string; skip_empty_messages: true }; webhook_type: "GRAPHQL" }
-    ) & { network?: string; webhook_url: string },
+    ) & { name?: string; network?: string; webhook_url: string },
   ) {
     const create = await fetch("https://dashboard.alchemy.com/api/create-webhook", {
       headers,
@@ -51,6 +46,14 @@ export default function alchemy(key: string) {
     });
     if (!create.ok) throw new ServiceError("Alchemy", create.status, await create.text());
     return parse(WebhookResponse, await create.json()).data;
+  }
+
+  async function deleteWebhook(id: string) {
+    const response = await fetch(`https://dashboard.alchemy.com/api/delete-webhook?webhook_id=${id}`, {
+      headers,
+      method: "DELETE",
+    });
+    if (!response.ok) throw new ServiceError("Alchemy", response.status, await response.text());
   }
 
   async function addWebhookAddresses(id: string, addresses: Address[]) {
@@ -107,9 +110,11 @@ export function activityChain(network: string) {
 }
 
 export const activityUrl = `${appOrigin}/hooks/activity`;
+export const blockName = `block:${chain.id}`;
 
 const Webhook = object({
   id: string(),
+  name: optional(string()),
   network: string(),
   webhook_type: string(),
   webhook_url: string(),

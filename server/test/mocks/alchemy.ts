@@ -4,6 +4,8 @@ import { vi } from "vitest";
 
 import chain from "@exactly/common/generated/chain";
 
+import appOrigin from "../../utils/appOrigin";
+
 import type * as alchemy from "../../utils/alchemy";
 
 const {
@@ -11,7 +13,7 @@ const {
   addWebhookAddresses,
   createAlchemy,
   createWebhook,
-  findWebhook,
+  deleteWebhook,
   getWebhookAddresses,
   getWebhooks,
   headerValidator,
@@ -20,8 +22,8 @@ const {
   activityChain: vi.fn<typeof alchemy.activityChain>(),
   addWebhookAddresses: vi.fn<ReturnType<typeof alchemy.default>["addWebhookAddresses"]>().mockResolvedValue(),
   createAlchemy: vi.fn<(key: string) => void>(),
-  findWebhook: vi.fn<ReturnType<typeof alchemy.default>["findWebhook"]>().mockResolvedValue(undefined), // eslint-disable-line unicorn/no-useless-undefined -- no hooks
   createWebhook: vi.fn<ReturnType<typeof alchemy.default>["createWebhook"]>(),
+  deleteWebhook: vi.fn<ReturnType<typeof alchemy.default>["deleteWebhook"]>().mockResolvedValue(),
   getWebhookAddresses: vi.fn<ReturnType<typeof alchemy.default>["getWebhookAddresses"]>().mockResolvedValue({
     data: [],
     pagination: { cursors: {}, total_count: 0 },
@@ -33,8 +35,8 @@ const {
 
 vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
   const original = await importOriginal();
-  getWebhooks.mockResolvedValue(
-    ["ANVIL", "ANVIL2", "BNB_MAINNET", "ETH_MAINNET", "OPT_MAINNET"].map((network) => ({
+  getWebhooks.mockResolvedValue([
+    ...["ANVIL", "ANVIL2", "BNB_MAINNET", "ETH_MAINNET", "OPT_MAINNET"].map((network) => ({
       id: network === "ANVIL" ? "activity" : network,
       is_active: true,
       network,
@@ -42,11 +44,21 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
       webhook_type: "ADDRESS_ACTIVITY",
       webhook_url: original.activityUrl,
     })),
-  );
-  createWebhook.mockImplementation(({ network, webhook_type, webhook_url }) =>
+    {
+      id: "block",
+      is_active: true,
+      name: original.blockName,
+      network: chain.alchemyNetwork,
+      signing_key: "block",
+      webhook_type: "GRAPHQL",
+      webhook_url: `${appOrigin}/hooks/block`,
+    },
+  ]);
+  createWebhook.mockImplementation(({ name, network, webhook_type, webhook_url }) =>
     Promise.resolve({
       id: "mock-webhook-id",
       is_active: true,
+      name,
       network: network ?? chain.alchemyNetwork,
       signing_key: "mock-signing-key",
       webhook_type,
@@ -75,7 +87,7 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
         ...original.default(key),
         addWebhookAddresses,
         createWebhook,
-        findWebhook,
+        deleteWebhook,
         getWebhookAddresses,
         getWebhooks,
         setWebhookActive,
@@ -95,7 +107,7 @@ export {
   addWebhookAddresses,
   createAlchemy,
   createWebhook,
-  findWebhook,
+  deleteWebhook,
   getWebhookAddresses,
   getWebhooks,
   headerValidator,

@@ -602,7 +602,7 @@ function api() {
   return {
     addWebhookAddresses: vi.fn<ReturnType<typeof createAlchemy>["addWebhookAddresses"]>().mockResolvedValue(),
     createWebhook: vi.fn<ReturnType<typeof createAlchemy>["createWebhook"]>(),
-    findWebhook: vi.fn<ReturnType<typeof createAlchemy>["findWebhook"]>().mockResolvedValue(undefined), // eslint-disable-line unicorn/no-useless-undefined -- unused client method
+    deleteWebhook: vi.fn<ReturnType<typeof createAlchemy>["deleteWebhook"]>(),
     getWebhookAddresses: vi.fn<ReturnType<typeof createAlchemy>["getWebhookAddresses"]>().mockResolvedValue({
       data: [],
       pagination: { cursors: {}, total_count: 0 },
