@@ -54,7 +54,7 @@ export default define({
         "segment-write-key",
         "webhook-public-key",
       ],
-      shared: ["bridge-api-url", "persona-api-url", "sardine-api-url"],
+      shared: ["bridge-api-url", "persona-api-url", "redis-url", "sardine-api-url"],
     },
     chat: {
       env: { WHATSAPP_PHONE_NUMBER_ID: "whatsappPhoneNumberId" },
