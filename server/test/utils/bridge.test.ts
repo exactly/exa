@@ -730,8 +730,8 @@ describe("bridge utils", () => {
         });
       });
 
-      it("returns NOT_AVAILABLE when customer is offboarded", async () => {
-        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status: "offboarded" }));
+      it.each(["offboarded", "deposits_restricted"])("returns NOT_AVAILABLE when customer is %s", async (status) => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status }));
 
         const result = await bridge.getProvider({
           accountType: "consumer",

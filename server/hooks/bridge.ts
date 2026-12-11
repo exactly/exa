@@ -86,6 +86,7 @@ export default function hook({
               "active",
               "awaiting_questionnaire",
               "awaiting_ubo",
+              "deposits_restricted",
               "incomplete",
               "not_started",
               "offboarded",

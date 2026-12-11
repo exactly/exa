@@ -976,6 +976,7 @@ export default function bridge(key: string, url: string) {
     }
     if (bridgeUser) {
       switch (bridgeUser.status) {
+        case "deposits_restricted":
         case "offboarded":
           captureException(new Error("bridge user not available"), { contexts: { bridgeUser }, level: "warning" });
           return { status: "NOT_AVAILABLE" as const, onramp: { currencies: [] }, offramp: { currencies: [] } };
@@ -2013,6 +2014,7 @@ const customerStatuses = [
   "offboarded",
   "rejected",
   "paused",
+  "deposits_restricted",
   "active",
 ] as const;
 
