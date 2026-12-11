@@ -96,7 +96,7 @@ export default function networkOptions(account: Address | undefined, chainId: nu
     staleTime: 10_000,
     gcTime: Infinity,
     refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : false),
-    meta: { reportOnce: true },
+    meta: { events: ["activity"], reportOnce: true },
   });
 }
 

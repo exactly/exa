@@ -161,5 +161,5 @@ function invalidate(predicate: (query: Query) => boolean) {
   }
 }
 
-const kinds: readonly EventKind[] = ["kyc", "pay", "ramp"];
+const kinds: readonly EventKind[] = ["activity", "kyc", "pay", "ramp"];
 const authHash = hashKey(["auth"]);

@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
@@ -35,7 +35,6 @@ import useDeployments from "../../utils/useDeployments";
 import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDestinations from "../../utils/useDestinations";
 import useInsets from "../../utils/useInsets";
-import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
@@ -52,7 +51,6 @@ import View from "../shared/View";
 
 export default function AssetSelection() {
   const router = useRouter();
-  const focused = useIsFocused();
   const insets = useInsets();
   const {
     t,
@@ -139,7 +137,6 @@ export default function AssetSelection() {
     query: { enabled: !advanced && !!pending && !!address && !!firewall && firewall !== zeroAddress },
   });
   const waiting = !advanced && !!pending && fresh && !(firewall && firewall !== zeroAddress && allowed === false);
-  useMarkets({ refetchInterval: focused && waiting ? 3000 : undefined });
 
   const crossChainIds = useMemo(
     () => [
