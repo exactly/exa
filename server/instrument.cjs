@@ -91,6 +91,13 @@ const config = {
         }
       },
     },
+    {
+      name: "RequestBody",
+      processEvent: (event) => {
+        if (event.request && event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
+        return event;
+      },
+    },
     ...(development ? [consoleLoggingIntegration()] : []),
   ],
   beforeBreadcrumb: (breadcrumb) => {
@@ -99,6 +106,7 @@ const config = {
   },
   beforeSendSpan: (span) => {
     scrub(span.data);
+    if (span.description) span.description = clean(span.description);
     return span;
   },
   beforeSend: (event, hint) => {
@@ -206,8 +214,15 @@ function omitAbi(object) {
 /** @param {Record<string, unknown>} data */
 function scrub(data) {
   for (const [key, value] of Object.entries(data)) {
-    if (typeof value === "string") data[key] = value.replaceAll(/(email=)[^&#]*/g, "$1[Filtered]");
+    if (typeof value === "string") data[key] = clean(value);
   }
+}
+
+/** @param {string} value */
+function clean(value) {
+  return value
+    .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
+    .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
 }
 
 /**

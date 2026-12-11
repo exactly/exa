@@ -21,16 +21,19 @@ const mock = vi.hoisted(() => {
       checkCredit: (...parameters: Parameters<Manteca["checkCredit"]>) => current().checkCredit(...parameters),
       convertBalanceToUsdc: (...parameters: Parameters<Manteca["convertBalanceToUsdc"]>) =>
         current().convertBalanceToUsdc(...parameters),
+      createOfframp: (...parameters: Parameters<Manteca["createOfframp"]>) => current().createOfframp(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
       getDeposit: (...parameters: Parameters<Manteca["getDeposit"]>) => current().getDeposit(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
         current().getDepositDetails(...parameters),
+      getDestination: (...parameters: Parameters<Manteca["getDestination"]>) => current().getDestination(...parameters),
       getLimits: (...parameters: Parameters<Manteca["getLimits"]>) => current().getLimits(...parameters),
       getMinimum: (...parameters: Parameters<Manteca["getMinimum"]>) => current().getMinimum(...parameters),
       getOfframp: (...parameters: Parameters<Manteca["getOfframp"]>) => current().getOfframp(...parameters),
       getPayCountries: (...parameters: Parameters<Manteca["getPayCountries"]>) =>
         current().getPayCountries(...parameters),
+      getOfframps: (...parameters: Parameters<Manteca["getOfframps"]>) => current().getOfframps(...parameters),
       getPaymentLock: (...parameters: Parameters<Manteca["getPaymentLock"]>) => current().getPaymentLock(...parameters),
       getProvider: (...parameters: Parameters<Manteca["getProvider"]>) => current().getProvider(...parameters),
       getOrder: (...parameters: Parameters<Manteca["getOrder"]>) => current().getOrder(...parameters),

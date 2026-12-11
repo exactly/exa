@@ -69,7 +69,7 @@ import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, entityOf, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
+import { decodeNonceKey, entityOf, extend, pay, refundCurrencies, UnexpectedResponse } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -622,10 +622,18 @@ export default function hook({
     },
   );
 
-  async function bindOfframp({ account, data, manager, nonce, proposalType }: v.InferOutput<typeof Proposal>) {
+  async function bindOfframp({
+    account,
+    data,
+    manager,
+    nonce,
+    proposalType,
+    timestamp,
+  }: v.InferOutput<typeof Proposal>) {
     if (proposalType !== ProposalType.Withdraw && proposalType !== ProposalType.Redeem) return;
     const deposit = v.safeParse(Deposit, await redis.get(`deposit:${account}`));
     if (!deposit.success) return;
+    if (deposit.output.at !== undefined && timestamp <= deposit.output.at) return;
     const receiver = withdrawReceiver(data);
     if (!receiver || !isAddressEqual(deposit.output.address, receiver)) return;
     await redis.set(`offramp:${manager}:${account}:${nonce}`, JSON.stringify(deposit.output), "EX", 30 * 86_400, "NX");
@@ -827,7 +835,7 @@ export default function hook({
                       return await manteca.getOfframp(deposit.output.synthetic);
                     } catch (error: unknown) {
                       captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
-                      if (error instanceof v.ValiError) return null;
+                      if (error instanceof UnexpectedResponse) return null;
                       const delay = Math.min(5000 * 2 ** attempt, 60_000);
                       if (Date.now() + delay >= deadline) return "unavailable";
                       await setTimeout(delay);
@@ -1409,7 +1417,11 @@ const Proposal = v.pipe(
   }),
 );
 
-const Deposit = v.pipe(v.string(), v.parseJson(), v.object({ address: Address, synthetic: v.string() }));
+const Deposit = v.pipe(
+  v.string(),
+  v.parseJson(),
+  v.object({ address: Address, synthetic: v.string(), at: v.optional(v.number()) }),
+);
 const Withdraw = v.pipe(
   v.object({
     account: Address,
