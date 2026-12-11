@@ -1,5 +1,21 @@
 # @exactly/server
 
+## 0.17.0
+
+### Minor Changes
+
+- [#2465](https://github.com/exactly/exa/pull/2465) [`5cedf98`](https://github.com/exactly/exa/commit/5cedf98251b6b27895bdabe26a34e2fc49fa4e0c) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ add pay steps for missing documents
+
+- [#2462](https://github.com/exactly/exa/pull/2462) [`d3105d5`](https://github.com/exactly/exa/commit/d3105d511f3b8885147e0c285543b1dda7d2ffdf) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ add merchant category code to activity
+
+### Patch Changes
+
+- [#2461](https://github.com/exactly/exa/pull/2461) [`6d33316`](https://github.com/exactly/exa/commit/6d3331659c578634d3564d0c09d64c1fc80d4abb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 handle missing manteca fields
+
+- [#2459](https://github.com/exactly/exa/pull/2459) [`5588d9a`](https://github.com/exactly/exa/commit/5588d9ac26aa489b0970ef0dce69f1b40c59c3e1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🏗️ split block webhook by event
+
+- [#2468](https://github.com/exactly/exa/pull/2468) [`ddd9aaa`](https://github.com/exactly/exa/commit/ddd9aaa046a14bc150f9731a10eb7f08bd6f390d) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 route pending manteca documentation to support
+
 ## 0.16.0
 
 ### Minor Changes

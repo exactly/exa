@@ -1,5 +1,18 @@
 # @exactly/mobile
 
+## 1.2.80
+
+### Patch Changes
+
+- [#2462](https://github.com/exactly/exa/pull/2462) [`baa3b5d`](https://github.com/exactly/exa/commit/baa3b5dc007db55074c61f013db4a98abd40affb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade lucide icons
+
+- [#2462](https://github.com/exactly/exa/pull/2462) [`fd57332`](https://github.com/exactly/exa/commit/fd57332549210b3bb37871bcb83017f53bdeb129) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 💄 show merchant category icons
+
+- [#2469](https://github.com/exactly/exa/pull/2469) [`edf9811`](https://github.com/exactly/exa/commit/edf9811040d1b1407f7ef6fab13a7ad0acb0edd1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 treat page unload as kyc cancel
+
+- Updated dependencies [[`6d33316`](https://github.com/exactly/exa/commit/6d3331659c578634d3564d0c09d64c1fc80d4abb), [`5cedf98`](https://github.com/exactly/exa/commit/5cedf98251b6b27895bdabe26a34e2fc49fa4e0c), [`5588d9a`](https://github.com/exactly/exa/commit/5588d9ac26aa489b0970ef0dce69f1b40c59c3e1), [`ddd9aaa`](https://github.com/exactly/exa/commit/ddd9aaa046a14bc150f9731a10eb7f08bd6f390d), [`d3105d5`](https://github.com/exactly/exa/commit/d3105d511f3b8885147e0c285543b1dda7d2ffdf)]:
+  - @exactly/server@0.17.0
+
 ## 1.2.79
 
 ### Patch Changes
