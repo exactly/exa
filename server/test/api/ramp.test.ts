@@ -2778,6 +2778,27 @@ describe("ramp api", () => {
         ["brazil with an argentine id", "America/Sao_Paulo", basicAccount, true, [ar, br]],
         ["brazil with only a brazilian id", "America/Fortaleza", foreignAccount, false, [ar]],
         [
+          "argentina with a brazilian license carrying a cpf",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("529.982.247-25"),
+          true,
+          [ar],
+        ],
+        [
+          "brazil with a brazilian license carrying a cpf",
+          "America/Sao_Paulo",
+          licenseAccount("52998224725"),
+          false,
+          [ar],
+        ],
+        [
+          "argentina with a brazilian license without a cpf",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("529.982.247-26"),
+          false,
+          [],
+        ],
+        [
           "brazil without documents",
           "America/Sao_Paulo",
           {
@@ -3316,6 +3337,29 @@ describe("ramp api", () => {
           paymentDestination: "pix",
           against: "USDC",
           sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks in argentina with the cpf of a brazilian license as sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(licenseAccount("529.982.247-25"));
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(206);
+        await expect(response.json()).resolves.toStrictEqual({
+          recipient: "Ricardo Fort",
+          asset: "ARS",
+          price: "696.70000000",
+        });
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "529.982.247-25", name: "Jane", surname: "Doe" },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -5855,6 +5899,30 @@ const foreignAccount = {
     },
   },
 };
+
+function licenseAccount(number: string) {
+  return {
+    ...basicAccount,
+    attributes: {
+      ...basicAccount.attributes,
+      fields: {
+        ...basicAccount.attributes.fields,
+        documents: {
+          value: [
+            {
+              value: {
+                id_class: { value: "dl" },
+                id_number: { value: number },
+                id_issuing_country: { value: "BR" },
+                id_document_id: { value: "doc_dl" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+}
 
 function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: string }, documented = false) {
   return [

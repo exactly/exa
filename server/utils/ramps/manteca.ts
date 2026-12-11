@@ -1146,13 +1146,39 @@ export function payDocument(
     .filter(({ id_class: { value: idClass }, id_issuing_country: { value: issuer } }) =>
       issuer === "AR" ? idClass === "id" || !countries.includes("AR") : issuer !== "BR" || !countries.includes("BR"),
     );
-  const document = ["id", "pp"]
+  const document = ["id", "pp", "cpf"]
     .map((idClass) => {
-      const ofClass = accepted.filter(({ id_class: { value } }) => value === idClass);
+      const ofClass = accepted.filter((value) => payClass(value) === idClass);
       return ofClass.findLast(({ id_issuing_country: { value } }) => countries.includes(value)) ?? ofClass.at(-1);
     })
     .find((found) => found !== undefined);
   return document && { legalId: document.id_number.value, legalIdNationality: document.id_issuing_country.value };
+}
+
+function payClass({
+  id_class: { value: idClass },
+  id_number: { value: number },
+  id_issuing_country: { value: issuer },
+}: InferOutput<typeof IdentityDocument>) {
+  if (idClass === "id" || idClass === "pp") return idClass;
+  if (idClass !== "dl" || issuer !== "BR") return;
+  const digits = number.replaceAll(/[.-]/g, "");
+  if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return;
+  if (
+    [9, 10].every(
+      (length) =>
+        ((Array.from({ length }, (_, index) => Number(digits[index]) * (length + 1 - index)).reduce(
+          (total, weighted) => total + weighted,
+          0,
+        ) *
+          10) %
+          11) %
+          10 ===
+        Number(digits[length]),
+    )
+  ) {
+    return "cpf";
+  }
 }
 
 export const payCurrencies = pipe(string(), regex(/^[A-Z]{3}$/));
@@ -1487,7 +1513,7 @@ export async function pay(
     !payer ||
     !personaAccount?.attributes.fields.documents.value.some(
       ({ value }) =>
-        (value.id_class.value === "id" || value.id_class.value === "pp") &&
+        !!payClass(value) &&
         isSender({ legalId: value.id_number.value, legalIdNationality: value.id_issuing_country.value }, payer),
     )
   ) {

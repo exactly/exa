@@ -5297,8 +5297,11 @@ describe("pay", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("pays a payer whose lock sender is their passport", async () => {
-    const { receipt, operation, withdraw } = await payOnchain("block-pay-passport", code);
+  it.each([
+    ["their passport", "block-pay-passport", passportAccount, "AAA123456"],
+    ["the cpf of their brazilian license", "block-pay-license", licenseAccount, "529.982.247-25"],
+  ])("pays a payer whose lock sender is %s", async (_, credentialId, account, legalId) => {
+    const { receipt, operation, withdraw } = await payOnchain(credentialId, code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
     mockLock(
       Response.json({
@@ -5308,7 +5311,7 @@ describe("pay", () => {
         userId: "6adff3dadff8e3ababa6f482",
         userNumberId: "100114169",
         userExternalId: "Exactly-brazil",
-        sender: { exchange: "ARGENTINA", legalId: "AAA123456", name: "ALEXANDER J", surname: "SAMPLE" },
+        sender: { exchange: "ARGENTINA", legalId, name: "ALEXANDER J", surname: "SAMPLE" },
         paymentRecipientName: "TEST USER",
         paymentRecipientLegalId: "123******09",
         paymentAssetAmount: "1.00",
@@ -5321,7 +5324,7 @@ describe("pay", () => {
         creationTime: "2026-11-19T10:03:16.778-03:00",
       }),
     );
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(account);
     const getSettlement = vi.spyOn(manteca, "getSettlement");
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
 
@@ -5429,6 +5432,33 @@ describe("pay", () => {
         },
       },
       lock,
+      { cause: "payer", persona: "act_pay" },
+    ],
+    [
+      "a payer whose matching brazilian license is no cpf",
+      {},
+      {
+        ...licenseAccount,
+        attributes: {
+          ...licenseAccount.attributes,
+          fields: {
+            ...licenseAccount.attributes.fields,
+            documents: {
+              value: [
+                {
+                  value: {
+                    id_class: { value: "dl" },
+                    id_number: { value: "52998224735" },
+                    id_issuing_country: { value: "BR" },
+                    id_document_id: { value: "doc_dl" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      { ...lock, sender: { ...lock.sender, legalId: "529.982.247-35" } },
       { cause: "payer", persona: "act_pay" },
     ],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
@@ -10138,6 +10168,28 @@ const passportAccount = {
               id_number: { value: "AAA123456" },
               id_issuing_country: { value: "AR" },
               id_document_id: { value: "doc_pp" },
+            },
+          },
+        ],
+      },
+    },
+  },
+};
+
+const licenseAccount = {
+  ...basicAccount,
+  attributes: {
+    ...basicAccount.attributes,
+    fields: {
+      ...basicAccount.attributes.fields,
+      documents: {
+        value: [
+          {
+            value: {
+              id_class: { value: "dl" },
+              id_number: { value: "52998224725" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_dl" },
             },
           },
         ],

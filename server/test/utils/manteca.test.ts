@@ -3391,6 +3391,35 @@ describe("manteca utils", () => {
       ["the newest passport", [document("pp", "PT", "old"), document("pp", "PT", "new")], "BR", ["new", "PT"]],
       ["a brazilian id in brazil", [document("id", "BR")], "BR", undefined],
       ["a brazilian id elsewhere", [document("id", "BR")], "VE", ["id-BR", "BR"]],
+      [
+        "the cpf of a brazilian license in argentina",
+        [document("dl", "BR", "529.982.247-25")],
+        "AR",
+        ["529.982.247-25", "BR"],
+      ],
+      [
+        "a passport before a brazilian license",
+        [document("dl", "BR", "52998224725"), document("pp", "BR")],
+        "AR",
+        ["pp-BR", "BR"],
+      ],
+      [
+        "an id before a brazilian license",
+        [document("id", "UY"), document("dl", "BR", "52998224725")],
+        "AR",
+        ["id-UY", "UY"],
+      ],
+      ["no brazilian license in brazil", [document("dl", "BR", "52998224725")], "BR", undefined],
+      ["no brazilian license with a wrong check digit", [document("dl", "BR", "529.982.247-35")], "AR", undefined],
+      [
+        "no brazilian license with a wrong second check digit",
+        [document("dl", "BR", "529.982.247-24")],
+        "AR",
+        undefined,
+      ],
+      ["no brazilian license with repeated digits", [document("dl", "BR", "111.111.111-11")], "AR", undefined],
+      ["no brazilian license with another number", [document("dl", "BR", "AB1234567")], "AR", undefined],
+      ["no foreign license", [document("dl", "US", "52998224725")], "AR", undefined],
       ["no documents", [], "VE", undefined],
     ] as const)("picks for %s", (_, documents, country, expected) => {
       expect(payDocument(documents, country)).toStrictEqual(
