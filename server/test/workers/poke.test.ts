@@ -729,14 +729,19 @@ describe("poke worker", () => {
 
   it("drops credit when it cannot be queued", async () => {
     const deposit = parseEther("5");
-    const add = queue.add.bind(queue);
+    const { add } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
     await anvilClient.setBalance({ address: account, value: deposit });
-    const spy = vi
-      .spyOn(Queue.prototype, "add")
-      .mockImplementation((jobName: string, data: unknown, options?: JobsOptions) => {
-        if (jobName === "credit") return Promise.reject(new Error("credit unavailable"));
-        return add(jobName as "poke", data as Poke, options);
-      });
+    const spy = vi.spyOn(Queue.prototype, "add").mockImplementation(function (
+      this: Queue,
+      jobName: string,
+      data: unknown,
+      options?: JobsOptions,
+    ) {
+      if (jobName === "credit" && (data as { account?: string }).account === account) {
+        return Promise.reject(new Error("credit unavailable"));
+      }
+      return add.call(this, jobName, data, options);
+    });
 
     const job = await jobFinished(
       { ...request, assets: [eth], origin: "activity" },
@@ -1713,5 +1718,7 @@ async function mint(
 }
 
 function credits(add: MockInstance<Queue["add"]>) {
-  return add.mock.calls.filter(([name]) => name === "credit");
+  return add.mock.calls.filter(
+    ([name, data]) => name === "credit" && (data as { account?: string }).account === account,
+  );
 }
