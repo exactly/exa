@@ -20,7 +20,7 @@ import {
 } from "@sentry/node";
 import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
@@ -69,6 +69,7 @@ import { MATURITY_INTERVAL, splitInstallments } from "@exactly/lib";
 import { cards, credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
+import { publishKYC } from "../utils/kyc";
 import {
   acquireMutex,
   claimMutex,
@@ -98,6 +99,7 @@ import { name as refundName } from "../workers/refund/job";
 import type * as schema from "../database/schema";
 import type createOnesignal from "../utils/onesignal";
 import type createPanda from "../utils/panda";
+import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
 import type {
   EntryCard,
@@ -122,6 +124,7 @@ export default function hook({
   issuer,
   onesignal,
   panda,
+  persona,
   redis,
   refund,
   sardine,
@@ -134,6 +137,7 @@ export default function hook({
   issuer: LocalAccount;
   onesignal: ReturnType<typeof createOnesignal>;
   panda: ReturnType<typeof createPanda>;
+  persona: ReturnType<typeof createPersona>;
   redis: Redis;
   refund: ReturnType<typeof createRefund>;
   sardine: ReturnType<typeof createSardine>;
@@ -196,9 +200,20 @@ export default function hook({
             captureException(error, { level: "error" });
             return [];
           });
-          for (const { walletAddress } of users) {
+          const accounts = users.flatMap(({ walletAddress }) => {
             const account = v.safeParse(Address, walletAddress);
-            if (account.success) emit(redis, account.output, "kyc");
+            return account.success ? [account.output] : [];
+          });
+          if (accounts.length > 0) {
+            database.query.credentials
+              .findMany({
+                columns: { account: true, factory: true, id: true, pandaId: true, publicKey: true, salt: true },
+                where: inArray(credentials.account, accounts),
+              })
+              .then((found) => {
+                for (const credential of found) publishKYC(database, redis, { panda, persona }, credential);
+              })
+              .catch((error: unknown) => captureException(error, { level: "error" }));
           }
           return c.json({ code: "ok" });
         }
@@ -211,7 +226,7 @@ export default function hook({
         let account: Address | undefined;
         if (pandaId) {
           const user = await database.query.credentials.findFirst({
-            columns: { account: true },
+            columns: { account: true, factory: true, id: true, pandaId: true, publicKey: true, salt: true },
             where: eq(credentials.pandaId, pandaId),
           });
           if (user) {
@@ -220,7 +235,6 @@ export default function hook({
           }
           if (payload.resource !== "card" || payload.action !== "notification") {
             if (!user) return c.json({ code: "user not found" }, 404);
-            if (payload.resource === "user") emit(redis, v.parse(Address, user.account), "kyc");
             try {
               await webhook.enqueue({ account: v.parse(Address, user.account) }, payload.id);
             } catch (error: unknown) {
@@ -234,6 +248,7 @@ export default function hook({
                 569 as UnofficialStatusCode,
               );
             }
+            if (payload.resource === "user") publishKYC(database, redis, { panda, persona }, user);
           }
         }
         if (payload.resource === "card" && payload.action === "updated" && payload.body.status === "canceled") {
