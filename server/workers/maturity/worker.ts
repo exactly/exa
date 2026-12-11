@@ -6,6 +6,7 @@ import {
   getIsolationScope,
   spanToBaggageHeader,
   spanToTraceHeader,
+  startNewTrace,
   startSpan,
   withActiveSpan,
   withIsolationScope,
@@ -131,7 +132,7 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
   return withIsolationScope(() =>
     job.data.sentryTrace || job.data.sentryBaggage
       ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
-      : callback(),
+      : startNewTrace(callback),
   );
 }
 

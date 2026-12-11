@@ -1,12 +1,6 @@
 import { vValidator } from "@hono/valibot-validator";
-import {
-  captureException,
-  captureMessage,
-  getActiveSpan,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
-  setContext,
-  setUser,
-} from "@sentry/node";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
+import { captureException, captureMessage, getActiveSpan, setContext, setUser } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { v5 } from "uuid";
@@ -373,7 +367,7 @@ export default function hook({
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
       ) {
         getActiveSpan()?.setAttributes({
-          [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "persona.inquiry.status",
+          [SENTRY_OP]: "persona.inquiry.status",
           "exa.inquiryId": payload.data.id,
           "persona.status": payload.data.attributes.status,
         });
@@ -409,7 +403,7 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "cardLimit") {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.case.card-limit");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.case.card-limit");
         if (payload.data.attributes.status !== "Approved") return c.json({ code: "ok" }, 200);
         const eventLimitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
         if (eventLimitUsd == null) return c.json({ code: "no limit" }, 200);
@@ -504,7 +498,7 @@ export default function hook({
       }
       if (payload.template === "manteca") {
         getActiveSpan()?.setAttribute(
-          SEMANTIC_ATTRIBUTE_SENTRY_OP,
+          SENTRY_OP,
           payload.data.relationships.inquiryTemplate.data.id === PAY_TEMPLATE
             ? "persona.inquiry.pay"
             : "persona.inquiry.manteca",
@@ -523,7 +517,7 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "representative") {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.representative");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.representative");
         const { referenceId, note } = payload.data.attributes;
         const credential = await database.query.credentials.findFirst({
           columns: { account: true, factory: true, pandaId: true, publicKey: true, salt: true, source: true },
@@ -655,7 +649,7 @@ export default function hook({
         }
       }
 
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry");
+      getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry");
       const {
         data: { id: personaShareToken, attributes },
         included,
@@ -673,7 +667,7 @@ export default function hook({
       if (!credential) {
         if (note && note !== domain) return c.json({ code: "other domain" }, 200);
         captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.no-credential");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.no-credential");
         return c.json({ code: "no credential" }, 200);
       }
       if (tenant(credential.salt) === "business") {
@@ -681,7 +675,7 @@ export default function hook({
           level: "warning",
           contexts: { credential: { referenceId } },
         });
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.business");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.business");
         return c.json({ code: "not personal" }, 200);
       }
       setUser({ id: credential.account });
@@ -713,7 +707,7 @@ export default function hook({
       if (credential.pandaId) {
         await enqueueAllow(credential);
         if (account.success) emit(redis, account.output, "kyc");
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.already-created");
         return c.json({ code: "already created" }, 200);
       }
 

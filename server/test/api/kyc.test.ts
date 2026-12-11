@@ -555,7 +555,7 @@ describe("authenticated", () => {
             { json: { scope: "basic" } },
             { headers: { "test-credential-id": "bob" } },
           ),
-          data: spanToJSON(span).data,
+          data: spanToJSON(span).attributes,
         }));
 
         expect(getPendingInquiryTemplate).toHaveBeenCalledWith("bob", "basic");

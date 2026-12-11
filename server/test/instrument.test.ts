@@ -1,6 +1,10 @@
+import { parseEnvelope } from "@sentry/core";
 import * as sentry from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { flatten, object, pipe, safeParse, startsWith, string } from "valibot";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, erc20Abi, zeroAddress } from "viem";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +12,7 @@ import config from "../instrument.cjs";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 
-import type { Integration } from "@sentry/core";
+import type { Integration, SerializedStreamedSpan, SerializedStreamedSpanContainer } from "@sentry/core";
 import type { ErrorEvent, EventHint } from "@sentry/node";
 
 const require = createRequire(import.meta.url);
@@ -43,7 +47,8 @@ describe("instrument", () => {
 
   it("filters the email out of spans", () => {
     const span = {
-      data: {
+      name: "GET https://bridge.test/customers",
+      attributes: {
         "url.full": "https://bridge.test/customers?email=a%40b.com#top",
         "url.path": "/customers",
         "url.query": "?email=a%40b.com",
@@ -51,7 +56,8 @@ describe("instrument", () => {
     };
 
     expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
-      data: {
+      name: "GET https://bridge.test/customers",
+      attributes: {
         "url.full": "https://bridge.test/customers?email=[Filtered]#top",
         "url.path": "/customers",
         "url.query": "?email=[Filtered]",
@@ -59,38 +65,46 @@ describe("instrument", () => {
     });
   });
 
-  it("filters the withdraw destination out of breadcrumbs and spans", () => {
-    const url = "https://manteca.test/crypto/v2/info/withdraw-destination/mi.alias?country=ARGENTINA";
-    const filtered = "https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]?country=ARGENTINA";
+  it("filters the withdraw destination out of spans and breadcrumbs", () => {
+    const span = {
+      name: "GET https://manteca.test/crypto/v2/info/withdraw-destination/0000003100000000000000",
+      attributes: {
+        "url.full": "https://manteca.test/crypto/v2/info/withdraw-destination/alias.mp?country=ARGENTINA",
+        "url.path": "/crypto/v2/info/withdraw-destination/alias.mp",
+      },
+    };
 
-    expect(config.beforeBreadcrumb?.({ category: "fetch", data: { url } })).toStrictEqual({
-      category: "fetch",
-      data: { url: filtered },
+    expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
+      name: "GET https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]",
+      attributes: {
+        "url.full": "https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]?country=ARGENTINA",
+        "url.path": "/crypto/v2/info/withdraw-destination/[Filtered]",
+      },
     });
     expect(
-      config.beforeSendSpan?.({
-        description: `GET ${url}`,
-        data: { "url.full": url, "url.path": "/crypto/v2/info/withdraw-destination/mi.alias" },
-      } as never),
+      config.beforeBreadcrumb?.({
+        category: "http",
+        data: { url: "https://manteca.test/crypto/v2/info/withdraw-destination/alias.mp?country=ARGENTINA" },
+      }),
     ).toStrictEqual({
-      description: `GET ${filtered}`,
-      data: { "url.full": filtered, "url.path": "/crypto/v2/info/withdraw-destination/[Filtered]" },
+      category: "http",
+      data: { url: "https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]?country=ARGENTINA" },
     });
   });
 
   it("filters the offramp key out of spans and breadcrumbs", () => {
     expect(
       config.beforeSendSpan?.({
-        description: "GET https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1#top",
-        data: {
+        name: "GET https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1#top",
+        attributes: {
           "url.full": "https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1#top",
           "url.path": "/api/ramp/to",
           "url.query": "?key=0000003100000000000000",
         },
       } as never),
     ).toStrictEqual({
-      description: "GET https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1#top",
-      data: {
+      name: "GET https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1#top",
+      attributes: {
         "url.full": "https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1#top",
         "url.path": "/api/ramp/to",
         "url.query": "?key=[Filtered]",
@@ -119,16 +133,16 @@ describe("instrument", () => {
   it("keeps the key of other routes in spans and breadcrumbs", () => {
     expect(
       config.beforeSendSpan?.({
-        description: "GET https://exa.test/api/ramp/token?key=abc",
-        data: {
+        name: "GET https://exa.test/api/ramp/token?key=abc",
+        attributes: {
           "url.full": "https://exa.test/api/ramp/token?key=abc",
           "url.path": "/api/ramp/token",
           "url.query": "?key=abc",
         },
       } as never),
     ).toStrictEqual({
-      description: "GET https://exa.test/api/ramp/token?key=abc",
-      data: {
+      name: "GET https://exa.test/api/ramp/token?key=abc",
+      attributes: {
         "url.full": "https://exa.test/api/ramp/token?key=abc",
         "url.path": "/api/ramp/token",
         "url.query": "?key=abc",
@@ -143,6 +157,190 @@ describe("instrument", () => {
       category: "http",
       data: { url: "https://api.test/v1/items", "http.query": "?a=1&key=abc" },
     });
+  });
+
+  it("redacts personal fields of request bodies on spans", () => {
+    const body = {
+      data: {
+        attributes: {
+          nameFirst: "David",
+          emailAddress: "mail@mail.com",
+          socialSecurityNumber: "1",
+          fields: {
+            identificationNumber: { value: "1" },
+            "addressStreet-1": { type: "string", value: "Main St" },
+            collectedEmailAddress: { type: "string", value: "mail@mail.com" },
+            selectedCountryCode: { type: "string", value: "US" },
+          },
+        },
+      },
+      included: [
+        {
+          attributes: {
+            documentNumber: "A1",
+            birthplace: "Lima",
+            nameSuffix: "Jr",
+            addressSubdivision: "NY",
+            countryCode: "US",
+          },
+          fields: {
+            name: {
+              type: "hash",
+              value: { first: { type: "string", value: "David" }, last: { type: "string", value: "S" } },
+            },
+            address: { type: "hash", value: { street_1: { type: "string", value: "Main St" } } },
+            identification_numbers: { type: "array", value: [] },
+            phone_number: { type: "string", value: "1" },
+            email_address: { type: "string", value: "mail@mail.com" },
+            selfie_photo: { type: "file", value: { url: "https://files.example" } },
+          },
+        },
+      ],
+      account: { accountOwnerName: "David", accountNumber: "123", routingNumber: "456", currency: "usd" },
+      payout: { clabe: "012", pixKey: "mail@mail.com", brCode: "000201", currency: "mxn" },
+      card: { last4: "1234", expirationMonth: "1", expirationYear: "2030", status: "active" },
+      customer: { first_name: "David", middle_name: "M", last_name: "S", status: "active" },
+      offramp: {
+        destination: "0000003100000000000000",
+        currency: "ARS",
+        recipient: { name: "David", legalId: "20****7" },
+      },
+      withdraw: { destination: { address: "0x1234567890123456789012345678901234567890", network: "OPTIMISM" } },
+      onchain: { destination: "0x1234567890123456789012345678901234567890" },
+      pix: { currency: "BRL", to: "person@example.com" },
+      transfer: { to: "0x1234567890123456789012345678901234567890" },
+      compliance: { event: "COMPLIANCE_NOTICE", data: { legalId: "20304050607", exchange: "ARGENTINA" } },
+      deposit: { userLegalId: "20304050607", toLegalId: "20304050607", fromLegalId: "1", asset: "ARS" },
+      lock: { paymentRecipientLegalId: "30", sender: { legalId: "2", name: "N", surname: "S" } },
+      chat: {
+        contacts: [{ user_id: "1", profile: { name: "David" } }],
+        messages: [
+          { id: "m", from_user_id: "1", type: "text", text: { body: "hi" } },
+          { id: "i", type: "image", image: { id: "media", caption: "hi" } },
+        ],
+      },
+      pay: { tin: "20-30405060-7" },
+      representative: {
+        fields: {
+          "auth-user-email": { value: "person@example.com" },
+          authUserName: { value: "David" },
+          authUserLastName: { value: "Smith" },
+          country: { value: "AR" },
+        },
+      },
+    };
+
+    expect(
+      JSON.parse(
+        String(
+          config.beforeSendSpan?.({
+            name: "POST /hooks/persona",
+            attributes: { "http.request.body.data": JSON.stringify(body) },
+          } as never).attributes["http.request.body.data"],
+        ),
+      ),
+    ).toStrictEqual({
+      data: {
+        attributes: {
+          nameFirst: "[redacted]",
+          emailAddress: "[redacted]",
+          socialSecurityNumber: "[redacted]",
+          fields: {
+            identificationNumber: "[redacted]",
+            "addressStreet-1": "[redacted]",
+            collectedEmailAddress: "[redacted]",
+            selectedCountryCode: { type: "string", value: "US" },
+          },
+        },
+      },
+      included: [
+        {
+          attributes: {
+            documentNumber: "[redacted]",
+            birthplace: "[redacted]",
+            nameSuffix: "[redacted]",
+            addressSubdivision: "[redacted]",
+            countryCode: "US",
+          },
+          fields: {
+            name: { type: "hash", value: { first: "[redacted]", last: "[redacted]" } },
+            address: "[redacted]",
+            identification_numbers: "[redacted]",
+            phone_number: "[redacted]",
+            email_address: "[redacted]",
+            selfie_photo: "[redacted]",
+          },
+        },
+      ],
+      payout: { clabe: "[redacted]", pixKey: "[redacted]", brCode: "[redacted]", currency: "mxn" },
+      account: {
+        accountOwnerName: "[redacted]",
+        accountNumber: "[redacted]",
+        routingNumber: "[redacted]",
+        currency: "usd",
+      },
+      card: { last4: "[redacted]", expirationMonth: "[redacted]", expirationYear: "[redacted]", status: "active" },
+      customer: { first_name: "[redacted]", middle_name: "[redacted]", last_name: "[redacted]", status: "active" },
+      offramp: { destination: "[redacted]", currency: "ARS", recipient: "[redacted]" },
+      withdraw: { destination: { address: "0x1234567890123456789012345678901234567890", network: "OPTIMISM" } },
+      onchain: { destination: "0x1234567890123456789012345678901234567890" },
+      pix: { currency: "BRL", to: "[redacted]" },
+      transfer: { to: "0x1234567890123456789012345678901234567890" },
+      compliance: { event: "COMPLIANCE_NOTICE", data: { legalId: "[redacted]", exchange: "ARGENTINA" } },
+      deposit: { userLegalId: "[redacted]", toLegalId: "[redacted]", fromLegalId: "[redacted]", asset: "ARS" },
+      lock: {
+        paymentRecipientLegalId: "[redacted]",
+        sender: { legalId: "[redacted]", name: "N", surname: "[redacted]" },
+      },
+      chat: {
+        contacts: "[redacted]",
+        messages: [
+          { id: "m", from_user_id: "[redacted]", type: "text", text: "[redacted]" },
+          { id: "i", type: "image", image: { id: "media", caption: "[redacted]" } },
+        ],
+      },
+      pay: { tin: "[redacted]" },
+      representative: {
+        fields: {
+          "auth-user-email": "[redacted]",
+          authUserName: "[redacted]",
+          authUserLastName: "[redacted]",
+          country: { value: "AR" },
+        },
+      },
+    });
+  });
+
+  it("redacts personal fields of event extras", () => {
+    const event = {
+      extra: {
+        sender: { id: "m", contact: "David", text: "hi" },
+        job: "chat",
+        recipient: "0x1234567890123456789012345678901234567890",
+      },
+    };
+
+    config.beforeSend?.(event as never, {});
+
+    expect(event.extra).toStrictEqual({
+      sender: { id: "m", contact: "[redacted]", text: "[redacted]" },
+      job: "chat",
+      recipient: "0x1234567890123456789012345678901234567890",
+    });
+  });
+
+  it("redacts validation issues of a payout destination", () => {
+    const destination = "0000003100000000000000";
+    const { issues } = safeParse(object({ destination: pipe(string(), startsWith("0x")) }), { destination });
+    const event = { contexts: { validation: { issues, flatten: flatten(issues as never) } } };
+
+    config.beforeSend?.(event as never, {});
+
+    expect(event.contexts.validation).toMatchObject({
+      issues: [{ type: "starts_with", input: "[redacted]", path: [{ key: "destination", value: "[redacted]" }] }],
+      flatten: { nested: { destination: "[redacted]" } },
+    });
+    expect(JSON.stringify(event)).not.toContain(destination);
   });
 
   it("titles failed queries by their database cause", () => {
@@ -703,89 +901,47 @@ describe("instrument", () => {
     });
   });
 
-  describe("request body", () => {
-    const body = (config.integrations as Integration[]).find(({ name }) => name === "RequestBody");
-    function process(event: unknown) {
-      return body?.processEvent?.(event as ErrorEvent, {}, {} as never) as ErrorEvent;
-    }
+  it("filters the offramp key out of the request of events", () => {
+    const event = {
+      request: {
+        url: "https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1",
+        query_string: "currency=ARS&key=alias.mp&a=1",
+      },
+    };
 
-    it("drops the body of requests that ignore it", () => {
-      const sdkProcessingMetadata = { ignoreRequestBody: true };
+    config.beforeSend?.(event as never, {});
 
-      expect(
-        process({ sdkProcessingMetadata, request: { url: "https://exa.test/a", method: "POST", data: { b: "1" } } }),
-      ).toStrictEqual({ sdkProcessingMetadata, request: { url: "https://exa.test/a", method: "POST" } });
-      expect(process({ type: "transaction", sdkProcessingMetadata, request: { data: "{}" } })).toStrictEqual({
-        type: "transaction",
-        sdkProcessingMetadata,
-        request: {},
-      });
-      expect(process({ sdkProcessingMetadata, message: "log" })).toStrictEqual({
-        sdkProcessingMetadata,
-        message: "log",
-      });
+    expect(event.request).toStrictEqual({
+      url: "https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1",
+      query_string: "currency=ARS&key=[Filtered]&a=1",
     });
+  });
 
-    it("filters the offramp key out of the request", () => {
-      expect(
-        process({
-          type: "transaction",
-          request: {
-            url: "https://exa.test/api/ramp/to?currency=ARS&key=alias.mp&a=1",
-            query_string: "currency=ARS&key=alias.mp&a=1",
-          },
-        }),
-      ).toStrictEqual({
-        type: "transaction",
-        request: {
-          url: "https://exa.test/api/ramp/to?currency=ARS&key=[Filtered]&a=1",
-          query_string: "currency=ARS&key=[Filtered]&a=1",
-        },
-      });
-    });
+  it("keeps the key of other requests in events", () => {
+    const event = { request: { url: "https://exa.test/api/other?key=abc", query_string: "key=abc" } };
 
-    it("keeps the key of other requests", () => {
-      expect(
-        process({
-          type: "transaction",
-          request: { url: "https://exa.test/api/other?key=abc", query_string: "key=abc" },
-        }),
-      ).toStrictEqual({
-        type: "transaction",
-        request: { url: "https://exa.test/api/other?key=abc", query_string: "key=abc" },
-      });
-    });
+    config.beforeSend?.(event as never, {});
 
-    it.each([
-      ["BRL", "maria%40mail.com"],
-      ["BRL", "%2B5511987654321"],
-      ["COP", "%40maria01"],
-    ])("filters the %s offramp key %s out of the request", (currency, key) => {
-      expect(
-        process({
-          type: "transaction",
-          request: {
-            url: `https://exa.test/api/ramp/to?currency=${currency}&key=${key}`,
-            query_string: `currency=${currency}&key=${key}`,
-          },
-        }),
-      ).toStrictEqual({
-        type: "transaction",
-        request: {
-          url: `https://exa.test/api/ramp/to?currency=${currency}&key=[Filtered]`,
-          query_string: `currency=${currency}&key=[Filtered]`,
-        },
-      });
-    });
+    expect(event.request).toStrictEqual({ url: "https://exa.test/api/other?key=abc", query_string: "key=abc" });
+  });
 
-    it("keeps the body of other requests", () => {
-      expect(process({ request: { url: "https://exa.test/a", data: { b: "1" } } })).toStrictEqual({
-        request: { url: "https://exa.test/a", data: { b: "1" } },
-      });
-      expect(process({ sdkProcessingMetadata: {}, request: { data: "{}" } })).toStrictEqual({
-        sdkProcessingMetadata: {},
-        request: { data: "{}" },
-      });
+  it.each([
+    ["BRL", "maria%40mail.com"],
+    ["BRL", "%2B5511987654321"],
+    ["COP", "%40maria01"],
+  ])("filters the %s offramp key %s out of the request of events", (currency, key) => {
+    const event = {
+      request: {
+        url: `https://exa.test/api/ramp/to?currency=${currency}&key=${key}`,
+        query_string: `currency=${currency}&key=${key}`,
+      },
+    };
+
+    config.beforeSend?.(event as never, {});
+
+    expect(event.request).toStrictEqual({
+      url: `https://exa.test/api/ramp/to?currency=${currency}&key=[Filtered]`,
+      query_string: `currency=${currency}&key=[Filtered]`,
     });
   });
 
@@ -1085,46 +1241,110 @@ describe("instrument", () => {
     }
   });
 
-  it("adds the cloud run module to http transaction names", () => {
+  it("adds the cloud run module to http segment names", async () => {
     vi.stubEnv("K_SERVICE", "localhost-chat");
-    const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() =>
+      sentry.startSpan({ name: "POST /", op: "http.server" }, () =>
+        sentry.startSpan({ name: "GET bridge.test", op: "http.client" }, () => undefined),
+      ),
+    );
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("POST / · chat");
+    expect(spans.map(({ name, attributes }) => [name, attributes["sentry.segment.name"]?.value])).toStrictEqual([
+      ["GET bridge.test", "POST / · chat"],
+      ["POST / · chat", "POST / · chat"],
+    ]);
+    expect(spans[1]?.attributes["sentry.segment.name.source"]?.value).toBe("custom");
   });
 
-  it("keeps names of transactions that are not http routes", () => {
+  it("keeps names of segments that are not http routes", async () => {
     vi.stubEnv("K_SERVICE", "localhost-manteca");
-    const transaction = { contexts: { trace: { op: "pay.hook" } }, transaction: "synthetic completed" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() =>
+      sentry.startSpan({ name: "synthetic completed", op: "pay.hook" }, () => undefined),
+    );
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("synthetic completed");
+    expect(spans.map(({ name }) => name)).toStrictEqual(["synthetic completed"]);
   });
 
-  it("keeps transaction names outside cloud run", () => {
+  it("keeps segment names outside cloud run", async () => {
     vi.stubEnv("K_SERVICE", "");
-    const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() => sentry.startSpan({ name: "POST /", op: "http.server" }, () => undefined));
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("POST /");
+    expect(spans.map(({ name }) => name)).toStrictEqual(["POST /"]);
   });
 
-  it("drops ignored transactions", () => {
-    vi.stubEnv("K_SERVICE", "sandbox-chat");
-    const transaction = { extra: { "exa.ignore": true }, transaction: "POST /" };
+  it("traces only api, hook and well-known requests", async () => {
+    const paths: unknown[] = [];
+    const off = sentry.getClient()?.on("spanEnd", (span) => {
+      const { attributes } = sentry.spanToJSON(span);
+      if (attributes["sentry.op"] === "http.server") paths.push(attributes["url.path"]);
+    });
+    const server = createServer((_, response) => response.end()).listen(0);
+    await once(server, "listening");
+    try {
+      const { port } = server.address() as { port: number };
+      for (const path of ["/", "/assets/app.js", "/apis", "/api/card", "/hooks/block", "/.well-known/webauthn"]) {
+        await fetch(`http://localhost:${port}${path}`);
+      }
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+      await vi.waitFor(() => expect(paths).toHaveLength(3));
+      expect(paths).toStrictEqual(["/api/card", "/hooks/block", "/.well-known/webauthn"]);
+    } finally {
+      off?.();
+      server.close();
+    }
+  });
 
-    expect(result).toBeNull();
-    expect(transaction.transaction).toBe("POST /");
+  it("traces every request of a cloud run service", async () => {
+    vi.stubEnv("K_SERVICE", "localhost-manteca");
+    const paths: unknown[] = [];
+    const off = sentry.getClient()?.on("spanEnd", (span) => {
+      const { attributes } = sentry.spanToJSON(span);
+      if (attributes["sentry.op"] === "http.server") paths.push(attributes["url.path"]);
+    });
+    const server = createServer((_, response) => response.end()).listen(0);
+    await once(server, "listening");
+    try {
+      const { port } = server.address() as { port: number };
+      await fetch(`http://localhost:${port}/`, { method: "POST" });
+
+      await vi.waitFor(() => expect(paths).toStrictEqual(["/"]));
+    } finally {
+      off?.();
+      server.close();
+    }
   });
 });
+
+async function streamed(callback: () => void) {
+  const spans: SerializedStreamedSpan[] = [];
+  const previous = sentry.getClient();
+  if (!previous) throw new Error("no client");
+  const client = new sentry.NodeClient({
+    ...previous.getOptions(),
+    integrations: (config.integrations as Integration[]).filter(({ name }) => name === "ServiceNames"),
+    dsn: "https://key@sentry.test/1",
+    transport: (options) =>
+      sentry.createTransport(options, ({ body }) => {
+        for (const [{ type }, item] of parseEnvelope(body)[1]) {
+          if (type === "span") spans.push(...(item as SerializedStreamedSpanContainer).items);
+        }
+        return Promise.resolve({});
+      }),
+  });
+  client.init();
+  sentry.setCurrentClient(client);
+  try {
+    sentry.startNewTrace(callback);
+    await client.flush();
+    return spans;
+  } finally {
+    sentry.setCurrentClient(previous);
+    await client.close();
+  }
+}
 
 function reload() {
   for (const id of ["@exactly/common/domain", "@exactly/common/stack", "../instrument.cjs"]) {
