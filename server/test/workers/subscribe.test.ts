@@ -360,6 +360,7 @@ describe("subscribe worker", () => {
       { ...webhook("graphql"), name: "activity:8453", webhook_type: "GRAPHQL" },
       { ...webhook("block"), name: "block:8453" },
       { ...webhook("unnamed"), name: "" },
+      { ...webhook("nameless"), name: undefined },
       { ...webhook("inactive", "ANVIL", false), name: "activity:10" },
       { ...webhook("network", "OPT_SEPOLIA"), name: "activity:84532" },
     ]);
