@@ -1,6 +1,15 @@
-const { consoleLoggingIntegration, extraErrorDataIntegration, init } = require("@sentry/node");
+const { normalize } = require("@sentry/core");
+const {
+  consoleLoggingIntegration,
+  extraErrorDataIntegration,
+  httpIntegration,
+  init,
+  spanToJSON,
+} = require("@sentry/node");
 const { nodeProfilingIntegration } = require("@sentry/profiling-node");
+const { isIP } = require("node:net");
 const { env } = require("node:process");
+const { isAddress } = require("viem");
 
 const stableMessage = require("@exactly/common/stableMessage");
 const stack = require("@exactly/common/stack");
@@ -14,15 +23,30 @@ const config = {
   release: require("./generated/release"),
   environment: stack,
   serverName: env.K_SERVICE,
-  tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes?.["db.system.name"] ? 0 : 1),
+  tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes["db.system.name"] ? 0 : 1),
   strictTraceContinuation: true,
-  streamGenAiSpans: false,
-  profilesSampleRate: 1,
+  profileSessionSampleRate: 1,
+  profileLifecycle: "trace",
   attachStacktrace: true,
   maxValueLength,
   normalizeDepth: 69,
-  enableLogs: true,
+  dataCollection: {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: {
+      request: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+      response: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    },
+    httpBodies: ["incomingRequest"],
+    urlQueryParams: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    genAI: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    graphQL: { document: false, variables: false },
+  },
   integrations: [
+    httpIntegration({
+      ignoreIncomingRequests: (path) => !env.K_SERVICE && !/^\/(?:api|hooks|\.well-known)(?:\/|$)/.test(path),
+    }),
     nodeProfilingIntegration(),
     extraErrorDataIntegration({ depth: 69, captureErrorCause: false }),
     {
@@ -92,16 +116,15 @@ const config = {
       },
     },
     {
-      name: "RequestBody",
-      processEvent: (event) => {
-        if (!event.request) return event;
-        if (event.sdkProcessingMetadata?.ignoreRequestBody) delete event.request.data;
-        const to = rampTo(event.request.url);
-        if (event.request.url) event.request.url = clean(event.request.url, to);
-        if (typeof event.request.query_string === "string") {
-          event.request.query_string = clean(event.request.query_string, to);
-        }
-        return event;
+      name: "ServiceNames",
+      setup(client) {
+        client.on("spanEnd", (span) => {
+          const { attributes, is_segment: segment, name } = spanToJSON(span);
+          if (!segment || !env.K_SERVICE || attributes["sentry.op"] !== "http.server") return;
+          const source = attributes["sentry.segment.name.source"];
+          span.updateName(`${name} · ${env.K_SERVICE.replace(`${stack}-`, "")}`);
+          if (typeof source === "string") span.setAttribute("sentry.segment.name.source", source);
+        });
       },
     },
     ...(development ? [consoleLoggingIntegration()] : []),
@@ -111,9 +134,11 @@ const config = {
     return breadcrumb;
   },
   beforeSendSpan: (span) => {
-    const to = rampTo(span.description) || Object.values(span.data).some(rampTo);
-    scrub(span.data, to);
-    if (span.description) span.description = clean(span.description, to);
+    const to = rampTo(span.name) || Object.values(span.attributes).some((value) => rampTo(value));
+    span.name = filter(span.name, to);
+    scrub(span.attributes, to);
+    const body = span.attributes["http.request.body.data"];
+    if (typeof body === "string") span.attributes["http.request.body.data"] = /** @type {string} */ (redact("", body));
     return span;
   },
   beforeSend: (event, hint) => {
@@ -198,14 +223,12 @@ const config = {
       event.threads = { values: [{ stacktrace: synthetic.stacktrace, crashed: false, current: true }] };
       event.exception = undefined;
     }
-    return event;
-  },
-  beforeSendTransaction: (transaction) => {
-    if (transaction.extra?.["exa.ignore"]) return null;
-    if (env.K_SERVICE && transaction.contexts?.trace?.op === "http.server") {
-      transaction.transaction = `${transaction.transaction} · ${env.K_SERVICE.replace(`${stack}-`, "")}`;
+    const to = rampTo(event.request?.url);
+    if (event.request?.url) event.request.url = filter(event.request.url, to);
+    if (typeof event.request?.query_string === "string") {
+      event.request.query_string = filter(event.request.query_string, to);
     }
-    return transaction;
+    return Object.assign(event, conceal({ request: event.request, contexts: event.contexts, extra: event.extra }));
   },
   spotlight: development,
 };
@@ -222,17 +245,15 @@ function omitAbi(object) {
  * @param {Record<string, unknown>} data
  * @param {boolean} [to] whether the data belongs to a request to `/ramp/to`
  */
-function scrub(data, to = Object.values(data).some(rampTo)) {
-  for (const [key, value] of Object.entries(data)) {
-    if (typeof value === "string") data[key] = clean(value, to);
-  }
+function scrub(data, to = Object.values(data).some((value) => rampTo(value))) {
+  for (const [key, value] of Object.entries(data)) if (typeof value === "string") data[key] = filter(value, to);
 }
 
 /**
  * @param {string} value
  * @param {boolean} to whether the value belongs to a request to `/ramp/to`, the only route with a `key` to filter
  */
-function clean(value, to) {
+function filter(value, to) {
   const filtered = value
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
     .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
@@ -243,6 +264,131 @@ function clean(value, to) {
 function rampTo(value) {
   return typeof value === "string" && /\/ramp\/to(?:[?#]|$)/.test(value);
 }
+
+/**
+ * @template T
+ * @param {T} value
+ * @returns {T} the value with personal data redacted
+ */
+function conceal(value) {
+  const concealed = /** @type {unknown} */ (JSON.parse(JSON.stringify(normalize(value), redact)));
+  return /** @type {T} */ (concealed);
+}
+
+/**
+ * @this {unknown}
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {unknown} the value, or its redaction
+ */
+function redact(key, value) {
+  if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
+    return "[redacted]";
+  }
+  if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;
+  try {
+    const parsed = /** @type {unknown} */ (JSON.parse(value));
+    const redacted = JSON.stringify(parsed, redact);
+    return redacted === JSON.stringify(parsed) ? value : redacted;
+  } catch {
+    return "[redacted]";
+  }
+}
+
+/**
+ * @param {unknown} holder
+ * @returns {boolean} whether the holder points at personal data
+ */
+function leaks(holder) {
+  if (typeof holder !== "object" || holder === null) return false;
+  if ("key" in holder && typeof holder.key === "string" && sensitive(holder.key)) return true;
+  return "path" in holder && Array.isArray(holder.path) && holder.path.some((item) => leaks(item));
+}
+
+/**
+ * @param {string} key
+ * @param {unknown} [value]
+ * @returns {boolean} whether the key holds personal data
+ */
+function sensitive(key, value) {
+  if (key === "contact") return typeof value === "string";
+  if (key === "recipient") return typeof value !== "string" || !isAddress(value, { strict: false });
+  if (key === "destination") {
+    if (typeof value === "string") return !isAddress(value, { strict: false });
+    return typeof value !== "object" || value === null || Array.isArray(value);
+  }
+  return (
+    key.split(".").some((part) => personal.has(part.replaceAll(/[-_]\w/g, (match) => match.slice(1).toUpperCase()))) &&
+    !(key === "address" && typeof value === "string" && (isAddress(value, { strict: false }) || isIP(value) !== 0))
+  );
+}
+
+const personal = new Set([
+  "accountNumber",
+  "accountOwnerName",
+  "address",
+  "addressCity",
+  "addressPostalCode",
+  "addressStreet1",
+  "addressStreet2",
+  "addressSubdivision",
+  "addressSubdivisionAbbr",
+  "applicationCompletionLink",
+  "applicationExternalVerificationLink",
+  "billing",
+  "birthDate",
+  "birthdate",
+  "birthplace",
+  "brCode", // cspell:ignore brcode
+  "caption",
+  "clabe", // cspell:ignore clabe
+  "collectedEmailAddress",
+  "contacts",
+  "documentNumber",
+  "email",
+  "emailAddress",
+  "expirationMonth",
+  "expirationYear",
+  "first",
+  "firstName",
+  "fromLegalId",
+  "fromUserId",
+  "identificationNumber",
+  "identificationNumbers",
+  "ipAddress",
+  "last",
+  "last4",
+  "lastName",
+  "legalId",
+  "line1",
+  "line2",
+  "middle",
+  "middleName",
+  "nameFirst",
+  "nameLast",
+  "nameMiddle",
+  "nameSuffix",
+  "nationalId",
+  "paymentRecipientLegalId",
+  "phoneCountryCode",
+  "phoneNumber",
+  "pixKey",
+  "postalCode",
+  "routingNumber",
+  "selfiePhoto",
+  "shipping",
+  "socialSecurityNumber",
+  "street1",
+  "street2",
+  "surname",
+  "text",
+  "tin",
+  "toLegalId",
+  "userEmail",
+  "userFirstName",
+  "userLastName",
+  "userLegalId",
+]);
 
 /**
  * @param {unknown} value
