@@ -14,7 +14,16 @@ import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { v5 } from "uuid";
 import * as v from "valibot";
-import { bytesToHex, formatUnits, hexToBigInt, zeroAddress } from "viem";
+import {
+  bytesToHex,
+  erc20Abi,
+  formatUnits,
+  hexToBigInt,
+  isAddressEqual,
+  parseEventLogs,
+  zeroAddress,
+  type TransactionReceipt,
+} from "viem";
 import { anvil } from "viem/chains";
 
 import exaChain, {
@@ -22,6 +31,7 @@ import exaChain, {
   exaPreviewerAddress,
   factoryChains,
   lifiURL,
+  marketAbi,
   wethAddress,
 } from "@exactly/common/generated/chain";
 import { Address, Hash, Hex } from "@exactly/common/validation";
@@ -29,7 +39,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityUrl } from "../utils/alchemy";
-import publicClient from "../utils/publicClient";
+import publicClient, { clients } from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -188,6 +198,7 @@ export default function hook({
             ])
           : [new Map<Address, Address>(), new Map<Address, number>()];
       const markets = new Set(marketsByAsset.values());
+      const receipts = new Map<string, Promise<TransactionReceipt>>();
       const pokes = new Map<
         Address,
         {
@@ -244,38 +255,68 @@ export default function hook({
         known
           .then((isKnown) => {
             if (!isKnown) return;
-            if (!markets.has(fromAddress)) {
-              (isMarket
-                ? Promise.resolve(marketPrices.get(underlying))
-                : (token ?? lifiToken(chain.id, NATIVE, redis)).then(({ usdPrice }) => usdPrice)
-              )
-                .then((usdPrice) => {
-                  const amount = value === undefined || usdPrice === undefined ? undefined : value * usdPrice;
-                  return sardine.customer({
-                    flow: { id: key, name: "deposit", type: "transaction" },
-                    sessionKey: key,
-                    checkpoints: ["aml_crypto"],
-                    customer,
-                    transaction: {
-                      id: activityId,
-                      createdAtMillis: at, //cspell:ignore createdAtMillis
-                      actionType: "deposit",
-                      amount,
-                      currencyCode: amount === undefined ? undefined : "USD",
-                      itemCategory: assetSymbol,
-                      paymentMethod: {
-                        type: "crypto",
-                        crypto: { assetSymbol, network, address: account, transactionHash: hash },
-                      },
-                    },
-                    counterparty: {
-                      id: fromAddress,
-                      paymentMethod: { type: "crypto", crypto: { network, address: fromAddress } },
-                    },
-                  });
-                })
-                .catch((error: unknown) => captureException(error, { level: "error" }));
+            const client = clients.get(chain.id);
+            if (client && markets.has(fromAddress)) {
+              const receipt = receipts.get(hash) ?? client.getTransactionReceipt({ hash });
+              receipts.set(hash, receipt);
+              return receipt
+                .then(
+                  ({ logs }) => {
+                    const index = Number(log?.logIndex);
+                    const withdraw = parseEventLogs({
+                      abi: marketAbi,
+                      eventName: "Withdraw",
+                      args: { owner: account },
+                      logs,
+                    }).findLast(({ address, logIndex }) => isAddressEqual(address, fromAddress) && logIndex < index);
+                    if (!withdraw) return false;
+                    const payout = parseEventLogs({
+                      abi: erc20Abi,
+                      eventName: "Transfer",
+                      args: { from: fromAddress },
+                      logs,
+                    }).find(({ logIndex }) => logIndex > withdraw.logIndex);
+                    return payout?.logIndex === index;
+                  },
+                  (error: unknown) => {
+                    captureException(error, { level: "error" });
+                    return false;
+                  },
+                )
+                .then((moved) => {
+                  if (!moved) return onesignal.sendPushNotification(notification);
+                });
             }
+            (isMarket
+              ? Promise.resolve(marketPrices.get(underlying))
+              : (token ?? lifiToken(chain.id, NATIVE, redis)).then(({ usdPrice }) => usdPrice)
+            )
+              .then((usdPrice) => {
+                const amount = value === undefined || usdPrice === undefined ? undefined : value * usdPrice;
+                return sardine.customer({
+                  flow: { id: key, name: "deposit", type: "transaction" },
+                  sessionKey: key,
+                  checkpoints: ["aml_crypto"],
+                  customer,
+                  transaction: {
+                    id: activityId,
+                    createdAtMillis: at, //cspell:ignore createdAtMillis
+                    actionType: "deposit",
+                    amount,
+                    currencyCode: amount === undefined ? undefined : "USD",
+                    itemCategory: assetSymbol,
+                    paymentMethod: {
+                      type: "crypto",
+                      crypto: { assetSymbol, network, address: account, transactionHash: hash },
+                    },
+                  },
+                  counterparty: {
+                    id: fromAddress,
+                    paymentMethod: { type: "crypto", crypto: { network, address: fromAddress } },
+                  },
+                });
+              })
+              .catch((error: unknown) => captureException(error, { level: "error" }));
             return onesignal.sendPushNotification(notification);
           })
           .catch((error: unknown) => captureException(error, { level: "error" }));

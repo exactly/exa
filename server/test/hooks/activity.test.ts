@@ -4,32 +4,56 @@ import sardineCustomer from "../mocks/sardine";
 import "../mocks/sentry";
 
 import { captureException, setUser } from "@sentry/node";
+import { Queue } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac } from "node:crypto";
 import { v5 } from "uuid";
 import {
+  createWalletClient,
+  encodeAbiParameters,
+  encodeFunctionData,
+  erc20Abi,
   formatUnits,
   getAddress,
+  hexToBigInt,
   hexToBytes,
+  http,
+  numberToHex,
   padHex,
+  parseAbi,
+  parseEventLogs,
   zeroAddress,
   zeroHash,
   type Address,
+  type Hash,
   type PrivateKeyAccount,
+  type TransactionReceipt,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { anvil } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import {
+import exaChain, {
+  auditorAbi,
+  auditorAddress,
+  exaAccountFactoryAbi,
   exaAccountFactoryAddress,
+  exaPluginAbi,
   exaPreviewerAbi,
   exaPreviewerAddress,
   lifiURL,
+  marketAbi,
+  marketUSDCAddress,
   marketWETHAddress,
+  upgradeableModularAccountAbi,
+  usdcAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
+import ProposalType from "@exactly/common/ProposalType";
+import { MATURITY_INTERVAL } from "@exactly/lib";
+import deploy from "@exactly/plugin/deploy.json";
 
 import database, { credentials } from "../../database";
 import activity from "../../hooks/activity";
@@ -39,7 +63,9 @@ import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
+import { name as pokeName } from "../../workers/poke/job";
 import createPoke from "../../workers/poke/queue";
+import anvilClient from "../anvilClient";
 
 import type * as C from "@exactly/common/generated/chain";
 
@@ -563,21 +589,338 @@ describe("address activity", () => {
     expect(response.status).toBe(200);
   });
 
-  it("skips sardine for funds sent by a market", async () => {
-    const response = await appClient.index.$post({
-      ...activityPayload,
-      json: {
-        ...activityPayload.json,
-        event: {
-          ...activityPayload.json.event,
-          activity: [{ ...activityPayload.json.event.activity[2], fromAddress: marketWETHAddress, toAddress: account }],
-        },
-      },
+  describe("with funds sent by a market", () => {
+    const lender = createWalletClient({
+      chain: exaChain,
+      transport: http(),
+      account: privateKeyToAccount(generatePrivateKey()),
+    });
+    const backlog = new Queue(pokeName, { connection: redis });
+
+    afterEach(() =>
+      Promise.all(
+        poke.enqueue.mock.calls.map(([{ account: target, assets, chainId }]) =>
+          backlog.remove([chainId, target, ...(assets ?? [])].join("-")),
+        ),
+      ),
+    );
+
+    afterAll(() => backlog.close());
+
+    beforeAll(async () => {
+      await anvilClient.setBalance({ address: lender.account.address, value: 10n ** 24n });
+      await mined(
+        lender.writeContract({
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [lender.account.address, 100_000_000n],
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 100_000_000n],
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [100_000_000n, lender.account.address],
+          gas: 1_000_000n,
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: auditorAddress,
+          abi: auditorAbi,
+          functionName: "enterMarket",
+          args: [marketUSDCAddress],
+          gas: 1_000_000n,
+        }),
+      );
     });
 
-    expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
-    expect(sardineCustomer).not.toHaveBeenCalled();
+    it("notifies withdraws of another owner without sardine", async () => {
+      const receipt = await mined(
+        lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "withdraw",
+          args: [1_000_000n, account, lender.account.address],
+          gas: 1_000_000n,
+        }),
+      );
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({});
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(poke.enqueue).toHaveBeenCalledExactlyOnceWith({
+        account,
+        assets: [usdcAddress],
+        chainId: 31_337,
+        factory: exaAccountFactoryAddress,
+        salt: zeroAddress,
+        origin: "activity",
+        publicKey: owner.address.toLowerCase(),
+        source: null,
+      });
+    });
+
+    it("notifies loans to the account without sardine", async () => {
+      const receipt = await borrow();
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("skips push for own withdraws in a batch with a loan", async () => {
+      const receipt = await batch();
+      const read = vi.spyOn(publicClient, "getTransactionReceipt");
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      expect(payouts(receipt, account)).toHaveLength(2);
+      expect(parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs })).toHaveLength(1);
+      expect(
+        parseEventLogs({ abi: marketAbi, eventName: "Withdraw", args: { owner: account }, logs: receipt.logs }),
+      ).toHaveLength(1);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledExactlyOnceWith({ hash: receipt.transactionHash });
+    });
+
+    it("notifies loans after own withdraws from another market", async () => {
+      const receipt = await batch(marketWETHAddress);
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      expect(payouts(receipt, account)).toHaveLength(1);
+      expect(
+        parseEventLogs({ abi: marketAbi, eventName: "Withdraw", args: { owner: account }, logs: receipt.logs }).map(
+          ({ address }) => getAddress(address),
+        ),
+      ).toStrictEqual([marketWETHAddress]);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("notifies market transfers without log", async () => {
+      const receipt = await batch();
+      const json = market(receipt, account);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: {
+          ...json,
+          event: { ...json.event, activity: json.event.activity.map((transfer) => ({ ...transfer, log: null })) },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledTimes(2));
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("notifies market transfers when the receipt fails", async () => {
+      const error = new Error("receipt failed");
+      vi.spyOn(publicClient, "getTransactionReceipt").mockRejectedValueOnce(error);
+      const receipt = await borrow();
+
+      const response = await appClient.index.$post({ ...activityPayload, json: market(receipt, account) });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification(receipt, account));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("notifies transfers from a market address on another network without reading the receipt", async () => {
+      const network = activityChain("OPT_MAINNET");
+      if (!network) throw new Error("missing OPT_MAINNET");
+      const read = vi.spyOn(publicClient, "getTransactionReceipt");
+      const transfer = activityPayload.json.event.activity[2];
+      mockLifiTokens({ [network.id]: [{ address: transfer.rawContract.address }] });
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: {
+          ...activityPayload.json,
+          webhookId: "OPT_MAINNET",
+          event: {
+            network: "OPT_MAINNET",
+            activity: [{ ...transfer, fromAddress: marketUSDCAddress, toAddress: account }],
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(sendPushNotificationMock).toHaveBeenCalledOnce());
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received", { amount: { en: "5 USDT", es: "5 USDT", pt: "5 USDT" } }),
+        idempotencyKey: key(account),
+      });
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    async function borrow() {
+      return mined(
+        lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "borrowAtMaturity",
+          args: [await maturity(), 1_000_000n, 2_000_000n, account, lender.account.address],
+          gas: 1_000_000n,
+        }),
+      );
+    }
+
+    async function batch(source: Address = marketUSDCAddress) {
+      const signer = createWalletClient({ chain: exaChain, transport: http(), account: owner });
+      await anvilClient.setBalance({ address: owner.address, value: 10n ** 24n });
+      await mined(
+        signer.writeContract({
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "withdraw",
+          args: [10_000_000n, lender.account.address, lender.account.address],
+          gas: 1_000_000n,
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 10_000_000n],
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [10_000_000n, account],
+          gas: 1_000_000n,
+        }),
+      );
+      await mined(lender.sendTransaction({ to: wethAddress, value: 10n ** 16n }));
+      await mined(
+        lender.writeContract({
+          address: wethAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketWETHAddress, 10n ** 16n],
+        }),
+      );
+      await mined(
+        lender.writeContract({
+          address: marketWETHAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [10n ** 16n, account],
+          gas: 1_000_000n,
+        }),
+      );
+      await mined(
+        signer.writeContract({
+          address: account,
+          abi: upgradeableModularAccountAbi,
+          functionName: "execute",
+          args: [
+            auditorAddress,
+            0n,
+            encodeFunctionData({ abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] }),
+          ],
+          gas: 6_666_666n,
+        }),
+      );
+      await mined(
+        signer.writeContract({
+          address: account,
+          abi: upgradeableModularAccountAbi,
+          functionName: "executeBatch",
+          args: [
+            (
+              [
+                [source, 1_000_000n, ProposalType.Withdraw, encodeAbiParameters([{ type: "address" }], [account])],
+                [
+                  marketUSDCAddress,
+                  1_000_000n,
+                  ProposalType.BorrowAtMaturity,
+                  encodeAbiParameters(
+                    [
+                      {
+                        type: "tuple",
+                        components: [
+                          { name: "maturity", type: "uint256" },
+                          { name: "maxAssets", type: "uint256" },
+                          { name: "receiver", type: "address" },
+                        ],
+                      },
+                    ],
+                    [{ maturity: await maturity(), maxAssets: 2_000_000n, receiver: account }],
+                  ),
+                ],
+              ] as const
+            ).map((args) => ({
+              target: account,
+              value: 0n,
+              data: encodeFunctionData({ abi: exaPluginAbi, functionName: "propose", args }),
+            })),
+          ],
+          gas: 6_666_666n,
+        }),
+      );
+      await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+      return mined(
+        signer.writeContract({
+          address: account,
+          abi: upgradeableModularAccountAbi,
+          functionName: "executeBatch",
+          args: [
+            [0n, 1n].map((nonce) => ({
+              target: account,
+              value: 0n,
+              data: encodeFunctionData({ abi: exaPluginAbi, functionName: "executeProposal", args: [nonce] }),
+            })),
+          ],
+          gas: 6_666_666n,
+        }),
+      );
+    }
   });
 
   it("captures sardine deposit errors", async () => {
@@ -1257,6 +1600,59 @@ describe("webhook authentication", () => {
     await expect(createHook(current).ready).rejects.toBe(error);
   });
 });
+
+async function mined(hash: Promise<Hash>) {
+  const receipt = await anvilClient.waitForTransactionReceipt({ hash: await hash });
+  expect(receipt.status).toBe("success");
+  return receipt;
+}
+
+async function maturity() {
+  const { timestamp } = await anvilClient.getBlock();
+  return (timestamp / BigInt(MATURITY_INTERVAL) + 1n) * BigInt(MATURITY_INTERVAL);
+}
+
+function payouts({ logs }: TransactionReceipt, account: Address) {
+  return parseEventLogs({ abi: erc20Abi, eventName: "Transfer", args: { from: marketUSDCAddress, to: account }, logs });
+}
+
+function market(receipt: TransactionReceipt, account: Address, fromAddress: Address = marketUSDCAddress) {
+  return {
+    ...activityPayload.json,
+    event: {
+      ...activityPayload.json.event,
+      activity: payouts(receipt, account).map(
+        ({ logIndex, transactionHash }) =>
+          ({
+            fromAddress,
+            toAddress: account,
+            hash: transactionHash,
+            log: { logIndex: numberToHex(logIndex) },
+            value: 1,
+            asset: "USDC",
+            category: "token",
+            rawContract: { rawValue: "0x0f4240", address: usdcAddress, decimals: 6 },
+          }) as const,
+      ),
+    },
+  };
+}
+
+function notification(receipt: TransactionReceipt, account: Address) {
+  const payout = payouts(receipt, account).at(-1);
+  if (!payout) throw new Error("missing payout");
+  return {
+    userId: account,
+    headings: t("Funds received"),
+    contents: t("{{amount}} received and instantly started earning yield", {
+      amount: Object.fromEntries(Object.entries(f(1)).map(([language, amount]) => [language, `${amount} USDC`])),
+    }),
+    idempotencyKey: v5(
+      `https://exact.ly/activity/31337/${receipt.transactionHash}/${numberToHex(payout.logIndex)}/${account}`,
+      v5.URL,
+    ),
+  };
+}
 
 function mockLifiTokens(response: Error | Record<string, { address: string; priceUSD?: string }[]> | Response) {
   const originalFetch = globalThis.fetch;
