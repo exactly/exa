@@ -125,6 +125,7 @@ import createManteca, {
   encodeNonceKey,
   entityOf,
   refundCurrencies,
+  UnexpectedResponse,
   type OfframpSynthetic,
 } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
@@ -1056,6 +1057,51 @@ describe("proposal", () => {
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
     });
 
+    it("skips a withdraw whose quote was replaced before its binding", async () => {
+      await redis.set(`deposit:${bobAccount}`, JSON.stringify({ address: deposit, synthetic: "offramp-456" }));
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) =>
+          Promise.resolve({ ...live(), externalId: id, stages: { "2": { ...order, assetAmount: "5.00000000" } } }),
+        );
+
+      await expect(expectSkip("expired")).resolves.toBe("expired");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-456");
+    });
+
+    it("skips an equal withdraw proposed by the block its quote was replaced at", async () => {
+      const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
+      await redis.set(
+        `deposit:${bobAccount}`,
+        JSON.stringify({ address: deposit, synthetic: "offramp-456", at: queued }),
+      );
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
+
+      await expect(expectSkip("unbound")).resolves.toBe("unbound");
+      expect(getOfframp).not.toHaveBeenCalled();
+      await expect(
+        redis.get(`offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`),
+      ).resolves.toBeNull();
+    });
+
+    it("executes a withdraw proposed after its quote", async () => {
+      const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
+      await redis.set(
+        `deposit:${bobAccount}`,
+        JSON.stringify({ address: deposit, synthetic: "offramp-123", at: queued - 1 }),
+      );
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+    });
+
     it("retries when the binding read fails", async () => {
       const error = new Error("redis down");
       const get = redis.get.bind(redis);
@@ -1500,16 +1546,18 @@ describe("proposal", () => {
     });
 
     it("skips a synthetic that does not parse without retrying", async () => {
-      const getOfframp = vi
-        .spyOn(manteca, "getOfframp")
-        .mockImplementation(() =>
-          Promise.resolve().then(() => ({ ...live(), externalId: parse(validation.Address, "3,0") })),
-        );
+      const getOfframp = vi.spyOn(manteca, "getOfframp");
+      const { fetch } = globalThis;
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+        (input instanceof Request ? input.url : String(input)).startsWith("https://manteca.test/crypto/v2/synthetics/")
+          ? Promise.resolve(Response.json({ ...live(), stages: { "2": { stageType: "ORDER", assetAmount: "3,0" } } }))
+          : fetch(input, init),
+      );
 
       await expect(expectSkip("expired", { captured: false })).resolves.toBe("expired");
 
       expect(getOfframp).toHaveBeenCalledOnce();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ValiError), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(UnexpectedResponse), {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });
@@ -1987,6 +2035,7 @@ describe("proposal", () => {
         externalId: "offramp-123",
         userExternalId: bobAccount.slice(2),
         status: "ACTIVE",
+        details: {},
         expireAt: new Date(Date.now() + 31_000).toISOString(),
         stages: { "1": { stageType: "DEPOSIT" }, "2": order },
       };
