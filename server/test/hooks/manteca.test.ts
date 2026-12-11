@@ -87,6 +87,12 @@ describe("manteca hook", () => {
     });
   });
 
+  beforeEach(() => {
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+    vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+    vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -501,8 +507,9 @@ describe("manteca hook", () => {
       );
     });
 
-    it("publishes a pay event to the account of a payment", async () => {
+    it("publishes the refund of a pay to its account with the status of its webhook", async () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getRefund = vi.spyOn(manteca, "getRefund");
       const events = await listen(account);
 
       const response = await appClient.index.$post({
@@ -511,7 +518,117 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("pay"));
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
+      );
+      expect(getRefund).not.toHaveBeenCalled();
+    });
+
+    it("reads the refund of a pay when its webhook is pending", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({ status: "EXECUTED" } as never);
+      const events = await listen(account);
+      const pending = { ...withdraw, data: { ...withdraw.data, status: "PENDING" } };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(pending) },
+        json: pending as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
+      );
+      expect(getRefund).toHaveBeenCalledExactlyOnceWith(reference);
+    });
+
+    it("reads the refund of a cancelled synthetic without reading the synthetic", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getSynthetic = vi.spyOn(manteca, "getSynthetic");
+      const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({ status: "EXECUTED" } as never);
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: reference, status: "CANCELLED", type: "QR3_PAYMENT" },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
+      );
+      expect(getSynthetic).not.toHaveBeenCalled();
+      expect(getRefund).toHaveBeenCalledExactlyOnceWith(reference);
+    });
+
+    it("publishes the synthetic of a pay to its account without reading it", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getSynthetic = vi.spyOn(manteca, "getSynthetic");
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "synthetic", externalId: reference, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash: reference,
+          id: "synthetic",
+          status: "COMPLETED",
+        }),
+      );
+      expect(getSynthetic).not.toHaveBeenCalled();
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          contexts: expect.objectContaining({ details: update.data }) as unknown,
+        }),
+      );
+    });
+
+    it("reads the pay of a refund synthetic instead of sending its status", async () => {
+      await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      const getSynthetic = vi.spyOn(manteca, "getSynthetic");
+      const events = await listen(account);
+      const update = {
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: { id: "refund", externalId: `refund-${reference}`, status: "COMPLETED", type: "QR3_PAYMENT" },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(update) },
+        json: update as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDING" }),
+      );
+      expect(getSynthetic).toHaveBeenCalledWith(reference);
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          contexts: expect.objectContaining({ details: update.data }) as unknown,
+        }),
+      );
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("answers a webhook of a payment before a slow check read and sends its span after", async () => {
@@ -570,6 +687,7 @@ describe("manteca hook", () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
       const read = Promise.withResolvers<boolean>();
       interceptJobRead(reference, (job) => read.promise.then(job));
+      const events = await listen(account);
       const error = new Error("log down");
       const ended: Span[] = [];
       const off = getClient()?.on("spanEnd", (span) => ended.push(span));
@@ -588,6 +706,9 @@ describe("manteca hook", () => {
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" }));
       off?.();
       expect(ended.map((span) => spanToJSON(span).description)).toContain("refund withdraw executed");
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
+      );
     });
 
     it("reports a payment webhook span that fails before the answer", async () => {
@@ -598,6 +719,7 @@ describe("manteca hook", () => {
       vi.mocked(logger.info).mockImplementationOnce(() => {
         throw error;
       });
+      const events = await listen(account);
       const ended: Span[] = [];
       const off = getClient()?.on("spanEnd", (span) => ended.push(span));
 
@@ -614,6 +736,9 @@ describe("manteca hook", () => {
         [error, { level: "warning" }],
       ]);
       expect(ended.map((span) => spanToJSON(span).description)).toContain("refund");
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDING" }),
+      );
     });
 
     it("answers a webhook of a payment whose check read fails outside any payment trace", async () => {
@@ -657,6 +782,7 @@ describe("manteca hook", () => {
       const getJob = vi.spyOn(pay, "getJob");
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
+      const events = await listen(account);
 
       const ended: Span[] = [];
       const off = getClient()?.on("spanEnd", (span) => ended.push(span));
@@ -687,6 +813,9 @@ describe("manteca hook", () => {
           attributes: { "sentry.link.type": "pay" },
         },
       ]);
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDING" }),
+      );
     });
   });
 
@@ -760,7 +889,7 @@ describe("manteca hook", () => {
       .mockResolvedValueOnce({ id: "6b058b534f2bf5256e10c47f", numberId: "1", amount: "5.92", status: "PENDING" });
     const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const getMinimum = vi.spyOn(manteca, "getMinimum");
-    await pay.enqueue({ account, code: "code", timestamp: 0 }, userOpHash, 3_600_000);
+    await pay.enqueue({ account, code: "code", timestamp: Math.floor(Date.now() / 1000) }, userOpHash, 3_600_000);
     const payload = {
       event: "PAYMENT_REFUND",
       data: {
@@ -784,12 +913,14 @@ describe("manteca hook", () => {
         userNumberId: "100114168",
       },
     };
+    const events = await listen(account);
     const response = await appClient.index
       .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
       .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }));
     expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
     expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
     expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
@@ -980,12 +1111,16 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -1016,12 +1151,16 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -1052,12 +1191,20 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash,
+          id: "6af4a2b4f66675b8af775fbe",
+          status: "ACTIVE",
+        }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -1157,12 +1304,16 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -1194,12 +1345,16 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
@@ -1226,12 +1381,16 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash, status: "REFUNDING" }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
@@ -1262,12 +1421,20 @@ describe("manteca hook", () => {
         3_600_000,
       );
 
+      const events = await listen(account);
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
         .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("pay", {
+          userOpHash,
+          id: "6af4a2b4f66675b8af775fbe",
+          status: "COMPLETED",
+        }),
+      );
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -2128,8 +2295,6 @@ describe("manteca hook", () => {
       count += 1;
       id = padHex(numberToHex(0x5e_90_00 + count), { size: 32 });
       vi.spyOn(segment, "track").mockReturnValue();
-      vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
-      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
     });
 
     afterEach(() =>

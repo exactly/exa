@@ -15,13 +15,14 @@ const barrier = parse(Address, "0x00000000000000000000000000000000000ba221");
 export default async function listen(account: string) {
   await events.ready;
   await flush();
-  const listener = vi.fn<(kind: Kind, block?: string) => void>();
+  const listener = vi.fn<(kind: Kind, detail?: unknown) => void>();
   const unsubscribe = subscribe(
     parse(Address, account),
-    (kind, block) => {
+    (kind, event) => {
       if (kind === "ready") return;
-      if (block === undefined) listener(kind);
-      else listener(kind, block);
+      if (event?.data !== undefined) listener(kind, event.data);
+      else if (event?.block === undefined) listener(kind);
+      else listener(kind, event.block);
     },
     () => undefined,
   );

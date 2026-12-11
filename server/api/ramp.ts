@@ -26,7 +26,6 @@ import {
   picklist,
   pipe,
   safeParse,
-  someItem,
   string,
   toLowerCase,
   transform,
@@ -82,7 +81,6 @@ import {
   payDocument,
   payerDocuments,
   payStep,
-  syntheticStatuses,
   taxCountries,
   userStatuses,
   withLicenses,
@@ -91,7 +89,7 @@ import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
-import { checkDelay, inWindow, refunding } from "../workers/pay/job";
+import { checkDelay, getPayment, Payment } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
@@ -1379,44 +1377,23 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         }
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
         if (!code) return c.json({ code: "payment not found" }, 404);
-        if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
-        const recorded = await database.query.transactions.findFirst({
-          where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, credentialId)),
-          columns: { payload: true },
-        });
-        const completed = recorded && safeParse(PayCompleted, recorded.payload);
-        if (completed?.success && completed.output) {
-          return c.json({ id: completed.output, status: "COMPLETED" } satisfies InferOutput<typeof Payment>, 200);
-        }
-        const executed = await manteca.getSynthetic(userOpHash);
-        const rejected = is(PayRejected, recorded?.payload);
-        const lock = executed || rejected ? undefined : await manteca.getPaymentLock(code);
-        const synthetic = executed ?? (lock || rejected ? null : await manteca.getSynthetic(userOpHash));
-        if (synthetic && synthetic.status !== "CANCELLED") {
-          return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
-        }
-        if (!lock || synthetic) {
-          const refund = await manteca.getRefund(userOpHash);
-          if (refund) {
-            return c.json({ status: refundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
-          }
-          const job = await pay.getJob(userOpHash);
-          if (!job && !synthetic) {
-            return (await publicClient
+        const payment = await getPayment(manteca, (id) => pay.getJob(id), {
+          timestamp: () =>
+            publicClient
               .getBlock({ blockNumber: operation.receipt.blockNumber })
-              .then(({ timestamp }) => inWindow(Date.now(), Number(timestamp))))
-              ? c.json({ code: "payment not executed" }, 404)
-              : c.json({ status: "EXPIRED" } satisfies InferOutput<typeof Payment>, 200);
-          }
-          const automatic = refunding(job);
-          if (synthetic && automatic === "none") {
-            return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
-          }
-          return c.json(
-            { status: automatic === "none" ? "EXPIRED" : "REFUNDING" } satisfies InferOutput<typeof Payment>,
-            200,
-          );
-        }
+              .then((block) => Number(block.timestamp)),
+          code,
+          payload: () =>
+            database.query.transactions
+              .findFirst({
+                where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, credentialId)),
+                columns: { payload: true },
+              })
+              .then((recorded) => recorded?.payload),
+          success: operation.success,
+          userOpHash,
+        });
+        if (payment) return c.json(payment satisfies InferOutput<typeof Payment>, 200);
         return c.json({ code: "payment not executed" }, 404);
       },
     )
@@ -1756,40 +1733,7 @@ const PayBodies = object({
   ),
 });
 
-const PayCompleted = pipe(
-  object({
-    type: literal("pay"),
-    bodies: array(
-      object({
-        refundedAt: optional(string()),
-        status: optional(picklist(syntheticStatuses)),
-        synthetic: optional(string()),
-      }),
-    ),
-  }),
-  transform(({ bodies }) =>
-    bodies.some(({ status }) => status === "COMPLETED") && bodies.every(({ refundedAt }) => refundedAt === undefined)
-      ? bodies.findLast(({ synthetic }) => synthetic !== undefined)?.synthetic
-      : undefined,
-  ),
-);
-
-const PayRejected = object({
-  type: literal("pay"),
-  bodies: pipe(
-    array(object({ rejected: optional(string()) })),
-    someItem(({ rejected }) => rejected !== undefined),
-  ),
-});
-
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
-
-const Payment = union([
-  object({ id: string(), status: picklist(syntheticStatuses) }),
-  object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]) }),
-]);
-
-const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;
 
 const RampResponse = object({
   quote: optional(object({ buyRate: string(), sellRate: string() })),

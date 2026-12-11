@@ -16,7 +16,8 @@ import { formatUnits, isAddressEqual, parseEventLogs, parseUnits } from "viem";
 import { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
-import { attempts, inWindow, name, summarize, type Job } from "./job";
+import { attempts, getPayment, inWindow, name, summarize, type Job } from "./job";
+import { own } from "../../supervise";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
 import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
@@ -27,11 +28,39 @@ import type { Job as BullJob } from "bullmq";
 import type { Redis } from "ioredis";
 
 export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: ReturnType<typeof createManteca> }) {
-  return createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">({
+  const publishing = new Set<Promise<unknown>>();
+  const refunds = new Map<string | undefined, Awaited<ReturnType<typeof manteca.getRefund>>>();
+  function publish(job: BullJob<Job>, result?: string) {
+    const userOpHash = v.parse(v.pipe(v.string(), v.toLowerCase(), Hash), job.id);
+    const { synthetic } = job.data;
+    const refund = refunds.get(job.id);
+    refunds.delete(job.id);
+    const sent = (
+      result === "completed" && synthetic
+        ? Promise.resolve({ id: synthetic, status: "COMPLETED" as const })
+        : getPayment(
+            { ...manteca, getRefund: (id) => (refund ? Promise.resolve(refund) : manteca.getRefund(id)) },
+            () => Promise.resolve(job),
+            {
+              code: job.data.code,
+              success: result !== "reverted",
+              timestamp: () => Promise.resolve(job.data.timestamp),
+              userOpHash,
+            },
+          )
+    )
+      .then(
+        (payment) => payment && emit(bullmq, job.data.account, "pay", { data: { userOpHash, ...payment } }),
+        (error: unknown) => captureException(error, { level: "error" }),
+      )
+      .finally(() => publishing.delete(sent));
+    publishing.add(sent);
+  }
+  const created = createWorker<Job, unknown, "completed" | "manual" | "mismatch" | "refunded" | "reverted" | "unpaid">({
     attempts,
     bullmq,
     completed(job, result) {
-      emit(bullmq, job.data.account, "pay");
+      publish(job, result);
       withScope((scope) => {
         scope.setUser({ id: job.data.account });
         sendPayRoot(
@@ -51,7 +80,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       });
     },
     failed(job, error) {
-      if (job) emit(bullmq, job.data.account, "pay");
+      if (job) publish(job);
       withScope((scope) => {
         if (job) {
           scope.setUser({ id: job.data.account });
@@ -79,6 +108,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     },
     name,
     async process(job, span, token) {
+      refunds.delete(job.id);
       const data = v.safeParse(Check, { ...job.data, userOpHash: job.id });
       if (!data.success) {
         throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(data.issues) });
@@ -124,6 +154,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         if (refund.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
         await topUp(parseUnits(refund.amount, 6), data.output.currency);
         if (job.data.toppedUp === false) return later("pay top up not sent");
+        refunds.set(job.id, refund);
         return job.data.manual ? "manual" : "refunded";
       }
       const settlement = await settled(await manteca.getSynthetic(userOpHash));
@@ -382,6 +413,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       }
     },
   });
+  return own(created, () => Promise.allSettled(publishing));
 }
 
 function started({ data }: BullJob<Job>) {

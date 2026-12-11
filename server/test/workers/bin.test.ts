@@ -116,7 +116,10 @@ beforeEach(() => {
   vi.doMock("../../workers/chat/worker", () => ({ default: mocks.chat }));
   vi.doMock("../../workers/credit/worker", () => ({ default: mocks.credit }));
   vi.doMock("../../workers/hook/worker", () => ({ default: mocks.hook }));
-  vi.doMock("../../utils/ramps/manteca", () => ({ default: mocks.manteca }));
+  vi.doMock("../../utils/ramps/manteca", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    default: mocks.manteca,
+  }));
   vi.doMock("../../workers/pay/worker", () => ({ default: mocks.pay }));
   vi.doMock("../../workers/poke/worker", () => ({ default: mocks.poke }));
   vi.doMock("../../workers/refund/worker", () => ({ default: mocks.refund }));

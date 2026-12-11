@@ -23,15 +23,19 @@ export default function events({ auth, database }: { auth: Auth; database: NodeP
       description: `
 Open a server-sent event stream for the authenticated user's account.
 
-The stream starts with a \`ready\` event and then sends an event named after what may have changed for the account:
+The stream starts with a \`ready\` event and then sends an event named after what changed for the account:
 - \`activity\`: its balances or activity, after funds arrive or are deposited.
 - \`card\`: its card or card purchases, when the card changes, a purchase is collected, declined or refunded.
+- \`kyc\`: one of its identity verifications.
 - \`pay\`: the status of one of its payments.
 - \`proposal\`: its queued proposals, when one is queued and after each execution attempt.
-- \`kyc\`: one of its identity verifications.
-- \`ramp\`: its onramp and offramp providers, their onboarding or deposits.
+- \`ramp\`: its onramp and offramp providers.
 
-\`card\` and \`proposal\` events carry the home chain block number the change is visible at, when known: read it from a node that reached that block. Other events carry no data: get what they name again when one arrives, and get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event: get the payment again at the lock's expiry. A comment line is sent every 30 seconds to keep idle connections open. The stream ends when the session expires. Reconnect with backoff when the stream ends.
+An event that carries data sends JSON with the new state in \`data\` and, for an onchain change, the home chain block number it is visible at in \`block\`. An event with only a block sends the block number alone, and an event with neither sends empty data. Write \`data\` over what was read before; get onchain state again from a node that reached \`block\`.
+
+\`pay\` data is the payment as \`GET /ramp/pay/{userOpHash}\` returns it, with its \`userOpHash\`. Statuses of one payment can arrive out of order: keep \`REFUNDED\` and \`FAILED\` over any later status, and \`COMPLETED\` over any later status but \`REFUNDING\` and \`REFUNDED\`, since a completed payment can be refunded.
+
+Get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event. A comment line is sent every 30 seconds to keep idle connections open. The stream ends when the session expires. Reconnect with backoff when the stream ends.
       `,
       tags: ["Events"],
       security: [{ credentialAuth: [] }],
@@ -62,7 +66,16 @@ The stream starts with a \`ready\` event and then sends an event named after wha
               ? undefined
               : subscribe(
                   account,
-                  (kind, block) => stream.writeSSE({ event: kind, data: block ?? "" }).catch(end),
+                  (kind, event) =>
+                    stream
+                      .writeSSE({
+                        event: kind,
+                        data:
+                          event?.data === undefined
+                            ? (event?.block ?? "")
+                            : JSON.stringify({ block: event.block, data: event.data }),
+                      })
+                      .catch(end),
                   end,
                 );
             if (!unsubscribe) {

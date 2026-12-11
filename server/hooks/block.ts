@@ -72,7 +72,7 @@ import { decodeNonceKey, entityOf, extend, pay, refundCurrencies } from "../util
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
-import { checkDelay, describe, summarize } from "../workers/pay/job";
+import { checkDelay, describe, getPayment, summarize } from "../workers/pay/job";
 
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
@@ -238,7 +238,7 @@ export default function hook({
             decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }).args.account,
           ),
           "proposal",
-          number,
+          { block: number },
         );
       }
       if (proposalsBySignature.size === 0 && outflows.length === 0) {
@@ -305,6 +305,7 @@ export default function hook({
       const oldWithdraws = withdraws.filter(({ args }) => known.has(args.account));
 
       const failures: unknown[] = [];
+      const published: Promise<unknown>[] = [];
       await Promise.all([
         ...proposalsByAccount.values().map(async (ps) => {
           for (const proposal of ps.toSorted((a, b) => Number(a.nonce - b.nonce))) {
@@ -470,8 +471,50 @@ export default function hook({
                               },
                             );
                         }
+                        let synthetic: Awaited<ReturnType<typeof manteca.getSynthetic>> | undefined;
+                        function getSynthetic(id: string) {
+                          return synthetic === undefined
+                            ? manteca.getSynthetic(id).then((read) => (synthetic = read))
+                            : Promise.resolve(synthetic);
+                        }
+                        function publish() {
+                          return (
+                            synthetic && synthetic.status !== "CANCELLED"
+                              ? Promise.resolve({ id: synthetic.id, status: synthetic.status })
+                              : code && lock?.status !== "rejected"
+                                ? getPayment(
+                                    {
+                                      getPaymentLock: (lockCode) =>
+                                        lock ? Promise.resolve(lock.value) : manteca.getPaymentLock(lockCode),
+                                      getRefund: (id) => manteca.getRefund(id),
+                                      getSynthetic,
+                                    },
+                                    (id) => checks.getJob(id),
+                                    {
+                                      timestamp: () => Promise.resolve(timestamp),
+                                      code,
+                                      payload: () =>
+                                        database.query.transactions
+                                          .findFirst({
+                                            where: eq(transactions.id, args.userOpHash),
+                                            columns: { payload: true },
+                                          })
+                                          .then((recorded) => recorded?.payload),
+                                      success: args.success,
+                                      userOpHash: args.userOpHash,
+                                    },
+                                  )
+                                : Promise.resolve()
+                          ).then(
+                            (payment) => {
+                              if (payment)
+                                emit(redis, sender, "pay", { data: { userOpHash: args.userOpHash, ...payment } });
+                            },
+                            (error: unknown) => captureException(error, { level: "error" }),
+                          );
+                        }
                         if (!settlements) {
-                          emit(redis, sender, "pay");
+                          published.push(publish());
                           return;
                         }
                         const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
@@ -548,7 +591,7 @@ export default function hook({
                                   .then((rows) => rows.some(({ rejected }) => rejected)),
                           )
                           .then((rejected) =>
-                            pay(manteca, account, {
+                            pay({ ...manteca, getSynthetic }, account, {
                               ...args,
                               lock,
                               rejected,
@@ -572,6 +615,7 @@ export default function hook({
                             }),
                           )
                           .then(async (result) => {
+                            if ("id" in result) synthetic = result;
                             if (!("id" in result)) {
                               if (!("cause" in result)) return;
                               const current = lock?.status === "fulfilled" ? lock.value : undefined;
@@ -611,7 +655,7 @@ export default function hook({
                             span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
                             report(error);
                           });
-                        emit(redis, sender, "pay");
+                        published.push(publish());
                       },
                     ),
                   );
@@ -629,6 +673,7 @@ export default function hook({
           ),
         ),
       ]);
+      await Promise.all(published);
       return c.json({}, failures.length > 0 ? 500 : 200);
     },
   );
@@ -671,7 +716,7 @@ export default function hook({
         const added = await redis.zadd("proposals", Number(proposal.unlock + proposal.nonce), message);
         if (added) {
           scheduleMessage(message);
-          emit(redis, proposal.account, "proposal", block);
+          emit(redis, proposal.account, "proposal", { block });
         }
         return added;
       },
@@ -1128,7 +1173,7 @@ export default function hook({
                 mutex.runExclusive(processProposal, -Number(nonce)).finally(() => {
                   if (!mutex.isLocked()) mutexes.delete(account);
                   publicClient.getBlockNumber({ cacheTime: 0 }).then(
-                    (block) => emit(redis, account, "proposal", block),
+                    (block) => emit(redis, account, "proposal", { block }),
                     (error: unknown) => {
                       captureException(error, { level: "error" });
                       emit(redis, account, "proposal");
