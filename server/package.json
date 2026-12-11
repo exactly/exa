@@ -16,7 +16,7 @@
     "test:vi": "vitest run --maxWorkers=100%",
     "test:openapi": "nx test:openapi server",
     "spotlight:replay": "for f in node_modules/@exactly/.spotlight/*; do curl --data-binary @$f -H content-type:application/x-sentry-envelope http://localhost:8969/stream; done",
-    "dev": "tsx --watch --env-file=.env --require=./instrument.cjs index.ts"
+    "dev": "tsx --watch --env-file=.env --import=./instrument.cjs index.ts"
   },
   "bin": "./dist/index.cjs",
   "exports": {
@@ -47,11 +47,12 @@
     "@hono/valibot-validator": "^0.6.2",
     "@indic-transliteration/sanscript": "^1.3.3",
     "@mastra/core": "^1.63.2",
-    "@mastra/observability": "^1.17.4",
-    "@mastra/sentry": "^1.2.14",
+    "@mastra/observability": "^1.25.1",
+    "@mastra/sentry": "^1.3.5",
     "@onesignal/node-onesignal": "^5.4.0",
     "@react-pdf/renderer": "^4.3.2",
     "@segment/analytics-node": "^3.0.0",
+    "@sentry/conventions": "^0.38.0",
     "@sentry/core": "catalog:",
     "@sentry/node": "catalog:",
     "@sentry/profiling-node": "catalog:",
