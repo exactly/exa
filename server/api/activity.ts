@@ -96,7 +96,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       description: `
 Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
 
-\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. Send the IANA time zone of the device in the \`time-zone\` header to date statements in it: purchases, payments and the period by day, and the due date with its time and zone. Without it, or with a time zone the server doesn't know, they are in UTC.
+\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -106,6 +106,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           content: {
             "application/json": { schema: resolver(Activity) },
             "application/pdf": { schema: { type: "string", format: "binary" } },
+            "text/csv": { schema: { type: "string" } },
           },
         },
         400: {
@@ -171,7 +172,17 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
       const { include, maturity } = c.req.valid("query");
       const timeZone = c.req.valid("header")["time-zone"];
       if (maturity !== undefined && maturity > 864e10) return c.json({ code: "invalid maturity" }, 400);
+      const accept = accepts(c, {
+        header: "Accept",
+        supports:
+          maturity === undefined
+            ? ["application/json", "text/csv"]
+            : ["application/json", "application/pdf", "text/csv"],
+        default: "application/json",
+      });
+      const pdf = accept === "application/pdf";
       function ignore(type: InferInput<typeof ActivityTypes>) {
+        if (accept === "text/csv" && type !== "card") return true;
         if (include === undefined) return type === "pay";
         return Array.isArray(include) ? !include.includes(type) : include !== type;
       }
@@ -598,13 +609,6 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           : [],
       );
 
-      const accept = accepts(c, {
-        header: "Accept",
-        supports: maturity === undefined ? ["application/json"] : ["application/json", "application/pdf"],
-        default: "application/json",
-      });
-      const pdf = accept === "application/pdf";
-
       const response = [
         ...purchases.flatMap(({ id: cardId, lastFour, transactions: txs }) =>
           txs.map(({ hashes, payload }) => {
@@ -829,6 +833,48 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
         return c.body(new Uint8Array(await renderToBuffer(Statement(statement))), 200, {
           "content-type": "application/pdf",
         });
+      }
+      if (accept === "text/csv") {
+        const date = new Intl.DateTimeFormat("sv-SE", {
+          timeZone: timeZone ?? "UTC",
+          dateStyle: "short",
+          timeStyle: "medium",
+        });
+        return c.body(
+          `\uFEFF${[
+            [
+              `date (${timeZone ?? "UTC"})`,
+              "card",
+              "merchant",
+              "city",
+              "country",
+              "amount",
+              "currency",
+              "usd amount",
+              "status",
+            ],
+            ...response
+              .filter((item) => item.type === "card" || item.type === "panda")
+              .filter((item) => !("status" in item) || item.status !== "declined")
+              .map((item) => [
+                date.format(new Date(item.timestamp)),
+                text(item.lastFour),
+                text(item.merchant.name.trim()),
+                text(item.merchant.city?.trim()),
+                text(item.merchant.country?.trim()),
+                item.amount.toFixed(2),
+                text(item.currency),
+                item.usdAmount.toFixed(2),
+                ("status" in item ? item.status : undefined) ?? "settled",
+              ]),
+          ]
+            .map((row) =>
+              row.map((cell) => (/[\n\r",]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell)).join(","),
+            )
+            .join("\r\n")}`,
+          200,
+          { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="activity.csv"' },
+        );
       }
       return c.json(response satisfies InferOutput<typeof Activity>, 200);
     },
@@ -1365,6 +1411,11 @@ function forbid<T extends object>(value: T) {
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true });
+
+function text(value?: null | string) {
+  if (!value) return "";
+  return value.replaceAll(/(^|[\t\n\r",;])(?=[\t\r+=@-])/g, "$1'");
+}
 
 export type CreditActivity = InferOutput<typeof CreditActivity>;
 export type DebitActivity = InferOutput<typeof DebitActivity>;

@@ -1378,6 +1378,92 @@ describe.concurrent("authenticated", () => {
       }
     });
 
+    it("exports card activity as csv", async () => {
+      try {
+        await database.insert(transactions).values([
+          {
+            id: "csv-export",
+            cardId: "first-activity-card",
+            hashes: [zeroHash],
+            payload: {
+              type: "panda",
+              bodies: [
+                {
+                  action: "created",
+                  resource: "transaction",
+                  createdAt: "2025-12-20T01:00:00.000Z",
+                  body: {
+                    id: "csv-export",
+                    spend: {
+                      ...spendTemplate,
+                      merchantName: '=evil, "co";=x',
+                      merchantCity: null,
+                      merchantCountry: null,
+                      amount: 1053,
+                      localAmount: 1_500_803,
+                      localCurrency: "ars",
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ]);
+        const [json, csv, utc, repay] = await Promise.all([
+          appClient.index.$get({ query: { include: "card" } }, { headers: { "test-credential-id": "bob" } }),
+          appClient.index.$get(
+            { query: { include: "card" } },
+            {
+              headers: {
+                "test-credential-id": "bob",
+                accept: "text/csv",
+                "time-zone": "America/Argentina/Buenos_Aires",
+              },
+            },
+          ),
+          appClient.index.$get(
+            { query: { include: "card" } },
+            { headers: { "test-credential-id": "bob", accept: "text/csv" } },
+          ),
+          appClient.index.$get(
+            { query: { include: "repay" } },
+            { headers: { "test-credential-id": "bob", accept: "text/csv" } },
+          ),
+        ]);
+
+        expect(csv.status).toBe(200);
+        expect(csv.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+        expect(csv.headers.get("content-disposition")).toBe('attachment; filename="activity.csv"');
+        const [bytes, items] = await Promise.all([
+          csv.arrayBuffer().then((body) => new Uint8Array(body)),
+          json.json() as Promise<unknown[]>,
+        ]);
+        expect(bytes.slice(0, 3)).toStrictEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
+        const lines = new TextDecoder().decode(bytes).split("\r\n");
+        expect(lines).toHaveLength(
+          items.filter((item) => !(typeof item === "object" && item && "status" in item && item.status === "declined"))
+            .length + 1,
+        );
+        expect(lines[0]).toBe(
+          "date (America/Argentina/Buenos_Aires),card,merchant,city,country,amount,currency,usd amount,status",
+        );
+        expect(lines.some((line) => line.endsWith(",declined"))).toBe(false);
+        expect(lines).toContain(`2025-12-19 22:00:00,1234,"'=evil, ""co"";'=x",,,15008.03,ARS,10.53,pending`);
+        expect(lines.some((line) => /,1234,Merchant,Buenos Aires,ARG,[\d.]+,ARS,[\d.]+,settled$/.test(line))).toBe(
+          true,
+        );
+        const utcLines = await utc.text().then((body) => body.split("\r\n"));
+        expect(utcLines[0]).toBe("date (UTC),card,merchant,city,country,amount,currency,usd amount,status");
+        expect(utcLines).toContain(`2025-12-20 01:00:00,1234,"'=evil, ""co"";'=x",,,15008.03,ARS,10.53,pending`);
+        await expect(repay.text()).resolves.toBe(
+          "date (UTC),card,merchant,city,country,amount,currency,usd amount,status",
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        await database.delete(transactions).where(eq(transactions.id, "csv-export"));
+      }
+    });
+
     it("returns statement pdf for combined accept header", async () => {
       expect.hasAssertions();
       const response = await appClient.index.$get(
