@@ -53,7 +53,6 @@ import {
   multicall3Abi,
   parseAbi,
   sha256,
-  TimeoutError,
   zeroAddress,
   type Address,
 } from "viem";
@@ -77,6 +76,7 @@ import chain, {
 import { Address as AddressSchema, Hex } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
 
+import adaptiveFetch from "./adaptiveFetch";
 import publicClient from "./publicClient";
 import queryClient, { isServer } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
@@ -757,7 +757,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
         const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => urls[id as ChainId] ?? []);
         const client = createPublicClient({
           transport: fallback(
-            rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 5000, fetchOptions: { signal } })),
+            rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 0, fetchOptions: { signal }, fetchFn: adaptiveFetch })),
             { retryCount: 1, retryDelay: 300 },
           ),
         });
@@ -854,43 +854,24 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
 }
 
 async function rpc(url: string, method: string, params: unknown[], signal: AbortSignal) {
-  const controller = new AbortController();
-  const abort = () => controller.abort(signal.reason);
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const timeout = setTimeout(
-    () => controller.abort(new TimeoutError({ body: { method }, url: url.slice(0, url.lastIndexOf("/")) })),
-    15_000,
-  );
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      signal: controller.signal,
-    });
-    if (response.status === 400) {
-      const body = safeParse(
-        object({ error: nullish(object({ code: number(), message: string() })) }),
-        await response.json().catch(() => undefined),
-      );
-      const error = body.success ? body.output.error : undefined;
-      return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
-    }
-    if (!response.ok) {
-      throw new HttpRequestError({
-        url: url.slice(0, url.lastIndexOf("/")),
-        status: response.status,
-        body: { method },
-      });
-    }
-    return parse(Balances, await response.json()).result;
-  } catch (error) {
-    throw controller.signal.aborted && !signal.aborted ? controller.signal.reason : error;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", abort);
+  const response = await adaptiveFetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal,
+  });
+  if (response.status === 400) {
+    const body = safeParse(
+      object({ error: nullish(object({ code: number(), message: string() })) }),
+      await response.json().catch(() => undefined),
+    );
+    const error = body.success ? body.output.error : undefined;
+    return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
   }
+  if (!response.ok) {
+    throw new HttpRequestError({ url: url.slice(0, url.lastIndexOf("/")), status: response.status, body: { method } });
+  }
+  return parse(Balances, await response.json()).result;
 }
 
 const unsupportedMethod = Symbol("unsupported method");
