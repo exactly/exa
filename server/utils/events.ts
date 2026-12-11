@@ -16,6 +16,7 @@ import { Address, Hash } from "@exactly/common/validation";
 
 import { Payment } from "../workers/pay/job";
 
+import type getKYC from "./kyc";
 import type createBridge from "./ramps/bridge";
 import type createManteca from "./ramps/manteca";
 import type { Redis } from "ioredis";
@@ -26,11 +27,13 @@ export type Kind = (typeof kinds)[number];
 
 export const EventData = { pay: intersect([object({ userOpHash: Hash }), Payment]) };
 export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> } & {
+  kyc: Partial<Record<"basic" | "business", Pick<KYC, "code">> & Record<"panda", KYC>> & { country?: string };
   ramp: {
     bridge?: Awaited<ReturnType<ReturnType<typeof createBridge>["getProvider"]>>;
     manteca?: Awaited<ReturnType<ReturnType<typeof createManteca>["getState"]>>;
   };
 };
+type KYC = Awaited<ReturnType<typeof getKYC>>["body"];
 type Detail<K extends Kind> = (K extends keyof Data ? { data?: Data[K] } : object) & { block?: bigint | number };
 
 type Listener = (kind: "ready" | Kind, event?: { block?: string; data?: unknown }) => unknown;

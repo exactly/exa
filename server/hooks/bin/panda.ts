@@ -7,6 +7,7 @@ import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createOnesignal from "../../utils/onesignal";
 import createPanda from "../../utils/panda";
+import createPersona from "../../utils/persona";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
@@ -27,6 +28,9 @@ supervise(
     Promise.all([secret("panda-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),
     ),
+    Promise.all([secret("panda-persona-api-key", secrets), secret("persona-api-url", secrets)]).then(([key, url]) =>
+      createPersona(key, url),
+    ),
     secret("panda-webhooks-key", secrets),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
@@ -37,12 +41,24 @@ supervise(
     secret("panda-segment-write-key", secrets).then((key) => createSegment(key)),
     signer("settler", kms),
   ]).then(
-    ([database, issuer, onesignal, provider, webhookKey, [redis, refund, webhook], sardine, segment, settler]) => {
+    ([
+      database,
+      issuer,
+      onesignal,
+      provider,
+      persona,
+      webhookKey,
+      [redis, refund, webhook],
+      sardine,
+      segment,
+      settler,
+    ]) => {
       const hook = panda({
         database,
         issuer,
         onesignal,
         panda: provider,
+        persona,
         redis,
         refund,
         sardine,

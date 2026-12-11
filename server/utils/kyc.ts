@@ -1,4 +1,5 @@
 import { captureException, startSpan } from "@sentry/node";
+import { SQL } from "drizzle-orm";
 import { is, maxLength, nullish, parse, pipe, regex, safeParse, string, toUpperCase, trim } from "valibot";
 
 import accountInit from "@exactly/common/accountInit";
@@ -7,9 +8,11 @@ import {
   exaPluginAddress,
   upgradeableModularAccountAbi,
 } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import decodePublicKey from "./decodePublicKey";
+import { emitLatest } from "./events";
 import {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
   BUSINESS_TEMPLATE,
@@ -22,6 +25,9 @@ import publicClient from "./publicClient";
 
 import type createPanda from "./panda";
 import type createPersona from "./persona";
+import type * as schema from "../database/schema";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
 export const MAX_FAILED_INQUIRIES = 3;
 
@@ -267,4 +273,40 @@ export function merge(account: Record<string, unknown> = {}, inquiry: Record<str
       profile[field] = value;
   }
   return profile;
+}
+
+export function publishKYC(
+  database: NodePgDatabase<typeof schema>,
+  redis: Redis,
+  providers: Parameters<typeof getKYC>[2],
+  target: Parameters<typeof getKYC>[1] | SQL,
+) {
+  (target instanceof SQL
+    ? database.query.credentials.findFirst({
+        columns: { account: true, factory: true, id: true, pandaId: true, publicKey: true, salt: true },
+        where: target,
+      })
+    : Promise.resolve(target)
+  )
+    .then((credential) => {
+      if (!credential) return;
+      const account = safeParse(Address, credential.account);
+      if (!account.success) return;
+      return emitLatest(redis, account.output, "kyc", "status", () =>
+        parse(Address, credential.salt) === business
+          ? Promise.all([
+              getKYC("business", credential, providers, { withCountry: true }),
+              getKYC("panda-business", credential, providers),
+            ]).then(([company, application]) => ({
+              business: { code: company.body.code },
+              country: company.country,
+              panda: application.body,
+            }))
+          : getKYC("basic", credential, providers, { withCountry: true }).then(({ body, country }) => ({
+              basic: { code: body.code },
+              country,
+            })),
+      );
+    })
+    .catch((error: unknown) => captureException(error, { level: "error" }));
 }
