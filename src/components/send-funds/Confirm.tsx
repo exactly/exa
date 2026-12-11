@@ -635,11 +635,6 @@ export default function Confirm() {
     reset();
   }
 
-  function held() {
-    notificationAsync(NotificationFeedbackType.Success).catch(reportError);
-    send();
-  }
-
   /* istanbul ignore next */
   const fillStyle = useAnimatedStyle(() => ({ width: `${hold.value * 100}%` }));
 
@@ -672,11 +667,6 @@ export default function Confirm() {
     erc20TransferSimulation,
     transferEstimate,
   ]);
-  useEffect(() => {
-    if (sendReady || submitted || pending) return;
-    cancelAnimation(hold);
-    hold.value = 0;
-  }, [hold, pending, sendReady, submitted]);
 
   const hash = receipt?.transactionHash;
   const proposal = useMemo(
@@ -920,6 +910,23 @@ export default function Confirm() {
         },
       )
     : undefined;
+  const sendable = sendReady && !failure && !shortfall;
+  const sendableRef = useRef(sendable);
+  useEffect(() => {
+    sendableRef.current = sendable;
+    if (sendable || submitted || pending) return;
+    cancelAnimation(hold);
+    hold.value = 0;
+  }, [hold, pending, sendable, submitted]);
+
+  function held() {
+    if (!sendableRef.current) {
+      hold.value = 0;
+      return;
+    }
+    notificationAsync(NotificationFeedbackType.Success).catch(reportError);
+    send();
+  }
 
   const invalidReceiver = !receiver || receiverHex === zeroAddress || (!routed && !receiverHex);
   if (invalidReceiver || !pay) {
@@ -1251,7 +1258,7 @@ export default function Confirm() {
               )}
               <Button
                 primary
-                disabled={!sendReady || !!failure || !!shortfall}
+                disabled={!sendable}
                 loading={
                   isGateLoading ||
                   (routed
