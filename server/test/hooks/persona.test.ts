@@ -883,6 +883,12 @@ describe("persona hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(panda.createUser).not.toHaveBeenCalled();
+      expect(persona.addDocument).not.toHaveBeenCalled();
+      expect(pax.addCapita).not.toHaveBeenCalled();
+      expect(sardine.customer).not.toHaveBeenCalled();
+      expect(allow.enqueue).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     },
   );
