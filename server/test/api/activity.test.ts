@@ -65,6 +65,7 @@ import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
 import { encodeNonceKey } from "../../utils/ramps/manteca";
+import Statement from "../../utils/Statement";
 import wallet from "../../utils/wallet";
 import anvilClient from "../anvilClient";
 
@@ -1306,16 +1307,36 @@ describe.concurrent("authenticated", () => {
       expect.hasAssertions();
       const response = await appClient.index.$get(
         { query: { maturity } },
-        { headers: { "test-credential-id": "bob", accept: "application/pdf" } },
+        {
+          headers: {
+            "test-credential-id": "bob",
+            accept: "application/pdf",
+            "time-zone": "America/Argentina/Buenos_Aires",
+          },
+        },
       );
 
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(Statement).toHaveBeenCalledWith(expect.objectContaining({ timeZone: "America/Argentina/Buenos_Aires" }));
       const body = await response.arrayBuffer();
       expect(body.byteLength).toBeGreaterThan(0);
       const directory = path.join("node_modules/@exactly/.runtime");
       await mkdir(directory, { recursive: true });
       await writeFile(path.join(directory, `statement-${Date.now()}.pdf`), new Uint8Array(body)); // eslint-disable-line security/detect-non-literal-fs-filename -- test artifact path includes timestamp
+    });
+
+    it("returns statement pdf in utc for unknown time zone", async () => {
+      const response = await appClient.index.$get(
+        { query: { maturity } },
+        { headers: { "test-credential-id": "bob", accept: "application/pdf", "time-zone": "Mars/Olympus" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(Statement).toHaveBeenCalledWith(expect.objectContaining({ timeZone: undefined }));
+      expect(Statement).not.toHaveBeenCalledWith(expect.objectContaining({ timeZone: "Mars/Olympus" }));
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("returns statement pdf with mixed borrow operations", async () => {
@@ -3865,6 +3886,7 @@ describe.concurrent("authenticated", () => {
 const mocks = vi.hoisted(() => ({ isBase: vi.fn<(base: boolean) => boolean>((base) => base) }));
 
 vi.mock("@sentry/node", { spy: true });
+vi.mock("../../utils/Statement", { spy: true });
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
   const original = await importOriginal<typeof C>();
   return {

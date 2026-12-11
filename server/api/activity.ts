@@ -10,8 +10,10 @@ import {
   array,
   bigint,
   boolean,
+  check,
   decimal,
   digits,
+  fallback,
   flatten,
   intersect,
   isoTimestamp,
@@ -94,7 +96,7 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
       description: `
 Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
 
-\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`.
+\`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. Send the IANA time zone of the device in the \`time-zone\` header to date statements in it: purchases, payments and the period by day, and the due date with its time and zone. Without it, or with a time zone the server doesn't know, they are in UTC.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -141,8 +143,33 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
       ),
       validatorHook(),
     ),
+    vValidator(
+      "header",
+      optional(
+        object({
+          "time-zone": fallback(
+            optional(
+              pipe(
+                string(),
+                check((zone) => {
+                  try {
+                    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone.length > 0;
+                  } catch {
+                    return false;
+                  }
+                }),
+              ),
+            ),
+            () => undefined,
+          ),
+        }),
+        {},
+      ),
+      validatorHook(),
+    ),
     async (c) => {
       const { include, maturity } = c.req.valid("query");
+      const timeZone = c.req.valid("header")["time-zone"];
       if (maturity !== undefined && maturity > 864e10) return c.json({ code: "invalid maturity" }, 400);
       function ignore(type: InferInput<typeof ActivityTypes>) {
         if (include === undefined) return type === "pay";
@@ -797,6 +824,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
               amount,
               positionAmount,
             })),
+          timeZone,
         };
         return c.body(new Uint8Array(await renderToBuffer(Statement(statement))), 200, {
           "content-type": "application/pdf",
