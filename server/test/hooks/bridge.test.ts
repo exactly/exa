@@ -427,7 +427,16 @@ describe("bridge hook", () => {
 
   it("deactivates virtual accounts when sardine rates an onramp very high", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
-    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    sardineCustomer.mockResolvedValueOnce({
+      status: "Success",
+      level: "very_high",
+      sessionKey: "risk",
+      customer: { score: 97, level: "very_high", reasonCodes: ["AV0", "DV1"] },
+      transaction: { level: "high", amlLevel: "very_high" },
+    });
     const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([deactivated]);
 
     const response = await appClient.index.$post({
@@ -446,6 +455,12 @@ describe("bridge hook", () => {
         }) as unknown,
       }),
     );
+    expect(spans.find(({ op }) => op === "bridge.deposit.payment_processed")?.data).toMatchObject({
+      "exa.risk": "very_high",
+      "exa.score": 97,
+      "exa.aml": "very_high",
+      "exa.reasons": ["AV0", "DV1"],
+    });
   });
 
   it("reports a redelivered very high onramp as blocked", async () => {
@@ -501,7 +516,16 @@ describe("bridge hook", () => {
 
   it("deactivates virtual accounts when sardine rates a drain very high", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
-    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    sardineCustomer.mockResolvedValueOnce({
+      status: "Success",
+      level: "very_high",
+      sessionKey: "risk",
+      customer: { score: 95, level: "high", reasonCodes: ["AV0"] },
+      transaction: { level: "very_high", amlLevel: "very_high" },
+    });
     const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([]);
     const payload = { ...drain, event_object: { ...drain.event_object, state: "payment_processed" } };
 
@@ -512,11 +536,26 @@ describe("bridge hook", () => {
 
     expect(response.status).toBe(200);
     expect(deactivate).toHaveBeenCalledExactlyOnceWith(drain.event_object.customer_id);
+    expect(spans.find(({ op }) => op === "bridge.drain.payment_processed")?.data).toMatchObject({
+      "exa.risk": "very_high",
+      "exa.score": 95,
+      "exa.aml": "very_high",
+      "exa.reasons": ["AV0"],
+    });
   });
 
   it("keeps virtual accounts when sardine rates an onramp high", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
-    sardineCustomer.mockResolvedValueOnce({ status: "Success", level: "high", sessionKey: "risk" });
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    sardineCustomer.mockResolvedValueOnce({
+      status: "Success",
+      level: "high",
+      sessionKey: "risk",
+      customer: { score: 80, level: "high", reasonCodes: ["DV1"] },
+      transaction: { level: "high", amlLevel: "medium" },
+    });
     const deactivate = vi.spyOn(bridge, "deactivateVirtualAccounts").mockResolvedValue([]);
 
     const response = await appClient.index.$post({
@@ -527,6 +566,12 @@ describe("bridge hook", () => {
     expect(response.status).toBe(200);
     expect(deactivate).not.toHaveBeenCalled();
     expect(captureEvent).not.toHaveBeenCalled();
+    expect(spans.find(({ op }) => op === "bridge.deposit.payment_processed")?.data).toMatchObject({
+      "exa.risk": "high",
+      "exa.score": 80,
+      "exa.aml": "medium",
+      "exa.reasons": ["DV1"],
+    });
   });
 
   it("fails the onramp when deactivation fails so bridge retries it", async () => {

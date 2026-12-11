@@ -4,6 +4,7 @@ import {
   captureException,
   continueTrace,
   dynamicSamplingContextToSentryBaggageHeader,
+  getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
   getSpanStatusFromHttpCode,
@@ -57,8 +58,14 @@ export default function hook({
   segment: ReturnType<typeof createSegment>;
 }) {
   async function screen(credentialId: string, bridgeId: string, request: Parameters<typeof sardine.customer>[0]) {
-    const { level, status } = await sardine.customer(request);
+    const { customer, level, status, transaction } = await sardine.customer(request);
     if (status !== "Success") throw new Error("sardine timeout");
+    getActiveSpan()?.setAttributes({
+      "exa.risk": level,
+      "exa.score": customer?.score,
+      "exa.aml": transaction?.amlLevel,
+      "exa.reasons": customer?.reasonCodes,
+    });
     if (level !== "very_high") return;
     const virtualAccounts = await bridge.deactivateVirtualAccounts(bridgeId);
     const blocked =
