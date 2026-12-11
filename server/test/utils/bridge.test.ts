@@ -3490,6 +3490,91 @@ describe("bridge utils", () => {
         });
       });
     });
+
+    describe("without links", () => {
+      it("leaves the tos link empty without asking for it", async () => {
+        vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({ data: [incompletePersonaAccount] });
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", links: false }),
+        ).resolves.toStrictEqual({
+          status: "NOT_STARTED",
+          tosLink: "",
+          onramp: { currencies: [...baseCurrencies, "USD", "EUR"] },
+          offramp: { currencies: [...baseCurrencies, "USD", "EUR"] },
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      });
+
+      it("leaves the business tos link empty without asking for it", async () => {
+        chainMock.id = base.id;
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+        await expect(
+          bridge.getProvider({ accountType: "business", credentialId: "cred-1", links: false }),
+        ).resolves.toStrictEqual({
+          status: "NOT_STARTED",
+          tosLink: "",
+          onramp: { currencies: [...businessCurrencies, "USD", "EUR"] },
+          offramp: { currencies: [...businessCurrencies, "USD", "EUR"] },
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+      });
+
+      it("leaves the onboarding kyc link empty without asking for it", async () => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements: [
+              {
+                name: "base",
+                status: "incomplete",
+                requirements: { complete: [], pending: [], missing: "tax_identification_number", issues: [] },
+              },
+            ],
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1", links: false }),
+        ).resolves.toStrictEqual({
+          status: "ONBOARDING",
+          onramp: { currencies: onboardingCurrencies },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          kycLink: "",
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+      });
+
+      it("leaves the requirement and fix links empty without asking for them", async () => {
+        const date = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          fetchResponse({
+            ...activeCustomer,
+            endorsements: [
+              {
+                ...endorsement("base", "approved"),
+                future_requirements: [{ effective_date: date, pending: [], missing: null, issues: [] }],
+              },
+              invalidTaxId("pix_offramp"),
+            ],
+          }),
+        );
+
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-1", links: false }),
+        ).resolves.toStrictEqual({
+          status: "ACTIVE",
+          onramp: { currencies: [...baseCurrencies, "USD"] },
+          offramp: { currencies: [...baseCurrencies, "USD"] },
+          futureRequirement: { url: "", date },
+          kycLink: "",
+          kycCurrencies: { onramp: [], offramp: ["BRL"] },
+        });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+      });
+    });
   });
 
   describe("onboarding", () => {
