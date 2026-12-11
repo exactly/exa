@@ -32,7 +32,6 @@ import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
-import { listen, subscribe } from "../../utils/events";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import createManteca from "../../utils/ramps/manteca";
@@ -41,6 +40,7 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
+import listen from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
@@ -503,13 +503,7 @@ describe("manteca hook", () => {
 
     it("publishes a pay event to the account of a payment", async () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
-      const events = listen(redis);
-      onTestFinished(async () => {
-        await events.close();
-      });
-      await events.ready;
-      const received = vi.fn<() => void>();
-      onTestFinished(subscribe(account, received, () => undefined) ?? (() => undefined));
+      const events = await listen(account);
 
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(withdraw) },
@@ -517,7 +511,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await vi.waitFor(() => expect(received).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("pay"));
     });
 
     it("answers a webhook of a payment before a slow check read and sends its span after", async () => {
@@ -4220,6 +4214,7 @@ describe("manteca hook", () => {
     };
 
     it("tracks and notifies when the crypto platform becomes active", async () => {
+      const events = await listen(account);
       vi.spyOn(segment, "track").mockReturnValue();
 
       await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
@@ -4230,6 +4225,7 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(captureException).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {

@@ -393,7 +393,7 @@ export default function hook({
       function send(job: Awaited<typeof check>, linkBack: boolean) {
         const code = job?.data.code;
         if (!code) return;
-        emit(redis, job.data.account);
+        emit(redis, job.data.account, "pay");
         const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
         const name = [prefix, traced?.kind, traced?.status].filter(Boolean).join(" ");
         inPayTrace(code, () => {
@@ -770,6 +770,7 @@ export default function hook({
         captureException(new Error("credential not found"), { level: "error", contexts: { details: { account } } });
         return c.json({ code: "credential not found" }, 200);
       }
+      emit(redis, account, "ramp");
 
       switch (payload.event) {
         case "DEPOSIT_DETECTED":

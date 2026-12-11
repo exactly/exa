@@ -1,35 +1,39 @@
 import { captureException } from "@sentry/node";
-import { safeParse } from "valibot";
+import { picklist, safeParse } from "valibot";
 
 import { Address } from "@exactly/common/validation";
 
 import type { Redis } from "ioredis";
 
-const channel = "pay";
-const listeners = new Map<Address, Map<() => unknown, () => void>>();
+const kinds = ["kyc", "pay", "ramp"] as const;
+const Kind = picklist(kinds);
+export type Kind = (typeof kinds)[number];
+
+const listeners = new Map<Address, Map<(kind: "ready" | Kind) => unknown, () => void>>();
 let closed = false;
 
-export function emit(redis: Redis, account: Address) {
-  redis.publish(channel, account).catch((error: unknown) => captureException(error, { level: "error" }));
+export function emit(redis: Redis, account: Address, kind: Kind) {
+  redis.publish(kind, account).catch((error: unknown) => captureException(error, { level: "error" }));
 }
 
 export function listen(redis: Redis) {
   const subscriber = redis.duplicate();
   let connected = false;
-  subscriber.on("message", (_, message: string) => {
+  subscriber.on("message", (channel: string, message: string) => {
+    const kind = safeParse(Kind, channel);
     const account = safeParse(Address, message);
-    if (account.success) deliver(listeners.get(account.output));
+    if (kind.success && account.success) deliver(listeners.get(account.output), kind.output);
   });
   subscriber.on("ready", () => {
-    if (connected) subscriber.subscribe(channel).then(resume, resume);
+    if (connected) subscriber.subscribe(...kinds).then(resume, resume);
     connected = true;
   });
-  return { ready: subscriber.subscribe(channel), close: () => subscriber.quit() };
+  return { ready: subscriber.subscribe(...kinds), close: () => subscriber.quit() };
 }
 
-export function subscribe(account: Address, listener: () => unknown, end: () => void) {
+export function subscribe(account: Address, listener: (kind: "ready" | Kind) => unknown, end: () => void) {
   if (closed) return;
-  const current = listeners.get(account) ?? new Map<() => unknown, () => void>();
+  const current = listeners.get(account) ?? new Map<(kind: "ready" | Kind) => unknown, () => void>();
   listeners.set(account, current.set(listener, end));
   return () => {
     current.delete(listener);
@@ -43,9 +47,9 @@ export function drain() {
 }
 
 function resume() {
-  for (const current of listeners.values()) deliver(current);
+  for (const current of listeners.values()) deliver(current, "ready");
 }
 
-function deliver(current?: Map<() => unknown, () => void>) {
-  for (const listener of current?.keys() ?? []) listener();
+function deliver(current: Map<(kind: "ready" | Kind) => unknown, () => void> | undefined, kind: "ready" | Kind) {
+  for (const listener of current?.keys() ?? []) listener(kind);
 }

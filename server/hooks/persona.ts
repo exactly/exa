@@ -36,6 +36,7 @@ import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
+import { emit } from "../utils/events";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
 import {
@@ -62,6 +63,7 @@ import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
 import type createAllow from "../workers/allow/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 import type { InferOutput } from "valibot";
 
 const Session = pipe(
@@ -92,6 +94,7 @@ export default function hook({
   pax,
   persona,
   personaWebhookSecret,
+  redis,
   sardine,
 }: {
   allow: ReturnType<typeof createAllow>;
@@ -100,6 +103,7 @@ export default function hook({
   pax?: ReturnType<typeof createPax>;
   persona: ReturnType<typeof createPersona>;
   personaWebhookSecret: string;
+  redis: Redis;
   sardine: ReturnType<typeof createSardine>;
 }) {
   const app = new Hono().post(
@@ -290,6 +294,35 @@ export default function hook({
                 object({
                   data: object({
                     id: string(),
+                    attributes: object({
+                      status: picklist(["completed", "declined", "expired", "failed", "needs_review"]),
+                      referenceId: string(),
+                    }),
+                    relationships: object({
+                      inquiryTemplate: object({
+                        data: object({ id: picklist([MANTECA_TEMPLATE_WITH_ID_CLASS, PANDA_TEMPLATE, PAY_TEMPLATE]) }),
+                      }),
+                    }),
+                  }),
+                }),
+                transform((payload) => ({ template: "status" as const, ...payload })),
+              ),
+              pipe(
+                object({
+                  data: object({
+                    id: string(),
+                    attributes: object({ status: string(), referenceId: string() }),
+                    relationships: object({
+                      inquiryTemplate: object({ data: object({ id: picklist([MANTECA_TEMPLATE_EXTRA_FIELDS]) }) }),
+                    }),
+                  }),
+                }),
+                transform((payload) => ({ template: "status" as const, ...payload })),
+              ),
+              pipe(
+                object({
+                  data: object({
+                    id: string(),
                     attributes: object({ status: string(), referenceId: string() }),
                     relationships: object({
                       inquiryTemplate: object({
@@ -299,7 +332,6 @@ export default function hook({
                             BUSINESS_TEMPLATE,
                             CARD_LIMIT_TEMPLATE,
                             CRYPTOMATE_TEMPLATE,
-                            MANTECA_TEMPLATE_EXTRA_FIELDS,
                             PANDA_BUSINESS_CHECKBOX_TEMPLATE,
                           ]),
                         }),
@@ -319,6 +351,15 @@ export default function hook({
       const payload = c.req.valid("json").data.attributes.payload;
 
       if (payload.template === "ignored") return c.json({ code: "ok" }, 200);
+      if (payload.template === "status") {
+        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true },
+          where: eq(credentials.id, payload.data.attributes.referenceId),
+        });
+        if (credential) emit(redis, parse(Address, credential.account), "kyc");
+        return c.json({ code: "ok" }, 200);
+      }
       if (payload.template === "cardLimit") {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.case.card-limit");
         if (payload.data.attributes.status !== "Approved") return c.json({ code: "ok" }, 200);
@@ -395,6 +436,11 @@ export default function hook({
           id_issuing_country: { value: payload.data.attributes.fields.selectedCountryCode.value },
           id_document_id: { value: payload.data.attributes.fields.currentGovernmentId1.value.id },
         });
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true },
+          where: eq(credentials.id, payload.data.attributes.referenceId),
+        });
+        if (credential) emit(redis, parse(Address, credential.account), "kyc");
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "representative") {
@@ -548,6 +594,7 @@ export default function hook({
       }
       if (credential.pandaId) {
         await enqueueAllow(credential);
+        if (account.success) emit(redis, account.output, "kyc");
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
         return c.json({ code: "already created" }, 200);
       }
@@ -609,7 +656,10 @@ export default function hook({
 
       if (risk) {
         getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
-        if (risk.level === "very_high") return c.json({ code: "very high risk" }, 200);
+        if (risk.level === "very_high") {
+          if (account.success) emit(redis, account.output, "kyc");
+          return c.json({ code: "very high risk" }, 200);
+        }
       }
 
       await enqueueAllow(credential);
@@ -663,6 +713,9 @@ export default function hook({
         })
         .catch((error: unknown) => {
           captureException(error, { level: "fatal", extra: { referenceId } });
+        })
+        .finally(() => {
+          if (account.success) emit(redis, account.output, "kyc");
         });
 
       return c.json({ id }, 200);

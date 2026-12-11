@@ -107,6 +107,7 @@ const hooks = {
       database,
       onesignal,
       persona,
+      redis,
       sardine,
       segment,
     }),
@@ -143,6 +144,7 @@ const hooks = {
       pax,
       persona,
       personaWebhookSecret: parse(pipe(string("persona hook"), nonEmpty("persona hook")), env.PERSONA_WEBHOOK_SECRET),
+      redis,
       sardine,
     }),
 };

@@ -26,8 +26,10 @@ import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import createPersona from "../../utils/persona";
 import createBridge from "../../utils/ramps/bridge";
+import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
+import listen from "../events";
 
 const bridgeConfig = { key: "bridge", url: "https://bridge.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
@@ -39,6 +41,7 @@ const bridgeHook = createBridgeHook({
   database,
   onesignal: createOnesignal("onesignal"),
   persona,
+  redis,
   sardine: createSardine("sardine", "https://sardine.test"),
   segment: createSegment("segment"),
 });
@@ -923,6 +926,7 @@ describe("bridge hook", () => {
   });
 
   it("tracks RampAccount and sends notification on status_transitioned to active", async () => {
+    const events = await listen(account);
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
     const response = await appClient.index.$post({
@@ -943,6 +947,7 @@ describe("bridge hook", () => {
       contents: t("Your fiat onramp account has been activated"),
       idempotencyKey: v5("https://exact.ly/bridge-customer/bridgeCustomerId/active", v5.URL),
     });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
   });
 
   it("captures status_transitioned notification errors", async () => {
@@ -982,7 +987,8 @@ describe("bridge hook", () => {
     },
   );
 
-  it("returns 200 without tracking for customer.updated events", async () => {
+  it("publishes a ramp event without tracking for customer.updated events", async () => {
+    const events = await listen(account);
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
     const payload = { event_type: "customer.updated", event_object: { id: "bridgeCustomerId", status: "active" } };
@@ -995,6 +1001,18 @@ describe("bridge hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(sendPushNotification).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("returns 200 for customer.updated events of unknown customers", async () => {
+    const payload = { event_type: "customer.updated", event_object: { id: "unknownCustomerId" } };
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
   });
 
   it("captures sentry exception when status_transitioned credential not found and customer not in bridge", async () => {

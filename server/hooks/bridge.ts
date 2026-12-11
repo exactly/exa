@@ -25,6 +25,7 @@ import { Address } from "@exactly/common/validation";
 
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
+import { emit } from "../utils/events";
 import { bridgeCurrencies, publicKey } from "../utils/ramps/bridge";
 import { ramp } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
@@ -36,6 +37,7 @@ import type createBridge from "../utils/ramps/bridge";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
 const debug = createDebug("exa:bridge");
 Object.assign(debug, { inspectOpts: { depth: undefined } });
@@ -46,6 +48,7 @@ export default function hook({
   database,
   onesignal,
   persona,
+  redis,
   sardine,
   segment,
 }: {
@@ -54,6 +57,7 @@ export default function hook({
   database: NodePgDatabase<typeof schema>;
   onesignal: ReturnType<typeof createOnesignal>;
   persona: ReturnType<typeof createPersona>;
+  redis: Redis;
   sardine: ReturnType<typeof createSardine>;
   segment: ReturnType<typeof createSegment>;
 }) {
@@ -103,7 +107,7 @@ export default function hook({
             ]),
           }),
         }),
-        object({ event_type: literal("customer.updated"), event_object: unknown() }),
+        object({ event_type: literal("customer.updated"), event_object: object({ id: string() }) }),
         object({ event_type: literal("liquidation_address.drain.created"), event_object: unknown() }),
         object({
           event_type: literal("liquidation_address.drain.updated"),
@@ -239,8 +243,15 @@ export default function hook({
     async (c) => {
       const payload = c.req.valid("json");
       switch (payload.event_type) {
+        case "customer.updated": {
+          const credential = await database.query.credentials.findFirst({
+            columns: { account: true },
+            where: eq(credentials.bridgeId, payload.event_object.id),
+          });
+          if (credential) emit(redis, parse(Address, credential.account), "ramp");
+          return c.json({ code: "ok" }, 200);
+        }
         case "customer.created":
-        case "customer.updated":
         case "liquidation_address.drain.created":
         case "liquidation_address.drain.updated":
         case "virtual_account.activity.updated":
@@ -329,6 +340,7 @@ export default function hook({
       }
       const account = parse(Address, credential.account);
       setUser({ id: account });
+      emit(redis, account, "ramp");
 
       switch (payload.event_type) {
         case "customer.updated.status_transitioned":

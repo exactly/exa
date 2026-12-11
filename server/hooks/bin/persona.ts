@@ -39,7 +39,7 @@ supervise(
       createSardine(key, url),
     ),
   ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine]) => {
-    const hook = persona({ allow, database, panda, pax, persona: provider, personaWebhookSecret, sardine });
+    const hook = persona({ allow, database, panda, pax, persona: provider, personaWebhookSecret, redis, sardine });
     return own(
       { ...hook, ready: Promise.all([hook.ready, allow.ready()]) },
       () => database.$client.end(),

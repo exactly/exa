@@ -460,7 +460,7 @@ export default function hook({
                             );
                         }
                         if (!settlements) {
-                          emit(redis, sender);
+                          emit(redis, sender, "pay");
                           return;
                         }
                         const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
@@ -600,7 +600,7 @@ export default function hook({
                             span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
                             report(error);
                           });
-                        emit(redis, sender);
+                        emit(redis, sender, "pay");
                       },
                     ),
                   );

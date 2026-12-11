@@ -156,7 +156,16 @@ describe("hook bin", () => {
     },
     {
       accounts: [],
-      config: { bridge, bridgeWebhookKey: "bridge-webhook-public-key", database, onesignal, persona, sardine, segment },
+      config: {
+        bridge,
+        bridgeWebhookKey: "bridge-webhook-public-key",
+        database,
+        onesignal,
+        persona,
+        redis: expect.any(Redis) as Redis,
+        sardine,
+        segment,
+      },
       load: () => import("../../hooks/bin/bridge"),
       name: "bridge",
       secrets: [
@@ -168,6 +177,7 @@ describe("hook bin", () => {
         "persona-api-url",
         "bridge-sardine-api-key",
         "sardine-api-url",
+        "redis-url",
         "bridge-segment-write-key",
         "bridge-webhook-public-key",
       ],
@@ -236,6 +246,7 @@ describe("hook bin", () => {
         pax,
         persona,
         personaWebhookSecret: "persona-persona-webhook-secret",
+        redis: expect.any(Redis) as Redis,
         sardine,
       },
       load: () => import("../../hooks/bin/persona"),
@@ -334,6 +345,7 @@ describe("hook bin", () => {
       pax: undefined,
       persona,
       personaWebhookSecret: "persona-persona-webhook-secret",
+      redis: expect.any(Redis) as Redis,
       sardine,
     });
 

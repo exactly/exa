@@ -31,7 +31,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     attempts,
     bullmq,
     completed(job, result) {
-      emit(bullmq, job.data.account);
+      emit(bullmq, job.data.account, "pay");
       withScope((scope) => {
         scope.setUser({ id: job.data.account });
         sendPayRoot(
@@ -51,7 +51,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       });
     },
     failed(job, error) {
-      if (job) emit(bullmq, job.data.account);
+      if (job) emit(bullmq, job.data.account, "pay");
       withScope((scope) => {
         if (job) {
           scope.setUser({ id: job.data.account });

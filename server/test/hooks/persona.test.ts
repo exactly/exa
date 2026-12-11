@@ -33,6 +33,7 @@ import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
 import createAllow from "../../workers/allow/queue";
+import listen from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
@@ -51,6 +52,7 @@ const personaHook = createPersonaHook({
   pax: createPax(paxConfig),
   persona,
   personaWebhookSecret: "persona",
+  redis,
   sardine: createSardine(sardineConfig.key, sardineConfig.url),
 });
 const app = personaHook.app;
@@ -100,6 +102,7 @@ describe("with reference", () => {
   });
 
   it("creates a panda account", async () => {
+    const events = await listen(account);
     vi.spyOn(panda, "createUser").mockResolvedValueOnce({ id: "pandaId" });
     vi.spyOn(sardine, "customer").mockResolvedValueOnce({ sessionKey: "test", status: "Success", level: "low" });
     vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_123" } });
@@ -152,6 +155,106 @@ describe("with reference", () => {
       ]),
     );
     expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+  });
+
+  it("publishes a kyc event after adding the manteca document", async () => {
+    const events = await listen(account);
+    vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_manteca" } });
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        data: {
+          ...mantecaPayload.data,
+          attributes: {
+            payload: {
+              data: {
+                ...mantecaPayload.data.attributes.payload.data,
+                attributes: { ...mantecaPayload.data.attributes.payload.data.attributes, referenceId },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(persona.addDocument).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+  });
+
+  it.each(["declined", "expired", "failed", "needs_review"] as const)(
+    "publishes a kyc event when an inquiry is %s",
+    async (status) => {
+      const events = await listen(account);
+
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: {
+          data: {
+            ...mantecaPayload.data,
+            attributes: {
+              payload: {
+                data: {
+                  ...mantecaPayload.data.attributes.payload.data,
+                  attributes: { status, referenceId },
+                },
+              },
+            },
+          },
+        } as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    },
+  );
+
+  it("publishes a kyc event when a pay inquiry is declined", async () => {
+    const events = await listen(account);
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        data: {
+          ...payPayload.data,
+          attributes: {
+            payload: {
+              data: { ...payPayload.data.attributes.payload.data, attributes: { status: "declined", referenceId } },
+            },
+          },
+        },
+      } as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+  });
+
+  it("ignores status changes of inquiries without credential", async () => {
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        data: {
+          ...mantecaPayload.data,
+          attributes: {
+            payload: {
+              data: {
+                ...mantecaPayload.data.attributes.payload.data,
+                attributes: { status: "declined", referenceId: "missing-reference" },
+              },
+            },
+          },
+        },
+      } as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
   });
 
   it("sends the latest and starting kyc ips to sardine", async () => {
@@ -302,6 +405,7 @@ describe("with reference", () => {
   });
 
   it("returns 200 if already created", async () => {
+    const events = await listen(account);
     await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, referenceId));
     const response = await appClient.index.$post({
       ...personaPayload,
@@ -328,6 +432,7 @@ describe("with reference", () => {
     });
 
     expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(allow.enqueue.mock.calls).toStrictEqual(
       [...chains.keys()].map((chainId) => [
         {
@@ -466,7 +571,9 @@ describe("with reference", () => {
           'data/attributes/fields/authUserLastName Invalid key: Expected "authUserLastName" but received undefined',
           'data/attributes/fields/authUserName Invalid key: Expected "authUserName" but received undefined',
           'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_AWN3X1Rf5Qg7tHSAsT6toxZbCGenVo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817" | "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/attributes/status Invalid type: Expected ("completed" | "declined" | "expired" | "failed" | "needs_review") but received "approved"',
+          'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
         ],
       });
       expect(panda.createUser).not.toHaveBeenCalled();
@@ -574,6 +681,7 @@ describe("persona hook", () => {
           panda,
           persona,
           personaWebhookSecret: "persona",
+          redis,
           sardine: createSardine(sardineConfig.key, sardineConfig.url),
         }).app,
       ),
@@ -627,6 +735,7 @@ describe("persona hook", () => {
         panda,
         persona,
         personaWebhookSecret: "persona",
+        redis,
         sardine: createSardine(sardineConfig.key, sardineConfig.url),
       }).app,
     );
@@ -644,6 +753,7 @@ describe("persona hook", () => {
   });
 
   it("does not allow very high risk accounts", async () => {
+    const events = await listen(account);
     vi.mocked(sardine.customer).mockReset().mockResolvedValueOnce({
       sessionKey: "test",
       status: "Success",
@@ -673,6 +783,7 @@ describe("persona hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "very high risk" });
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(panda.createUser).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
   });
 
   it("skips allow for invalid credential accounts", async () => {
@@ -720,6 +831,33 @@ describe("persona hook", () => {
     });
     expect(panda.createUser).not.toHaveBeenCalled();
   });
+
+  it.each(["approved", "completed", "declined"] as const)(
+    "publishes a kyc event when a manteca extra fields inquiry is %s",
+    async (status) => {
+      const events = await listen(account);
+      const payload = ignoredPayload("itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo");
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: {
+          data: {
+            ...payload.data,
+            attributes: {
+              payload: {
+                data: { ...payload.data.attributes.payload.data, attributes: { status, referenceId: "persona-ref" } },
+              },
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(panda.createUser).not.toHaveBeenCalled();
+      expect(persona.addDocument).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    },
+  );
 });
 
 describe("ignored template", () => {
@@ -746,18 +884,6 @@ describe("ignored template", () => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
       json: ignoredPayload("itmpl_8uim4FvD5P3kFpKHX37CW817"),
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(panda.createUser).not.toHaveBeenCalled();
-    expect(persona.addDocument).not.toHaveBeenCalled();
-  });
-
-  it("returns ok for manteca extra fields template", async () => {
-    const response = await appClient.index.$post({
-      header: { "persona-signature": "t=1,v1=sha256" },
-      json: ignoredPayload("itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo"),
     });
 
     expect(response.status).toBe(200);
