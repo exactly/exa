@@ -2224,6 +2224,7 @@ describe("card operations", () => {
       it.each([
         [
           "BR",
+          900,
           t("You paid about {{extra}} extra", { extra: f(9 - 9 / 1.133, "USD") }),
           "You paid about $1.06 extra",
           t(
@@ -2234,19 +2235,16 @@ describe("card operations", () => {
         ],
         [
           "IT",
-          t("You paid {{low}} to {{high}} extra", { low: f(9 - 9 / 1.029, "USD"), high: f(9 - 9 / 1.179, "USD") }),
-          "You paid $0.25 to $1.37 extra",
+          1000,
+          t("You paid {{low}} to {{high}} extra", { low: f(10 - 10 / 1.029, "USD"), high: f(10 - 10 / 1.179, "USD") }),
+          "You paid $0.28 to $1.52 extra",
           t(
             "{{amount}} at {{merchantName}}. Paid in {{count}} installments. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less",
-            { count: 0, amount: f(9, "USD"), merchantName: "99999", price: undefined },
+            { count: 0, amount: f(10, "USD"), merchantName: "99999", price: undefined },
           ),
-          "$9.00 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less",
+          "$10.00 at 99999. Paid with USDC. This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay less",
         ],
-      ])("warns when a merchant in %s charges in dollars", async (country, headings, heading, contents, content) => {
-        // @ts-expect-error mock implementation
-        vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
-        });
+      ])("warns when %s merchant charges in dollars", async (country, amount, headings, heading, contents, content) => {
         const cardId = `converted-notify-${country}`;
         await database
           .insert(cards)
@@ -2263,6 +2261,9 @@ describe("card operations", () => {
               spend: {
                 ...authorization.json.body.spend,
                 cardId,
+                amount,
+                authorizedAmount: amount,
+                localAmount: amount,
                 authorizationMethod: "Normal presentment",
                 merchantCountry: country,
               },
@@ -2276,6 +2277,11 @@ describe("card operations", () => {
         expect(transaction?.payload).toMatchObject({
           bodies: [{ body: { spend: { authorizationMethod: "Normal presentment", merchantCountry: country } } }],
         });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+        expect(usdcToCollector(receipt)).toBe(BigInt(amount * 1e4));
         expect(captureException).not.toHaveBeenCalled();
         expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
           userId: account,
