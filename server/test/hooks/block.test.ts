@@ -4266,7 +4266,7 @@ describe("pay", () => {
     x: padHex(privateKeyToAddress(padHex("0xa11ce"))),
     y: zeroHash,
   });
-  const code = "8d0f05d6-fb17-4adc-8003-de9a0ec9c77a";
+  const code = "5b1e7c2a-3f4d-4e8a-9c6b-7d2e1f0a4b93";
   const nonce = BigInt(encodeNonceKey(code)) << 64n;
   const userOpHash = padHex("0x4337", { size: 32 });
   const hash = padHex("0x7e", { size: 32 });
@@ -4310,10 +4310,11 @@ describe("pay", () => {
 
   let enqueue: MockInstance<typeof pay.enqueue>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.setSystemTime(timestamp * 1000);
     enqueue = vi.spyOn(pay, "enqueue");
     vi.spyOn(manteca, "checkCredit").mockReturnValue();
+    await redis.set(`pay:${code}`, "block-pay", "EX", 3600);
   });
 
   afterEach(() => vi.useRealTimers());
@@ -5451,6 +5452,86 @@ describe("pay", () => {
     });
   });
 
+  it("reports a lock made for another account without executing", async () => {
+    await redis.set(`pay:${code}`, "block-pay-other", "EX", 3600);
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+    const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+    const spans = recordSpans();
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
+    expect(executePayment).not.toHaveBeenCalled();
+    expectNotExecuted(spans(), "account", { "pay.code": code, "pay.userOpHash": userOpHash });
+    expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+      level: "info",
+      fingerprint: ["pay-not-executed", "automatic"],
+      tags: { refund: "automatic", userOpHash, cause: "account" },
+      contexts: {
+        payment: { account: payer, userOpHash, amount: "2449218", code, cause: "account", refund: "automatic" },
+      },
+    });
+  });
+
+  it("reports a lock made for another account to another entity without a refund", async () => {
+    await redis.set(`pay:${code}`, "block-pay-other", "EX", 3600);
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce({ ...lock, paymentAsset: "BRL" });
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const executePayment = vi.spyOn(manteca, "executePayment");
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    expect(executePayment).not.toHaveBeenCalled();
+    expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
+      level: "error",
+      fingerprint: ["pay-not-executed", "manual"],
+      tags: { refund: "manual", userOpHash, cause: "account" },
+      contexts: { payment: { account: payer, userOpHash, amount: "2449218", code, cause: "account" } },
+    });
+  });
+
+  it("executes a lock without an owner and reports it", async () => {
+    await redis.del(`pay:${code}`);
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(200);
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, userOpHash);
+    expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay lock without owner"), {
+      level: "warning",
+      tags: { userOpHash },
+      contexts: { payment: { account: payer, userOpHash, amount: "2449218", code } },
+    });
+  });
+
   it.each([
     [
       "a payment below the lock amount",
@@ -5824,6 +5905,7 @@ describe("pay", () => {
       account: next,
       factory: exaAccountFactoryAddress,
     });
+    await redis.set(`pay:${code}`, "block-pay-next", "EX", 3600);
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
         receiptLog({ receiver: settlement, owner: payer }),
@@ -6004,6 +6086,33 @@ describe("pay", () => {
     });
   });
 
+  it("fails a locked payment for redelivery when the owner read fails", async () => {
+    vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
+      transactionReceipt(hash, [
+        receiptLog({ receiver: settlement, owner: payer }),
+        operationLog({ sender: payer, nonce }),
+      ]),
+    );
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const error = new Error("redis down");
+    const get = redis.get.bind(redis);
+    vi.spyOn(redis, "get").mockImplementation((key) => (key === `pay:${code}` ? Promise.reject(error) : get(key)));
+    const executePayment = vi.spyOn(manteca, "executePayment");
+
+    const response = await appClient.index.$post(withLogs([payment]));
+
+    expect(response.status).toBe(500);
+    expect(executePayment).not.toHaveBeenCalled();
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      tags: { userOpHash },
+      level: "error",
+      contexts: { payment: { account: payer, userOpHash, code } },
+    });
+  });
+
   it("fails a payment for redelivery when manteca fails", async () => {
     vi.spyOn(publicClient, "getTransactionReceipt").mockResolvedValueOnce(
       transactionReceipt(hash, [
@@ -6097,9 +6206,10 @@ describe("pay", () => {
 
     afterAll(() => worker.close());
 
-    beforeEach(() => {
+    beforeEach(async () => {
       count += 1;
       opHash = padHex(numberToHex(0x44_00 + count), { size: 32 });
+      await redis.set(`pay:${recorded}`, "block-pay", "EX", 3600);
       mockReceipt([receiptLog({ receiver: settlement, owner: payer })]);
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
       vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
@@ -9273,6 +9383,7 @@ async function payOnchain(
     account,
     factory: exaAccountFactoryAddress,
   });
+  await Promise.all(payments.map((payment) => redis.set(`pay:${payment.code}`, id, "EX", 3600)));
   await keeper.exaSend(
     { name: "create account", op: "exa.account" },
     {

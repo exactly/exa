@@ -3414,6 +3414,33 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("binds the lock to the account that made it", async () => {
+        const bound = "0b1d4e7a-2c5f-4a8b-9e3d-6f1a2b3c4d5e";
+
+        const response = await post({ ...lock, code: bound });
+
+        expect(response.status).toBe(200);
+        await expect(redis.get(`pay:${bound}`)).resolves.toBe("ramp-test");
+        await expect(redis.ttl(`pay:${bound}`)).resolves.toBeGreaterThan(86_000);
+      });
+
+      it("leaves a lock it doesn't answer unbound", async () => {
+        const unbound = "7e2a9c4b-1d3f-4b6e-8a5c-0f9d2e3b4a1c";
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("100");
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: unbound });
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid order size" });
+        await expect(redis.exists(`pay:${unbound}`)).resolves.toBe(0);
+      });
+
       it("keeps the first lock when its document fits the country of the destination too", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
           ...basicAccount,

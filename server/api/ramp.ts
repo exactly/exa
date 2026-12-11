@@ -1048,6 +1048,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             "pay.expiry": lock.expireAt,
           };
           const active = getActiveSpan();
+          await redis.set(`pay:${lock.code}`, credentialId, "EX", 86_400);
           const request = active && getRootSpan(active);
           inPayTrace(lock.code, () => {
             const span = startInactiveSpan({

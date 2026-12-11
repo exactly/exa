@@ -1401,16 +1401,20 @@ export async function pay(
     success,
     lock: settled,
     logs,
+    owner,
     refund,
     settlements,
     accept,
+    credentialId,
     reject,
     rejected,
   }: {
     accept: (lock: InferOutput<typeof PaymentLockResponse>) => Promise<unknown>;
+    credentialId: string;
     lock: PromiseSettledResult<InferOutput<typeof PaymentLockResponse> | null | undefined> | undefined;
     logs: Log[];
     nonce: bigint;
+    owner: PromiseSettledResult<null | string> | undefined;
     refund: boolean;
     reject: (rejection: string) => Promise<unknown>;
     rejected: boolean;
@@ -1476,6 +1480,27 @@ export async function pay(
     outcome(lock === null ? "expired" : "lock", code);
     if (lock === null && paid > 0n) await reject("expired");
     return { code: lock === null ? "expired lock" : "invalid payment" };
+  }
+  if (owner?.status === "rejected") throw owner.reason;
+  if (!owner?.value) {
+    captureException(new Error("pay lock without owner"), {
+      level: "warning",
+      tags: { userOpHash },
+      contexts: { payment: { ...contexts.payment, code } },
+    });
+  } else if (owner.value !== credentialId) {
+    outcome("account", code);
+    if (paid > 0n) {
+      captureException(new Error("pay not executed"), {
+        level: refund ? "info" : "error",
+        fingerprint: ["pay-not-executed", tags.refund],
+        tags: { ...tags, cause: "account" },
+        contexts: {
+          payment: { ...contexts.payment, code, cause: "account", ...(refund && { refund: "automatic" }) },
+        },
+      });
+    }
+    return { code: "invalid payment" };
   }
   if (account?.status === "rejected") throw account.reason;
   const personaAccount = account?.value;
