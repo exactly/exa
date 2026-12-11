@@ -29,7 +29,7 @@ import createBridge from "../../utils/ramps/bridge";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
-import listen from "../events";
+import listen, { flush } from "../events";
 
 const bridgeConfig = { key: "bridge", url: "https://bridge.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
@@ -59,6 +59,12 @@ describe("bridge hook", () => {
   const account = deriveAddress(factory, { x: padHex(owner), y: zeroHash });
   const fallbackAccount = deriveAddress(factory, { x: padHex(fallbackOwner), y: zeroHash });
   const businessAccount = deriveAddress(factory, { x: padHex(businessOwner), y: zeroHash, salt: business });
+  const provider = {
+    status: "ACTIVE" as const,
+    onramp: { currencies: ["USD" as const] },
+    offramp: { currencies: ["USD" as const] },
+    futureRequirement: undefined,
+  };
   const fundsReceivedPush = {
     userId: account,
     headings: t("Funds received"),
@@ -118,6 +124,7 @@ describe("bridge hook", () => {
 
   beforeEach(() => {
     vi.spyOn(bridge, "getDepositEvents").mockResolvedValue({ data: [{ type: "funds_received" }] });
+    vi.spyOn(bridge, "getProvider").mockResolvedValue(provider);
   });
 
   afterEach(() => {
@@ -642,6 +649,7 @@ describe("bridge hook", () => {
   });
 
   it("resolves credential via persona email fallback on status_transitioned", async () => {
+    const events = await listen(fallbackAccount);
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
     vi.spyOn(bridge, "getCustomer").mockResolvedValue({
@@ -689,9 +697,11 @@ describe("bridge hook", () => {
       contents: t("Your fiat onramp account has been activated"),
       idempotencyKey: v5("https://exact.ly/bridge-customer/fallback-bridge-id/active", v5.URL),
     });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("ramp", expect.anything()));
   });
 
   it("pairs business customer by client reference id on status_transitioned", async () => {
+    const events = await listen(businessAccount);
     vi.spyOn(segment, "track").mockReturnValue();
     const getCustomer = vi.spyOn(bridge, "getCustomer");
     const searchAccounts = vi.spyOn(persona, "searchAccounts");
@@ -732,6 +742,7 @@ describe("bridge hook", () => {
       event: "RampAccount",
       properties: { provider: "bridge", source: null },
     });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("ramp", expect.anything()));
   });
 
   it("does not pair business customer with a consumer credential", async () => {
@@ -947,10 +958,33 @@ describe("bridge hook", () => {
       contents: t("Your fiat onramp account has been activated"),
       idempotencyKey: v5("https://exact.ly/bridge-customer/bridgeCustomerId/active", v5.URL),
     });
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    await vi.waitFor(() =>
+      expect(bridge.getProvider).toHaveBeenCalledExactlyOnceWith(
+        { accountType: "consumer", credentialId: "bridge-test", customerId: "bridgeCustomerId", links: false },
+        persona,
+      ),
+    );
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp", { bridge: provider }));
+  });
+
+  it("reports a failed provider read without a ramp event", async () => {
+    const events = await listen(account);
+    const error = new Error("bridge down");
+    vi.spyOn(bridge, "getProvider").mockRejectedValue(error);
+    vi.spyOn(segment, "track").mockReturnValue();
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(statusTransitioned) },
+      json: statusTransitioned as never,
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledWith(error, { level: "error" }));
+    await flush();
+    expect(events).not.toHaveBeenCalled();
   });
 
   it("captures status_transitioned notification errors", async () => {
+    const events = await listen(account);
     const error = new Error("push failed");
     vi.spyOn(segment, "track").mockReturnValue();
     sendPushNotificationMock.mockRejectedValueOnce(error);
@@ -964,11 +998,13 @@ describe("bridge hook", () => {
     expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("ramp", expect.anything()));
   });
 
   it.each(["incomplete", "deposits_restricted"])(
     "returns 200 without tracking for status_transitioned to %s",
     async (status) => {
+      const events = await listen(account);
       vi.spyOn(segment, "track").mockReturnValue();
       const sendPushNotification = sendPushNotificationMock;
       const payload = {
@@ -984,10 +1020,11 @@ describe("bridge hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(segment.track).not.toHaveBeenCalled();
       expect(sendPushNotification).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith("ramp", expect.anything()));
     },
   );
 
-  it("publishes a ramp event without tracking for customer.updated events", async () => {
+  it("publishes the bridge provider without tracking for customer.updated events", async () => {
     const events = await listen(account);
     vi.spyOn(segment, "track").mockReturnValue();
     const sendPushNotification = sendPushNotificationMock;
@@ -1001,7 +1038,7 @@ describe("bridge hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(sendPushNotification).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp", { bridge: provider }));
   });
 
   it("returns 200 for customer.updated events of unknown customers", async () => {
