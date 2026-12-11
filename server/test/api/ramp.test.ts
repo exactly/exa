@@ -4131,13 +4131,50 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
-        it("locks again after manteca rejects the payment", async () => {
-          await save([accepted, { rejected: "INSUFFICIENT_CREDIT" }]);
+        it.each([
+          ["manteca rejects the payment", "INSUFFICIENT_CREDIT"],
+          ["a delivery finds the lock expired", "expired"],
+        ])("locks again after %s", async (_, rejected) => {
+          await save([accepted, { rejected }]);
 
           const response = await post();
 
           expect(response.status).toBe(200);
           expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns 409 for a payment manteca rejects on debt block", async () => {
+          const pending = await save([accepted, { rejected: "DEBT_BLOCKED" }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+          expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns 409 for a payment rejected on debt block that a redelivery finds expired", async () => {
+          const pending = await save([accepted, { rejected: "DEBT_BLOCKED" }, { rejected: "expired" }]);
+
+          const response = await post();
+
+          expect(response.status).toBe(409);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payment pending", userOpHash: pending });
+          expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["refunded", [{ refund: "EXECUTED" }]],
+          ["with a cancelled refund", [{ refund: "CANCELLED" }]],
+          ["refunded after a delivery finds it expired", [{ rejected: "expired" }, { refund: "EXECUTED" }]],
+        ])("locks after a payment rejected on debt block %s", async (_, bodies) => {
+          await save([accepted, { rejected: "DEBT_BLOCKED" }, ...bodies]);
+
+          const response = await post();
+
+          expect(response.status).toBe(200);
         });
 
         it.each([

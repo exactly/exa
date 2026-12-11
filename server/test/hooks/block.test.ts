@@ -6035,6 +6035,11 @@ describe("pay", () => {
     ["an unauthorized key", new ServiceError("Manteca", 401, "unauthorized")],
     ["a forbidden request", new ServiceError("Manteca", 403)],
     ["no credit", new ServiceError("Manteca", 403, JSON.stringify({ internalStatus: "NO_CREDIT" }))],
+    [
+      "an unauthorized source ip",
+      new ServiceError("Manteca", 403, JSON.stringify({ internalStatus: "UNAUTHORIZED_SOURCE_IP" })),
+    ],
+    ["debt blocked without a manteca code", new ServiceError("Manteca", 403, "DEBT_BLOCKED")],
     ["a timeout", new ServiceError("Manteca", 408, "request timeout")],
     ["too many requests", new ServiceError("Manteca", 429, "too many requests")],
   ])("fails a payment for redelivery when manteca answers %s", async (_, error) => {
@@ -6569,6 +6574,54 @@ describe("pay", () => {
         expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
       },
     );
+
+    it("answers a payment manteca refuses for company debt and refunds it once the lock expires", async () => {
+      const expireAt = new Date((timestamp + 300) * 1000).toISOString();
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({ ...lock, expireAt });
+      vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const { fetch: realFetch } = globalThis;
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) =>
+          input === "https://manteca.test/crypto/v2/synthetics/qr-payment"
+            ? Promise.resolve(
+                Response.json(
+                  { internalStatus: "DEBT_BLOCKED", message: "Company has exceeded their debt limit." },
+                  { status: 403 },
+                ),
+              )
+            : realFetch(input, init),
+        );
+
+      const first = await appClient.index.$post(withLogs([payment]));
+      const redelivered = await appClient.index.$post(withLogs([payment]));
+
+      expect([first.status, redelivered.status]).toStrictEqual([200, 200]);
+      expect(
+        fetch.mock.calls.filter(([url]) => url === "https://manteca.test/crypto/v2/synthetics/qr-payment"),
+      ).toHaveLength(1);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(core.captureException).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ name: "MantecaDebtBlocked", status: 403 }),
+        expect.objectContaining({
+          tags: { refund: "automatic", userOpHash: opHash, cause: "rejected", rejection: "DEBT_BLOCKED" },
+        }),
+      );
+      await expect(read(opHash)).resolves.toMatchObject({
+        payload: {
+          bodies: expect.arrayContaining([
+            { rejected: "DEBT_BLOCKED", createdAt: expect.any(String) as unknown },
+          ]) as unknown,
+        },
+      });
+
+      vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
+      await run();
+
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+    });
 
     it("keeps a payment manteca rejected unexecuted on redelivery and refunds it", async () => {
       const expireAt = new Date((timestamp + 300) * 1000).toISOString();

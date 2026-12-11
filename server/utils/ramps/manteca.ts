@@ -1539,11 +1539,15 @@ export async function pay(
   }
   await accept(lock);
   return await ramp.executePayment(code, userOpHash).catch(async (error: unknown) => {
+    const response = safeParse(
+      pipe(string(), parseJson(), object({ internalStatus: string() })),
+      error instanceof ServiceError ? error.cause : undefined,
+    );
     if (
       !(error instanceof ServiceError) ||
       error.status >= 500 ||
       error.status === 401 ||
-      error.status === 403 ||
+      (error.status === 403 && !(response.success && response.output.internalStatus === "DEBT_BLOCKED")) ||
       error.status === 408 ||
       error.status === 429 ||
       (typeof error.cause === "string" &&
@@ -1551,7 +1555,6 @@ export async function pay(
     ) {
       throw error;
     }
-    const response = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
     outcome("rejected", code);
     captureException(error, {
       level: "error",
