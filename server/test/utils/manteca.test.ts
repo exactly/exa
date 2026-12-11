@@ -1013,12 +1013,65 @@ describe("manteca utils", () => {
 
     it.each([
       [
+        "fep documentation",
+        {
+          BASIC_PERSONAL_DATA_DEFINITION: { required: true, status: "COMPLETED" },
+          FEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
+          IDENTITY_DECLARATION: { required: true, status: "COMPLETED" },
+          IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+          PEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" },
+          POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "COMPLETED" },
+          SECURITY_VALIDATION: { required: true, status: "COMPLETED" },
+          TYC_ACCEPTANCE: { required: false, status: "COMPLETED" },
+        },
+      ],
+      [
+        "pep documentation beside pending terms",
+        {
+          PEP_DOCUMENTATION_VALIDATION: { required: true, status: "PENDING" },
+          POLITICAL_CONSTRAINTS_VALIDATION: { required: true, status: "COMPLETED" },
+          TYC_ACCEPTANCE: { required: true, status: "PENDING" },
+        },
+      ],
+    ])("returns CONTACT_SUPPORT and warns with pending %s", async (_, onboarding) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "CONTACT_SUPPORT",
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("has pending documentation"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has pending documentation"],
+        contexts: { onboarding },
+      });
+    });
+
+    it.each([
+      ["fep", { FEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } }],
+      ["pep", { PEP_DOCUMENTATION_VALIDATION: { required: true, status: "IN_PROGRESS" } }],
+    ])("returns ONBOARDING with %s documentation in review", async (_, onboarding) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
+
+      await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        status: "ONBOARDING",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
         "an expired task that is not required",
         { EXTERNAL_LIVENESS_VALIDATION: { required: false, status: "EXPIRED" } },
       ],
       ["an expired identity validation that is not required", { IDENTITY_VALIDATION: { status: "EXPIRED" } }],
       ["a completed required task", { IDENTITY_VALIDATION: { required: true, status: "COMPLETED" } }],
       ["a pending task without the required flag", { TYC_ACCEPTANCE: { status: "PENDING" } }],
+      [
+        "pending fep documentation that is not required",
+        { FEP_DOCUMENTATION_VALIDATION: { required: false, status: "PENDING" } },
+      ],
       [
         "a non-required task in progress alongside a waiting task",
         {

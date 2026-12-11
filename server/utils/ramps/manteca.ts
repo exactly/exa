@@ -392,6 +392,18 @@ export default function manteca(key: string, url: string) {
       });
       return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
     }
+    const documentation = new Set<string>([
+      "FEP_DOCUMENTATION_VALIDATION",
+      "PEP_DOCUMENTATION_VALIDATION",
+    ] satisfies (keyof InferOutput<typeof UserOnboardingTasks>)[]);
+    if (tasks.some((task) => task.required && task.status === "PENDING" && documentation.has(task.step))) {
+      captureException(new Error("has pending documentation"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "has pending documentation"],
+        contexts: { onboarding: mantecaUser.onboarding },
+      });
+      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+    }
     const hasPendingTasks = tasks.some(
       (task) => task.required && (task.status === "PENDING" || task.status === "EXPIRED") && repeatable.has(task.step),
     );
