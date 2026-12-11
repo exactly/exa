@@ -732,8 +732,8 @@ importers:
         specifier: ^0.5.3
         version: 0.5.3(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(unstorage@1.17.6(ioredis@5.11.1))
       lucide-static:
-        specifier: 1.49.0
-        version: 1.49.0
+        specifier: 1.89.0
+        version: 1.89.0
       markdownlint-cli2:
         specifier: ^0.23.1
         version: 0.23.1
@@ -12459,8 +12459,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-static@1.49.0:
-    resolution: {integrity: sha512-gSjtl7bR2v26oDInh2Wua1PrF2BRRXl9inhnLWcFfnRqRShmgZvlFRisPHqTfU7kxsuZU8ThNjAFotbInrzKow==}
+  lucide-static@1.89.0:
+    resolution: {integrity: sha512-bYYyGCTr49WMpv920sv8hs1YyQquQBi5gnNMfozJXJaSl4N2K7Qa0VYgOYXgar2rqZuIVy3vwB+JY7hXSOXmqw==}
 
   luxon@3.7.2:
     resolution: {integrity: sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew==}
@@ -30780,7 +30780,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-static@1.49.0: {}
+  lucide-static@1.89.0: {}
 
   luxon@3.7.2: {}
 

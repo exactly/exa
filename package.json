@@ -162,7 +162,7 @@
     "expo-doctor": "^1.18.14",
     "gitmojis": "^3.15.0",
     "hono-rate-limiter": "^0.5.3",
-    "lucide-static": "1.49.0",
+    "lucide-static": "1.89.0",
     "markdownlint-cli2": "^0.23.1",
     "metro-config": "^0.81.0",
     "nx": "catalog:",
