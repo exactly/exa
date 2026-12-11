@@ -202,6 +202,7 @@
   "Transfer from your bank, or deposit digital assets on {{chain}}.": "Transferí desde tu banco o depositá activos digitales en {{chain}}.",
   "Transfer {{currency}} from bank accounts under your name to receive USDC in your Exa App.": "Transferí {{currency}} desde cuentas bancarias a tu nombre para recibir USDC en tu Exa App.",
   "Try again in a moment": "Intentá de nuevo en un momento",
+  "Try sending a different asset": "Probá enviar otro activo",
   "Try sending a different asset or network": "Probá enviar otro activo u otra red",
   "Try sending a smaller amount": "Probá con un monto menor",
   "Turn {{currency}} transfers to onchain USDC": "Convertí transferencias de {{currency}} a USDC onchain",

@@ -872,6 +872,13 @@ export default function Confirm() {
   const outage = !!prepareError && classifyError(prepareError).network !== undefined;
   const expired = useEffectEvent(() => !!route && Date.now() >= routeUpdatedAt + quoteValidity);
   const estimateFailed = !!market && prepareError === transferEstimateError;
+  const reverted = routed
+    ? undefined
+    : /Untransferable|0x072b78c7\b|sUSD retired/.test(prepareError?.message ?? "")
+      ? "asset"
+      : !market && prepareError?.message.includes("transfer amount exceeds balance")
+        ? "balance"
+        : undefined;
   useEffect(() => {
     if (!prepareError) return;
     if (expired()) return;
@@ -887,13 +894,14 @@ export default function Confirm() {
         : prepareError
           ? stalled
             ? undefined
-            : routed && tool && !outage && !estimateFailed
-              ? denied.length < 3 && !denied.includes(tool)
-                ? undefined
-                : "route"
-              : queued
-                ? "queued"
-                : "prepare"
+            : (reverted ??
+              (routed && tool && !outage && !estimateFailed
+                ? denied.length < 3 && !denied.includes(tool)
+                  ? undefined
+                  : "route"
+                : queued
+                  ? "queued"
+                  : "prepare"))
           : destinationFailure
             ? "quote"
             : undefined;
@@ -1332,29 +1340,39 @@ export default function Confirm() {
                   <YStack flex={1} gap="s6" alignItems="center" padding="s7">
                     <OctagonX size={48} color="uiErrorSecondary" />
                     <Text title primary textAlign="center">
-                      {failure === "route"
-                        ? t("No route available for this transfer.")
-                        : failure === "liquidity"
-                          ? t("Not enough liquidity for this amount currently")
-                          : failure === "queued"
-                            ? t("You have a pending request")
-                            : failure === "prepare"
-                              ? t("We couldn’t prepare this transfer")
-                              : t("We can’t get a quote right now")}
+                      {failure === "asset"
+                        ? t("This asset can’t be sent")
+                        : failure === "balance"
+                          ? t("Insufficient balance")
+                          : failure === "route"
+                            ? t("No route available for this transfer.")
+                            : failure === "liquidity"
+                              ? t("Not enough liquidity for this amount currently")
+                              : failure === "queued"
+                                ? t("You have a pending request")
+                                : failure === "prepare"
+                                  ? t("We couldn’t prepare this transfer")
+                                  : t("We can’t get a quote right now")}
                     </Text>
                     <Text body secondary textAlign="center">
-                      {failure === "route"
-                        ? t("Try sending a different asset or network")
-                        : failure === "liquidity"
-                          ? t("Try sending a smaller amount")
-                          : failure === "queued"
-                            ? t("Wait for it to be processed before sending again")
-                            : t("Try again in a moment")}
+                      {failure === "asset"
+                        ? t("Try sending a different asset")
+                        : failure === "balance"
+                          ? t("Your balance is now lower than this amount")
+                          : failure === "route"
+                            ? t("Try sending a different asset or network")
+                            : failure === "liquidity"
+                              ? t("Try sending a smaller amount")
+                              : failure === "queued"
+                                ? t("Wait for it to be processed before sending again")
+                                : t("Try again in a moment")}
                     </Text>
                   </YStack>
                   <Button
                     primary
                     loading={
+                      failure !== "asset" &&
+                      failure !== "balance" &&
                       failure !== "route" &&
                       failure !== "liquidity" &&
                       (isRouteFetching ||
@@ -1365,6 +1383,11 @@ export default function Confirm() {
                     }
                     onPress={() => {
                       switch (failure) {
+                        case "balance":
+                          queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+                          queryClient.invalidateQueries({ queryKey: payNetworkOptions.queryKey }).catch(reportError);
+                        // falls through
+                        case "asset":
                         case "route":
                           router.dismissTo({
                             pathname: "/send-funds/asset",
@@ -1403,7 +1426,7 @@ export default function Confirm() {
                     }}
                   >
                     <Button.Text>
-                      {failure === "route"
+                      {failure === "asset" || failure === "balance" || failure === "route"
                         ? t("Change send asset")
                         : failure === "liquidity"
                           ? t("Change send amount")
