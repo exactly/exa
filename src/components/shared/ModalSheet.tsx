@@ -5,7 +5,7 @@ import { FullWindowOverlay } from "react-native-screens";
 
 import { getTokens, ScrollView, Sheet, useWindowDimensions, View } from "tamagui";
 
-import { cover } from "../../utils/update";
+import useCover from "../../utils/useCover";
 import useInsets from "../../utils/useInsets";
 import SheetContext from "../context/SheetContext";
 
@@ -35,7 +35,7 @@ export default function ModalSheet({
     Keyboard.dismiss();
     return () => Keyboard.dismiss();
   }, [open]);
-  useEffect(() => (open ? cover() : undefined), [open]);
+  useCover(open);
   return (
     <RequestCloseContext value={dismissible ? onClose : undefined}>
       <Sheet

@@ -29,6 +29,7 @@ import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote } from "../../utils/server";
 import useAsset from "../../utils/useAsset";
+import useDraft from "../../utils/useDraft";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
@@ -82,8 +83,9 @@ export default function SendAmount() {
   const availableInTargetCurrency = rate ? (available * rate) / WAD : 0n;
   const symbol = getSymbol(currencyString);
 
+  const restored = useDraft(`send-funds/send-amount/${contactString}`, (): string => amountValue);
   const form = useForm({
-    defaultValues: { amount: typeof scannedAmount === "string" ? scannedAmount : "" },
+    defaultValues: { amount: restored ?? (typeof scannedAmount === "string" ? scannedAmount : "") },
     onSubmit: ({ value }) => {
       router.push({
         pathname: "/send-funds/review",

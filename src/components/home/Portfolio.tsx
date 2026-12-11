@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack } from "tamagui";
 
@@ -49,7 +49,8 @@ export default function Portfolio() {
   const router = useRouter();
   const insets = useInsets();
   const { t } = useTranslation();
-  const [tab, setTab] = useState<"all" | "collateral" | "stocks">("all");
+  const { tab: selected } = useLocalSearchParams();
+  const tab = selected === "collateral" || selected === "stocks" ? selected : "all";
 
   const { refetch: refetchBalances, isFetching: isBalancesFetching } = useQuery(balancesOptions(address));
 
@@ -140,7 +141,9 @@ export default function Portfolio() {
               { key: "stocks", label: t("Stocks"), Icon: ChartNoAxesCombined },
             ]}
             value={tab}
-            onChange={setTab}
+            onChange={(value) => {
+              router.setParams({ tab: value === "all" ? undefined : value });
+            }}
           />
         </YStack>
         {isPending ? (

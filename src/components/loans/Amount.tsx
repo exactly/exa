@@ -22,6 +22,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
 import Checkbox from "../shared/Checkbox";
@@ -41,12 +42,14 @@ export default function Amount() {
   } = useTranslation();
   const { data: bytecode } = useBytecode({ address, chainId: chain.id, query: { enabled: !!address } });
   const { markets } = useMarkets({ enabled: !!bytecode });
-  const { market, amount: preset } = parse(Loan, useLocalSearchParams());
+  const params = useLocalSearchParams();
+  const { market, amount: preset } = parse(Loan, params);
   const { market: asset, borrowAvailable } = useAsset(market);
 
-  const [acknowledged, setAcknowledged] = useState(false);
+  const acknowledged = params.acknowledged === "true";
 
-  const [amount, setAmount] = useState(preset ?? 0n);
+  const restored = useDraft(`loan/amount/${String(market)}`, (): bigint => amount);
+  const [amount, setAmount] = useState(restored ?? preset ?? 0n);
 
   const warning = amount > 0n && amount >= (borrowAvailable * 75n) / 100n;
   const insufficient = amount > borrowAvailable;
@@ -115,7 +118,7 @@ export default function Amount() {
                 warning={warning}
                 onChange={(value) => {
                   setAmount(value);
-                  setAcknowledged(false);
+                  if (acknowledged) router.setParams({ acknowledged: undefined });
                 }}
               />
 
@@ -137,7 +140,7 @@ export default function Amount() {
                 alignItems="center"
                 cursor="pointer"
                 onPress={() => {
-                  setAcknowledged(!acknowledged);
+                  router.setParams({ acknowledged: acknowledged ? undefined : "true" });
                 }}
               >
                 <Checkbox checked={acknowledged}>

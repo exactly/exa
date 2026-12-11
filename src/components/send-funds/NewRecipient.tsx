@@ -48,6 +48,7 @@ import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix"
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
+import useDraft from "../../utils/useDraft";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -58,13 +59,20 @@ import View from "../shared/View";
 export default function NewRecipient() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { currency, provider, scan } = useLocalSearchParams();
+  const { currency, provider, scan, step: position } = useLocalSearchParams();
 
-  const [step, setStep] = useState(1);
+  const step = Number(position) || 1;
+  const scanning = scan === "1";
   const [openSelect, setOpenSelect] = useState<string | undefined>();
   const [openInfo, setOpenInfo] = useState(false);
-  const [scanning, setScanning] = useState(scan === "1");
-  const [amount, setAmount] = useState<string>();
+  const restored = useDraft(
+    `send-funds/new-recipient/${String(currency)}`,
+    (): { amount?: string; values: Record<string, string> } => ({
+      amount,
+      values: form.state.values,
+    }),
+  );
+  const [amount, setAmount] = useState(restored?.amount);
 
   const currencyKey = typeof currency === "string" ? currency : "";
   const build = forms[currencyKey];
@@ -106,7 +114,7 @@ export default function NewRecipient() {
   });
 
   const form = useForm({
-    defaultValues,
+    defaultValues: { ...defaultValues, ...restored?.values },
     onSubmit: ({ value }) => {
       if (!build) return;
       const fields = build({
@@ -166,7 +174,7 @@ export default function NewRecipient() {
       <Scanner
         onClose={() => {
           if (router.canGoBack()) router.back();
-          else setScanning(false);
+          else router.setParams({ scan: undefined });
         }}
         onScan={(data) => {
           const code = parseBRCode(data);
@@ -185,7 +193,7 @@ export default function NewRecipient() {
             fill(path, value);
           }
           setAmount(code.type === "static" && code.value ? code.value.toFixed(2) : undefined);
-          setScanning(false);
+          router.setParams({ scan: undefined });
           return true;
         }}
       />
@@ -204,7 +212,7 @@ export default function NewRecipient() {
             aria-label={t("Back")}
             onPress={() => {
               if (step > 1) {
-                setStep(step - 1);
+                router.setParams({ step: step > 2 ? String(step - 1) : undefined });
                 return;
               }
               if (router.canGoBack()) router.back();
@@ -313,7 +321,7 @@ export default function NewRecipient() {
           loading={createMutation.isPending}
           onPress={() => {
             if (!isLastStep) {
-              setStep(step + 1);
+              router.setParams({ step: String(step + 1) });
               return;
             }
             form.handleSubmit().catch(reportError);

@@ -34,6 +34,7 @@ import useAllowlists from "../../utils/useAllowlists";
 import useDeployments from "../../utils/useDeployments";
 import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDestinations from "../../utils/useDestinations";
+import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useMarkets from "../../utils/useMarkets";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
@@ -58,9 +59,13 @@ export default function AssetSelection() {
     t,
     i18n: { language },
   } = useTranslation();
-  const { receiver, ens, chainType } = useLocalSearchParams();
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"stocks" | number>();
+  const { receiver, ens, chainType, filter: selected } = useLocalSearchParams();
+  const restored = useDraft("send-funds/asset", (): string => query);
+  const [query, setQuery] = useState(restored ?? "");
+  const filter = selected === "stocks" ? selected : selected ? Number(selected) : undefined;
+  function setFilter(value?: "stocks" | number) {
+    router.setParams({ filter: value === undefined ? undefined : String(value) });
+  }
   const [networks, setNetworks] = useState(false);
   const [unsupported, setUnsupported] = useState<null | { asset: PortfolioAsset; chainName: string }>(null);
   const [reason, setReason] = useState<"network" | "token">("network");

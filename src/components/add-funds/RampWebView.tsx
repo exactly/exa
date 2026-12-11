@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 import { WebView } from "react-native-webview";
 
 import reportError from "../../utils/reportError";
+import useCover from "../../utils/useCover";
 
 export default function RampWebView({
   uri,
@@ -16,6 +17,7 @@ export default function RampWebView({
   redirectURL: string;
   uri: string;
 }) {
+  useCover(true);
   const redirectedRef = useRef(false);
   const handleRedirect = useCallback(
     (url: string, done: boolean) => {
