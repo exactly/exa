@@ -916,23 +916,26 @@ describe("bridge hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
   });
 
-  it("returns 200 without tracking for status_transitioned to non-active", async () => {
-    vi.spyOn(segment, "track").mockReturnValue();
-    const sendPushNotification = sendPushNotificationMock;
-    const payload = {
-      ...statusTransitioned,
-      event_object: { ...statusTransitioned.event_object, status: "incomplete" },
-    };
-    const response = await appClient.index.$post({
-      header: { "x-webhook-signature": createSignature(payload) },
-      json: payload as never,
-    });
+  it.each(["incomplete", "deposits_restricted"])(
+    "returns 200 without tracking for status_transitioned to %s",
+    async (status) => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      const sendPushNotification = sendPushNotificationMock;
+      const payload = {
+        ...statusTransitioned,
+        event_object: { ...statusTransitioned.event_object, status },
+      };
+      const response = await appClient.index.$post({
+        header: { "x-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
 
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(segment.track).not.toHaveBeenCalled();
-    expect(sendPushNotification).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sendPushNotification).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns 200 without tracking for customer.updated events", async () => {
     vi.spyOn(segment, "track").mockReturnValue();
