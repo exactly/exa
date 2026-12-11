@@ -37,7 +37,7 @@ export function startKYC() {
 
   const promise = (async () => {
     const { signal } = controller;
-    const onPageHide = () => controller.abort(new Error("page unloaded"));
+    const onPageHide = () => controller.abort(unloaded);
 
     if (Platform.OS === "web") {
       globalThis.addEventListener("pagehide", onPageHide);
@@ -127,9 +127,14 @@ export function startKYC() {
         .build()
         .start();
     }).finally(uncover);
-  })().finally(() => {
-    if (current?.controller === controller) current = undefined;
-  });
+  })()
+    .catch((error: unknown) => {
+      if (controller.signal.reason === unloaded) return { status: "cancel" } as const;
+      throw error;
+    })
+    .finally(() => {
+      if (current?.controller === controller) current = undefined;
+    });
 
   current = { scope: "basic", controller, promise };
   return promise;
@@ -168,7 +173,7 @@ function startScopedInquiry(
 
   const promise = (async () => {
     const { signal } = controller;
-    const onPageHide = () => controller.abort(new Error("page unloaded"));
+    const onPageHide = () => controller.abort(unloaded);
 
     if (Platform.OS === "web") {
       globalThis.addEventListener("pagehide", onPageHide);
@@ -257,9 +262,14 @@ function startScopedInquiry(
         .build()
         .start();
     }).finally(uncover);
-  })().finally(() => {
-    if (current?.controller === controller) current = undefined;
-  });
+  })()
+    .catch((error: unknown) => {
+      if (controller.signal.reason === unloaded) return { status: "cancel" } as const;
+      throw error;
+    })
+    .finally(() => {
+      if (current?.controller === controller) current = undefined;
+    });
 
   current = { scope, controller, promise, tokens };
   return promise;
@@ -325,3 +335,5 @@ export function kycMutationOptions(): Pick<
     },
   };
 }
+
+const unloaded = new Error("page unloaded");
