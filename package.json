@@ -73,6 +73,7 @@
     "comlink": "catalog:",
     "d3-shape": "3.2.0",
     "date-fns": "^4.1.0",
+    "eventsource-parser": "^3.1.1",
     "expo": "^55.0.9",
     "expo-application": "~55.0.10",
     "expo-asset": "~55.0.8",
