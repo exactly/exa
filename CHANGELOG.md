@@ -1,5 +1,29 @@
 # @exactly/mobile
 
+## 1.2.79
+
+### Patch Changes
+
+- [#2439](https://github.com/exactly/exa/pull/2439) [`2de4b2b`](https://github.com/exactly/exa/commit/2de4b2b199ce13455aaf839f4afd7ccfee0cebb7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ promote exa for business
+
+- [#2435](https://github.com/exactly/exa/pull/2435) [`e192dfb`](https://github.com/exactly/exa/commit/e192dfb10ec888333058be8e575f22030979ae35) Thanks [@franm91](https://github.com/franm91)! - 🥅 report sign-in duration
+
+- [#2435](https://github.com/exactly/exa/pull/2435) [`f64b9d3`](https://github.com/exactly/exa/commit/f64b9d3cae58e47b408176a996bbcd91459a7499) Thanks [@franm91](https://github.com/franm91)! - 🚸 guide synced passkeys without account
+
+- [#2439](https://github.com/exactly/exa/pull/2439) [`e9c4140`](https://github.com/exactly/exa/commit/e9c41409de2285a0b851a801d546d19ab8a82ed4) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ♿️ open benefit cards with the keyboard
+
+- [#2398](https://github.com/exactly/exa/pull/2398) [`daf0813`](https://github.com/exactly/exa/commit/daf08138c554f0553b15ea090259da5873c4f431) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 throw on failed auth options
+
+- [#2441](https://github.com/exactly/exa/pull/2441) [`0b10c7c`](https://github.com/exactly/exa/commit/0b10c7ca6dc8b944678bb1d2d3ad1fbf19d8549a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 group android passkey errors by credential error
+
+- [#2353](https://github.com/exactly/exa/pull/2353) [`b60c57a`](https://github.com/exactly/exa/commit/b60c57ace02c023c11f4edf0a965c89504e80d73) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🏷️ type api error codes
+
+- [#2398](https://github.com/exactly/exa/pull/2398) [`8987319`](https://github.com/exactly/exa/commit/8987319369d3660c8afc8113bd9f4a44d7763439) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade valibot
+
+- Updated dependencies [[`cffd6fc`](https://github.com/exactly/exa/commit/cffd6fcd89f66b43960a5dd68fa8538120aaddf6), [`acfde3f`](https://github.com/exactly/exa/commit/acfde3f191673975f5fdc96c887732dfcbde9809), [`976839b`](https://github.com/exactly/exa/commit/976839b76aae365e9fea2ff7d3079faa33142450), [`cee65cf`](https://github.com/exactly/exa/commit/cee65cf6b36f023af82906091598c05014647608), [`5f34bff`](https://github.com/exactly/exa/commit/5f34bffc9c4466e65305bdc54d72a6832f162e09), [`3ebc1e8`](https://github.com/exactly/exa/commit/3ebc1e8d5996b3ab3887fd64a54be5f6da54b76a), [`b215681`](https://github.com/exactly/exa/commit/b2156813b4e66b7c4585ec728b2b42e3c8127232), [`78c5b41`](https://github.com/exactly/exa/commit/78c5b41e540c3757b52690f5d233f4812e1747b3), [`4192e45`](https://github.com/exactly/exa/commit/4192e45aca6ea13bc0dbc96c7e441e7a7e76aa8a), [`cffd6fc`](https://github.com/exactly/exa/commit/cffd6fcd89f66b43960a5dd68fa8538120aaddf6), [`185ed86`](https://github.com/exactly/exa/commit/185ed869b3564a772d188a8dc630232a1187b327), [`08341d7`](https://github.com/exactly/exa/commit/08341d729aeb3fd0c444f1cecd0d80eb351cc698), [`f810add`](https://github.com/exactly/exa/commit/f810add762def3281833d9fd7cbb08600f24ffbb), [`9c60af3`](https://github.com/exactly/exa/commit/9c60af3222ba3db76ffdc194bb617ad25ced9cd2), [`3fe2d9e`](https://github.com/exactly/exa/commit/3fe2d9ee88c5eee6bdb1775c0e7c7397af6192e2), [`df8563d`](https://github.com/exactly/exa/commit/df8563db68e5cf1c8a6385e04a9bc237fdb0a9fa), [`0024a88`](https://github.com/exactly/exa/commit/0024a8875add883588a37576321fe723ba4a7b07), [`e4b3f77`](https://github.com/exactly/exa/commit/e4b3f77ed18fdbb15f4bfe838b79b3b2c24a14d4), [`310dcc0`](https://github.com/exactly/exa/commit/310dcc0c4e1676ddf6f01e77018aa7868a346310), [`349fa1a`](https://github.com/exactly/exa/commit/349fa1a2b4efca91d0726a844ad4c0fb332e8000), [`a5ec5fc`](https://github.com/exactly/exa/commit/a5ec5fcbdabc1fba50911ef5a7a3fa8ca83ae885), [`a54ea94`](https://github.com/exactly/exa/commit/a54ea944ed525a234f8942b44462133304bf4184), [`d8b55ea`](https://github.com/exactly/exa/commit/d8b55eac7d39fb70fa825b95bfec99c969aec07c), [`18b438b`](https://github.com/exactly/exa/commit/18b438bc9ad257f960fc6401d9d9a61cd3ec95b5), [`f810add`](https://github.com/exactly/exa/commit/f810add762def3281833d9fd7cbb08600f24ffbb), [`8987319`](https://github.com/exactly/exa/commit/8987319369d3660c8afc8113bd9f4a44d7763439), [`6e3151c`](https://github.com/exactly/exa/commit/6e3151c709eafd4e0aa7bbb9068ffb7cc4ec9e64)]:
+  - @exactly/server@0.16.0
+  - @exactly/common@0.0.36
+
 ## 1.2.78
 
 ### Patch Changes

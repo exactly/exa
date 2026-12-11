@@ -1,5 +1,13 @@
 # @exactly/common
 
+## 0.0.36
+
+### Patch Changes
+
+- [#2250](https://github.com/exactly/exa/pull/2250) [`976839b`](https://github.com/exactly/exa/commit/976839b76aae365e9fea2ff7d3079faa33142450) Thanks [@pikonha](https://github.com/pikonha)! - ✨ parse payment qr codes
+
+- [#2398](https://github.com/exactly/exa/pull/2398) [`8987319`](https://github.com/exactly/exa/commit/8987319369d3660c8afc8113bd9f4a44d7763439) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade valibot
+
 ## 0.0.35
 
 ### Patch Changes

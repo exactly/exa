@@ -1,5 +1,63 @@
 # @exactly/server
 
+## 0.16.0
+
+### Minor Changes
+
+- [#2456](https://github.com/exactly/exa/pull/2456) [`78c5b41`](https://github.com/exactly/exa/commit/78c5b41e540c3757b52690f5d233f4812e1747b3) Thanks [@pikonha](https://github.com/pikonha)! - 👔 check offramp synthetic before execution
+
+- [#2338](https://github.com/exactly/exa/pull/2338) [`cffd6fc`](https://github.com/exactly/exa/commit/cffd6fcd89f66b43960a5dd68fa8538120aaddf6) Thanks [@pikonha](https://github.com/pikonha)! - 👔 reject lock of pending payment
+
+- [#2334](https://github.com/exactly/exa/pull/2334) [`3fe2d9e`](https://github.com/exactly/exa/commit/3fe2d9ee88c5eee6bdb1775c0e7c7397af6192e2) Thanks [@pikonha](https://github.com/pikonha)! - ✨ follow manteca country enablement in pay
+
+- [#2312](https://github.com/exactly/exa/pull/2312) [`df8563d`](https://github.com/exactly/exa/commit/df8563db68e5cf1c8a6385e04a9bc237fdb0a9fa) Thanks [@pikonha](https://github.com/pikonha)! - ✨ return manteca offramp refunds
+
+- [#2250](https://github.com/exactly/exa/pull/2250) [`349fa1a`](https://github.com/exactly/exa/commit/349fa1a2b4efca91d0726a844ad4c0fb332e8000) Thanks [@pikonha](https://github.com/pikonha)! - ✨ reject payers manteca refuses in pay
+
+### Patch Changes
+
+- [#2338](https://github.com/exactly/exa/pull/2338) [`cffd6fc`](https://github.com/exactly/exa/commit/cffd6fcd89f66b43960a5dd68fa8538120aaddf6) Thanks [@pikonha](https://github.com/pikonha)! - 👔 record rejected payment and never retry it on redelivery
+
+- [#2356](https://github.com/exactly/exa/pull/2356) [`acfde3f`](https://github.com/exactly/exa/commit/acfde3f191673975f5fdc96c887732dfcbde9809) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 name pay traces for sampling
+
+- [#2406](https://github.com/exactly/exa/pull/2406) [`cee65cf`](https://github.com/exactly/exa/commit/cee65cf6b36f023af82906091598c05014647608) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🥅 reject pay on manteca debt block
+
+- [#2353](https://github.com/exactly/exa/pull/2353) [`5f34bff`](https://github.com/exactly/exa/commit/5f34bffc9c4466e65305bdc54d72a6832f162e09) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📝 document every api response
+
+- [#2398](https://github.com/exactly/exa/pull/2398) [`3ebc1e8`](https://github.com/exactly/exa/commit/3ebc1e8d5996b3ab3887fd64a54be5f6da54b76a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade hono openapi
+
+- [#2312](https://github.com/exactly/exa/pull/2312) [`b215681`](https://github.com/exactly/exa/commit/b2156813b4e66b7c4585ec728b2b42e3c8127232) Thanks [@pikonha](https://github.com/pikonha)! - 👔 sweep manteca per operation
+
+- [#2356](https://github.com/exactly/exa/pull/2356) [`4192e45`](https://github.com/exactly/exa/commit/4192e45aca6ea13bc0dbc96c7e441e7a7e76aa8a) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 drop stack from transaction names
+
+- [#2338](https://github.com/exactly/exa/pull/2338) [`185ed86`](https://github.com/exactly/exa/commit/185ed869b3564a772d188a8dc630232a1187b327) Thanks [@pikonha](https://github.com/pikonha)! - 📈 alert on low manteca credit
+
+- [#2452](https://github.com/exactly/exa/pull/2452) [`08341d7`](https://github.com/exactly/exa/commit/08341d729aeb3fd0c444f1cecd0d80eb351cc698) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🔒️ harden panda sentry redaction
+
+- [#2328](https://github.com/exactly/exa/pull/2328) [`f810add`](https://github.com/exactly/exa/commit/f810add762def3281833d9fd7cbb08600f24ffbb) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 hold onramp deposits manteca refuses to convert
+
+- [#2406](https://github.com/exactly/exa/pull/2406) [`9c60af3`](https://github.com/exactly/exa/commit/9c60af3222ba3db76ffdc194bb617ad25ced9cd2) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ answer completed pay from its record
+
+- [#2356](https://github.com/exactly/exa/pull/2356) [`0024a88`](https://github.com/exactly/exa/commit/0024a8875add883588a37576321fe723ba4a7b07) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 name pay hook spans by event
+
+- [#2406](https://github.com/exactly/exa/pull/2406) [`e4b3f77`](https://github.com/exactly/exa/commit/e4b3f77ed18fdbb15f4bfe838b79b3b2c24a14d4) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 answer rejected pay from its record
+
+- [#2312](https://github.com/exactly/exa/pull/2312) [`310dcc0`](https://github.com/exactly/exa/commit/310dcc0c4e1676ddf6f01e77018aa7868a346310) Thanks [@pikonha](https://github.com/pikonha)! - 👔 skip empty manteca conversion
+
+- [#2265](https://github.com/exactly/exa/pull/2265) [`a5ec5fc`](https://github.com/exactly/exa/commit/a5ec5fcbdabc1fba50911ef5a7a3fa8ca83ae885) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 accept new manteca onboarding and notify activation
+
+- [#2336](https://github.com/exactly/exa/pull/2336) [`a54ea94`](https://github.com/exactly/exa/commit/a54ea944ed525a234f8942b44462133304bf4184) Thanks [@pikonha](https://github.com/pikonha)! - 📈 track pay on segment
+
+- [#2455](https://github.com/exactly/exa/pull/2455) [`d8b55ea`](https://github.com/exactly/exa/commit/d8b55eac7d39fb70fa825b95bfec99c969aec07c) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 keep onramp deposit details when manteca has no price
+
+- [#2435](https://github.com/exactly/exa/pull/2435) [`18b438b`](https://github.com/exactly/exa/commit/18b438bc9ad257f960fc6401d9d9a61cd3ec95b5) Thanks [@franm91](https://github.com/franm91)! - 🩹 extend sign-in challenge lifetime
+
+- [#2328](https://github.com/exactly/exa/pull/2328) [`f810add`](https://github.com/exactly/exa/commit/f810add762def3281833d9fd7cbb08600f24ffbb) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 accept operation limit amounts as text
+
+- [#2398](https://github.com/exactly/exa/pull/2398) [`8987319`](https://github.com/exactly/exa/commit/8987319369d3660c8afc8113bd9f4a44d7763439) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade valibot
+
+- [#2356](https://github.com/exactly/exa/pull/2356) [`6e3151c`](https://github.com/exactly/exa/commit/6e3151c709eafd4e0aa7bbb9068ffb7cc4ec9e64) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 📈 cover whole payment in pay root
+
 ## 0.15.1
 
 ### Patch Changes
