@@ -18,6 +18,7 @@ import {
   captureMessage,
   createTransport,
   getClient,
+  getIsolationScope,
   httpServerSpansIntegration,
   NodeClient,
   nodeContextIntegration,
@@ -12410,6 +12411,8 @@ const personal = ["David", "Mayer", "mail@mail.com", "CiQAmdPUf"];
 async function exported(json: object | string, match?: (event: Event) => boolean, ...extra: Integration[]) {
   const events: Event[] = [];
   const spans: SerializedStreamedSpan[] = [];
+  const isolation = getIsolationScope();
+  for (const key of Object.keys(isolation.getScopeData().contexts)) isolation.setContext(key, null);
   const previous = getClient();
   if (!previous) throw new Error("no client");
   const client = new NodeClient({
