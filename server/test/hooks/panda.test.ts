@@ -1436,9 +1436,11 @@ describe("card operations", () => {
               },
             ],
           ]);
-          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "drain")).toStrictEqual([
-            [expect.objectContaining({ customerId: "cred", card: { id: "drain" } })],
-          ]);
+          await vi.waitFor(() =>
+            expect(
+              sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
+            ).toStrictEqual([[expect.objectContaining({ customerId: "cred", card: { id: "drain" } })]]),
+          );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(557);
           await expect(response.json()).resolves.toStrictEqual({
@@ -1468,11 +1470,16 @@ describe("card operations", () => {
           onTestFinished(() => off?.());
           const read = vi.spyOn(publicClient, "readContract").mockRejectedValueOnce(new Error("unavailable"));
 
+          const transactionId = crypto.randomUUID();
           const response = await appClient.index.$post({
             ...authorization,
             json: {
               ...authorization.json,
-              body: { ...authorization.json.body, spend: { ...authorization.json.body.spend, cardId: "drain" } },
+              body: {
+                ...authorization.json.body,
+                id: transactionId,
+                spend: { ...authorization.json.body.spend, cardId: "drain" },
+              },
             },
           });
 
@@ -1502,9 +1509,11 @@ describe("card operations", () => {
               declinedReason: 'The contract function "collectDebit" reverted.',
             }) as unknown,
           });
-          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "drain")).toStrictEqual([
-            [expect.objectContaining({ customerId: "cred", card: { id: "drain" } })],
-          ]);
+          await vi.waitFor(() =>
+            expect(
+              sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
+            ).toStrictEqual([[expect.objectContaining({ customerId: "cred", card: { id: "drain" } })]]),
+          );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(550);
           await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
@@ -1788,12 +1797,14 @@ describe("card operations", () => {
           const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
           onTestFinished(() => off?.());
 
+          const transactionId = crypto.randomUUID();
           const response = await appClient.index.$post({
             ...authorization,
             json: {
               ...authorization.json,
               body: {
                 ...authorization.json.body,
+                id: transactionId,
                 spend: { ...authorization.json.body.spend, cardId: "outsider", amount: 500 },
               },
             },
@@ -1814,9 +1825,11 @@ describe("card operations", () => {
               declinedReason: 'The contract function "collectDebit" reverted.',
             }) as unknown,
           });
-          expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "outsider")).toStrictEqual([
-            [expect.objectContaining({ customerId: "outsider", card: { id: "outsider" } })],
-          ]);
+          await vi.waitFor(() =>
+            expect(
+              sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId),
+            ).toStrictEqual([[expect.objectContaining({ customerId: "outsider", card: { id: "outsider" } })]]),
+          );
           expect(sendPushNotificationMock).not.toHaveBeenCalled();
           expect(response.status).toBe(550);
           await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
@@ -1962,12 +1975,14 @@ describe("card operations", () => {
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
         onTestFinished(() => off?.());
 
+        const transactionId = crypto.randomUUID();
         const response = await appClient.index.$post({
           ...authorization,
           json: {
             ...authorization.json,
             body: {
               ...authorization.json.body,
+              id: transactionId,
               spend: { ...authorization.json.body.spend, cardId: "mixed", amount: 100 },
             },
           },
@@ -1988,9 +2003,11 @@ describe("card operations", () => {
             declinedReason: 'The contract function "collectDebit" reverted.',
           }) as unknown,
         });
-        expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "mixed")).toStrictEqual([
-          [expect.objectContaining({ customerId: "mixed", card: { id: "mixed" } })],
-        ]);
+        await vi.waitFor(() =>
+          expect(sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId)).toStrictEqual(
+            [[expect.objectContaining({ customerId: "mixed", card: { id: "mixed" } })]],
+          ),
+        );
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
         expect(response.status).toBe(550);
         await expect(response.json()).resolves.toStrictEqual({ code: "tx reverted", rejectionCode: "UNKNOWN" });
@@ -2072,12 +2089,14 @@ describe("card operations", () => {
         const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
         onTestFinished(() => off?.());
 
+        const transactionId = crypto.randomUUID();
         const response = await appClient.index.$post({
           ...authorization,
           json: {
             ...authorization.json,
             body: {
               ...authorization.json.body,
+              id: transactionId,
               spend: { ...authorization.json.body.spend, cardId: "borrower", amount: 100 },
             },
           },
@@ -2106,9 +2125,11 @@ describe("card operations", () => {
             },
           ],
         ]);
-        expect(sardine.risk.mock.calls.filter(([{ card }]) => card?.id === "borrower")).toStrictEqual([
-          [expect.objectContaining({ customerId: "borrower", card: { id: "borrower" } })],
-        ]);
+        await vi.waitFor(() =>
+          expect(sardine.risk.mock.calls.filter(([{ transaction }]) => transaction.id === transactionId)).toStrictEqual(
+            [[expect.objectContaining({ customerId: "borrower", card: { id: "borrower" } })]],
+          ),
+        );
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
         expect(response.status).toBe(557);
         await expect(response.json()).resolves.toStrictEqual({
