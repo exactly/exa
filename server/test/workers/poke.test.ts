@@ -3,7 +3,7 @@ import "../mocks/sentry";
 import { walletClient } from "../mocks/wallet";
 
 import { SPAN_STATUS_OK } from "@sentry/core";
-import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
+import { captureException, continueTrace, spanToTraceHeader, startNewTrace, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents, Job as QueueJob } from "bullmq";
 import { v5 } from "uuid";
 import { parse } from "valibot";
@@ -248,13 +248,19 @@ beforeEach(async () => {
   traces.clear();
   recorded = [];
   wallets = [];
-  const { captureException: capture, getActiveSpan, spanToJSON } = await vi.importActual<typeof sentry>("@sentry/node");
+  const {
+    captureException: capture,
+    getActiveSpan,
+    getCurrentScope,
+    spanToJSON,
+  } = await vi.importActual<typeof sentry>("@sentry/node");
   const trace = () => {
     const span = getActiveSpan();
     return span && spanToJSON(span).trace_id;
   };
   vi.mocked(captureException).mockImplementation((...parameters) => {
-    recorded.push({ parameters, trace: trace() });
+    const { traceId, parentSpanId } = getCurrentScope().getPropagationContext();
+    recorded.push({ parameters, trace: trace() ?? (parentSpanId ? traceId : undefined) });
     return capture(...parameters);
   });
   vi.mocked(wallet).mockImplementation((...parameters) => {
@@ -2203,7 +2209,7 @@ function createRequest() {
 }
 
 function headers() {
-  return startSpan({ name: "test" }, (span) => ({ sentryTrace: spanToTraceHeader(span) }));
+  return startNewTrace(() => startSpan({ name: "test" }, (span) => ({ sentryTrace: spanToTraceHeader(span) })));
 }
 
 async function getMarket(address: Address, asset: Address) {
