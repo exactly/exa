@@ -21,6 +21,7 @@ import {
   union,
   unknown,
   uuid,
+  ValiError,
   type BaseIssue,
   type BaseSchema,
   type InferInput,
@@ -47,7 +48,7 @@ import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/c
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
-import { mantecaCountries } from "../persona";
+import { isMissingOrNull, mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
@@ -599,7 +600,12 @@ export default function manteca(key: string, url: string) {
     const status = mantecaUser && classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (mantecaUser && status === "ACTIVE" && onboarded(mantecaUser)) return;
     if (status === "INACTIVE" || status === "UNKNOWN") throw new Error("manteca user inactive");
-    const personaAccount = await persona.getAccount(credentialId, "manteca");
+    const personaAccount = await persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
+      if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
+        throw new Error("missing fields", { cause: error });
+      }
+      throw error;
+    });
     if (!personaAccount) throw new Error("no persona account");
     const countryCode = personaAccount.attributes["country-code"];
 

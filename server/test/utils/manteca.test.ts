@@ -63,6 +63,7 @@ function mockFetchResponse(body: unknown) {
     ok: true,
     status: 200,
     arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(body)).buffer),
+    json: () => Promise.resolve(body),
     text: () => Promise.resolve(JSON.stringify(body)),
   } as Response;
 }
@@ -1344,6 +1345,60 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
       await expect(manteca.onboarding(account, credentialId)).rejects.toThrow("no persona account");
+    });
+
+    it("throws missing fields when the persona account lacks manteca fields", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            data: [
+              {
+                ...mockPersonaAccount,
+                attributes: {
+                  ...mockPersonaAccount.attributes,
+                  fields: {
+                    ...mockPersonaAccount.attributes.fields,
+                    isnotfacta: { value: null },
+                    tin: { value: null },
+                    sex_1: { value: null },
+                    manteca_t_c: { value: null },
+                  },
+                },
+              },
+            ],
+          }),
+        );
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(new Error("missing fields"));
+    });
+
+    it("rethrows a persona account failure", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchError(500, "persona down"));
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ServiceError);
+    });
+
+    it("rethrows invalid manteca fields of the persona account", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            data: [
+              {
+                ...mockPersonaAccount,
+                attributes: {
+                  ...mockPersonaAccount.attributes,
+                  fields: { ...mockPersonaAccount.attributes.fields, sex_1: { value: "Other" } },
+                },
+              },
+            ],
+          }),
+        );
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toBeInstanceOf(ValiError);
     });
 
     it("throws when no identity document found", async () => {

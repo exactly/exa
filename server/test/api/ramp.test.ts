@@ -36,7 +36,12 @@ import route from "../../api/ramp";
 import database, { credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
 import { BusinessApplicationError } from "../../utils/panda";
-import createPersona, { ADDRESS_TEMPLATE, MANTECA_TEMPLATE_WITH_ID_CLASS, PANDA_TEMPLATE } from "../../utils/persona";
+import createPersona, {
+  ADDRESS_TEMPLATE,
+  MANTECA_TEMPLATE_EXTRA_FIELDS,
+  MANTECA_TEMPLATE_WITH_ID_CLASS,
+  PANDA_TEMPLATE,
+} from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey } from "../../utils/ramps/manteca";
@@ -1394,6 +1399,210 @@ describe("ramp api", () => {
           sessionToken: "token_new",
         });
         expect(persona.createInquiry).toHaveBeenCalledTimes(1);
+      });
+
+      it("returns 400 with the pending manteca inquiry for missing fields", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "createInquiry").mockResolvedValue({
+          data: {
+            id: "inq_fields",
+            type: "inquiry" as const,
+            attributes: { status: "created" as const, "reference-id": "ramp-test" },
+          },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValue({
+          data: { id: "inq_fields", type: "inquiry" as const },
+          meta: { "session-token": "token_fields" },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "missing fields",
+          inquiryId: "inq_fields",
+          sessionToken: "token_fields",
+        });
+        expect(persona.getPendingInquiryTemplate).toHaveBeenCalledExactlyOnceWith("ramp-test", "manteca");
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_EXTRA_FIELDS);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns pending for missing fields while persona adds the approved manteca fields", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_fields_approved",
+          type: "inquiry" as const,
+          attributes: {
+            status: "approved" as const,
+            "reference-id": "ramp-test",
+            "decisioned-at": new Date(Date.now() - 10_000).toISOString(),
+          },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        expect(createInquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each(["completed", "needs_review"] as const)(
+        "returns pending for missing fields while the manteca inquiry is %s",
+        async (status) => {
+          vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+          vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+          vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+            id: "inq_fields_review",
+            type: "inquiry" as const,
+            attributes: { status, "reference-id": "ramp-test" },
+          });
+
+          const response = await appClient.index.$post(
+            { json: { provider: "manteca" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        },
+      );
+
+      it("returns pending for missing fields once persona needs no manteca inquiry", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getLatestInquiry = vi.spyOn(persona, "getLatestInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        expect(getLatestInquiry).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for missing fields when the persona country is not supported by manteca", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValue(new Error("not supported"));
+        const getLatestInquiry = vi.spyOn(persona, "getLatestInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        expect(getLatestInquiry).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 500 for missing fields when persona fails to pick the manteca inquiry", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockRejectedValue(new Error("persona down"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+      });
+
+      it("returns failed for missing fields when the manteca inquiry is declined", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_fields_declined",
+          type: "inquiry" as const,
+          attributes: { status: "declined" as const, "reference-id": "ramp-test" },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("returns failed for missing fields when failed manteca inquiries reach the limit", async () => {
+        const failed = {
+          id: "inq_fields_failed",
+          type: "inquiry" as const,
+          attributes: { status: "failed" as const, "reference-id": "ramp-test" },
+        };
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(failed);
+        vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failed, failed, failed]);
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
+        expect(persona.getFailedInquiries).toHaveBeenCalledExactlyOnceWith(
+          "ramp-test",
+          MANTECA_TEMPLATE_EXTRA_FIELDS,
+          3,
+        );
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 with a new manteca inquiry for missing fields after a retryable failure", async () => {
+        const failed = {
+          id: "inq_fields_failed",
+          type: "inquiry" as const,
+          attributes: { status: "failed" as const, "reference-id": "ramp-test" },
+        };
+        vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(failed);
+        vi.spyOn(persona, "getFailedInquiries").mockResolvedValue([failed]);
+        vi.spyOn(persona, "createInquiry").mockResolvedValue({
+          data: {
+            id: "inq_fields_retry",
+            type: "inquiry" as const,
+            attributes: { status: "created" as const, "reference-id": "ramp-test" },
+          },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValue({
+          data: { id: "inq_fields_retry", type: "inquiry" as const },
+          meta: { "session-token": "token_retry" },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({
+          code: "missing fields",
+          inquiryId: "inq_fields_retry",
+          sessionToken: "token_retry",
+        });
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", MANTECA_TEMPLATE_EXTRA_FIELDS);
       });
 
       it("returns 400 for no document error when no id class inquiry exists", async () => {

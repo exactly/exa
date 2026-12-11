@@ -569,13 +569,51 @@ Returns \`pending\` while a verification is in review. When the provider needs m
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
               }
-              if (!(error instanceof Error && is(picklist(["no document", "not supported chain id"]), error.message))) {
+              if (
+                !(
+                  error instanceof Error &&
+                  is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
+                )
+              ) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof Error) {
                 switch (error.message) {
                   case "not supported chain id":
                     return c.json({ code: error.message }, 400);
+                  case "missing fields": {
+                    let template: Awaited<ReturnType<(typeof persona)["getPendingInquiryTemplate"]>>;
+                    try {
+                      template = await persona.getPendingInquiryTemplate(credentialId, "manteca");
+                    } catch (templateError: unknown) {
+                      if (templateError instanceof Error && templateError.message === "not supported") {
+                        return c.json({ code: templateError.message }, 400);
+                      }
+                      throw templateError;
+                    }
+                    if (!template) return c.json({ code: "pending" }, 200);
+                    const inquiry = await persona.getLatestInquiry(credentialId, template);
+                    if (
+                      syncing(inquiry) ||
+                      inquiry?.attributes.status === "completed" ||
+                      inquiry?.attributes.status === "needs_review"
+                    ) {
+                      return c.json({ code: "pending" }, 200);
+                    }
+                    if (
+                      inquiry?.attributes.status === "declined" ||
+                      (inquiry?.attributes.status === "failed" && !(await canRetry(credentialId, template, persona)))
+                    ) {
+                      return c.json({ code: "failed" }, 400);
+                    }
+                    const { inquiryId, sessionToken } = await getOrCreateInquiry(
+                      credentialId,
+                      template,
+                      persona,
+                      inquiry,
+                    );
+                    return c.json({ code: error.message, inquiryId, sessionToken }, 400);
+                  }
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = verification?.attributes.fields?.["selected-id-class-1"];
