@@ -562,6 +562,21 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
       });
 
+      it("returns 400 when bridge currency is not endorsed", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+        vi.spyOn(bridge, "getDepositDetails").mockRejectedValue(new Error("unavailable currency"));
+        vi.spyOn(bridge, "getQuote").mockResolvedValue({ buyRate: "1.00", sellRate: "1.00" });
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "bridge", currency: "USD" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "unavailable currency" });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns quote and deposit info for bridge USD with ACH and WIRE", async () => {
         vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
         vi.spyOn(bridge, "getDepositDetails").mockResolvedValue([

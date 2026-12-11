@@ -251,6 +251,7 @@ export default function route({
                       "not supported",
                       "not supported currency",
                       "transfer not found",
+                      "unavailable currency",
                     ]),
                     legacy: optional(string()),
                     message: optional(array(string())),
@@ -481,7 +482,11 @@ export default function route({
                 200,
               );
             } catch (error) {
-              if (error instanceof Error && !(error instanceof ServiceError) && error.message === "not available")
+              if (
+                error instanceof Error &&
+                !(error instanceof ServiceError) &&
+                is(picklist(["not available", "unavailable currency"]), error.message)
+              )
                 return c.json({ code: error.message }, 400);
               throw error;
             }

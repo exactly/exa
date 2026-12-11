@@ -4636,8 +4636,8 @@ describe("bridge utils", () => {
       ).rejects.toThrow("not active customer");
     });
 
-    it("throws not available currency when currency is not endorsed", async () => {
-      await expect(bridge.getDepositDetails("EUR", account, activeCustomer)).rejects.toThrow("not available currency");
+    it("throws unavailable currency when currency is not endorsed", async () => {
+      await expect(bridge.getDepositDetails("EUR", account, activeCustomer)).rejects.toThrow("unavailable currency");
     });
 
     it("returns USD deposit details from existing virtual account", async () => {
@@ -4883,7 +4883,7 @@ describe("bridge utils", () => {
     it("rejects BRL deposit details for a customer holding only pix_offramp", async () => {
       const customer = { ...activeCustomer, endorsements: [endorsement("pix_offramp", "approved")] };
 
-      await expect(bridge.getDepositDetails("BRL", account, customer)).rejects.toThrow("not available currency");
+      await expect(bridge.getDepositDetails("BRL", account, customer)).rejects.toThrow("unavailable currency");
     });
 
     it("returns GBP deposit details with Faster Payments info", async () => {
@@ -5849,10 +5849,10 @@ describe("bridge utils", () => {
       );
     });
 
-    it("throws not available currency when currency has no payment rail mapping", async () => {
+    it("throws unavailable currency when currency has no payment rail mapping", async () => {
       await expect(
         bridge.createOfframpTransfer(activeCustomer.id, account, "ext-acc-usdc", "USDC" as never),
-      ).rejects.toThrow("not available currency");
+      ).rejects.toThrow("unavailable currency");
     });
 
     it.each([

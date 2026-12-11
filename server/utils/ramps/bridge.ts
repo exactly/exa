@@ -418,7 +418,7 @@ export default function bridge(key: string, url: string) {
       throw new Error("not supported chain id");
     }
     const paymentRail = rail ?? paymentRailByBridgeCurrency[currencyToBridge[currency]];
-    if (!paymentRail) throw new Error("not available currency");
+    if (!paymentRail) throw new Error("unavailable currency");
     return await createTransfer(
       {
         on_behalf_of: customerId,
@@ -643,7 +643,7 @@ export default function bridge(key: string, url: string) {
     const available = customer.endorsements.some(
       (endorsement) => endorsement.status === "approved" && fiat(endorsement.name, "onramp").includes(currency),
     );
-    if (!available) throw new Error("not available currency");
+    if (!available) throw new Error("unavailable currency");
     const virtualAccounts = await getVirtualAccounts(customer.id);
     let virtualAccount = virtualAccounts.find(
       ({ destination, source_deposit_instructions, status }) =>
