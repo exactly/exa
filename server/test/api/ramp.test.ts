@@ -4655,25 +4655,28 @@ describe("ramp api", () => {
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it.each(["invalid amount", "invalid pay"])("returns 400 with %s", async (error) => {
-        const setAttributes = vi.fn<Span["setAttributes"]>();
-        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-        const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
-        const getSettlement = vi.spyOn(manteca, "getSettlement");
+      it.each(["invalid amount", "invalid pay", "missing amount", "expired pay"])(
+        "returns 400 with %s",
+        async (error) => {
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
+          const getSettlement = vi.spyOn(manteca, "getSettlement");
 
-        const response = await appClient.pay.$post(
-          { json: { pay: "qr3", amount: "0" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-        );
+          const response = await appClient.pay.$post(
+            { json: { pay: "qr3", amount: "0" } },
+            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+          );
 
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: error });
-        expect(lockPayment).toHaveBeenCalledOnce();
-        expect(getSettlement).not.toHaveBeenCalled();
-        expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
-      });
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: error });
+          expect(lockPayment).toHaveBeenCalledOnce();
+          expect(getSettlement).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
+          expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
+        },
+      );
 
       it.each([
         ["longer than 512 characters", "0".repeat(513)],
