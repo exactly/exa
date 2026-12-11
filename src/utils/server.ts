@@ -615,6 +615,7 @@ export async function getRampProviders(countryCode?: string, redirectURL?: strin
 export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 queryClient.setQueryDefaults(["ramp", "providers"], {
   meta: {
+    events: ["ramp"],
     persist: ({ bridge, ...providers }: RampProviders) => ({
       ...providers,
       bridge: {

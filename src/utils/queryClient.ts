@@ -27,7 +27,7 @@ import { isAvailable as isOwnerAvailable } from "./wagmi/owner";
 import release from "../generated/release";
 
 import type { Activity } from "./server";
-import type { ErrorCode as ServerErrorCode } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
+import type { EventKind, ErrorCode as ServerErrorCode } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { Span } from "@sentry/react-native";
 import type { PersistedClient } from "@tanstack/query-persist-client-core";
 
@@ -486,6 +486,7 @@ declare module "@tanstack/react-query" {
     };
     queryMeta: {
       dropError?: (error: unknown) => boolean | undefined;
+      events?: readonly EventKind[];
       persist?: (data: never) => unknown;
       reportOnce?: boolean;
       warnError?: (error: unknown) => boolean | undefined;

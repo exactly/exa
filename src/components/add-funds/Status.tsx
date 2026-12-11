@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
@@ -85,9 +85,8 @@ export default function Status() {
               { poll: true, signal },
             )) ?? null
         : skipToken,
-    refetchInterval: ({ state }) =>
-      state.data === "pending" ? Math.min(5000 * 2 ** state.dataUpdateCount, 60_000) : false,
     gcTime: 0,
+    meta: { events: ["kyc", "ramp"] },
   });
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
@@ -96,7 +95,6 @@ export default function Status() {
     queryKey: ["ramp", "providers", countryCode, redirectURL],
     queryFn: () => getRampProviders(countryCode, redirectURL),
   };
-  const reviewStartRef = useRef<number>(undefined);
   const repairKey = ["ramp", "repair", typedProvider, ramp, currency];
   const { data: repair } = useQuery<"done" | "review" | null>({
     queryKey: repairKey,
@@ -118,15 +116,6 @@ export default function Status() {
   const { data: providers, isFetching } = useQuery({
     ...providersOptions,
     enabled: (isPending ? timedOut : isOnboarding && typedProvider === "bridge") && !!countryCode,
-    refetchInterval: ({ state }) => {
-      const blocking = blocked(state.data);
-      if (!blocking?.review && !(repair && blocking?.kyc)) {
-        reviewStartRef.current = undefined;
-        return false;
-      }
-      reviewStartRef.current ??= Date.now();
-      return Math.min(Math.max(5000, Date.now() - reviewStartRef.current), 60_000);
-    },
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
