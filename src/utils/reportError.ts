@@ -90,6 +90,7 @@ const networkTypes = [
   ],
   ["TLSFailure", /tls error caused the secure connection to fail/i],
   ["Timeout", /request timed out|request took too long to respond/i],
+  ["RequestFailed", /^fetch failed: (?!the operation was aborted|fetch request has been canceled)/i],
 ] as const;
 const missingHostObject = /^Object Not Found Matching Id:\d+, MethodName:[^,]+, ParamCount:\d+$/;
 type ParsedError = ReturnType<typeof parseError>;
