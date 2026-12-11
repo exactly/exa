@@ -621,6 +621,42 @@ export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 queryClient.setQueryDefaults(["ramp", "providers"], {
   meta: {
     events: ["ramp"],
+    receive: {
+      ramp: ({ bridge, manteca }, current: RampProviders | undefined) => {
+        if (!current) return;
+        if (manteca && !manteca.onramp.currencies && current.manteca.status === "NOT_AVAILABLE") return;
+        if (
+          bridge &&
+          (bridge.status !== current.bridge.status ||
+            "kycLink" in bridge !== "kycLink" in current.bridge ||
+            "tosLink" in bridge !== "tosLink" in current.bridge ||
+            ("futureRequirement" in bridge ? bridge.futureRequirement?.date : undefined) !==
+              ("futureRequirement" in current.bridge ? current.bridge.futureRequirement?.date : undefined))
+        ) {
+          return;
+        }
+        return {
+          ...current,
+          ...(manteca && {
+            manteca: {
+              ...manteca,
+              provider: current.manteca.provider,
+              onramp: { ...manteca.onramp, currencies: manteca.onramp.currencies ?? current.manteca.onramp.currencies },
+            },
+          }),
+          ...(bridge && {
+            bridge: {
+              ...bridge,
+              provider: current.bridge.provider,
+              ...("kycLink" in current.bridge && { kycLink: current.bridge.kycLink }),
+              ...("tosLink" in current.bridge && { tosLink: current.bridge.tosLink }),
+              ...("futureRequirement" in current.bridge &&
+                current.bridge.futureRequirement && { futureRequirement: current.bridge.futureRequirement }),
+            },
+          }),
+        };
+      },
+    },
     persist: ({ bridge, ...providers }: RampProviders) => ({
       ...providers,
       bridge: {
