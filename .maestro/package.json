@@ -7,7 +7,7 @@
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}",
     "generate:camera": "node camera.ts",
     "maestro": "patches/build.sh",
-    "brave": "d=node_modules/.cache/brave && hash=$(printenv npm_lifecycle_script | git hash-object --stdin) && echo $hash | cmp -s - $d/hash || { v=1.98.60 && rm -rf $d && curl -fsSL --create-dirs -o $d/brave.zip https://github.com/brave/brave-browser/releases/download/v$v/brave-browser-$v-linux-amd64.zip && unzip -qd $d $d/brave.zip && rm $d/brave.zip && echo $hash > $d/hash; }",
+    "brave": "d=node_modules/.cache/brave && hash=$(printenv npm_lifecycle_script | git hash-object --stdin) && echo $hash | cmp -s - $d/hash || { v=1.98.60 && rm -rf $d && curl -fsSL --create-dirs -o $d/brave.zip https://github.com/brave/brave-browser/releases/download/v$v/brave-browser-$v-linux-amd64.zip && unzip -qd $d $d/brave.zip && rm $d/brave.zip && curl -fsSL -o $d/chromedriver.zip $(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone-with-downloads.json | node -p 'JSON.parse(require(\"fs\").readFileSync(0)).milestones[process.argv[1]].downloads.chromedriver.find((p) => p.platform === \"linux64\").url' $($d/brave --version | cut -d' ' -f3 | cut -d. -f1)) && unzip -qjd $d $d/chromedriver.zip chromedriver-linux64/chromedriver && rm $d/chromedriver.zip && ln -s brave $d/chrome && echo $hash > $d/hash; }",
     "metamask": "d=node_modules/.cache/metamask && hash=$(printenv npm_lifecycle_script | cat - subflows/metamask.yaml | git hash-object --stdin) && echo $hash | cmp -s - $d/hash || { v=13.54.0 && rm -rf $d && curl -fsSL --create-dirs -o $d/metamask.zip https://github.com/MetaMask/metamask-extension/releases/download/v$v/metamask-chrome-$v.zip && unzip -qd $d/extension $d/metamask.zip && rm $d/metamask.zip && SE_CACHE_PATH=$PWD/$d/selenium SE_FORCE_BROWSER_DOWNLOAD=true SE_SKIP_DRIVER_IN_PATH=true build/bin/maestro test subflows/metamask.yaml -e APP_ID=https://exa.localhost --platform web --headless --screen-size 1920x1080 --browser-args=--force-prefers-reduced-motion --browser-args=--ignore-certificate-errors --browser-args=--user-data-dir=$PWD/$d/profile --browser-args=--load-extension=$PWD/$d/extension --browser-args=--no-sandbox --browser-args=--screen-info={3840x2160} '--browser-args=--host-resolver-rules=MAP exa.localhost:443 127.0.0.1:8443, MAP *.infura.io ~NOTFOUND, MAP *.metamask.io ~NOTFOUND' && mv $d/selenium/chrome/*/* $d/chrome && mv $d/selenium/chromedriver/*/*/chromedriver $d/chrome && rm -rf $d/selenium && echo $hash > $d/hash; }",
     "dev": "nx dev e2e"
   },
@@ -191,7 +191,7 @@
         ]
       },
       "e2e:brave": {
-        "command": "mkdir -p junit && curl -fks --fail-early --retry 900 --retry-delay 1 --retry-all-errors --connect-to :443:localhost:8443 -o /dev/null https://exa.localhost/api/auth/authentication -o /dev/null {args.app} && CHROME_LOG_FILE=$PWD/chrome.log SE_BROWSER_PATH=$PWD/node_modules/.cache/brave/brave xvfb-run -a build/bin/maestro test flows/{args.flow}.yaml -e APP_ID={args.app} -e method=brave -e persona=${PERSONA_API_KEY:+sandbox} --platform web --screen-size {args.screen} --format junit --output junit/{args.flow}.xml --browser-args=--force-prefers-reduced-motion --browser-args=--ignore-certificate-errors \"--browser-args=--host-resolver-rules=${PERSONA_API_KEY:+EXCLUDE inquiry.withpersona.com, }MAP *.localhost:443 127.0.0.1:8443, MAP bridge.withpersona.com 127.0.0.1:8443, MAP inquiry.withpersona.com 127.0.0.1:8443, MAP *.infura.io ~NOTFOUND, MAP *.metamask.io ~NOTFOUND\" --browser-args=--use-fake-ui-for-media-stream --browser-args=--use-fake-device-for-media-stream --browser-args=--use-file-for-fake-video-capture=$PWD/generated/{args.flow}.y4m --browser-args=--window-size=$(echo {args.screen} | tr x ,) --browser-args=--no-sandbox --browser-args=--disable-gpu --browser-args=--disable-features=AIChat",
+        "command": "mkdir -p junit && curl -fks --fail-early --retry 900 --retry-delay 1 --retry-all-errors --connect-to :443:localhost:8443 -o /dev/null https://exa.localhost/api/auth/authentication -o /dev/null {args.app} && CHROME_LOG_FILE=$PWD/chrome.log SE_CHROMEDRIVER=$PWD/node_modules/.cache/brave/chromedriver xvfb-run -a build/bin/maestro test flows/{args.flow}.yaml -e APP_ID={args.app} -e method=brave -e persona=${PERSONA_API_KEY:+sandbox} --platform web --screen-size {args.screen} --format junit --output junit/{args.flow}.xml --browser-args=--force-prefers-reduced-motion --browser-args=--ignore-certificate-errors \"--browser-args=--host-resolver-rules=${PERSONA_API_KEY:+EXCLUDE inquiry.withpersona.com, }MAP *.localhost:443 127.0.0.1:8443, MAP bridge.withpersona.com 127.0.0.1:8443, MAP inquiry.withpersona.com 127.0.0.1:8443, MAP *.infura.io ~NOTFOUND, MAP *.metamask.io ~NOTFOUND\" --browser-args=--use-fake-ui-for-media-stream --browser-args=--use-fake-device-for-media-stream --browser-args=--use-file-for-fake-video-capture=$PWD/generated/{args.flow}.y4m --browser-args=--window-size=$(echo {args.screen} | tr x ,) --browser-args=--no-sandbox --browser-args=--disable-gpu --browser-args=--disable-features=AIChat",
         "dependsOn": [
           "maestro",
           "generate:camera",
@@ -199,10 +199,7 @@
         ],
         "options": {
           "cwd": "{projectRoot}",
-          "app": "https://exa.localhost",
-          "env": {
-            "SE_SKIP_DRIVER_IN_PATH": "true"
-          }
+          "app": "https://exa.localhost"
         },
         "cache": true,
         "inputs": [
