@@ -458,7 +458,9 @@ describe("bridge hook", () => {
         }) as unknown,
       }),
     );
-    expect(spans.find(({ op }) => op === "bridge.deposit.payment_processed")?.data).toMatchObject({
+    expect(
+      spans.find(({ attributes }) => attributes["sentry.op"] === "bridge.deposit.payment_processed")?.attributes,
+    ).toMatchObject({
       "exa.risk": "very_high",
       "exa.score": 97,
       "exa.aml": "very_high",
@@ -539,7 +541,9 @@ describe("bridge hook", () => {
 
     expect(response.status).toBe(200);
     expect(deactivate).toHaveBeenCalledExactlyOnceWith(drain.event_object.customer_id);
-    expect(spans.find(({ op }) => op === "bridge.drain.payment_processed")?.data).toMatchObject({
+    expect(
+      spans.find(({ attributes }) => attributes["sentry.op"] === "bridge.drain.payment_processed")?.attributes,
+    ).toMatchObject({
       "exa.risk": "very_high",
       "exa.score": 95,
       "exa.aml": "very_high",
@@ -569,7 +573,9 @@ describe("bridge hook", () => {
     expect(response.status).toBe(200);
     expect(deactivate).not.toHaveBeenCalled();
     expect(captureEvent).not.toHaveBeenCalled();
-    expect(spans.find(({ op }) => op === "bridge.deposit.payment_processed")?.data).toMatchObject({
+    expect(
+      spans.find(({ attributes }) => attributes["sentry.op"] === "bridge.deposit.payment_processed")?.attributes,
+    ).toMatchObject({
       "exa.risk": "high",
       "exa.score": 80,
       "exa.aml": "medium",
@@ -1470,7 +1476,7 @@ describe("bridge hook", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(sendPushNotification).not.toHaveBeenCalled();
-    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
+    expect(spans.filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("bridge."))).toStrictEqual([]);
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -1543,15 +1549,15 @@ describe("bridge hook", () => {
     expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 200]);
     expect(
       spans
-        .filter(({ op }) => op?.startsWith("bridge."))
-        .map(({ data, description, op, status, trace_id: trace }) => ({
-          description,
-          op,
-          status,
+        .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("bridge."))
+        .map(({ attributes, name, status, trace_id: trace }) => ({
+          description: name,
+          op: attributes["sentry.op"],
+          status: attributes["sentry.status.message"] ?? status,
           trace,
-          data: data["ramp.id"],
+          data: attributes["ramp.id"],
         }))
-        .toSorted((a, b) => (a.op ?? "").localeCompare(b.op ?? "")),
+        .toSorted((a, b) => String(a.op).localeCompare(String(b.op))),
     ).toStrictEqual(
       [
         ["deposit", "deposit_123", "funds_received"],
@@ -1593,7 +1599,7 @@ describe("bridge hook", () => {
       event: "Onramp",
       properties: { currency: "usd", amount: 1000, provider: "bridge", source: null, usdcAmount: 995 },
     });
-    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
+    expect(spans.filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("bridge."))).toStrictEqual([]);
   });
 
   it("marks the ramp span when the webhook fails", async () => {
@@ -1613,13 +1619,13 @@ describe("bridge hook", () => {
     expect(response.status).toBe(500);
     expect(
       spans
-        .filter(({ op }) => op?.startsWith("bridge."))
-        .map(({ data, description, op, status, trace_id: trace }) => ({
-          description,
-          op,
-          status,
+        .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("bridge."))
+        .map(({ attributes, name, status, trace_id: trace }) => ({
+          description: name,
+          op: attributes["sentry.op"],
+          status: attributes["sentry.status.message"] ?? status,
           trace,
-          ramp: data["ramp.id"],
+          ramp: attributes["ramp.id"],
         })),
     ).toStrictEqual([
       {
@@ -1659,7 +1665,7 @@ describe("bridge hook", () => {
       event: "Onramp",
       properties: { currency: "usdc", amount: 500, provider: "bridge", source: null, usdcAmount: 500 },
     });
-    expect(spans.filter(({ op }) => op?.startsWith("bridge."))).toStrictEqual([]);
+    expect(spans.filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("bridge."))).toStrictEqual([]);
     expect(captureException).not.toHaveBeenCalled();
   });
 });

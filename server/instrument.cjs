@@ -1,6 +1,15 @@
-const { consoleLoggingIntegration, extraErrorDataIntegration, init } = require("@sentry/node");
+const { normalize } = require("@sentry/core");
+const {
+  consoleLoggingIntegration,
+  extraErrorDataIntegration,
+  httpIntegration,
+  init,
+  spanToJSON,
+} = require("@sentry/node");
 const { nodeProfilingIntegration } = require("@sentry/profiling-node");
+const { isIP } = require("node:net");
 const { env } = require("node:process");
+const { isAddress } = require("viem");
 
 const stableMessage = require("@exactly/common/stableMessage");
 const stack = require("@exactly/common/stack");
@@ -14,15 +23,30 @@ const config = {
   release: require("./generated/release"),
   environment: stack,
   serverName: env.K_SERVICE,
-  tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes?.["db.system.name"] ? 0 : 1),
+  tracesSampler: ({ attributes, parentSampled }) => parentSampled ?? (attributes["db.system.name"] ? 0 : 1),
   strictTraceContinuation: true,
-  streamGenAiSpans: false,
-  profilesSampleRate: 1,
+  profileSessionSampleRate: 1,
+  profileLifecycle: "trace",
   attachStacktrace: true,
   maxValueLength,
   normalizeDepth: 69,
-  enableLogs: true,
+  dataCollection: {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: {
+      request: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+      response: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    },
+    httpBodies: ["incomingRequest"],
+    urlQueryParams: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    genAI: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    graphQL: { document: false, variables: false },
+  },
   integrations: [
+    httpIntegration({
+      ignoreIncomingRequests: (path) => !env.K_SERVICE && !/^\/(?:api|hooks|\.well-known)(?:\/|$)/.test(path),
+    }),
     nodeProfilingIntegration(),
     extraErrorDataIntegration({ depth: 69, captureErrorCause: false }),
     {
@@ -91,6 +115,18 @@ const config = {
         }
       },
     },
+    {
+      name: "ServiceNames",
+      setup(client) {
+        client.on("spanEnd", (span) => {
+          const { attributes, is_segment: segment, name } = spanToJSON(span);
+          if (!segment || !env.K_SERVICE || attributes["sentry.op"] !== "http.server") return;
+          const source = attributes["sentry.segment.name.source"];
+          span.updateName(`${name} · ${env.K_SERVICE.replace(`${stack}-`, "")}`);
+          if (typeof source === "string") span.setAttribute("sentry.segment.name.source", source);
+        });
+      },
+    },
     ...(development ? [consoleLoggingIntegration()] : []),
   ],
   beforeBreadcrumb: (breadcrumb) => {
@@ -98,7 +134,9 @@ const config = {
     return breadcrumb;
   },
   beforeSendSpan: (span) => {
-    scrub(span.data);
+    scrub(span.attributes);
+    const body = span.attributes["http.request.body.data"];
+    if (typeof body === "string") span.attributes["http.request.body.data"] = /** @type {string} */ (redact("", body));
     return span;
   },
   beforeSend: (event, hint) => {
@@ -183,14 +221,7 @@ const config = {
       event.threads = { values: [{ stacktrace: synthetic.stacktrace, crashed: false, current: true }] };
       event.exception = undefined;
     }
-    return event;
-  },
-  beforeSendTransaction: (transaction) => {
-    if (transaction.extra?.["exa.ignore"]) return null;
-    if (env.K_SERVICE && transaction.contexts?.trace?.op === "http.server") {
-      transaction.transaction = `${transaction.transaction} · ${env.K_SERVICE.replace(`${stack}-`, "")}`;
-    }
-    return transaction;
+    return Object.assign(event, conceal({ request: event.request, contexts: event.contexts }));
   },
   spotlight: development,
 };
@@ -209,6 +240,114 @@ function scrub(data) {
     if (typeof value === "string") data[key] = value.replaceAll(/(email=)[^&#]*/g, "$1[Filtered]");
   }
 }
+
+/**
+ * @template T
+ * @param {T} value
+ * @returns {T} the value with personal data redacted
+ */
+function conceal(value) {
+  const concealed = /** @type {unknown} */ (JSON.parse(JSON.stringify(normalize(value), redact)));
+  return /** @type {T} */ (concealed);
+}
+
+/**
+ * @this {unknown}
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {unknown} the value, or its redaction
+ */
+function redact(key, value) {
+  if (sensitive(key, value) || (["input", "issues", "message", "received", "value"].includes(key) && leaks(this))) {
+    return "[redacted]";
+  }
+  if (typeof value !== "string" || !/^\s*(?:["{]|\[\s*(?:[-\d"[\]{]|true\b|false\b|null\b))/.test(value)) return value;
+  try {
+    const parsed = /** @type {unknown} */ (JSON.parse(value));
+    const redacted = JSON.stringify(parsed, redact);
+    return redacted === JSON.stringify(parsed) ? value : redacted;
+  } catch {
+    return "[redacted]";
+  }
+}
+
+/**
+ * @param {unknown} holder
+ * @returns {boolean} whether the holder points at personal data
+ */
+function leaks(holder) {
+  if (typeof holder !== "object" || holder === null) return false;
+  if ("key" in holder && typeof holder.key === "string" && sensitive(holder.key)) return true;
+  return "path" in holder && Array.isArray(holder.path) && holder.path.some((item) => leaks(item));
+}
+
+/**
+ * @param {string} key
+ * @param {unknown} [value]
+ * @returns {boolean} whether the key holds personal data
+ */
+function sensitive(key, value) {
+  return (
+    key.split(".").some((part) => personal.has(part.replaceAll(/[-_]\w/g, (match) => match.slice(1).toUpperCase()))) &&
+    !(key === "address" && typeof value === "string" && (isAddress(value, { strict: false }) || isIP(value) !== 0))
+  );
+}
+
+const personal = new Set([
+  "accountNumber",
+  "accountOwnerName",
+  "address",
+  "addressCity",
+  "addressPostalCode",
+  "addressStreet1",
+  "addressStreet2",
+  "addressSubdivision",
+  "addressSubdivisionAbbr",
+  "applicationCompletionLink",
+  "applicationExternalVerificationLink",
+  "billing",
+  "birthDate",
+  "birthdate",
+  "birthplace",
+  "brCode", // cspell:ignore brcode
+  "clabe", // cspell:ignore clabe
+  "collectedEmailAddress",
+  "documentNumber",
+  "email",
+  "emailAddress",
+  "expirationMonth",
+  "expirationYear",
+  "first",
+  "firstName",
+  "identificationNumber",
+  "identificationNumbers",
+  "ipAddress",
+  "last",
+  "last4",
+  "lastName",
+  "line1",
+  "line2",
+  "middle",
+  "middleName",
+  "nameFirst",
+  "nameLast",
+  "nameMiddle",
+  "nameSuffix",
+  "nationalId",
+  "phoneCountryCode",
+  "phoneNumber",
+  "pixKey",
+  "postalCode",
+  "routingNumber",
+  "selfiePhoto",
+  "shipping",
+  "socialSecurityNumber",
+  "street1",
+  "street2",
+  "userEmail",
+  "userFirstName",
+  "userLastName",
+]);
 
 /**
  * @param {unknown} value

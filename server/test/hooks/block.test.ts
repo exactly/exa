@@ -14,7 +14,6 @@ import {
   getActiveSpan,
   getCurrentScope,
   logger,
-  setExtra,
   startSpan,
   withScope,
 } from "@sentry/node";
@@ -789,7 +788,6 @@ describe("proposal", () => {
       expect(removed).toStrictEqual([1]);
       expect(getSettlements).toHaveBeenCalledOnce();
       expect(getPaymentLock).not.toHaveBeenCalled();
-      expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
       await vi.waitFor(
         () =>
           expect(sendPushNotification).toHaveBeenCalledExactlyOnceWith({
@@ -833,7 +831,6 @@ describe("proposal", () => {
       ).toBe(true);
       expect(removed).toStrictEqual([1]);
       expect(getSettlements).toHaveBeenCalledOnce();
-      expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
       await vi.waitFor(() => expect(sendPushNotification).toHaveBeenCalledOnce(), 26_666);
     });
   });
@@ -1342,8 +1339,8 @@ describe("proposal", () => {
       ]);
       expect(
         spans()
-          .filter(({ op }) => op === "offramp.check")
-          .map(({ data }) => data["offramp.outcome"]),
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
       ).toStrictEqual(["ok", "claimed"]);
       await expect(
         publicClient.readContract({
@@ -1517,8 +1514,8 @@ describe("proposal", () => {
       );
       expect(
         spans()
-          .filter(({ op }) => op === "offramp.check")
-          .map(({ data }) => data["offramp.outcome"]),
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
       ).toStrictEqual(["hold", "stalled"]);
       expect(queue).toStrictEqual([[manager, "nonces"]]);
       expect(getOfframp).not.toHaveBeenCalled();
@@ -1611,8 +1608,8 @@ describe("proposal", () => {
         expect(retry).toStrictEqual([1]);
         expect(
           spans()
-            .filter(({ op }) => op === "offramp.check")
-            .map(({ data }) => data["offramp.outcome"]),
+            .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+            .map(({ attributes }) => attributes["offramp.outcome"]),
         ).toStrictEqual(["retry", "ok"]);
         expect(captureException).toHaveBeenNthCalledWith(1, error, {
           level: "warning",
@@ -2208,7 +2205,9 @@ describe("proposal", () => {
         ),
       });
       if (captured) expect(captureException).not.toHaveBeenCalled();
-      return spans().find(({ op }) => op === "offramp.check")?.data["offramp.outcome"];
+      return spans().find(({ attributes }) => attributes["sentry.op"] === "offramp.check")?.attributes[
+        "offramp.outcome"
+      ];
     }
   });
 
@@ -3172,7 +3171,6 @@ describe("legacy withdraw", () => {
     const response = await appClient.index.$post(legacyPayload(1_500_000n, withdrawAccount, zeroAddress));
 
     expect(response.status).toBe(200);
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(
       zadd.mock.calls.filter(([key, , member]) => key === "withdraw" && member.includes(withdrawAccount)),
     ).toStrictEqual([]);
@@ -4535,7 +4533,6 @@ describe("pay", () => {
     expect(manteca.checkCredit).not.toHaveBeenCalled();
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
-    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
   });
 
   it("executes a payment in a new currency against its entity settlement without automatic refund", async () => {
@@ -4602,12 +4599,12 @@ describe("pay", () => {
     off?.();
 
     expect(status).toBe(200);
-    const executed = ended.find((span) => core.spanToJSON(span).description === "pay execute");
+    const executed = ended.find((span) => core.spanToJSON(span).name === "pay execute");
     expect(executed && core.spanToJSON(executed)).toMatchObject({
       trace_id: traceId,
       parent_span_id: traceId.slice(16),
-      op: "pay.execute",
-      data: expect.objectContaining({
+      attributes: expect.objectContaining({
+        "sentry.op": "pay.execute",
         "pay.code": traced,
         "pay.userOpHash": operation.args.userOpHash,
         "pay.hash": receipt.transactionHash,
@@ -4673,7 +4670,9 @@ describe("pay", () => {
     expect(publish).toHaveBeenCalledExactlyOnceWith("pay", account);
     const ended = spans();
     expectNotExecuted(ended, "expired", { "pay.code": traced, "pay.userOpHash": operation.args.userOpHash });
-    expect(ended.find(({ op }) => op === "pay.execute")?.trace_id).toBe(traced.replaceAll("-", ""));
+    expect(ended.find(({ attributes: { "sentry.op": op } }) => op === "pay.execute")?.trace_id).toBe(
+      traced.replaceAll("-", ""),
+    );
   });
 
   describe("transaction", () => {
@@ -5963,7 +5962,6 @@ describe("pay", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
-    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
     expect(getSettlements).toHaveBeenCalledOnce();
     expect(getTransactionReceipt).not.toHaveBeenCalled();
     expect(getPaymentLock).not.toHaveBeenCalled();
@@ -5985,7 +5983,6 @@ describe("pay", () => {
     const response = await appClient.index.$post(withLogs([payment]));
 
     expect(response.status).toBe(200);
-    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
     expect(getTransactionReceipt).toHaveBeenCalledExactlyOnceWith({ hash });
     expect(getPaymentLock).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
@@ -6433,6 +6430,7 @@ describe("pay", () => {
     });
 
     it("traces a payment from its lock through the hook and the check to its webhook in one trace", async () => {
+      vi.useFakeTimers({ now: Date.now(), toFake: ["Date"], shouldAdvanceTime: true });
       const traceId = recorded.replaceAll("-", "");
       const { account, receipt, operation, withdraw: log } = await payOnchain("block-pay-trace-flow", recorded);
       opHash = operation.args.userOpHash;
@@ -6500,7 +6498,9 @@ describe("pay", () => {
         json: update as never,
       });
       await vi.waitFor(() =>
-        expect(ended.map((span) => core.spanToJSON(span).op)).toEqual(expect.arrayContaining(["pay.hook", "pay"])),
+        expect(ended.map((span) => core.spanToJSON(span).attributes["sentry.op"])).toEqual(
+          expect.arrayContaining(["pay.hook", "pay"]),
+        ),
       );
       await vi.waitFor(() =>
         expect(segment.track).toHaveBeenCalledWith(
@@ -6515,22 +6515,21 @@ describe("pay", () => {
 
       expect([locked.status, executed.status, webhook.status]).toStrictEqual([200, 200, 200]);
       const spans = ended.map((span) => core.spanToJSON(span)).filter(({ trace_id }) => trace_id === traceId);
-      const root = spans.find(({ op }) => op === "pay");
-      expect(spans.find(({ description }) => description === "pay lock")).toMatchObject({
+      const root = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay");
+      expect(spans.find(({ name }) => name === "pay lock")).toMatchObject({
         parent_span_id: traceId.slice(16),
-        op: "pay.lock",
+        attributes: expect.objectContaining({ "sentry.op": "pay.lock" }) as unknown,
       });
       expect(root?.start_timestamp).toBe(Date.parse(lock.creationTime) / 1000);
-      expect(root?.timestamp).toBeGreaterThanOrEqual(
-        spans.find(({ op }) => op === "queue.process")?.timestamp ?? Infinity,
+      expect(root?.end_timestamp).toBeGreaterThanOrEqual(
+        spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.process")?.end_timestamp ?? Infinity,
       );
-      const execution = spans.find(({ description }) => description === "pay execute");
-      const publish = spans.find(({ op }) => op === "queue.publish");
-      const check = spans.find(({ description }) => description === "pay worker");
+      const execution = spans.find(({ name }) => name === "pay execute");
+      const publish = spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.publish");
+      const check = spans.find(({ name }) => name === "pay worker");
       expect(root).toMatchObject({
         span_id: traceId.slice(16),
         parent_span_id: undefined,
-        op: "pay",
         status: "ok",
       });
       expect(payAttributes(root)).toStrictEqual({
@@ -6544,13 +6543,13 @@ describe("pay", () => {
       expect(execution).toMatchObject({ parent_span_id: traceId.slice(16) });
       expect(publish).toMatchObject({ parent_span_id: execution?.span_id });
       expect(check).toMatchObject({ parent_span_id: publish?.span_id });
-      expect(spans.find(({ op }) => op === "queue.process")).toMatchObject({
+      expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "queue.process")).toMatchObject({
         parent_span_id: check?.span_id,
-        data: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
+        attributes: expect.objectContaining({ "pay.code": recorded, "pay.outcome": "completed" }) as unknown,
       });
-      expect(spans.find(({ description }) => description === "synthetic completed")).toMatchObject({
+      expect(spans.find(({ name }) => name === "synthetic completed")).toMatchObject({
         parent_span_id: traceId.slice(16),
-        op: "pay.hook",
+        attributes: expect.objectContaining({ "sentry.op": "pay.hook" }) as unknown,
       });
       const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
       expect(vi.mocked(logger.info).mock.calls).toStrictEqual([
@@ -6727,7 +6726,10 @@ describe("pay", () => {
       off?.();
 
       const attributes = { "pay.code": recorded, "pay.userOpHash": opHash };
-      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+      expect(
+        ended.map((span) => core.spanToJSON(span)).find(({ attributes: { "sentry.op": op } }) => op === "queue.process")
+          ?.attributes,
+      ).toMatchObject({
         ...attributes,
         "pay.refund": withdraw.id,
         "pay.refunded": true,
@@ -6758,7 +6760,10 @@ describe("pay", () => {
       off?.();
 
       expect(job?.data.toppedUp).toBe(false);
-      expect(ended.map((span) => core.spanToJSON(span)).find(({ op }) => op === "queue.process")?.data).toMatchObject({
+      expect(
+        ended.map((span) => core.spanToJSON(span)).find(({ attributes: { "sentry.op": op } }) => op === "queue.process")
+          ?.attributes,
+      ).toMatchObject({
         "pay.code": recorded,
         "pay.refunded": true,
         "pay.toppedUp": false,
@@ -7106,11 +7111,12 @@ describe("pay", () => {
 
       await expect(run()).rejects.toThrow("pay refund cancelled");
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledOnce());
-      const root = spans().find(({ op }) => op === "pay");
+      const root = spans().find(({ attributes: { "sentry.op": op } }) => op === "pay");
       expect(root).toMatchObject({
         trace_id: recorded.replaceAll("-", ""),
         span_id: recorded.replaceAll("-", "").slice(16),
-        status: "internal_error",
+        status: "error",
+        attributes: expect.objectContaining({ "sentry.status.message": "internal_error" }) as unknown,
       });
       expect(payAttributes(root)).toStrictEqual({
         "pay.code": recorded,
@@ -9315,13 +9321,15 @@ describe("pay", () => {
       const watch = watchSpans();
       const redelivered = await appClient.index.$post(withLogs([payment]));
       await run();
-      await vi.waitFor(() => expect(watch.spans().filter(({ op }) => op === "pay")).toHaveLength(1));
+      await vi.waitFor(() =>
+        expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toHaveLength(1),
+      );
       watch.off?.();
 
       expect([response.status, redelivered.status]).toStrictEqual([500, 200]);
       expect(queued).toBeUndefined();
-      expect(retryable.filter(({ op }) => op === "pay")).toStrictEqual([]);
-      expect(watch.spans().filter(({ op }) => op === "pay")).toMatchObject([
+      expect(retryable.filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toStrictEqual([]);
+      expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toMatchObject([
         {
           trace_id: recorded.replaceAll("-", ""),
           span_id: recorded.replaceAll("-", "").slice(16),
@@ -9329,7 +9337,7 @@ describe("pay", () => {
           status: "ok",
         },
       ]);
-      expect(payAttributes(watch.spans().find(({ op }) => op === "pay"))).toStrictEqual({
+      expect(payAttributes(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay"))).toStrictEqual({
         "pay.code": recorded,
         "pay.userOpHash": opHash,
         "pay.refunded": false,
@@ -9356,7 +9364,7 @@ describe("pay", () => {
     ])("fails a check with an invalid %s", async (_, data, refunded) => {
       const roots: core.Span[] = [];
       const off = core.getClient()?.on("spanEnd", (span) => {
-        if (core.spanToJSON(span).op === "pay") roots.push(span);
+        if (core.spanToJSON(span).attributes["sentry.op"] === "pay") roots.push(span);
       });
       const done = finished(results, opHash);
       await pay.enqueue({ account: payer, code: recorded, timestamp, withdraws: [], ...data }, opHash, 0);
@@ -9523,7 +9531,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "topUp").mockResolvedValue();
       const roots: core.Span[] = [];
       const off = core.getClient()?.on("spanEnd", (span) => {
-        if (core.spanToJSON(span).op === "pay") roots.push(span);
+        if (core.spanToJSON(span).attributes["sentry.op"] === "pay") roots.push(span);
       });
 
       const done = finished(results, opHash);
@@ -9557,7 +9565,9 @@ describe("pay", () => {
         "pay.toppedUp": true,
         "pay.outcome": "refunded",
       });
-      expect(watch.spans().find(({ op }) => op === "pay")?.start_timestamp).toBe(timestamp);
+      expect(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay")?.start_timestamp).toBe(
+        timestamp,
+      );
     });
 
     it("tops up the amount of the refund manteca holds", async () => {
@@ -9578,7 +9588,7 @@ describe("pay", () => {
         "pay.toppedUp": true,
         "pay.outcome": "refunded",
       });
-      expect(watch.spans().find(({ op }) => op === "pay")).toMatchObject({
+      expect(watch.spans().find(({ attributes: { "sentry.op": op } }) => op === "pay")).toMatchObject({
         trace_id: recorded.replaceAll("-", ""),
         start_timestamp: timestamp,
       });
@@ -10584,24 +10594,31 @@ function watchSpans() {
   return { off, spans: () => ended.map((span) => core.spanToJSON(span)) };
 }
 
-function payAttributes(span: core.SpanJSON | undefined) {
-  return Object.fromEntries(Object.entries(span?.data ?? {}).filter(([key]) => key.startsWith("pay.")));
+function payAttributes(span: core.StreamedSpanJSON | undefined) {
+  return Object.fromEntries(Object.entries(span?.attributes ?? {}).filter(([key]) => key.startsWith("pay.")));
 }
 
 async function expectRoot(watch: ReturnType<typeof watchSpans>, attributes: Record<string, unknown>) {
-  await vi.waitFor(() => expect(watch.spans().filter(({ op }) => op === "pay")).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(watch.spans().filter(({ attributes: { "sentry.op": op } }) => op === "pay")).toHaveLength(1),
+  );
   watch.off?.();
   const outcome = attributes["pay.outcome"];
   expect(
     watch
       .spans()
-      .filter(({ op }) => op === "pay")
-      .map((span) => ({ status: span.status, data: payAttributes(span) })),
+      .filter(({ attributes: { "sentry.op": op } }) => op === "pay")
+      .map((span) => ({
+        status: span.status,
+        message: span.attributes["sentry.status.message"],
+        data: payAttributes(span),
+      })),
   ).toStrictEqual([
     {
-      status:
+      status: outcome === "completed" ? "ok" : "error",
+      message:
         outcome === "completed"
-          ? "ok"
+          ? undefined
           : outcome === "refunded" || outcome === "reverted" || outcome === "unpaid"
             ? "failed_precondition"
             : "internal_error",
@@ -10619,13 +10636,14 @@ function recordSpans() {
 }
 
 function expectNotExecuted(
-  spans: core.SpanJSON[],
+  spans: ReturnType<typeof core.spanToJSON>[],
   outcome: string,
   attributes: { "pay.code": string | undefined; "pay.userOpHash": Hex },
 ) {
-  expect(spans.find(({ op }) => op === "pay.execute")).toMatchObject({
-    status: "failed_precondition",
-    data: expect.objectContaining({
+  expect(spans.find((span) => span.attributes["sentry.op"] === "pay.execute")).toMatchObject({
+    status: "error",
+    attributes: expect.objectContaining({
+      "sentry.status.message": "failed_precondition",
       "pay.userOpHash": attributes["pay.userOpHash"],
       "pay.outcome": outcome,
     }) as unknown,

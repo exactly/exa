@@ -1,4 +1,5 @@
 import { vValidator } from "@hono/valibot-validator";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
 import { SPAN_STATUS_ERROR, SPAN_STATUS_OK } from "@sentry/core";
 import {
   captureException,
@@ -7,9 +8,7 @@ import {
   getRootSpan,
   getTraceData,
   logger,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
-  setExtra,
   startSpan,
   withScope,
 } from "@sentry/node";
@@ -180,13 +179,8 @@ export default function hook({
       }),
     ),
     async (c) => {
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "alchemy.block");
+      getActiveSpan()?.setAttribute(SENTRY_OP, "alchemy.block");
       const { number, timestamp, logs } = c.req.valid("json").event.data.block;
-
-      if (logs.length === 0) {
-        setExtra("exa.ignore", true);
-        return c.json({}, 200);
-      }
 
       const outflows = logs
         .filter(
@@ -211,10 +205,7 @@ export default function hook({
         );
       }
       const payments = logs.every(({ topics }) => topics[0] === withdrawTopic) ? await settle() : undefined;
-      if (payments?.settled.length === 0) {
-        setExtra("exa.ignore", true);
-        return c.json({}, 200);
-      }
+      if (payments?.settled.length === 0) return c.json({}, 200);
       setContext("alchemy", await c.req.json());
 
       const trusted = payments ? new Set<Address>() : await proposalEmitters();
@@ -241,10 +232,7 @@ export default function hook({
           number,
         );
       }
-      if (proposalsBySignature.size === 0 && outflows.length === 0) {
-        setExtra("exa.ignore", true);
-        return c.json({}, 200);
-      }
+      if (proposalsBySignature.size === 0 && outflows.length === 0) return c.json({}, 200);
 
       // TODO use .filter((event) => event.eventName === "Proposed") after migration
       const proposed =

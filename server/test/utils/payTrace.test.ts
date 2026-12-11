@@ -26,7 +26,7 @@ describe("pay trace", () => {
 
     expect(payTrace("not-a-uuid")).toBeUndefined();
     expect(traceId).toBe(request.spanContext().traceId);
-    expect(ended.map((span) => spanToJSON(span).description)).toStrictEqual(["request"]);
+    expect(ended.map((span) => spanToJSON(span).name)).toStrictEqual(["request"]);
     expect(spanToJSON(request).links).toBeUndefined();
   });
 
@@ -53,8 +53,8 @@ describe("pay trace", () => {
     off?.();
 
     const [root] = ended.map((span) => spanToJSON(span));
-    expect(root).toMatchObject({ description: "pay", trace_id: "95e769be47084aec8c4a59695da97d4a" });
+    expect(root).toMatchObject({ name: "pay", trace_id: "95e769be47084aec8c4a59695da97d4a" });
     expect(root?.start_timestamp).toBeGreaterThanOrEqual(before);
-    expect(root?.start_timestamp).toBeLessThanOrEqual(root?.timestamp ?? 0);
+    expect(root?.start_timestamp).toBeLessThanOrEqual(root?.end_timestamp ?? 0);
   });
 });

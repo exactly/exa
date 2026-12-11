@@ -3,7 +3,7 @@ import "../mocks/sentry";
 import { walletClient } from "../mocks/wallet";
 
 import { SPAN_STATUS_OK } from "@sentry/core";
-import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
+import { captureException, continueTrace, spanToTraceHeader, startNewTrace, startSpan, withScope } from "@sentry/node";
 import { Queue, QueueEvents, Job as QueueJob } from "bullmq";
 import { v5 } from "uuid";
 import { parse } from "valibot";
@@ -1659,7 +1659,7 @@ function createRequest() {
 }
 
 function headers() {
-  return startSpan({ name: "test" }, (span) => ({ sentryTrace: spanToTraceHeader(span) }));
+  return startNewTrace(() => startSpan({ name: "test" }, (span) => ({ sentryTrace: spanToTraceHeader(span) })));
 }
 
 async function getMarket(address: Address, asset: Address) {

@@ -1,5 +1,8 @@
+import { parseEnvelope } from "@sentry/core";
 import * as sentry from "@sentry/node";
 import { DrizzleQueryError } from "drizzle-orm";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, erc20Abi, zeroAddress } from "viem";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +11,7 @@ import config from "../instrument.cjs";
 import revertFingerprint from "../utils/revertFingerprint";
 import ServiceError from "../utils/ServiceError";
 
-import type { Integration } from "@sentry/core";
+import type { Integration, SerializedStreamedSpan, SerializedStreamedSpanContainer } from "@sentry/core";
 import type { ErrorEvent, EventHint } from "@sentry/node";
 
 const require = createRequire(import.meta.url);
@@ -43,7 +46,7 @@ describe("instrument", () => {
 
   it("filters the email out of spans", () => {
     const span = {
-      data: {
+      attributes: {
         "url.full": "https://bridge.test/customers?email=a%40b.com#top",
         "url.path": "/customers",
         "url.query": "?email=a%40b.com",
@@ -51,11 +54,106 @@ describe("instrument", () => {
     };
 
     expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
-      data: {
+      attributes: {
         "url.full": "https://bridge.test/customers?email=[Filtered]#top",
         "url.path": "/customers",
         "url.query": "?email=[Filtered]",
       },
+    });
+  });
+
+  it("redacts personal fields of request bodies on spans", () => {
+    const body = {
+      data: {
+        attributes: {
+          nameFirst: "David",
+          emailAddress: "mail@mail.com",
+          socialSecurityNumber: "1",
+          fields: {
+            identificationNumber: { value: "1" },
+            "addressStreet-1": { type: "string", value: "Main St" },
+            collectedEmailAddress: { type: "string", value: "mail@mail.com" },
+            selectedCountryCode: { type: "string", value: "US" },
+          },
+        },
+      },
+      included: [
+        {
+          attributes: {
+            documentNumber: "A1",
+            birthplace: "Lima",
+            nameSuffix: "Jr",
+            addressSubdivision: "NY",
+            countryCode: "US",
+          },
+          fields: {
+            name: {
+              type: "hash",
+              value: { first: { type: "string", value: "David" }, last: { type: "string", value: "S" } },
+            },
+            address: { type: "hash", value: { street_1: { type: "string", value: "Main St" } } },
+            identification_numbers: { type: "array", value: [] },
+            phone_number: { type: "string", value: "1" },
+            email_address: { type: "string", value: "mail@mail.com" },
+            selfie_photo: { type: "file", value: { url: "https://files.example" } },
+          },
+        },
+      ],
+      account: { accountOwnerName: "David", accountNumber: "123", routingNumber: "456", currency: "usd" },
+      payout: { clabe: "012", pixKey: "mail@mail.com", brCode: "000201", currency: "mxn" },
+      card: { last4: "1234", expirationMonth: "1", expirationYear: "2030", status: "active" },
+      customer: { first_name: "David", middle_name: "M", last_name: "S", status: "active" },
+    };
+
+    expect(
+      JSON.parse(
+        String(
+          config.beforeSendSpan?.({ attributes: { "http.request.body.data": JSON.stringify(body) } } as never)
+            .attributes["http.request.body.data"],
+        ),
+      ),
+    ).toStrictEqual({
+      data: {
+        attributes: {
+          nameFirst: "[redacted]",
+          emailAddress: "[redacted]",
+          socialSecurityNumber: "[redacted]",
+          fields: {
+            identificationNumber: "[redacted]",
+            "addressStreet-1": "[redacted]",
+            collectedEmailAddress: "[redacted]",
+            selectedCountryCode: { type: "string", value: "US" },
+          },
+        },
+      },
+      included: [
+        {
+          attributes: {
+            documentNumber: "[redacted]",
+            birthplace: "[redacted]",
+            nameSuffix: "[redacted]",
+            addressSubdivision: "[redacted]",
+            countryCode: "US",
+          },
+          fields: {
+            name: { type: "hash", value: { first: "[redacted]", last: "[redacted]" } },
+            address: "[redacted]",
+            identification_numbers: "[redacted]",
+            phone_number: "[redacted]",
+            email_address: "[redacted]",
+            selfie_photo: "[redacted]",
+          },
+        },
+      ],
+      payout: { clabe: "[redacted]", pixKey: "[redacted]", brCode: "[redacted]", currency: "mxn" },
+      account: {
+        accountOwnerName: "[redacted]",
+        accountNumber: "[redacted]",
+        routingNumber: "[redacted]",
+        currency: "usd",
+      },
+      card: { last4: "[redacted]", expirationMonth: "[redacted]", expirationYear: "[redacted]", status: "active" },
+      customer: { first_name: "[redacted]", middle_name: "[redacted]", last_name: "[redacted]", status: "active" },
     });
   });
 
@@ -913,46 +1011,110 @@ describe("instrument", () => {
     }
   });
 
-  it("adds the cloud run module to http transaction names", () => {
+  it("adds the cloud run module to http segment names", async () => {
     vi.stubEnv("K_SERVICE", "localhost-chat");
-    const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() =>
+      sentry.startSpan({ name: "POST /", op: "http.server" }, () =>
+        sentry.startSpan({ name: "GET bridge.test", op: "http.client" }, () => undefined),
+      ),
+    );
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("POST / · chat");
+    expect(spans.map(({ name, attributes }) => [name, attributes["sentry.segment.name"]?.value])).toStrictEqual([
+      ["GET bridge.test", "POST / · chat"],
+      ["POST / · chat", "POST / · chat"],
+    ]);
+    expect(spans[1]?.attributes["sentry.segment.name.source"]?.value).toBe("custom");
   });
 
-  it("keeps names of transactions that are not http routes", () => {
+  it("keeps names of segments that are not http routes", async () => {
     vi.stubEnv("K_SERVICE", "localhost-manteca");
-    const transaction = { contexts: { trace: { op: "pay.hook" } }, transaction: "synthetic completed" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() =>
+      sentry.startSpan({ name: "synthetic completed", op: "pay.hook" }, () => undefined),
+    );
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("synthetic completed");
+    expect(spans.map(({ name }) => name)).toStrictEqual(["synthetic completed"]);
   });
 
-  it("keeps transaction names outside cloud run", () => {
+  it("keeps segment names outside cloud run", async () => {
     vi.stubEnv("K_SERVICE", "");
-    const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const spans = await streamed(() => sentry.startSpan({ name: "POST /", op: "http.server" }, () => undefined));
 
-    expect(result).toBe(transaction);
-    expect(transaction.transaction).toBe("POST /");
+    expect(spans.map(({ name }) => name)).toStrictEqual(["POST /"]);
   });
 
-  it("drops ignored transactions", () => {
-    vi.stubEnv("K_SERVICE", "sandbox-chat");
-    const transaction = { extra: { "exa.ignore": true }, transaction: "POST /" };
+  it("traces only api, hook and well-known requests", async () => {
+    const paths: unknown[] = [];
+    const off = sentry.getClient()?.on("spanEnd", (span) => {
+      const { attributes } = sentry.spanToJSON(span);
+      if (attributes["sentry.op"] === "http.server") paths.push(attributes["url.path"]);
+    });
+    const server = createServer((_, response) => response.end()).listen(0);
+    await once(server, "listening");
+    try {
+      const { port } = server.address() as { port: number };
+      for (const path of ["/", "/assets/app.js", "/apis", "/api/card", "/hooks/block", "/.well-known/webauthn"]) {
+        await fetch(`http://localhost:${port}${path}`);
+      }
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+      await vi.waitFor(() => expect(paths).toHaveLength(3));
+      expect(paths).toStrictEqual(["/api/card", "/hooks/block", "/.well-known/webauthn"]);
+    } finally {
+      off?.();
+      server.close();
+    }
+  });
 
-    expect(result).toBeNull();
-    expect(transaction.transaction).toBe("POST /");
+  it("traces every request of a cloud run service", async () => {
+    vi.stubEnv("K_SERVICE", "localhost-manteca");
+    const paths: unknown[] = [];
+    const off = sentry.getClient()?.on("spanEnd", (span) => {
+      const { attributes } = sentry.spanToJSON(span);
+      if (attributes["sentry.op"] === "http.server") paths.push(attributes["url.path"]);
+    });
+    const server = createServer((_, response) => response.end()).listen(0);
+    await once(server, "listening");
+    try {
+      const { port } = server.address() as { port: number };
+      await fetch(`http://localhost:${port}/`, { method: "POST" });
+
+      await vi.waitFor(() => expect(paths).toStrictEqual(["/"]));
+    } finally {
+      off?.();
+      server.close();
+    }
   });
 });
+
+async function streamed(callback: () => void) {
+  const spans: SerializedStreamedSpan[] = [];
+  const previous = sentry.getClient();
+  if (!previous) throw new Error("no client");
+  const client = new sentry.NodeClient({
+    ...previous.getOptions(),
+    integrations: (config.integrations as Integration[]).filter(({ name }) => name === "ServiceNames"),
+    dsn: "https://key@sentry.test/1",
+    transport: (options) =>
+      sentry.createTransport(options, ({ body }) => {
+        for (const [{ type }, item] of parseEnvelope(body)[1]) {
+          if (type === "span") spans.push(...(item as SerializedStreamedSpanContainer).items);
+        }
+        return Promise.resolve({});
+      }),
+  });
+  client.init();
+  sentry.setCurrentClient(client);
+  try {
+    sentry.startNewTrace(callback);
+    await client.flush();
+    return spans;
+  } finally {
+    sentry.setCurrentClient(previous);
+    await client.close();
+  }
+}
 
 function reload() {
   for (const id of ["@exactly/common/domain", "@exactly/common/stack", "../instrument.cjs"]) {

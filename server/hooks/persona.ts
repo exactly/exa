@@ -1,5 +1,6 @@
 import { vValidator } from "@hono/valibot-validator";
-import { captureException, getActiveSpan, SEMANTIC_ATTRIBUTE_SENTRY_OP, setContext, setUser } from "@sentry/node";
+import { SENTRY_OP } from "@sentry/conventions/attributes";
+import { captureException, getActiveSpan, setContext, setUser } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import {
@@ -357,7 +358,7 @@ export default function hook({
         payload.template === "status" ||
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
       ) {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.status");
         const credential = await database.query.credentials.findFirst({
           columns: { account: true },
           where: eq(credentials.id, payload.data.attributes.referenceId),
@@ -366,7 +367,7 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "cardLimit") {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.case.card-limit");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.case.card-limit");
         if (payload.data.attributes.status !== "Approved") return c.json({ code: "ok" }, 200);
         const limitUsd = payload.data.attributes.fields.cardLimitUsd?.value;
         if (limitUsd == null) return c.json({ code: "no limit" }, 200);
@@ -430,7 +431,7 @@ export default function hook({
       }
       if (payload.template === "manteca") {
         getActiveSpan()?.setAttribute(
-          SEMANTIC_ATTRIBUTE_SENTRY_OP,
+          SENTRY_OP,
           payload.data.relationships.inquiryTemplate.data.id === PAY_TEMPLATE
             ? "persona.inquiry.pay"
             : "persona.inquiry.manteca",
@@ -449,7 +450,7 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "representative") {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.representative");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.representative");
         const { referenceId, note } = payload.data.attributes;
         const credential = await database.query.credentials.findFirst({
           columns: { account: true, factory: true, pandaId: true, publicKey: true, salt: true, source: true },
@@ -560,7 +561,7 @@ export default function hook({
         }
       }
 
-      getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry");
+      getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry");
       const {
         data: { id: personaShareToken, attributes },
         included,
@@ -578,7 +579,7 @@ export default function hook({
       if (!credential) {
         if (note && note !== domain) return c.json({ code: "other domain" }, 200);
         captureException(new Error("no credential"), { level: "error", contexts: { credential: { referenceId } } });
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.no-credential");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.no-credential");
         return c.json({ code: "no credential" }, 200);
       }
       setUser({ id: credential.account });
@@ -603,7 +604,7 @@ export default function hook({
       if (credential.pandaId) {
         await enqueueAllow(credential);
         if (account.success) emit(redis, account.output, "kyc");
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.already-created");
+        getActiveSpan()?.setAttribute(SENTRY_OP, "persona.inquiry.already-created");
         return c.json({ code: "already created" }, 200);
       }
 
