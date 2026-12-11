@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { View as RNView } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, YStack } from "tamagui";
@@ -84,6 +84,7 @@ const HEALTH_FACTOR_THRESHOLD = (WAD * 11n) / 10n;
 export default function Home() {
   const business = useIsBusiness();
   const router = useRouter();
+  const { maturity: paying } = useLocalSearchParams();
   const { t } = useTranslation();
   const [creditLimitSheetOpen, setCreditLimitSheetOpen] = useState(false);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
@@ -178,7 +179,21 @@ export default function Home() {
     enabled: !!abroad,
   });
   const localCurrencyOpen =
-    !!abroad && localCurrencySeen === false && focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen;
+    !!abroad &&
+    localCurrencySeen === false &&
+    focused &&
+    !spotlightVisible &&
+    !promoSheetOpen &&
+    !creditLimitSheetOpen &&
+    !installmentsSheetOpen &&
+    !payModeSheetOpen &&
+    !spendingLimitSheetOpen &&
+    !cardDetailsOpen &&
+    !visaSignatureModalOpen &&
+    !manualRepaymentSheetOpen &&
+    !unavailableShown &&
+    !rolloverIntro &&
+    !paying;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
