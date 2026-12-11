@@ -13,6 +13,7 @@ export default function PaymentLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="pay" />
+      <Stack.Screen name="setup" />
     </Stack>
   );
 }
