@@ -380,7 +380,15 @@ export async function getKYCStatus(
 }
 
 queryClient.setQueryDefaults(["kyc", "status"], {
-  meta: { events: ["kyc"] },
+  meta: {
+    events: ["kyc"],
+    receive: {
+      kyc: ({ basic, business, country }) => {
+        if (country) queryClient.setQueryData(["user", "country"], country);
+        return isBusiness() ? business : basic;
+      },
+    },
+  },
   staleTime: 5 * 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: () => {
@@ -436,7 +444,22 @@ const KYCCode = picklist([
 ]);
 
 queryClient.setQueryDefaults(["kyc", "panda-business"], {
-  meta: { events: ["kyc"] },
+  meta: {
+    events: ["kyc"],
+    receive: {
+      kyc: ({ panda: application }) => {
+        if (!application) return;
+        if (application.code === "ok" && !queryClient.getQueryData(["card", "details"])) {
+          queryClient.invalidateQueries({ queryKey: ["card", "details"] }).catch(reportError);
+        }
+        return {
+          ...application,
+          ...("completionLink" in application && { completionLink: localized(application.completionLink) }),
+          ...("verificationLink" in application && { verificationLink: localized(application.verificationLink) }),
+        };
+      },
+    },
+  },
   staleTime: 5 * 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: async () => {
@@ -447,6 +470,11 @@ queryClient.setQueryDefaults(["kyc", "panda-business"], {
     return application;
   },
 });
+
+function localized<T extends { params: Record<string, string> }>(link: T | undefined) {
+  const language = Platform.OS === "web" ? globalThis.navigator.languages.join(",") : i18n.language;
+  return link && /^es(?:[-,;]|$)/i.test(language.trim()) ? { ...link, params: { ...link.params, lang: "es" } } : link;
+}
 
 export async function startApplication() {
   await auth();
