@@ -40,6 +40,7 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityName } from "../utils/alchemy";
+import { emit } from "../utils/events";
 import publicClient, { clients } from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
@@ -343,6 +344,7 @@ export default function hook({
           }),
         ),
       );
+      for (const account of Object.keys(accounts)) emit(redis, v.parse(Address, account), "activity");
       return c.json({});
     },
   );

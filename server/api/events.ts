@@ -24,6 +24,7 @@ export default function events({ auth, database }: { auth: Auth; database: NodeP
 Open a server-sent event stream for the authenticated user's account.
 
 The stream starts with a \`ready\` event and then sends an event named after what may have changed for the account:
+- \`activity\`: its balances or activity, after funds arrive or are deposited.
 - \`pay\`: the status of one of its payments.
 - \`kyc\`: one of its identity verifications.
 - \`ramp\`: its onramp and offramp providers, their onboarding or deposits.

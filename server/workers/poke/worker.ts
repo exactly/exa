@@ -23,6 +23,7 @@ import { attempts, name, type Job } from "./job";
 import t from "../../i18n";
 import { own } from "../../supervise";
 import decodePublicKey from "../../utils/decodePublicKey";
+import { emit } from "../../utils/events";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
@@ -213,6 +214,7 @@ export default function worker({
             continue;
           }
           poked = true;
+          emit(bullmq, job.data.account, "activity");
           if (job.data.origin === "activity") {
             await job.updateData({
               ...job.data,

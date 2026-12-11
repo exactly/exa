@@ -56,6 +56,7 @@ import wallet from "../../utils/wallet";
 import createPoke from "../../workers/poke/queue";
 import pokeWorker from "../../workers/poke/worker";
 import anvilClient from "../anvilClient";
+import listen, { flush } from "../events";
 import { finished, tip } from "../redis";
 
 import type { Job as Poke } from "../../workers/poke/job";
@@ -555,6 +556,7 @@ describe("poke worker", () => {
   });
 
   it("deploys and pokes funded accounts after allow", async () => {
+    const published = await listen(account);
     const deposit = parseEther("5");
     const setAttribute = await spySpanSetAttribute(`${request.chainId}-${account}`);
     await anvilClient.setBalance({ address: account, value: deposit });
@@ -580,6 +582,7 @@ describe("poke worker", () => {
         },
       ],
     ]);
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
     expect(setAttribute.mock.calls.filter(([attribute]) => attribute === "exa.new")).toStrictEqual([["exa.new", true]]);
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ forceTransaction: true, name: "poke worker" }),
@@ -673,6 +676,7 @@ describe("poke worker", () => {
   });
 
   it("treats ignored no balance receipts as idempotent success", async () => {
+    const published = await listen(account);
     const readContract = publicClient.readContract;
     vi.spyOn(publicClient, "readContract").mockImplementation((parameters) =>
       parameters.functionName === "balanceOf" && parameters.args?.includes(account)
@@ -694,6 +698,8 @@ describe("poke worker", () => {
     ]);
     expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
+    await flush();
+    expect(published).not.toHaveBeenCalled();
   });
 
   it("captures notification errors without retrying", async () => {
@@ -756,11 +762,15 @@ describe("poke worker", () => {
   });
 
   it("skips the deploy of allowed accounts without balance", async () => {
+    const published = await listen(account);
+
     await jobFinished({ ...request, assets: [token] });
 
     expect(await publicClient.getCode({ address: account })).toBeUndefined();
     expect(tracks()).toStrictEqual([]);
     expect(pushes()).toStrictEqual([]);
+    await flush();
+    expect(published).not.toHaveBeenCalled();
   });
 
   it("retries activity until its balance is visible", async () => {
@@ -811,6 +821,18 @@ describe("poke worker", () => {
     expect(hidden).toBe(false);
     expect(await getMarket(account, token)).toMatchObject({ deposited: wethDeposit, isCollateral: true });
     expect(await getMarket(account, token2)).toMatchObject({ deposited: usdcDeposit, isCollateral: true });
+  });
+
+  it("publishes activity for a poke when the job fails after it", async () => {
+    const published = await listen(account);
+    const error = new Error("update failed");
+    await mint(token, account, parseEther("2"));
+    vi.spyOn(QueueJob.prototype, "updateData").mockRejectedValueOnce(error);
+
+    await expect(jobFinished({ ...request, assets: [token], origin: "activity" })).rejects.toThrow("update failed");
+
+    expect(await getMarket(account, token)).toMatchObject({ isCollateral: true });
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
   });
 
   it("queues credit after each partial activity poke", async () => {
@@ -912,6 +934,7 @@ describe("poke worker", () => {
   });
 
   it("skips accounts the firewall has not allowed", async () => {
+    const published = await listen(account);
     await anvil2Client.setBalance({ address: account, value: parseEther("5") });
     const add = vi.spyOn(Queue.prototype, "add");
 
@@ -925,6 +948,8 @@ describe("poke worker", () => {
     expect(credits(add)).toStrictEqual([]);
     expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
+    await flush();
+    expect(published).not.toHaveBeenCalled();
   });
 
   it("retries allow pokes the firewall has not allowed", async () => {

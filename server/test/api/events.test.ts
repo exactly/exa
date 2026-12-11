@@ -50,7 +50,7 @@ describe("events api", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
   });
 
-  it.each(["kyc", "pay", "ramp"] as const)("streams %s events of the account only", async (kind) => {
+  it.each(["activity", "kyc", "pay", "ramp"] as const)("streams %s events of the account only", async (kind) => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -92,12 +92,12 @@ describe("events api", () => {
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
     const clients = (await redis.client("LIST")) as string;
-    const [, id] = /^id=(\d+) .*name=events-test .*sub=3 /m.exec(clients) ?? [];
+    const [, id] = /^id=(\d+) .*name=events-test .*sub=4 /m.exec(clients) ?? [];
     if (!id) throw new Error("missing subscriber");
     await redis.client("KILL", "ID", id);
 
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
-    await expect(redis.client("LIST")).resolves.toMatch(/ name=events-test .*sub=3 /);
+    await expect(redis.client("LIST")).resolves.toMatch(/ name=events-test .*sub=4 /);
     emit(redis, account, "pay");
     await expect(stream.next()).resolves.toBe("event: pay\ndata: \n\n");
     await stream.close();

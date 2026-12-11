@@ -66,6 +66,7 @@ import createSardine from "../../utils/sardine";
 import { name as pokeName } from "../../workers/poke/job";
 import createPoke from "../../workers/poke/queue";
 import anvilClient from "../anvilClient";
+import listen from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
@@ -975,6 +976,7 @@ describe("address activity", () => {
   });
 
   it("queues one job per account with unique assets", async () => {
+    const events = await listen(account);
     const secondOwner = privateKeyToAccount(generatePrivateKey());
     const secondAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(secondOwner.address), y: zeroHash });
     await database.insert(credentials).values({
@@ -1010,6 +1012,7 @@ describe("address activity", () => {
     });
 
     expect(poke.enqueue).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("activity"));
     expect(poke.enqueue).toHaveBeenNthCalledWith(1, {
       account,
       assets: ["0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", wethAddress],
