@@ -145,7 +145,7 @@ export function availabilityOptions(timeZone: null | string) {
     queryKey: ["ramp", "pay", "available", timeZone],
     queryFn: getPayAvailability,
     staleTime: 60_000,
-    meta: { events: ["kyc", "ramp"] },
+    meta: { events: ["kyc", "ramp"], rerun: true },
   });
 }
 
