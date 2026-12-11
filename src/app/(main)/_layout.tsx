@@ -9,6 +9,7 @@ import Intro from "../../components/business/Intro";
 import View from "../../components/shared/View";
 import { enablePrompt } from "../../utils/onesignal";
 import useBackgroundColor from "../../utils/useBackgroundColor";
+import useBeginKYC from "../../utils/useBeginKYC";
 import useEvents from "../../utils/useEvents";
 import useIsBusiness from "../../utils/useIsBusiness";
 
@@ -18,6 +19,7 @@ export default function AppLayout() {
   const business = useIsBusiness();
   useBackgroundColor();
   useEvents();
+  const { mutate: beginKYC, isPending: beginning } = useBeginKYC();
   useEffect(() => {
     enablePrompt();
   }, []);
@@ -29,6 +31,7 @@ export default function AppLayout() {
       </View>
     );
   }
-  if (business && data && "code" in data && data.code === "not started") return <Intro />;
+  if (business && data && "code" in data && data.code === "not started")
+    return <Intro beginKYC={beginKYC} beginning={beginning} />;
   return <Stack screenOptions={{ headerShown: false }} />;
 }

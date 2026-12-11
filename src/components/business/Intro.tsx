@@ -9,16 +9,22 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import errorToast from "../../utils/errorToast";
 import { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import useBeginKYC from "../../utils/useBeginKYC";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-export default function Intro() {
+import type useBeginKYC from "../../utils/useBeginKYC";
+
+export default function Intro({
+  beginKYC,
+  beginning,
+}: {
+  beginKYC: ReturnType<typeof useBeginKYC>["mutate"];
+  beginning: boolean;
+}) {
   const { t } = useTranslation();
-  const { mutate, isPending } = useBeginKYC();
   return (
     <SafeView fullScreen backgroundColor="backgroundSoft">
       <View fullScreen padded gap="s7">
@@ -38,10 +44,10 @@ export default function Intro() {
         <YStack gap="s5">
           <Button
             primary
-            disabled={isPending}
-            loading={isPending}
+            disabled={beginning}
+            loading={beginning}
             onPress={() => {
-              mutate(undefined, {
+              beginKYC(undefined, {
                 onError(error) {
                   if (error instanceof APIError && error.code === 400) return;
                   errorToast(error, t("Error verifying business"), { duration: 1000 });

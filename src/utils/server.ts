@@ -379,6 +379,7 @@ export async function getKYCStatus(
 }
 
 queryClient.setQueryDefaults(["kyc", "status"], {
+  meta: { events: ["kyc"] },
   staleTime: 5 * 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: () => {
@@ -434,6 +435,7 @@ const KYCCode = picklist([
 ]);
 
 queryClient.setQueryDefaults(["kyc", "panda-business"], {
+  meta: { events: ["kyc"] },
   staleTime: 5 * 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: async () => {

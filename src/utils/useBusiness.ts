@@ -17,16 +17,11 @@ export default function useBusiness(poll = false) {
     queryKey: ["kyc", "status"],
     enabled: business,
     refetchOnMount: poll ? "always" : true,
-    refetchInterval: (query) => (poll && waiting(profileStep(query.state.data)) ? 30_000 : false),
   });
   const application = useQuery<KYCStatus>({
     queryKey: ["kyc", "panda-business"],
     enabled: business,
     refetchOnMount: poll ? "always" : true,
-    refetchInterval: (query) => {
-      const state = safeParse(KYB, query.state.data);
-      return poll && waiting(cardStep(state.success ? state.output : undefined)) ? 30_000 : false;
-    },
   });
   const providersOptions = {
     queryKey: ["ramp", "providers", redirectURL],
@@ -36,7 +31,6 @@ export default function useBusiness(poll = false) {
     ...providersOptions,
     enabled: business,
     refetchOnMount: poll ? "always" : true,
-    refetchInterval: (query) => (poll && waiting(transfersStep(query.state.data?.bridge)) ? 30_000 : false),
   });
   const refresh = useCallback(() => {
     if (!business) return;
