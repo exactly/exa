@@ -964,7 +964,11 @@ export default function Confirm() {
               aria-label={t("Back")}
               onPress={() => {
                 if (router.canGoBack()) router.back();
-                else router.replace("/send-funds/asset");
+                else
+                  router.replace({
+                    pathname: "/send-funds/asset",
+                    params: { receiver: receiverParameter, ens: ensParameter, chainType },
+                  });
               }}
             />
             {!failure && (
@@ -1362,7 +1366,10 @@ export default function Confirm() {
                     onPress={() => {
                       switch (failure) {
                         case "route":
-                          router.dismissTo("/send-funds/asset");
+                          router.dismissTo({
+                            pathname: "/send-funds/asset",
+                            params: { receiver: receiverParameter, ens: ensParameter, chainType },
+                          });
                           break;
                         case "liquidity":
                           router.dismissTo({

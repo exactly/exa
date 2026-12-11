@@ -281,7 +281,7 @@ export default function Amount() {
               aria-label={t("Back")}
               onPress={() => {
                 if (router.canGoBack()) router.back();
-                else router.replace("/send-funds/asset");
+                else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType } });
               }}
             />
             {destination || unavailable ? (
@@ -607,7 +607,7 @@ export default function Amount() {
               loading={isTokensError && isTokensFetching}
               onPress={() => {
                 if (isTokensError) refetchTokens().catch(reportError);
-                else router.dismissTo("/send-funds/asset");
+                else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType } });
               }}
             >
               <Button.Text>{isTokensError ? t("Try again") : t("Change send asset")}</Button.Text>
