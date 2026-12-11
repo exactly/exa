@@ -111,6 +111,7 @@ const hooks = {
       issuer,
       onesignal,
       panda,
+      persona,
       redis,
       refund,
       sardine,
