@@ -137,6 +137,7 @@ import { attempts, type Job as Check } from "../../workers/pay/job";
 import createPay from "../../workers/pay/queue";
 import createPayWorker from "../../workers/pay/worker";
 import anvilClient from "../anvilClient";
+import listen from "../events";
 import { finished, tip } from "../redis";
 
 import type * as sentry from "@sentry/node";
@@ -416,6 +417,41 @@ describe("validation", () => {
     expect(response.status).toBe(200);
     expect(findMany).not.toHaveBeenCalled();
   });
+
+  it("publishes proposal events when a proposal nonce is set", async () => {
+    const published = await listen(bobAccount);
+    const findMany = vi.spyOn(database.query.credentials, "findMany");
+
+    const response = await appClient.index.$post({
+      header: {},
+      json: {
+        type: "GRAPHQL",
+        event: {
+          data: {
+            block: {
+              number: 1,
+              timestamp: 1,
+              logs: [
+                {
+                  topics: encodeEventTopics({
+                    abi: proposalManagerAbi,
+                    eventName: "ProposalNonceSet",
+                    args: { account: bobAccount, nonce: 1n, executed: false },
+                  }) as [Hash, ...Hash[]],
+                  data: "0x",
+                  account: { address: proposalManagerAddress },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(findMany).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("proposal", "1"));
+  });
 });
 
 describe("proposal", () => {
@@ -448,6 +484,7 @@ describe("proposal", () => {
     afterEach(() => vi.useRealTimers());
 
     it("execute withdraws", async () => {
+      const published = await listen(bobAccount);
       const setUser = await spyScopeSetUser();
       const withdraw = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       const anotherWithdraw = proposals[1]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
@@ -530,6 +567,9 @@ describe("proposal", () => {
       expect(hasExpectedTransfers(receipts, expected)).toBe(true);
       expect(removals).toStrictEqual([1, 1]);
       expect(setUser).toHaveBeenCalledWith({ id: bobAccount });
+      await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
+      const block: unknown = expect.stringMatching(/^\d+$/);
+      expect(published.mock.calls).toStrictEqual(Array.from({ length: 4 }, () => ["proposal", block]));
     });
 
     it("executes withdrawals despite a notification failure", async () => {
@@ -591,6 +631,54 @@ describe("proposal", () => {
       ).toBe(true);
       expect(removed).toStrictEqual([1, 1]);
       expect(setUser).toHaveBeenCalledWith({ id: bobAccount });
+    });
+
+    it("publishes proposal events without a block when the block number is unavailable", async () => {
+      const published = await listen(bobAccount);
+      const failure = new Error("block number failed");
+      const { getBlockNumber } = publicClient;
+      vi.spyOn(publicClient, "getBlockNumber").mockImplementation((parameters) =>
+        parameters?.cacheTime === 0 ? Promise.reject(failure) : getBlockNumber(parameters),
+      );
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+
+      const [response] = await Promise.all([
+        appClient.index.$post({
+          ...withdrawProposal,
+          json: {
+            ...withdrawProposal.json,
+            event: {
+              ...withdrawProposal.json.event,
+              data: {
+                ...withdrawProposal.json.event.data,
+                block: {
+                  ...withdrawProposal.json.event.data.block,
+                  logs: proposals.map(({ topics, data, address }) => ({ topics, data, account: { address } })),
+                },
+              },
+            },
+          },
+        }),
+        executions,
+        removals,
+      ]);
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
+      const block: unknown = expect.stringMatching(/^\d+$/);
+      expect(published.mock.calls).toStrictEqual([
+        ["proposal", block],
+        ["proposal", block],
+        ["proposal"],
+        ["proposal"],
+      ]);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+        [failure, { level: "error" }],
+        [failure, { level: "error" }],
+      ]);
     });
 
     it("ignores proposals emitted by another contract", async () => {

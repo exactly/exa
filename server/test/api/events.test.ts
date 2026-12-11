@@ -50,33 +50,56 @@ describe("events api", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
   });
 
-  it.each(["activity", "kyc", "pay", "ramp"] as const)("streams %s events of the account only", async (kind) => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+  it.each(["activity", "kyc", "pay", "proposal", "ramp"] as const)(
+    "streams %s events of the account only",
+    async (kind) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const stream = await open();
+      await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+      let unsubscribe: (() => void) | undefined;
+      const delivered = new Promise<void>((resolve) => {
+        unsubscribe = subscribe(
+          account,
+          () => resolve(),
+          () => undefined,
+        );
+      });
+
+      await redis.publish(kind, "invalid");
+      await redis.publish("other", account);
+      emit(redis, other, kind);
+      emit(redis, account, kind);
+      await delivered;
+      unsubscribe?.();
+      await new Promise((resolve) => setImmediate(resolve));
+      vi.advanceTimersByTime(30_000);
+
+      await expect(stream.next()).resolves.toBe(`event: ${kind}\ndata: \n\n`);
+      await expect(stream.next()).resolves.toBe(": \n\n");
+      await stream.close();
+    },
+  );
+
+  it("sends the block number of proposal events", async () => {
     const stream = await open();
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
-    let unsubscribe: (() => void) | undefined;
-    const delivered = new Promise<void>((resolve) => {
-      unsubscribe = subscribe(
-        account,
-        () => resolve(),
-        () => undefined,
-      );
-    });
 
-    await redis.publish(kind, "invalid");
-    await redis.publish("other", account);
-    emit(redis, other, kind);
-    emit(redis, account, kind);
-    await delivered;
-    unsubscribe?.();
-    await new Promise((resolve) => setImmediate(resolve));
-    vi.advanceTimersByTime(30_000);
+    emit(redis, account, "proposal", 123n);
 
-    await expect(stream.next()).resolves.toBe(`event: ${kind}\ndata: \n\n`);
-    await expect(stream.next()).resolves.toBe(": \n\n");
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: 123\n\n");
+    await stream.close();
+  });
+
+  it("drops a block that is not a number", async () => {
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    await redis.publish("proposal", `${account}:invalid`);
+
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: \n\n");
     await stream.close();
   });
 
@@ -92,12 +115,12 @@ describe("events api", () => {
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
     const clients = (await redis.client("LIST")) as string;
-    const [, id] = /^id=(\d+) .*name=events-test .*sub=4 /m.exec(clients) ?? [];
+    const [, id] = /^id=(\d+) .*name=events-test .*sub=5 /m.exec(clients) ?? [];
     if (!id) throw new Error("missing subscriber");
     await redis.client("KILL", "ID", id);
 
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
-    await expect(redis.client("LIST")).resolves.toMatch(/ name=events-test .*sub=4 /);
+    await expect(redis.client("LIST")).resolves.toMatch(/ name=events-test .*sub=5 /);
     emit(redis, account, "pay");
     await expect(stream.next()).resolves.toBe("event: pay\ndata: \n\n");
     await stream.close();

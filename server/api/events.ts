@@ -26,10 +26,11 @@ Open a server-sent event stream for the authenticated user's account.
 The stream starts with a \`ready\` event and then sends an event named after what may have changed for the account:
 - \`activity\`: its balances or activity, after funds arrive or are deposited.
 - \`pay\`: the status of one of its payments.
+- \`proposal\`: its queued proposals, when one is queued and after each execution attempt.
 - \`kyc\`: one of its identity verifications.
 - \`ramp\`: its onramp and offramp providers, their onboarding or deposits.
 
-Events carry no data: get what they name again when one arrives, and get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event: get the payment again at the lock's expiry. A comment line is sent every 30 seconds to keep idle connections open. The stream ends when the session expires. Reconnect with backoff when the stream ends.
+\`proposal\` events carry the home chain block number the change is visible at, when known: read it from a node that reached that block. Other events carry no data: get what they name again when one arrives, and get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event: get the payment again at the lock's expiry. A comment line is sent every 30 seconds to keep idle connections open. The stream ends when the session expires. Reconnect with backoff when the stream ends.
       `,
       tags: ["Events"],
       security: [{ credentialAuth: [] }],
@@ -58,7 +59,11 @@ Events carry no data: get what they name again when one arrives, and get everyth
             const { signal } = c.req.raw;
             const unsubscribe = signal.aborted
               ? undefined
-              : subscribe(account, (kind) => stream.writeSSE({ event: kind, data: "" }).catch(end), end);
+              : subscribe(
+                  account,
+                  (kind, block) => stream.writeSSE({ event: kind, data: block ?? "" }).catch(end),
+                  end,
+                );
             if (!unsubscribe) {
               resolve();
               return;

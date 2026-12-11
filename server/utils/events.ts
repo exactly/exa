@@ -5,24 +5,31 @@ import { Address } from "@exactly/common/validation";
 
 import type { Redis } from "ioredis";
 
-const kinds = ["activity", "kyc", "pay", "ramp"] as const;
+const kinds = ["activity", "kyc", "pay", "proposal", "ramp"] as const;
 const Kind = picklist(kinds);
 export type Kind = (typeof kinds)[number];
 
-const listeners = new Map<Address, Map<(kind: "ready" | Kind) => unknown, () => void>>();
+type Listener = (kind: "ready" | Kind, block?: string) => unknown;
+
+const listeners = new Map<Address, Map<Listener, () => void>>();
 let closed = false;
 
-export function emit(redis: Redis, account: Address, kind: Kind) {
-  redis.publish(kind, account).catch((error: unknown) => captureException(error, { level: "error" }));
+export function emit(redis: Redis, account: Address, kind: Kind, block?: bigint | number) {
+  redis
+    .publish(kind, block === undefined ? account : `${account}:${block}`)
+    .catch((error: unknown) => captureException(error, { level: "error" }));
 }
 
 export function listen(redis: Redis) {
   const subscriber = redis.duplicate();
   let connected = false;
   subscriber.on("message", (channel: string, message: string) => {
+    const [address, block] = message.split(":");
     const kind = safeParse(Kind, channel);
-    const account = safeParse(Address, message);
-    if (kind.success && account.success) deliver(listeners.get(account.output), kind.output);
+    const account = safeParse(Address, address);
+    if (kind.success && account.success) {
+      deliver(listeners.get(account.output), kind.output, block && /^\d+$/.test(block) ? block : undefined);
+    }
   });
   subscriber.on("ready", () => {
     if (connected) subscriber.subscribe(...kinds).then(resume, resume);
@@ -31,9 +38,9 @@ export function listen(redis: Redis) {
   return { ready: subscriber.subscribe(...kinds), close: () => subscriber.quit() };
 }
 
-export function subscribe(account: Address, listener: (kind: "ready" | Kind) => unknown, end: () => void) {
+export function subscribe(account: Address, listener: Listener, end: () => void) {
   if (closed) return;
-  const current = listeners.get(account) ?? new Map<(kind: "ready" | Kind) => unknown, () => void>();
+  const current = listeners.get(account) ?? new Map<Listener, () => void>();
   listeners.set(account, current.set(listener, end));
   return () => {
     current.delete(listener);
@@ -50,6 +57,9 @@ function resume() {
   for (const current of listeners.values()) deliver(current, "ready");
 }
 
-function deliver(current: Map<(kind: "ready" | Kind) => unknown, () => void> | undefined, kind: "ready" | Kind) {
-  for (const listener of current?.keys() ?? []) listener(kind);
+function deliver(current: Map<Listener, () => void> | undefined, kind: "ready" | Kind, block?: string) {
+  for (const listener of current?.keys() ?? []) {
+    if (block === undefined) listener(kind);
+    else listener(kind, block);
+  }
 }

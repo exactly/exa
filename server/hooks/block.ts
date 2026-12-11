@@ -230,6 +230,17 @@ export default function hook({
         accumulator.get(signature)?.push(event);
         return accumulator;
       }, new Map<string, typeof logs>());
+      for (const { topics, data } of proposalsBySignature.get(proposalNonceSetTopic) ?? []) {
+        emit(
+          redis,
+          v.parse(
+            Address,
+            decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }).args.account,
+          ),
+          "proposal",
+          number,
+        );
+      }
       if (proposalsBySignature.size === 0 && outflows.length === 0) {
         setExtra("exa.ignore", true);
         return c.json({}, 200);
@@ -307,7 +318,7 @@ export default function hook({
                 return false;
               },
             );
-            await scheduleProposal(bound ? proposal : { ...proposal, rebind: true });
+            await scheduleProposal(bound ? proposal : { ...proposal, rebind: true }, number);
           }
         }),
         ...oldWithdraws.map(async (event) => {
@@ -631,7 +642,7 @@ export default function hook({
     await redis.set(`offramp:${manager}:${account}:${nonce}`, JSON.stringify(deposit.output), "EX", 30 * 86_400, "NX");
   }
 
-  function scheduleProposal(proposal: v.InferOutput<typeof Proposal>) {
+  function scheduleProposal(proposal: v.InferOutput<typeof Proposal>, block?: number) {
     return startSpan(
       {
         name: "schedule proposal",
@@ -658,7 +669,10 @@ export default function hook({
         const message = serialize(proposal);
         getActiveSpan()?.setAttribute("messaging.message.body.size", Buffer.byteLength(message));
         const added = await redis.zadd("proposals", Number(proposal.unlock + proposal.nonce), message);
-        if (added) scheduleMessage(message);
+        if (added) {
+          scheduleMessage(message);
+          emit(redis, proposal.account, "proposal", block);
+        }
         return added;
       },
     );
@@ -1113,6 +1127,13 @@ export default function hook({
               () =>
                 mutex.runExclusive(processProposal, -Number(nonce)).finally(() => {
                   if (!mutex.isLocked()) mutexes.delete(account);
+                  publicClient.getBlockNumber({ cacheTime: 0 }).then(
+                    (block) => emit(redis, account, "proposal", block),
+                    (error: unknown) => {
+                      captureException(error, { level: "error" });
+                      emit(redis, account, "proposal");
+                    },
+                  );
                 }),
             );
           }),
@@ -1326,10 +1347,12 @@ function discoverEmitters(chainId: number) {
 }
 
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
+const proposalNonceSetTopic = toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }));
 const proposalsQuery = logsQuery(
   [],
   `"0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7" # Proposed
-            "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)`,
+            "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)
+            "${proposalNonceSetTopic}" # ProposalNonceSet`,
 );
 const withdrawalsQuery = logsQuery([marketUSDCAddress], `"${withdrawTopic}" # Withdraw`);
 function logsQuery(addresses: string[], topics: string) {
