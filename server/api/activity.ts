@@ -815,6 +815,7 @@ const Merchant = object({
   country: nullish(string()),
   state: nullish(string()),
   icon: optional(string()),
+  mcc: optional(string()),
 });
 
 const Installment = object({ amount: number(), maturity: number(), fee: number(), rate: number() });
@@ -1027,7 +1028,7 @@ export const PandaActivity = pipe(
     const {
       id,
       timestamp,
-      merchant: { city, country, name, state },
+      merchant: { city, country, mcc, name, state },
     } = details;
     const usdAmount = entries
       .filter(
@@ -1048,6 +1049,7 @@ export const PandaActivity = pipe(
         country: country?.trim(),
         state: state.trim(),
         icon: flow.completed?.merchant.icon ?? flow.updates.at(-1)?.merchant.icon,
+        mcc,
       },
       operations: operations.filter(({ transactionHash }) => transactionHash !== zeroHash),
       timestamp,
@@ -1073,6 +1075,7 @@ const PandaBase = {
       merchantCity: nullish(string()),
       merchantCountry: nullish(string()),
       merchantName: string(),
+      merchantCategoryCode: optional(string()),
       authorizationUpdateAmount: optional(number()),
       enrichedMerchantIcon: optional(string()),
     }),
@@ -1159,6 +1162,7 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
         country: activity.body.spend.merchantCountry,
         state: "",
         icon: activity.body.spend.enrichedMerchantIcon,
+        mcc: activity.body.spend.merchantCategoryCode,
       },
       ...((activity.action === "requested" || activity.action === "created") && {
         status: activity.status,
