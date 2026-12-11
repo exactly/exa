@@ -5,7 +5,6 @@ import { withRetry } from "viem";
 import chain, { activityChains } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 
-import appOrigin from "./appOrigin";
 import ServiceError from "./ServiceError";
 import verifySignature from "./verifySignature";
 
@@ -37,7 +36,7 @@ export default function alchemy(key: string) {
     options: (
       | { addresses: string[]; webhook_type: "ADDRESS_ACTIVITY" }
       | { graphql_query: { query: string; skip_empty_messages: true }; webhook_type: "GRAPHQL" }
-    ) & { name?: string; network?: string; webhook_url: string },
+    ) & { name: string; network?: string; webhook_url: string },
   ) {
     const create = await fetch("https://dashboard.alchemy.com/api/create-webhook", {
       headers,
@@ -109,7 +108,7 @@ export function activityChain(network: string) {
   return [...activityChains.values()].find(({ alchemyNetwork }) => alchemyNetwork === network);
 }
 
-export const activityUrl = `${appOrigin}/hooks/activity`;
+export const activityName = `activity:${chain.id}`;
 export const blockName = `block:${chain.id}`;
 
 const Webhook = object({
