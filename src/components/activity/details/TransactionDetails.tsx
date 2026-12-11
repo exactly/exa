@@ -1,4 +1,4 @@
-import React from "react";
+import React, { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { setStringAsync } from "expo-clipboard";
@@ -15,6 +15,7 @@ import { Copy } from "../../../generated/icons/Copy";
 import openBrowser from "../../../utils/openBrowser";
 import reportError from "../../../utils/reportError";
 import ChainLogo from "../../shared/ChainLogo";
+import Skeleton from "../../shared/Skeleton";
 import Text from "../../shared/Text";
 
 import type { ActivityItem } from "../../../utils/queryClient";
@@ -22,7 +23,9 @@ import type { CreditActivity, DebitActivity, InstallmentsActivity } from "@exact
 
 export default function TransactionDetails({
   item,
+  children,
 }: {
+  children?: ReactNode;
   item: ActivityItem | CreditActivity | DebitActivity | InstallmentsActivity;
 }) {
   const { t } = useTranslation();
@@ -54,29 +57,8 @@ export default function TransactionDetails({
             <ChainLogo size={20} />
           </XStack>
         </XStack>
-        {item.type === "sent" && (
-          <XStack justifyContent="space-between">
-            <Text emphasized footnote color="uiNeutralSecondary">
-              {t("To")}
-            </Text>
-            <XStack
-              alignItems="center"
-              gap="s3"
-              onPress={() => {
-                setStringAsync(item.receiver)
-                  .then(() => {
-                    toast.success(t("Address copied!"), { duration: 1000 });
-                  })
-                  .catch(reportError);
-              }}
-            >
-              <Text callout textDecorationLine="underline">
-                {shortenHex(item.receiver)}
-              </Text>
-              <Copy size={20} color="uiNeutralSecondary" />
-            </XStack>
-          </XStack>
-        )}
+        {item.type === "sent" && <AddressRow label={t("To")} address={item.receiver} />}
+        {children}
         {item.timestamp && item.type !== "card" && (
           <>
             <XStack justifyContent="space-between">
@@ -139,5 +121,36 @@ export default function TransactionDetails({
         )}
       </YStack>
     </YStack>
+  );
+}
+
+export function AddressRow({ label, address }: { address?: string; label: string }) {
+  const { t } = useTranslation();
+  return (
+    <XStack justifyContent="space-between" alignItems="center">
+      <Text emphasized footnote color="uiNeutralSecondary">
+        {label}
+      </Text>
+      {address ? (
+        <XStack
+          alignItems="center"
+          gap="s3"
+          onPress={() => {
+            setStringAsync(address)
+              .then(() => {
+                toast.success(t("Address copied!"), { duration: 1000 });
+              })
+              .catch(reportError);
+          }}
+        >
+          <Text callout textDecorationLine="underline">
+            {shortenHex(address)}
+          </Text>
+          <Copy size={20} color="uiNeutralSecondary" />
+        </XStack>
+      ) : (
+        <Skeleton width={104} height={16} />
+      )}
+    </XStack>
   );
 }
