@@ -28,19 +28,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
-import createManteca from "../../utils/ramps/manteca";
+import createManteca, { currenciesByExchange } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
-import listen from "../events";
+import listen, { flush } from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
 const manteca = createManteca(provider.key, provider.url);
@@ -90,6 +91,7 @@ describe("manteca hook", () => {
   beforeEach(() => {
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
     vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+    vi.spyOn(manteca, "getState").mockResolvedValue({ onramp: { currencies: undefined }, status: "ONBOARDING" });
     vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
   });
 
@@ -3027,6 +3029,37 @@ describe("manteca hook", () => {
       });
     });
 
+    it("withdraws a completed order before its ramp state read ends", async () => {
+      const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof manteca.getState>>>();
+      vi.spyOn(manteca, "getState").mockReturnValueOnce(promise);
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
+      vi.spyOn(segment, "track").mockReturnValue();
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          updatedAt: "2026-02-21T15:26:45.000-03:00",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      expect(manteca.withdrawBalance).toHaveBeenCalledWith("456", "USDC", account, onrampSweep);
+      resolve({ onramp: { currencies: undefined }, status: "ONBOARDING" });
+    });
+
     it("withdraws a completed order with a null update time", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
@@ -4342,7 +4375,105 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(captureException).not.toHaveBeenCalled();
-      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("ramp", {
+          manteca: { onramp: {}, status: "ONBOARDING" },
+        }),
+      );
+    });
+
+    it("publishes the active provider to its account", async () => {
+      const events = await listen(account);
+      const active = {
+        onramp: {
+          currencies: currenciesByExchange.ARGENTINA,
+          limits: {
+            monthly: { available: "100", limit: "1000", symbol: "ARS" },
+            yearly: { available: "1000", limit: "10000", symbol: "ARS" },
+          },
+        },
+        status: "ACTIVE" as const,
+      };
+      vi.spyOn(manteca, "getState").mockResolvedValue(active);
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      await vi.waitFor(() => expect(manteca.getState).toHaveBeenCalledExactlyOnceWith(account));
+      expect(captureException).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp", { manteca: active }));
+    });
+
+    it("sends only the state of the latest read when reads overlap", async () => {
+      const events = await listen(account);
+      const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof manteca.getState>>>();
+      const active = { onramp: { currencies: currenciesByExchange.ARGENTINA }, status: "ACTIVE" as const };
+      vi.spyOn(manteca, "getState")
+        .mockReturnValueOnce(promise)
+        .mockResolvedValueOnce({ onramp: { currencies: [] }, status: "NOT_AVAILABLE" });
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("ramp", {
+          manteca: { onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+        }),
+      );
+      resolve(active);
+      await setImmediate();
+
+      await flush();
+      expect(events).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed state read without a ramp event", async () => {
+      const events = await listen(account);
+      const error = new Error("manteca down");
+      vi.spyOn(manteca, "getState").mockRejectedValue(error);
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+      await flush();
+      expect(events).not.toHaveBeenCalled();
+    });
+
+    it("publishes no ramp event for a business account", async () => {
+      const company = deriveAddress(factory, { x: padHex("0xb0b"), y: zeroHash, salt: business });
+      await database.insert(credentials).values({
+        id: "manteca-business",
+        publicKey: new Uint8Array(hexToBytes(padHex("0xb0b", { size: 20 }))),
+        account: company,
+        factory,
+        salt: business,
+      });
+      onTestFinished(() =>
+        database
+          .delete(credentials)
+          .where(eq(credentials.id, "manteca-business"))
+          .then(() => undefined),
+      );
+      const events = await listen(company);
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(
+        deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ externalId: company.replace("0x", "") }) }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      await flush();
+      expect(events).not.toHaveBeenCalled();
+      expect(manteca.getState).not.toHaveBeenCalled();
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {

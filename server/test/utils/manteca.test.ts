@@ -1234,6 +1234,70 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("getState", () => {
+    const account: Address = parse(Address, padHex("0x1", { size: 20 }));
+
+    it("returns the provider of an active user with its limits", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockResolvedValueOnce(mockFetchResponse(mockLimitsResponse));
+
+      await expect(manteca.getState(account)).resolves.toStrictEqual({
+        onramp: {
+          currencies: ["ARS", "USD"],
+          limits: {
+            monthly: { available: "8000.00", limit: "10000.00", symbol: "USD" },
+            yearly: { available: "95000.00", limit: "100000.00", symbol: "USD" },
+          },
+        },
+        status: "ACTIVE",
+      });
+    });
+
+    it("returns the status of a user that is not active without currencies", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockOnboardingUser));
+
+      await expect(manteca.getState(account)).resolves.toStrictEqual({
+        onramp: { currencies: undefined },
+        status: "ONBOARDING",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns not started when the user does not exist", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: () => Promise.resolve("USER_NF"),
+      } as Response);
+
+      await expect(manteca.getState(account)).resolves.toStrictEqual({
+        onramp: { currencies: undefined },
+        status: "NOT_STARTED",
+      });
+    });
+
+    it("fails when the limits of an active user fail to load", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockRejectedValueOnce(new Error("limits down"));
+
+      await expect(manteca.getState(account)).rejects.toThrow("limits down");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns not available without reading on an unsupported chain", async () => {
+      chainMock.id = 1;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(manteca.getState(account)).resolves.toStrictEqual({
+        onramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("mantecaOnboarding", () => {
     const account: Address = parse(Address, padHex("0x1", { size: 20 }));
     const credentialId = "credential-123";

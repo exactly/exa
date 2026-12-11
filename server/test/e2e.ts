@@ -1114,32 +1114,40 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
+  const active = () => ({
+    onramp: {
+      currencies: original.currenciesByExchange.ARGENTINA,
+      limits: {
+        monthly: { available: "10000000", limit: "10000000", symbol: "ARS" },
+        yearly: { available: "120000000", limit: "120000000", symbol: "ARS" },
+      },
+    },
+    status: "ACTIVE",
+  });
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
-      getProvider: vi.fn().mockImplementation((account: string) =>
-        Promise.resolve(
-          users.has(account)
-            ? {
-                onramp: {
-                  currencies: original.currenciesByExchange.ARGENTINA,
-                  limits: {
-                    monthly: { available: "10000000", limit: "10000000", symbol: "ARS" },
-                    yearly: { available: "120000000", limit: "120000000", symbol: "ARS" },
-                  },
-                },
-                status: "ACTIVE",
-              }
-            : { onramp: { currencies: original.currenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
+      getProvider: vi
+        .fn()
+        .mockImplementation((account: string) =>
+          Promise.resolve(
+            users.has(account)
+              ? active()
+              : { onramp: { currencies: original.currenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
+          ),
         ),
-      ),
       getQuote: vi
         .fn()
         .mockImplementation((coinPair: string) =>
           Promise.resolve(
             coinPair === "USDC_USD" ? { buyRate: "1.08", sellRate: "1.0" } : { buyRate: "1450", sellRate: "1400" },
           ),
+        ),
+      getState: vi
+        .fn()
+        .mockImplementation((account: string) =>
+          Promise.resolve(users.has(account) ? active() : { onramp: { currencies: undefined }, status: "NOT_STARTED" }),
         ),
       getUser: vi
         .fn()
