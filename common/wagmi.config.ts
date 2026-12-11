@@ -16,6 +16,7 @@ import {
 } from "viem";
 import * as chains from "viem/chains";
 import { anvil, base, baseSepolia, moonbeamDev, optimism, optimismSepolia } from "viem/chains";
+import * as tempoChains from "viem/tempo/chains";
 
 import deploy from "@exactly/plugin/deploy.json" with { type: "json" };
 import AppPreviewer from "@exactly/plugin/out/build/AppPreviewer.sol/AppPreviewer.json" with { type: "json" };
@@ -32,6 +33,7 @@ import RatePreviewer from "@exactly/protocol/deployments/base/RatePreviewer.json
 import alchemyNetworks from "./alchemy.json" with { type: "json" };
 import factoryChainBlocks from "./factoryChains.json" with { type: "json" };
 import factoryVersion from "./factoryVersion.json" with { type: "json" };
+import lifiNetworks from "./lifi.json" with { type: "json" };
 
 const chainId = Number(env.CHAIN_ID ?? String(env.EAS_BUILD_RUNNER === "eas-build" ? optimism.id : optimismSepolia.id));
 const networks = new Map<Chain, string>([
@@ -265,6 +267,26 @@ export default defineConfig([
             );
             allowlists[moonbeamDev.id] = { "0x345108DA76464B8115ABcDBf0E8C969c470aE02c": "USDC.e" };
           }
+          const appChains = new Map<string, Chain>(
+            [
+              ...alchemyChains.map(({ id }) =>
+                !chain || Boolean(networkConfig[id]?.testnet) === testnet
+                  ? Object.entries(chains).find(([, c]) => c.id === id)
+                  : undefined,
+              ),
+              ...Object.keys(lifiNetworks).map((id) =>
+                Object.entries(chains).find(
+                  ([, c]) =>
+                    c.id === Number(id) &&
+                    !c.rpcUrls.default.http.some((url) => /^https?:\/\/(?:localhost|127\.0\.0\.1)[:/]/.test(url)),
+                ),
+              ),
+            ].filter((entry) => entry !== undefined),
+          );
+          const tempoIds = new Set<number>(Object.values(tempoChains).map(({ id }) => id));
+          for (const [name, { blockTime, id }] of appChains) {
+            if (tempoIds.has(id) && typeof blockTime !== "number") throw new Error(`missing block time ${name}`);
+          }
           const activityChains = alchemyChains.flatMap(({ id }) =>
             (
               chain
@@ -291,7 +313,7 @@ export default defineConfig([
           return {
             imports: [
               'import { defineChain } from "viem"',
-              `import { ${[...new Set([chain ?? "anvil", ...alchemyChains.flatMap(({ name }) => name ?? [])])].join(", ")}, type Chain } from "viem/chains"`,
+              `import { ${[...new Set([chain ?? "anvil", ...alchemyChains.flatMap(({ name }) => name ?? []), ...appChains.keys()])].join(", ")}, type Chain } from "viem/chains"`,
             ].join("\n"),
             content: [
               ...Object.entries({
@@ -358,6 +380,7 @@ export default defineConfig([
               `export const alchemyChains: ReadonlyMap<number, AlchemyChain> = new Map<number, AlchemyChain>([${alchemyChains
                 .map(({ id, source: s }) => `[${id}, ${id === chainId ? "chain" : s}]`)
                 .join(", ")}])`,
+              `export const appChains: readonly Chain[] = [${[...appChains].map(([name, { blockTime, id }]) => (tempoIds.has(id) ? `{ ...${name}, blockTime: ${blockTime} }` : name)).join(", ")}]`,
               `export const chains: ReadonlyMap<number, AlchemyChain & Readonly<Record<"auditor" | "exaPreviewer" | "integrationPreviewer" | "marketUSDC" | "marketWETH" | "previewer" | "ratePreviewer" | "swapper", \`0x\${string}\`> & { balancerVault?: \`0x\${string}\` }>> = ${chainMap(chainContracts)}`,
               `export const factoryChains: ReadonlyMap<number, AlchemyChain & Readonly<{ startBlock: number; swapper: \`0x\${string}\` }>> = ${chainMap(factoryChains.map(({ id, startBlock }) => [id, { startBlock }] as const))}`,
               `export const isBase: boolean = ${chainId === base.id || chainId === baseSepolia.id}`,
