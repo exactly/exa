@@ -90,6 +90,7 @@ import wallet from "../../utils/wallet";
 import createHookQueue from "../../workers/hook/queue";
 import createRefund from "../../workers/refund/queue";
 import anvilClient from "../anvilClient";
+import listen, { flush } from "../events";
 
 import type { Event } from "@sentry/node";
 import type { drizzle as Drizzle } from "drizzle-orm/node-postgres";
@@ -8401,6 +8402,7 @@ describe("webhooks", () => {
   });
 
   it("enqueues user updated webhooks", async () => {
+    const events = await listen(account);
     const id = crypto.randomUUID();
     const response = await appClient.index.$post({
       ...userUpdated,
@@ -8411,6 +8413,7 @@ describe("webhooks", () => {
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -8432,13 +8435,32 @@ describe("webhooks", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("skips company webhooks", async () => {
+  it("publishes kyc events to the users of updated companies", async () => {
+    const events = await listen(account);
+    const getCompanyUsers = vi
+      .spyOn(panda, "getCompanyUsers")
+      .mockResolvedValueOnce([{ id: "holder", walletAddress: account }, { id: "member" }]);
     const response = await appClient.index.$post(company);
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges company webhooks when their users cannot be listed", async () => {
+    const events = await listen(account);
+    const error = new Error("panda down");
+    vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    await flush();
+    expect(events).not.toHaveBeenCalled();
   });
 
   it("retries card updated webhooks that cannot be queued", async () => {
@@ -8844,6 +8866,7 @@ describe("sentry events", () => {
   });
 
   it("redacts postal addresses and phones and keeps onchain addresses", async () => {
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([]);
     const payload = {
       ...company.json,
       body: {

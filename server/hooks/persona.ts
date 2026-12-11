@@ -313,7 +313,15 @@ export default function hook({
                     id: string(),
                     attributes: object({ status: string(), referenceId: string() }),
                     relationships: object({
-                      inquiryTemplate: object({ data: object({ id: picklist([MANTECA_TEMPLATE_EXTRA_FIELDS]) }) }),
+                      inquiryTemplate: object({
+                        data: object({
+                          id: picklist([
+                            BUSINESS_TEMPLATE,
+                            MANTECA_TEMPLATE_EXTRA_FIELDS,
+                            PANDA_BUSINESS_CHECKBOX_TEMPLATE,
+                          ]),
+                        }),
+                      }),
                     }),
                   }),
                 }),
@@ -327,13 +335,7 @@ export default function hook({
                     relationships: object({
                       inquiryTemplate: object({
                         data: object({
-                          id: picklist([
-                            ADDRESS_TEMPLATE,
-                            BUSINESS_TEMPLATE,
-                            CARD_LIMIT_TEMPLATE,
-                            CRYPTOMATE_TEMPLATE,
-                            PANDA_BUSINESS_CHECKBOX_TEMPLATE,
-                          ]),
+                          id: picklist([ADDRESS_TEMPLATE, CARD_LIMIT_TEMPLATE, CRYPTOMATE_TEMPLATE]),
                         }),
                       }),
                     }),
@@ -351,7 +353,10 @@ export default function hook({
       const payload = c.req.valid("json").data.attributes.payload;
 
       if (payload.template === "ignored") return c.json({ code: "ok" }, 200);
-      if (payload.template === "status") {
+      if (
+        payload.template === "status" ||
+        (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
+      ) {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
         const credential = await database.query.credentials.findFirst({
           columns: { account: true },
@@ -445,7 +450,6 @@ export default function hook({
       }
       if (payload.template === "representative") {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.representative");
-        if (!isBase || payload.data.attributes.status !== "approved") return c.json({ code: "ok" }, 200);
         const { referenceId, note } = payload.data.attributes;
         const credential = await database.query.credentials.findFirst({
           columns: { account: true, factory: true, pandaId: true, publicKey: true, salt: true, source: true },
@@ -464,91 +468,95 @@ export default function hook({
         }
         const account = parse(Address, credential.account);
         setUser({ id: account });
-        if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
-        const application = await panda.getCompanyApplication(referenceId);
-        if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
-        const pandaId: string =
-          credential.pandaId ??
-          (await panda
-            .getCompanyUsers(application.id)
-            .then((users) =>
-              users.find(({ walletAddress }) => walletAddress && parse(Address, walletAddress) === account),
-            )
-            .then((user) => {
-              if (!user) throw new Error("company user not found");
-              return database
-                .update(credentials)
-                .set({ pandaId: user.id })
-                .where(eq(credentials.id, referenceId))
-                .then(() => user.id);
-            }));
-        await Promise.all(
-          [...chains.keys()].map((chainId) =>
-            allow.enqueue({
-              account,
-              chainId,
-              factory: parse(Address, credential.factory),
-              publicKey: bytesToHex(credential.publicKey),
-              salt: parse(Address, credential.salt),
-              source: credential.source,
-            }),
-          ),
-        );
-        const { value: mail } = payload.data.attributes.fields.authUserEmail;
         try {
-          const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(async (users) => {
-            const user = users.find((companyUser) => companyUser.email?.toLowerCase() === mail.toLowerCase());
-            if (user?.address) return user;
-            const { address } = await panda.getCompany(application.id);
-            if (user) return panda.updateCompanyUser(user.id, address);
-            return panda.createCompanyUser(
-              application.id,
-              {
-                address,
-                email: mail,
-                firstName: payload.data.attributes.fields.authUserName.value,
-                lastName: payload.data.attributes.fields.authUserLastName.value,
-              },
-              c.req.valid("json").data.id,
-            );
-          });
-          await issueCard({
-            credentialId: referenceId,
-            database,
-            holder: holder.id,
-            idempotencyKey: c.req.valid("json").data.id,
-            panda,
-            productId: CLASSIC_PRODUCT_ID,
-            details: () => ({
-              limit:
-                payload.data.attributes.fields.weeklyCardLimit?.value == null
-                  ? undefined
-                  : Math.round(payload.data.attributes.fields.weeklyCardLimit.value * 100),
-              name: () =>
-                cardName(
-                  {
-                    first: payload.data.attributes.fields.authUserName.value,
-                    last: payload.data.attributes.fields.authUserLastName.value,
-                  },
-                  holder.address?.countryCode ?? application.address?.countryCode ?? "",
-                ),
-            }),
-          });
-          return c.json({ code: "ok" }, 200);
-        } catch (error) {
-          if (
-            error instanceof ServiceError &&
-            error.status === 400 &&
-            error.message.includes("maximum number of cards allowed")
-          ) {
-            captureException(error, {
-              level: "warning",
-              fingerprint: ["card-limit-reached"],
-              extra: { referenceId, pandaId },
+          if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
+          const application = await panda.getCompanyApplication(referenceId);
+          if (application?.applicationStatus !== "approved") return c.json({ code: "not approved" }, 200);
+          const pandaId: string =
+            credential.pandaId ??
+            (await panda
+              .getCompanyUsers(application.id)
+              .then((users) =>
+                users.find(({ walletAddress }) => walletAddress && parse(Address, walletAddress) === account),
+              )
+              .then((user) => {
+                if (!user) throw new Error("company user not found");
+                return database
+                  .update(credentials)
+                  .set({ pandaId: user.id })
+                  .where(eq(credentials.id, referenceId))
+                  .then(() => user.id);
+              }));
+          await Promise.all(
+            [...chains.keys()].map((chainId) =>
+              allow.enqueue({
+                account,
+                chainId,
+                factory: parse(Address, credential.factory),
+                publicKey: bytesToHex(credential.publicKey),
+                salt: parse(Address, credential.salt),
+                source: credential.source,
+              }),
+            ),
+          );
+          const { value: mail } = payload.data.attributes.fields.authUserEmail;
+          try {
+            const holder = await panda.getCompanyUsers(application.id, { email: mail }).then(async (users) => {
+              const user = users.find((companyUser) => companyUser.email?.toLowerCase() === mail.toLowerCase());
+              if (user?.address) return user;
+              const { address } = await panda.getCompany(application.id);
+              if (user) return panda.updateCompanyUser(user.id, address);
+              return panda.createCompanyUser(
+                application.id,
+                {
+                  address,
+                  email: mail,
+                  firstName: payload.data.attributes.fields.authUserName.value,
+                  lastName: payload.data.attributes.fields.authUserLastName.value,
+                },
+                c.req.valid("json").data.id,
+              );
             });
-            return c.json({ code: "card limit reached" }, 200);
+            await issueCard({
+              credentialId: referenceId,
+              database,
+              holder: holder.id,
+              idempotencyKey: c.req.valid("json").data.id,
+              panda,
+              productId: CLASSIC_PRODUCT_ID,
+              details: () => ({
+                limit:
+                  payload.data.attributes.fields.weeklyCardLimit?.value == null
+                    ? undefined
+                    : Math.round(payload.data.attributes.fields.weeklyCardLimit.value * 100),
+                name: () =>
+                  cardName(
+                    {
+                      first: payload.data.attributes.fields.authUserName.value,
+                      last: payload.data.attributes.fields.authUserLastName.value,
+                    },
+                    holder.address?.countryCode ?? application.address?.countryCode ?? "",
+                  ),
+              }),
+            });
+            return c.json({ code: "ok" }, 200);
+          } catch (error) {
+            if (
+              error instanceof ServiceError &&
+              error.status === 400 &&
+              error.message.includes("maximum number of cards allowed")
+            ) {
+              captureException(error, {
+                level: "warning",
+                fingerprint: ["card-limit-reached"],
+                extra: { referenceId, pandaId },
+              });
+              return c.json({ code: "card limit reached" }, 200);
+            }
+            throw error;
           }
-          throw error;
+        } finally {
+          emit(redis, account, "kyc");
         }
       }
 

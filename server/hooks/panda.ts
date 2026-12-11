@@ -68,6 +68,7 @@ import { MATURITY_INTERVAL, splitInstallments } from "@exactly/lib";
 
 import { cards, credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
+import { emit } from "../utils/events";
 import {
   acquireMutex,
   claimMutex,
@@ -189,7 +190,18 @@ export default function hook({
       getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, `panda.${payload.resource}.${payload.action}`);
 
       if (payload.resource !== "transaction") {
-        if (payload.resource === "dispute" || payload.resource === "company") return c.json({ code: "ok" });
+        if (payload.resource === "dispute") return c.json({ code: "ok" });
+        if (payload.resource === "company") {
+          const users = await panda.getCompanyUsers(payload.body.id).catch((error: unknown) => {
+            captureException(error, { level: "error" });
+            return [];
+          });
+          for (const { walletAddress } of users) {
+            const account = v.safeParse(Address, walletAddress);
+            if (account.success) emit(redis, account.output, "kyc");
+          }
+          return c.json({ code: "ok" });
+        }
         const pandaId =
           payload.resource === "card"
             ? payload.action === "updated"
@@ -204,6 +216,7 @@ export default function hook({
           if (user) setUser({ id: user.account });
           if (payload.resource !== "card" || payload.action !== "notification") {
             if (!user) return c.json({ code: "user not found" }, 404);
+            if (payload.resource === "user") emit(redis, v.parse(Address, user.account), "kyc");
             try {
               await webhook.enqueue({ account: v.parse(Address, user.account) }, payload.id);
             } catch (error: unknown) {

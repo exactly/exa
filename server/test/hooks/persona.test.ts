@@ -33,7 +33,7 @@ import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
 import createAllow from "../../workers/allow/queue";
-import listen from "../events";
+import listen, { flush } from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
@@ -572,8 +572,8 @@ describe("with reference", () => {
           'data/attributes/fields/authUserName Invalid key: Expected "authUserName" but received undefined',
           'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_AWN3X1Rf5Qg7tHSAsT6toxZbCGenVo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
           'data/attributes/status Invalid type: Expected ("completed" | "declined" | "expired" | "failed" | "needs_review") but received "approved"',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
         ],
       });
       expect(panda.createUser).not.toHaveBeenCalled();
@@ -858,6 +858,34 @@ describe("persona hook", () => {
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     },
   );
+
+  it.each([BUSINESS_TEMPLATE, PANDA_BUSINESS_CHECKBOX_TEMPLATE] as const)(
+    "publishes a kyc event for %s inquiries",
+    async (template) => {
+      const events = await listen(account);
+      const payload = ignoredPayload(template);
+      const response = await appClient.index.$post({
+        header: { "persona-signature": "t=1,v1=sha256" },
+        json: {
+          data: {
+            ...payload.data,
+            attributes: {
+              payload: {
+                data: {
+                  ...payload.data.attributes.payload.data,
+                  attributes: { status: "approved", referenceId: "persona-ref" },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    },
+  );
 });
 
 describe("ignored template", () => {
@@ -896,19 +924,6 @@ describe("ignored template", () => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
       json: ignoredPayload(BUSINESS_TEMPLATE),
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(panda.createUser).not.toHaveBeenCalled();
-    expect(persona.addDocument).not.toHaveBeenCalled();
-    expect(allow.enqueue).not.toHaveBeenCalled();
-  });
-
-  it("returns ok for panda business checkbox template", async () => {
-    const response = await appClient.index.$post({
-      header: { "persona-signature": "t=1,v1=sha256" },
-      json: ignoredPayload(PANDA_BUSINESS_CHECKBOX_TEMPLATE),
     });
 
     expect(response.status).toBe(200);
@@ -1301,6 +1316,7 @@ describe("business representative", () => {
   });
 
   it("creates the card for the authorized user", async () => {
+    const events = await listen(account);
     vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
     vi.mocked(panda.getCompanyUsers)
       .mockResolvedValueOnce([
@@ -1309,7 +1325,11 @@ describe("business representative", () => {
       ])
       .mockResolvedValueOnce([]);
     vi.mocked(panda.createCompanyUser).mockResolvedValueOnce(user);
-    vi.mocked(panda.createCard).mockResolvedValueOnce(card);
+    vi.mocked(panda.createCard).mockImplementationOnce(async () => {
+      await flush();
+      expect(events).not.toHaveBeenCalled();
+      return card;
+    });
 
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
@@ -1318,6 +1338,7 @@ describe("business representative", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     expect(panda.getCompanyApplication).toHaveBeenCalledExactlyOnceWith(referenceId);
     expect(panda.getCompanyUsers).toHaveBeenCalledTimes(2);
     expect(panda.getCompanyUsers).toHaveBeenNthCalledWith(1, "company-id");
@@ -1589,8 +1610,9 @@ describe("business representative", () => {
     );
   });
 
-  it("ignores the representative inquiry outside base", async () => {
+  it("only publishes kyc for the representative inquiry outside base", async () => {
     mocks.isBase.mockReturnValue(false);
+    const events = await listen(account);
 
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
@@ -1607,6 +1629,7 @@ describe("business representative", () => {
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
     ).resolves.toStrictEqual({ pandaId: null });
@@ -1615,7 +1638,8 @@ describe("business representative", () => {
     );
   });
 
-  it("ignores a representative inquiry that is not approved", async () => {
+  it("only publishes kyc for a representative inquiry that is not approved", async () => {
+    const events = await listen(account);
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
       json: representativePayload({ referenceId, status: "completed" }),
@@ -1631,6 +1655,7 @@ describe("business representative", () => {
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
       [],
     );
