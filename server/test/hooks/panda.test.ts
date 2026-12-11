@@ -17,6 +17,7 @@ import {
   nodeContextIntegration,
   requestDataIntegration,
   setCurrentClient,
+  setTag,
   setUser,
   spanToJSON,
   startNewTrace,
@@ -39,6 +40,7 @@ import {
   encodeErrorResult,
   encodeFunctionData,
   erc20Abi,
+  getAbiItem,
   hexToBigInt,
   http,
   keccak256,
@@ -61,7 +63,12 @@ import chain, {
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   exaPluginAbi,
+  exaPluginAddress,
+  exaPreviewerAddress,
+  factories,
   issuerCheckerAbi,
+  issuerCheckerAddress,
+  issuerCheckerPreviewerCode,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -1001,7 +1008,12 @@ describe("card operations", () => {
       });
 
       it("fails with unexpected outer-catch error", async () => {
-        vi.spyOn(Panda, "signIssuerOp").mockRejectedValueOnce(new Error("sign failed"));
+        onTestFinished(() => {
+          vi.mocked(setTag).mockReset();
+        });
+        vi.mocked(setTag).mockImplementation((key) => {
+          if (key === "exa.mode") throw new Error("unexpected");
+        });
         const cardId = "rc-ouch";
         await database
           .insert(cards)
@@ -4145,6 +4157,341 @@ describe("card operations", () => {
           amount: capture,
         });
       });
+    });
+  });
+});
+
+describe("plugin 1.0.0", () => {
+  const owner100 = createWalletClient({ chain, transport: http(), account: privateKeyToAccount(generatePrivateKey()) });
+  const factory = parse(
+    Address,
+    factories.versions.find((address) => address !== exaAccountFactoryAddress),
+  );
+  const account100 = deriveAddress(factory, { x: padHex(owner100.account.address), y: zeroHash });
+  const slot = keccak256(
+    encodeAbiParameters(
+      [{ type: "address" }, { type: "bytes32" }],
+      [
+        exaPreviewerAddress,
+        keccak256(
+          encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [keccak256(toHex("KEEPER_ROLE")), 0n]),
+        ),
+      ],
+    ),
+  );
+  let release: Address;
+
+  beforeAll(async () => {
+    await database.transaction(async (tx) => {
+      await tx
+        .insert(credentials)
+        .values([{ id: account100, publicKey: new Uint8Array(), account: account100, factory }]);
+      await tx.insert(cards).values([
+        { id: `${account100}-debit`, credentialId: account100, tenant: "OP", lastFour: "1000", mode: 0 },
+        { id: `${account100}-credit`, credentialId: account100, tenant: "OP", lastFour: "1001", mode: 1 },
+        { id: `${account100}-upgraded`, credentialId: account100, tenant: "OP", lastFour: "1002", mode: 0 },
+      ]);
+    });
+    await Promise.all([
+      keeper.exaSend(
+        { name: "create account", op: "exa.account" },
+        {
+          address: factory,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner100.account.address), y: 0n }]],
+        },
+      ),
+      keeper.exaSend(
+        { name: "mint usdc", op: "tx.mint" },
+        { address: usdcAddress, abi: mockERC20Abi, functionName: "mint", args: [account100, 420_000_000n] },
+      ),
+      anvilClient.setBalance({ address: owner100.account.address, value: 10n ** 24n }),
+    ]);
+    await keeper.exaSend(
+      { name: "poke", op: "exa.poke" },
+      { address: account100, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+    );
+    release = await publicClient
+      .readContract({ address: account100, abi: upgradeableModularAccountAbi, functionName: "getInstalledPlugins" })
+      .then(([plugin]) => parse(Address, plugin));
+  });
+
+  afterEach(() => Panda.getMutex(account100)?.release());
+
+  it.each([
+    ["debit", 901, 0],
+    ["credit", 11, 1],
+  ] as const)("authorizes %s with one trace", async (mode, amount, cardMode) => {
+    const plugins = await Promise.all(
+      factories.versions.map((address) =>
+        publicClient.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }),
+      ),
+    );
+    const checkers = await Promise.all(
+      plugins.map((address) =>
+        publicClient.readContract({ address, abi: exaPluginAbi, functionName: "ISSUER_CHECKER" }),
+      ),
+    );
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const span = spyRiskSpan();
+
+    await expect(authorize(`${account100}-${mode}`, amount)).resolves.toBe(200);
+
+    expect(plugins).toContain(release);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(traceCall.mock.calls.map(([{ stateOverride }]) => stateOverride)).toStrictEqual([
+      [
+        ...plugins.map((address) => ({ address, stateDiff: [{ slot, value: padHex("0x1") }] })),
+        ...checkers.map((address) => ({ address, code: issuerCheckerPreviewerCode })),
+      ],
+    ]);
+    await expect(span).resolves.toStrictEqual([
+      "tx.risk.authorization",
+      { "exa.level": "low", "exa.score": undefined, "exa.status": "Success", "exa.aml": "low" },
+    ]);
+    expect(
+      vi
+        .mocked(sardine.risk)
+        .mock.calls.map(([{ customerId, transaction }]) => [customerId, transaction.id, transaction.amount]),
+    ).toContainEqual([account100, `${account100}-${mode}-authorization`, amount / 100]);
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account100,
+      event: "TransactionAuthorized",
+      properties: {
+        type: "panda",
+        cardMode,
+        source: null,
+        usdAmount: amount / 100,
+        merchant: {
+          name: authorization.json.body.spend.merchantName,
+          category: authorization.json.body.spend.merchantCategory,
+          city: authorization.json.body.spend.merchantCity,
+          country: authorization.json.body.spend.merchantCountry,
+        },
+      },
+    });
+  });
+
+  it("authorizes when factories share a plugin", async () => {
+    const plugins = await Promise.all(
+      factories.versions.map((address) =>
+        publicClient.readContract({ address, abi: exaAccountFactoryAbi, functionName: "EXA_PLUGIN" }),
+      ),
+    );
+    const checkers = await Promise.all(
+      plugins.map((address) =>
+        publicClient.readContract({ address, abi: exaPluginAbi, functionName: "ISSUER_CHECKER" }),
+      ),
+    );
+    const traceCall = vi.spyOn(traceClient, "traceCall");
+    const span = spyRiskSpan();
+    const { readContract } = publicClient;
+    vi.spyOn(publicClient, "readContract").mockImplementationOnce((parameters) =>
+      readContract({ ...parameters, args: [[...factories.versions, ...factories.versions]] }),
+    );
+    const hook = createPandaHook(dependencies);
+    await hook.ready;
+
+    const { status } = await testClient(hook.app).index.$post({
+      ...authorization,
+      json: {
+        ...authorization.json,
+        body: {
+          ...authorization.json.body,
+          id: `${account100}-shared-authorization`,
+          spend: { ...authorization.json.body.spend, amount: 903, cardId: `${account100}-debit` },
+        },
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(traceCall.mock.calls.map(([{ stateOverride }]) => stateOverride)).toStrictEqual([
+      [
+        ...plugins.map((address) => ({ address, stateDiff: [{ slot, value: padHex("0x1") }] })),
+        ...checkers.map((address) => ({ address, code: issuerCheckerPreviewerCode })),
+      ],
+    ]);
+    await expect(span).resolves.toStrictEqual([
+      "tx.risk.authorization",
+      { "exa.level": "low", "exa.score": undefined, "exa.status": "Success", "exa.aml": "low" },
+    ]);
+    expect(
+      vi
+        .mocked(sardine.risk)
+        .mock.calls.map(([{ customerId, transaction }]) => [customerId, transaction.id, transaction.amount]),
+    ).toContainEqual([account100, `${account100}-shared-authorization`, 9.03]);
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account100,
+      event: "TransactionAuthorized",
+      properties: {
+        type: "panda",
+        cardMode: 0,
+        source: null,
+        usdAmount: 9.03,
+        merchant: {
+          name: authorization.json.body.spend.merchantName,
+          category: authorization.json.body.spend.merchantCategory,
+          city: authorization.json.body.spend.merchantCity,
+          country: authorization.json.body.spend.merchantCountry,
+        },
+      },
+    });
+  });
+
+  describe("after upgrade", () => {
+    beforeAll(async () => {
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner100.writeContract({
+          address: account100,
+          abi: upgradeableModularAccountAbi,
+          functionName: "executeBatch",
+          args: [
+            [
+              {
+                target: account100,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: upgradeableModularAccountAbi,
+                  functionName: "uninstallPlugin",
+                  args: [
+                    release,
+                    encodeAbiParameters(
+                      [
+                        {
+                          type: "tuple",
+                          components: [
+                            { name: "serializedManifest", type: "bytes" },
+                            { name: "forceUninstall", type: "bool" },
+                            { name: "callbackGasLimit", type: "uint256" },
+                          ],
+                        },
+                      ],
+                      [{ serializedManifest: "0x", forceUninstall: false, callbackGasLimit: 0n }],
+                    ),
+                    "0x",
+                  ],
+                }),
+              },
+              {
+                target: account100,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: upgradeableModularAccountAbi,
+                  functionName: "installPlugin",
+                  args: [
+                    exaPluginAddress,
+                    keccak256(
+                      encodeAbiParameters(getAbiItem({ abi: exaPluginAbi, name: "pluginManifest" }).outputs, [
+                        await publicClient.readContract({
+                          address: exaPluginAddress,
+                          abi: exaPluginAbi,
+                          functionName: "pluginManifest",
+                        }),
+                      ]),
+                    ),
+                    "0x",
+                    [],
+                  ],
+                }),
+              },
+            ],
+          ],
+        }),
+      });
+    });
+
+    it("authorizes with one trace", async () => {
+      const traceCall = vi.spyOn(traceClient, "traceCall");
+
+      await expect(authorize(`${account100}-upgraded`, 901)).resolves.toBe(200);
+
+      expect(captureException).not.toHaveBeenCalled();
+      expect(traceCall).toHaveBeenCalledOnce();
+    });
+
+    it("authorizes current plugin when no factory is deployed at boot", async () => {
+      const { readContract } = publicClient;
+      vi.spyOn(publicClient, "readContract").mockImplementationOnce((parameters) =>
+        readContract({ ...parameters, args: [[]] }),
+      );
+      const traceCall = vi.spyOn(traceClient, "traceCall");
+      const hook = createPandaHook(dependencies);
+      await hook.ready;
+
+      const { status } = await testClient(hook.app).index.$post({
+        ...authorization,
+        json: {
+          ...authorization.json,
+          body: {
+            ...authorization.json.body,
+            id: `${account100}-undeployed-authorization`,
+            spend: { ...authorization.json.body.spend, amount: 906, cardId: `${account100}-upgraded` },
+          },
+        },
+      });
+
+      expect(status).toBe(200);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(traceCall.mock.calls.map(([{ stateOverride }]) => stateOverride)).toStrictEqual([
+        [
+          { address: exaPluginAddress, stateDiff: [{ slot, value: padHex("0x1") }] },
+          { address: issuerCheckerAddress, code: issuerCheckerPreviewerCode },
+        ],
+      ]);
+    });
+
+    it("declines replayed authorization", async () => {
+      const id = `${account100}-replay`;
+      const spend = {
+        ...authorization.json.body.spend,
+        amount: 902,
+        cardId: `${account100}-upgraded`,
+        authorizedAt: new Date().toISOString(),
+      };
+      const created = await appClient.index.$post({
+        ...authorization,
+        json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id, spend } },
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash: await database.query.transactions
+          .findFirst({ where: eq(transactions.id, id) })
+          .then((transaction) => transaction?.hashes[0] as Hex),
+        confirmations: 0,
+      });
+
+      const replayed = await appClient.index.$post({
+        ...authorization,
+        json: { ...authorization.json, body: { ...authorization.json.body, id: `${id}-authorization`, spend } },
+      });
+
+      expect([created.status, receipt.status, replayed.status]).toStrictEqual([200, "success", 558]);
+      await expect(replayed.json()).resolves.toStrictEqual({ code: "Replay", rejectionCode: "UNKNOWN" });
+      await expect(
+        database.query.transactions.findFirst({ where: eq(transactions.id, `${id}-authorization`) }),
+      ).resolves.toBeUndefined();
+      expect(captureException).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "Replay" }),
+        expect.objectContaining({ level: "error", tags: { unhandled: true } }),
+      );
+      expect(segment.track).toHaveBeenCalledWith({
+        userId: account100,
+        event: "AuthorizationRejected",
+        properties: {
+          cardMode: 0,
+          source: null,
+          usdAmount: 9.02,
+          declinedReason: "panda-error",
+          merchant: {
+            name: spend.merchantName,
+            category: spend.merchantCategory,
+            city: spend.merchantCity,
+            country: spend.merchantCountry,
+          },
+        },
+      });
+      expect(segment.track).not.toHaveBeenCalledWith(expect.objectContaining({ event: "TransactionAuthorized" }));
     });
   });
 });
@@ -7810,7 +8157,12 @@ describe("concurrency", () => {
 
     it("stores unexpected error when a non-panda error escapes authorization", async () => {
       const txId = crypto.randomUUID();
-      vi.spyOn(Panda, "signIssuerOp").mockRejectedValueOnce(new Error("sign failed"));
+      onTestFinished(() => {
+        vi.mocked(setTag).mockReset();
+      });
+      vi.mocked(setTag).mockImplementation((key) => {
+        if (key === "exa.mode") throw new Error("unexpected");
+      });
 
       const response = await appClient.index.$post({
         ...authorization,
@@ -8675,6 +9027,21 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
 
 function usdcToCollector(purchaseReceipt: TransactionReceipt) {
   return usdcToAddress(purchaseReceipt, parse(Address, "0xDb90CDB64CfF03f254e4015C4F705C3F3C834400"));
+}
+
+async function authorize(cardId: string, amount: number) {
+  const { status } = await appClient.index.$post({
+    ...authorization,
+    json: {
+      ...authorization.json,
+      body: {
+        ...authorization.json.body,
+        id: `${cardId}-authorization`,
+        spend: { ...authorization.json.body.spend, amount, cardId },
+      },
+    },
+  });
+  return status;
 }
 
 async function execute(calldata: Hex) {
