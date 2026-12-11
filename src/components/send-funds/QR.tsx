@@ -5,14 +5,11 @@ import { useRouter } from "expo-router";
 
 import { safeParse } from "valibot";
 
-import Scanner from "./Scanner";
+import Scanner, { ScanError } from "./Scanner";
 import { chainTypeOf, receiverSchema } from "../../utils/lifi";
-import useInsets from "../../utils/useInsets";
-import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function QR() {
-  const { bottom } = useInsets();
   const router = useRouter();
   const [invalid, setInvalid] = useState(false);
   const { t } = useTranslation();
@@ -49,22 +46,9 @@ export default function QR() {
           router.dismissTo({ pathname: "/send-funds/receiver", params: { receiver: result.output } });
           return true;
         }}
-      />
-      {invalid && (
-        <View
-          position="absolute"
-          bottom={bottom + 72}
-          alignSelf="center"
-          backgroundColor="interactiveBaseErrorDefault"
-          borderRadius="r3"
-          paddingHorizontal="s4"
-          paddingVertical="s3"
-        >
-          <Text emphasized footnote color="interactiveOnBaseErrorDefault">
-            {t("Couldn't read this QR code. Make sure it's a valid address.")}
-          </Text>
-        </View>
-      )}
+      >
+        {invalid && <ScanError>{t("This QR code isn't an address. Try another one.")}</ScanError>}
+      </Scanner>
     </View>
   );
 }

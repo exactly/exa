@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -32,7 +32,7 @@ import {
   wireReference,
   type FieldConfig,
 } from "./recipientForm";
-import Scanner from "./Scanner";
+import Scanner, { ScanError } from "./Scanner";
 import TransferTypeSheet from "./TransferTypeSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -64,7 +64,14 @@ export default function NewRecipient() {
   const [openSelect, setOpenSelect] = useState<string | undefined>();
   const [openInfo, setOpenInfo] = useState(false);
   const [scanning, setScanning] = useState(scan === "1");
+  const [invalid, setInvalid] = useState(false);
   const [amount, setAmount] = useState<string>();
+
+  useEffect(() => {
+    if (!invalid) return;
+    const timer = setTimeout(() => setInvalid(false), 2000);
+    return () => clearTimeout(timer);
+  }, [invalid]);
 
   const currencyKey = typeof currency === "string" ? currency : "";
   const build = forms[currencyKey];
@@ -171,7 +178,7 @@ export default function NewRecipient() {
         onScan={(data) => {
           const code = parseBRCode(data);
           if (!code) {
-            toast.error(t("Couldn't read this QR code. Make sure it's a PIX code."), { duration: 3000 });
+            setInvalid(true);
             return false;
           }
           if (!(code.type === "static" && fill("account_pixKey", code.key))) fill("account_pixKey", code.brCode);
@@ -188,7 +195,9 @@ export default function NewRecipient() {
           setScanning(false);
           return true;
         }}
-      />
+      >
+        {invalid && <ScanError>{t("This QR code isn't a PIX code. Try another one.")}</ScanError>}
+      </Scanner>
     );
   }
 
