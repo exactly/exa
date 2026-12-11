@@ -169,7 +169,7 @@ export default function HomeLayout() {
                   ))}
                 </XStack>
               </XStack>
-              {!business && pay?.available && (
+              {!business && (pay?.available === true || pay?.step !== undefined) && (
                 <YStack
                   role="button"
                   tabIndex={0}
@@ -184,7 +184,7 @@ export default function HomeLayout() {
                   cursor="pointer"
                   onPress={() => {
                     selectionAsync().catch(reportError);
-                    router.push("/qr");
+                    router.push(pay.available ? "/qr" : "/qr/setup");
                   }}
                 >
                   <QrCode

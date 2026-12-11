@@ -1254,5 +1254,16 @@
   "Create business account": "Crear cuenta empresarial",
   "The quote expired. Review the new amount and confirm again.": "La cotización expiró. Revisa el nuevo monto y confirma de nuevo.",
   "The quote expired. Nothing was sent. Please try again.": "La cotización expiró. No se envió nada. Inténtalo de nuevo.",
-  "Pay QR from {{flags}}": "Paga QR de {{flags}}"
+  "Pay QR from {{flags}}": "Paga QR de {{flags}}",
+  "Add your CUIT or CUIL to pay with QR": "Agrega tu CUIT o CUIL para pagar con QR",
+  "Add your ID or passport to pay with QR": "Agrega tu documento o pasaporte para pagar con QR",
+  "Merchants need your tax ID to accept the payment.": "Los comercios necesitan tu identificación fiscal para aceptar el pago.",
+  "Merchants need a national ID or passport to accept the payment.": "Los comercios necesitan un documento nacional o pasaporte para aceptar el pago.",
+  "CUIT or CUIL": "CUIT o CUIL",
+  "This CUIT or CUIL isn’t valid. Check the number and try again.": "Este CUIT o CUIL no es válido. Revisa el número e inténtalo de nuevo.",
+  "Add document": "Agregar documento",
+  "We’re verifying your document": "Estamos verificando tu documento",
+  "You’ll be able to pay with QR once it’s verified.": "Podrás pagar con QR cuando esté verificado.",
+  "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contacta a soporte para que revisemos qué pasó.",
+  "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contacta a soporte para que revisemos qué pasó."
 }

@@ -316,5 +316,10 @@
   "card locked. contact support.": "tarjeta bloqueada. contactá a soporte.",
   "too many transactions. try again later.": "demasiadas transacciones. intentalo de nuevo más tarde.",
   "transaction timed out. try again.": "se agotó el tiempo de la transacción. intentalo de nuevo.",
-  "Pay QR from {{flags}}": "Pagá QR de {{flags}}"
+  "Pay QR from {{flags}}": "Pagá QR de {{flags}}",
+  "Add your CUIT or CUIL to pay with QR": "Agregá tu CUIT o CUIL para pagar con QR",
+  "Add your ID or passport to pay with QR": "Agregá tu documento o pasaporte para pagar con QR",
+  "This CUIT or CUIL isn’t valid. Check the number and try again.": "Este CUIT o CUIL no es válido. Revisá el número e intentalo de nuevo.",
+  "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contactá a soporte para que revisemos qué pasó.",
+  "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contactá a soporte para que revisemos qué pasó."
 }
