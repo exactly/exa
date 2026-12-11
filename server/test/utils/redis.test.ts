@@ -5,17 +5,18 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import config from "../../instrument.cjs";
 import redis from "../../utils/redis";
 
-import type { TransactionEvent } from "@sentry/core";
+import type { StreamedSpanJSON } from "@sentry/core";
 
-const transactions: TransactionEvent[] = [];
+const spans: StreamedSpanJSON[] = [];
 
 sentry.init({
   ...config,
   dsn: "https://public@sentry.invalid/1",
   integrations: [],
-  beforeSendTransaction(event) {
-    transactions.push(event);
-    return null;
+  transport: (options) => sentry.createTransport(options, () => Promise.resolve({})),
+  beforeSendSpan(span) {
+    spans.push(span);
+    return span;
   },
 });
 
@@ -40,8 +41,18 @@ it("traces redis commands only under a parent span", async () => {
   }
   await sentry.flush();
 
-  expect(transactions.map(({ transaction, spans }) => [transaction, spans?.map(({ op }) => op)])).toStrictEqual([
-    ["request", ["db.redis"]],
-    ["continued 1", ["db.redis"]],
+  expect(spans).toHaveLength(4);
+  expect(
+    spans
+      .filter(({ is_segment }) => is_segment)
+      .map(({ name, span_id }) => [
+        name,
+        spans
+          .filter(({ parent_span_id }) => parent_span_id === span_id)
+          .map(({ attributes }) => attributes["sentry.op"]),
+      ]),
+  ).toStrictEqual([
+    ["request", ["db.query"]],
+    ["continued 1", ["db.query"]],
   ]);
 });

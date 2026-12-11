@@ -46,8 +46,8 @@ export default function worker<
   const queue = new Worker<Job, Result>(
     name,
     (job, token) => {
-      const callback = () =>
-        startSpan({ name: `${job.name} worker`, forceTransaction: true }, (parent) =>
+      const callback = async () => {
+        const outcome = await startSpan({ name: `${job.name} worker`, forceTransaction: true }, (parent) =>
           startSpan(
             {
               attributes: {
@@ -71,7 +71,7 @@ export default function worker<
                 if (error instanceof DelayedError) {
                   span.setStatus({ code: SPAN_STATUS_OK });
                   parent.setStatus({ code: SPAN_STATUS_OK });
-                  throw error;
+                  return error;
                 }
                 const message =
                   error instanceof Error ? error.message : typeof error === "string" ? error : "queue process failed";
@@ -85,6 +85,9 @@ export default function worker<
             },
           ),
         );
+        if (outcome instanceof DelayedError) throw outcome;
+        return outcome;
+      };
       return withIsolationScope(() =>
         job.data.sentryTrace || job.data.sentryBaggage
           ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)

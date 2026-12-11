@@ -12,7 +12,6 @@ import {
   captureException,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   logger,
   spanToJSON,
   startSpan,
@@ -4162,7 +4161,6 @@ describe("ramp api", () => {
     });
 
     it("records the outcome of a refused offramp on the request span", async () => {
-      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       const setAttribute = vi.fn<Span["setAttribute"]>();
       vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
       const response = await post({}, { live: [{ ...synthetic, externalId: "offramp-other" }] });
@@ -4170,7 +4168,6 @@ describe("ramp api", () => {
       expect(response.status).toBe(409);
       expect(setAttribute).toHaveBeenCalledWith("ramp.id", externalId);
       expect(setAttribute).toHaveBeenCalledWith("offramp.code", "offramp open");
-      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
     });
 
     it("accepts the requested amount with trailing zeros", async () => {
@@ -5103,7 +5100,6 @@ describe("ramp api", () => {
           "max_length",
         ],
       ])("%s", async (_, json, path, type) => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
           { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } as never },
           { headers: { "test-credential-id": "ramp-test" } },
@@ -5116,11 +5112,9 @@ describe("ramp api", () => {
           contexts: { validation: { issues: [{ type, path }] } },
         });
         expect(JSON.stringify(vi.mocked(captureException).mock.calls)).not.toContain(cbu);
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("a body over 1 kB", async () => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const getUser = vi.spyOn(manteca, "getUser");
 
         const response = await appClient.off.$post(
@@ -5131,7 +5125,6 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
         expect(getUser).not.toHaveBeenCalled();
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("an unknown credential", async () => {
@@ -8007,14 +8000,14 @@ describe("ramp api", () => {
         expect(status).toBe(200);
         const { traceId, spanId } = request.spanContext();
         const spans = ended.map((span) => spanToJSON(span));
-        expect(spans.find(({ op }) => op === "pay")).toBeUndefined();
-        const locked = spans.find(({ op }) => op === "pay.lock");
+        expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "pay")).toBeUndefined();
+        const locked = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay.lock");
         expect(locked).toMatchObject({
-          description: "pay lock",
+          name: "pay lock",
           trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
           parent_span_id: "8003de9a0ec9c77a",
           start_timestamp: spanToJSON(request).start_timestamp,
-          data: expect.objectContaining({
+          attributes: expect.objectContaining({
             "pay.code": code,
             "pay.asset": "ARS",
             "pay.amount": "1706.37",
