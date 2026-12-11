@@ -221,6 +221,7 @@ export default function route({
                 schema: resolver(
                   object({
                     code: picklist([
+                      "account pending",
                       "bad request",
                       "external account currency mismatch",
                       "external account not found",
@@ -342,7 +343,8 @@ export default function route({
               return c.json({ code: "not approved" }, 400);
             }
             try {
-              const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = manteca.getDepositDetails(
+              const depositInfo: InferOutput<typeof RampResponse>["depositInfo"] = await manteca.getDepositDetails(
+                account,
                 query.currency,
                 mantecaUser.exchange,
               );
@@ -354,6 +356,9 @@ export default function route({
                 200,
               );
             } catch (error) {
+              if (error instanceof Error && error.message === "account pending") {
+                return c.json({ code: error.message }, 400);
+              }
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
                 return c.json({ code: error.message }, 400);
@@ -549,7 +554,9 @@ Returns \`pending\` while a verification is in review. When the provider needs m
           case "manteca":
             if (accountType === "business") return c.json({ code: "not supported" }, 400);
             try {
-              await manteca.onboarding(account, credentialId, persona);
+              if ((await manteca.onboarding(account, credentialId, persona)) === "pending") {
+                return c.json({ code: "pending" }, 200);
+              }
             } catch (error) {
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
@@ -561,6 +568,8 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                 switch (error.message) {
                   case "not supported chain id":
                     return c.json({ code: error.message }, 400);
+                  case "owner conflict":
+                    return c.json({ code: "not approved" }, 400);
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
                     const idClass = verification?.attributes.fields?.["selected-id-class-1"];
