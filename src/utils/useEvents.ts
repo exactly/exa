@@ -5,6 +5,7 @@ import { hashKey, type Query } from "@tanstack/react-query";
 import { getBlockNumber } from "@wagmi/core";
 import { createParser } from "eventsource-parser";
 import { fetch } from "expo/fetch";
+import { digits, object, optional, parse, pipe, string, unknown } from "valibot";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -20,11 +21,9 @@ export default function useEvents() {
     if (isServer) return;
     let request: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let flush: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
     let rejected: number | undefined;
     let live = false;
-    const pending = new Set<EventKind>();
 
     const appState = AppState.addEventListener("change", update);
     const unsubscribe = queryClient.getQueryCache().subscribe(({ query: { queryHash } }) => {
@@ -35,7 +34,6 @@ export default function useEvents() {
       appState.remove();
       unsubscribe();
       disconnect();
-      clearTimeout(flush);
     };
 
     function update() {
@@ -51,14 +49,8 @@ export default function useEvents() {
       return expires !== undefined && expires !== rejected && Date.now() < expires;
     }
 
-    function schedule(events: readonly EventKind[]) {
-      for (const kind of events) pending.add(kind);
-      flush ??= setTimeout(() => {
-        flush = undefined;
-        const batch = new Set(pending);
-        pending.clear();
-        invalidate(({ meta }) => !!meta?.events?.some((kind) => batch.has(kind)));
-      }, 250);
+    function refresh(events: readonly EventKind[]) {
+      invalidate(({ meta }) => !!meta?.events?.some((kind) => events.includes(kind)));
     }
 
     function catchUp(since?: number) {
@@ -89,8 +81,11 @@ export default function useEvents() {
           }
           const kind = kinds.find((candidate) => candidate === event);
           if (!kind) return;
-          if (/^\d+$/.test(data)) hold(kind, BigInt(data));
-          else schedule([kind]);
+          if (data.startsWith("{")) {
+            const block = receive(kind, data);
+            if (block !== undefined) hold(kind, block, false);
+          } else if (/^\d+$/.test(data)) hold(kind, BigInt(data), true);
+          else refresh([kind]);
         },
         onComment: () => {
           queryClient
@@ -103,7 +98,7 @@ export default function useEvents() {
       });
       let stall: ReturnType<typeof setTimeout> | undefined;
       let target: bigint | undefined;
-      const held = new Set<EventKind>();
+      const held = new Map<EventKind, boolean>();
       request = controller;
       watch();
       stream(`${base}/events`, controller.signal, (chunk) => {
@@ -111,8 +106,8 @@ export default function useEvents() {
         parser.feed(chunk);
       }).then(end, () => end(0));
 
-      function hold(kind: EventKind, block: bigint) {
-        held.add(kind);
+      function hold(kind: EventKind, block: bigint, all: boolean) {
+        held.set(kind, all || held.get(kind) === true);
         if (target !== undefined) {
           if (block > target) target = block;
           return;
@@ -123,8 +118,15 @@ export default function useEvents() {
           .finally(() => {
             target = undefined;
             if (controller.signal.aborted) return;
-            schedule([...held]);
+            const done = new Map(held);
             held.clear();
+            invalidate(
+              ({ meta }) =>
+                meta?.events?.some(
+                  (event) =>
+                    done.get(event) === true || (done.has(event) && !(meta.receive as Receivers | undefined)?.[event]),
+                ) ?? false,
+            );
           });
       }
 
@@ -176,6 +178,54 @@ async function stream(url: string, signal: AbortSignal, feed: (chunk: string) =>
   }
 }
 
+function receive(kind: EventKind, data: string) {
+  let event: { block?: string; data?: unknown };
+  try {
+    event = parse(Event, JSON.parse(data));
+  } catch (error) {
+    reportError(error);
+    return;
+  }
+  const block = event.block === undefined ? undefined : BigInt(event.block);
+  if (event.data === undefined) return block;
+  const rerun: string[] = [];
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ predicate: ({ meta }) => !!meta?.events?.includes(kind) })) {
+    const apply = (query.meta?.receive as Receivers | undefined)?.[kind];
+    if (!apply) {
+      if (query.meta?.rerun) rerun.push(query.queryHash);
+      continue;
+    }
+    const { queryKey } = query;
+    const write = () => {
+      try {
+        const current = queryClient.getQueryData(queryKey);
+        const next = apply(event.data, current);
+        if (next === undefined) return false;
+        if (next !== current) queryClient.setQueryData(queryKey, next);
+      } catch (error) {
+        reportError(error);
+      }
+      return true;
+    };
+    const written = write();
+    if (query.state.fetchStatus === "fetching") {
+      const settle = () => {
+        if (!write()) invalidate(({ queryHash }) => queryHash === query.queryHash);
+      };
+      query.promise?.then(settle, settle);
+    } else if (!written) rerun.push(query.queryHash);
+  }
+  if (rerun.length > 0) invalidate(({ queryHash }) => rerun.includes(queryHash));
+  return block;
+}
+
+const Event = object({
+  block: optional(pipe(string(), digits())),
+  data: optional(unknown()),
+});
+
 function invalidate(predicate: (query: Query) => boolean) {
   const fetching = queryClient.getQueryCache().findAll({ predicate, fetchStatus: "fetching" });
   queryClient.invalidateQueries({ predicate, refetchType: "active" }, { cancelRefetch: false }).catch(reportError);
@@ -193,6 +243,8 @@ async function reached(target: () => bigint, signal: AbortSignal) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
+
+type Receivers = Partial<Record<EventKind, (data: unknown, current: unknown) => unknown>>;
 
 const kinds: readonly EventKind[] = ["activity", "card", "kyc", "pay", "proposal", "ramp"];
 const authHash = hashKey(["auth"]);
