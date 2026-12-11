@@ -1,5 +1,23 @@
 # @exactly/mobile
 
+## 1.2.83
+
+### Patch Changes
+
+- [#2495](https://github.com/exactly/exa/pull/2495) [`b545037`](https://github.com/exactly/exa/commit/b5450376df9b559d31703991dc30ec250716cae1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🌐 send time zone on api requests
+
+- [#2497](https://github.com/exactly/exa/pull/2497) [`6bf3129`](https://github.com/exactly/exa/commit/6bf3129c6e908f9d0148dc2726f220b90f6e630a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 explain known send reverts on confirm
+
+- [#2497](https://github.com/exactly/exa/pull/2497) [`0d3ea3d`](https://github.com/exactly/exa/commit/0d3ea3d7efbec065a9cc0fcb4303cdb7c1136901) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep recipient when changing send asset
+
+- [#2498](https://github.com/exactly/exa/pull/2498) [`8dd487b`](https://github.com/exactly/exa/commit/8dd487b1448faefaf13b1e0fdf16907638d83e8c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 keep typed amount on refetch
+
+- [#2485](https://github.com/exactly/exa/pull/2485) [`0b801ad`](https://github.com/exactly/exa/commit/0b801ad6eb825ffa04e5681c35d17ad7583aa1e8) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ frame address and pix scanners
+
+- Updated dependencies [[`58efd02`](https://github.com/exactly/exa/commit/58efd020b23a28a36ebaac9d2cc60b1336e123a0), [`5ae0abc`](https://github.com/exactly/exa/commit/5ae0abc6e9a159108cfc10008d98003a7acdbe77), [`c569d42`](https://github.com/exactly/exa/commit/c569d4262bfe455ea3d85f41abc9801d7bdd44a6), [`89b3745`](https://github.com/exactly/exa/commit/89b37457a2d84093be11c11d8b840fbab80776b2)]:
+  - @exactly/common@0.0.37
+  - @exactly/server@0.20.0
+
 ## 1.2.82
 
 ### Patch Changes

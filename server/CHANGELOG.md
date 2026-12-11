@@ -1,5 +1,17 @@
 # @exactly/server
 
+## 0.20.0
+
+### Minor Changes
+
+- [#2495](https://github.com/exactly/exa/pull/2495) [`c569d42`](https://github.com/exactly/exa/commit/c569d4262bfe455ea3d85f41abc9801d7bdd44a6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ export card activity as csv
+
+- [#2495](https://github.com/exactly/exa/pull/2495) [`89b3745`](https://github.com/exactly/exa/commit/89b37457a2d84093be11c11d8b840fbab80776b2) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🌐 date statements in device time zone
+
+### Patch Changes
+
+- [#2427](https://github.com/exactly/exa/pull/2427) [`5ae0abc`](https://github.com/exactly/exa/commit/5ae0abc6e9a159108cfc10008d98003a7acdbe77) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🥅 classify pay destination rejections
+
 ## 0.19.0
 
 ### Minor Changes
