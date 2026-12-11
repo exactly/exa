@@ -1,7 +1,20 @@
 import { captureException } from "@sentry/node";
-import { picklist, safeParse } from "valibot";
+import {
+  digits,
+  intersect,
+  object,
+  optional,
+  picklist,
+  pipe,
+  safeParse,
+  string,
+  unknown,
+  type InferOutput,
+} from "valibot";
 
-import { Address } from "@exactly/common/validation";
+import { Address, Hash } from "@exactly/common/validation";
+
+import { Payment } from "../workers/pay/job";
 
 import type { Redis } from "ioredis";
 
@@ -9,14 +22,20 @@ const kinds = ["activity", "card", "kyc", "pay", "proposal", "ramp"] as const;
 const Kind = picklist(kinds);
 export type Kind = (typeof kinds)[number];
 
-type Listener = (kind: "ready" | Kind, block?: string) => unknown;
+export const EventData = { pay: intersect([object({ userOpHash: Hash }), Payment]) };
+export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> };
+type Detail<K extends Kind> = (K extends keyof Data ? { data?: Data[K] } : object) & { block?: bigint | number };
+
+type Listener = (kind: "ready" | Kind, event?: { block?: string; data?: unknown }) => unknown;
 
 const listeners = new Map<Address, Map<Listener, () => void>>();
 let closed = false;
 
-export function emit(redis: Redis, account: Address, kind: Kind, block?: bigint | number) {
+export function emit<K extends Kind>(redis: Redis, account: Address, kind: K, detail?: Detail<K>) {
+  const block = detail?.block === undefined ? undefined : String(detail.block);
+  const data = detail && "data" in detail ? detail.data : undefined;
   redis
-    .publish(kind, block === undefined ? account : `${account}:${block}`)
+    .publish(kind, JSON.stringify({ account, block, data }))
     .catch((error: unknown) => captureException(error, { level: "error" }));
 }
 
@@ -24,12 +43,10 @@ export function listen(redis: Redis) {
   const subscriber = redis.duplicate();
   let connected = false;
   subscriber.on("message", (channel: string, message: string) => {
-    const [address, block] = message.split(":");
     const kind = safeParse(Kind, channel);
-    const account = safeParse(Address, address);
-    if (kind.success && account.success) {
-      deliver(listeners.get(account.output), kind.output, block && /^\d+$/.test(block) ? block : undefined);
-    }
+    if (!kind.success) return;
+    const event = decode(message);
+    if (event) deliver(listeners.get(event.account), kind.output, event.detail);
   });
   subscriber.on("ready", () => {
     if (connected) subscriber.subscribe(...kinds).then(resume, resume);
@@ -57,9 +74,31 @@ function resume() {
   for (const current of listeners.values()) deliver(current, "ready");
 }
 
-function deliver(current: Map<Listener, () => void> | undefined, kind: "ready" | Kind, block?: string) {
+function deliver(
+  current: Map<Listener, () => void> | undefined,
+  kind: "ready" | Kind,
+  detail?: { block?: string; data?: unknown },
+) {
   for (const listener of current?.keys() ?? []) {
-    if (block === undefined) listener(kind);
-    else listener(kind, block);
+    if (detail === undefined) listener(kind);
+    else listener(kind, detail);
   }
 }
+
+function decode(message: string) {
+  let json: unknown;
+  try {
+    json = JSON.parse(message);
+  } catch {
+    return;
+  }
+  const event = safeParse(Message, json);
+  if (!event.success) return;
+  const { account, block, data } = event.output;
+  return {
+    account,
+    detail: { ...(block !== undefined && { block }), ...(data !== undefined && { data }) },
+  };
+}
+
+const Message = object({ account: Address, block: optional(pipe(string(), digits())), data: optional(unknown()) });

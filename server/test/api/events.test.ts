@@ -87,7 +87,7 @@ describe("events api", () => {
     const stream = await open();
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
-    emit(redis, account, "proposal", 123n);
+    emit(redis, account, "proposal", { block: 123n });
 
     await expect(stream.next()).resolves.toBe("event: proposal\ndata: 123\n\n");
     await stream.close();
@@ -97,9 +97,32 @@ describe("events api", () => {
     const stream = await open();
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
 
-    await redis.publish("proposal", `${account}:invalid`);
+    await redis.publish("proposal", JSON.stringify({ account, block: "invalid" }));
+    emit(redis, account, "proposal", { block: 7n });
 
-    await expect(stream.next()).resolves.toBe("event: proposal\ndata: \n\n");
+    await expect(stream.next()).resolves.toBe("event: proposal\ndata: 7\n\n");
+    await stream.close();
+  });
+
+  it("sends the data of pay events", async () => {
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+    const pay = { userOpHash: padHex("0xab", { size: 32 }), id: "synthetic", status: "COMPLETED" } as const;
+
+    emit(redis, account, "pay", { data: pay });
+
+    await expect(stream.next()).resolves.toBe(`event: pay\ndata: ${JSON.stringify({ data: pay })}\n\n`);
+    await stream.close();
+  });
+
+  it("sends the block of an event with its data", async () => {
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+    const pay = { userOpHash: padHex("0xcd", { size: 32 }), status: "REFUNDING" } as const;
+
+    emit(redis, account, "pay", { block: 42n, data: pay });
+
+    await expect(stream.next()).resolves.toBe(`event: pay\ndata: ${JSON.stringify({ block: "42", data: pay })}\n\n`);
     await stream.close();
   });
 

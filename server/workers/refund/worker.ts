@@ -312,7 +312,7 @@ export default function worker({
               },
               onReceipt: ({ blockNumber, status, transactionHash }) => {
                 if (status === "reverted") return;
-                emit(bullmq, account, "card", blockNumber);
+                emit(bullmq, account, "card", { block: blockNumber });
                 return hook
                   .enqueue(
                     { account: job.data.account, receipt: { blockNumber: Number(blockNumber), transactionHash } },

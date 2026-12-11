@@ -69,7 +69,10 @@ beforeEach(() => {
   vi.doMock("../../utils/pax", () => ({ default: mocks.pax }));
   vi.doMock("../../utils/persona", () => ({ default: mocks.persona }));
   vi.doMock("../../utils/ramps/bridge", () => ({ default: mocks.bridge }));
-  vi.doMock("../../utils/ramps/manteca", () => ({ default: mocks.manteca }));
+  vi.doMock("../../utils/ramps/manteca", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    default: mocks.manteca,
+  }));
   vi.doMock("../../utils/sardine", () => ({ default: mocks.sardine }));
   vi.doMock("../../utils/secret", () => ({ default: mocks.secret }));
   vi.doMock("../../utils/segment", () => ({ default: mocks.segment }));
