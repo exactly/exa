@@ -4774,10 +4774,7 @@ describe.concurrent("authenticated", () => {
 
 describe("plugin 1.0.0", () => {
   const owner = createWalletClient({ chain, transport: http(), account: privateKeyToAccount(generatePrivateKey()) });
-  const factory = parse(
-    Address,
-    factories.versions.find((address) => address !== exaAccountFactoryAddress),
-  );
+  const factory = parse(Address, factories.legacy.at(-1));
   const account100 = deriveAddress(factory, { x: padHex(owner.account.address), y: zeroHash });
   let release: Address;
 

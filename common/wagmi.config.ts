@@ -203,6 +203,7 @@ export default defineConfig([
                           if (!address) throw new Error(`missing legacy ${name}`);
                           return getAddress(address);
                         }),
+                        factory("isolated"),
                       ]
                     : [
                         ...perChain(deploy.factory.legacy, at).map((address) => getAddress(address)),
