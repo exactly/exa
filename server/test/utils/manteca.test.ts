@@ -717,6 +717,31 @@ describe("manteca utils", () => {
       });
     });
 
+    it("reports a short balance without withdrawing when it can't retry", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "1" }, balances: { CRYPTO_ARG: { USDC: "1" } } }),
+        )
+        .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
+
+      await expect(
+        manteca.withdrawBalance("456", "USDC", address, {
+          amount: "2",
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+          retry: false,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+        level: "error",
+        contexts: { withdraw: { externalId: "return-synthetic123-CRYPTO_ARG", amount: "2", balance: "1" } },
+      });
+    });
+
     it("withdraws another asset from a typed group", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
@@ -2861,6 +2886,26 @@ describe("manteca utils", () => {
         address: collect,
       });
     }
+  });
+
+  describe("getOrder", () => {
+    it("reads an order by id", async () => {
+      const order = {
+        id: "6b1162bf5a21fdb97b14a4ad",
+        userNumberId: "100117213",
+        legalEntity: "CRYPTO_ARG",
+        status: "COMPLETED",
+        side: "SELL",
+        asset: "USDC",
+        assetAmount: "2.00000000",
+        filledAmount: "2.00000000",
+      };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(order));
+
+      await expect(manteca.getOrder(order.id)).resolves.toStrictEqual(order);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/orders/${order.id}`);
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
   });
 
   describe("getRampSynthetic", () => {

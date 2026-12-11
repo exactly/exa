@@ -1883,13 +1883,13 @@ describe("manteca hook", () => {
 
     it("identifies the user of an offramp before capturing its update", async () => {
       const { getRampSynthetic } = spies();
-      vi.mocked(captureEvent).mockReturnValueOnce("info");
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("deposit");
 
       const response = await postSynthetic({ status: "COMPLETED", userExternalId });
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+      expect(vi.mocked(setUser).mock.calls).toStrictEqual([[{ id: account }], [{ id: account }]]);
       expect(setUser).toHaveBeenCalledBefore(vi.mocked(captureEvent));
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
         [
@@ -1899,8 +1899,15 @@ describe("manteca hook", () => {
             contexts: { details: { ...details, status: "COMPLETED" } },
           },
         ],
+        [
+          {
+            message: "MantecaOfframpDepositUnexpected",
+            level: "error",
+            contexts: { details: { ...details, status: "COMPLETED" } },
+          },
+        ],
       ]);
-      expect(getRampSynthetic).not.toHaveBeenCalled();
+      expect(getRampSynthetic).toHaveBeenCalledExactlyOnceWith(details.id);
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -1918,7 +1925,7 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["a completed offramp", { status: "COMPLETED" }],
+      ["a completed synthetic without the prefix", { status: "COMPLETED", externalId: "ramp-123" }],
       ["a cancelled synthetic without the prefix", { externalId: "ramp-123" }],
       ["a cancelled synthetic without external id", { externalId: undefined }],
     ])("doesn't read %s", async (_, data) => {
@@ -1934,6 +1941,249 @@ describe("manteca hook", () => {
         expect.objectContaining({ message: "MantecaSyntheticStatusUpdate", level: "info" }),
       );
       expect(captureException).not.toHaveBeenCalled();
+    });
+
+    describe("when it completes", () => {
+      const stages = {
+        "1": { ...offrampSynthetic.stages["1"], detectedAmount: "2.00000000" },
+        "2": { ...offrampSynthetic.stages["2"], orderId: "order123" },
+        "3": offrampSynthetic.stages["3"],
+      };
+      const completed = { ...details, status: "COMPLETED" };
+      beforeEach(() => {
+        vi.mocked(captureEvent).mockReturnValue("event");
+      });
+      const order = {
+        id: "order123",
+        userNumberId: "100117212",
+        legalEntity: "CRYPTO_ARG",
+        status: "COMPLETED" as const,
+        side: "SELL" as const,
+        asset: "USDC",
+        assetAmount: "2.00000000",
+        filledAmount: "2.00000000",
+      };
+
+      it.each([
+        ["a partial sale", { filledAmount: "1.50000000" }, "0.5", "1.5"],
+        ["a reverted sale", { status: "CANCELLED" as const, filledAmount: "0" }, "2", "0"],
+        ["a partially filled cancel", { status: "CANCELLED" as const, filledAmount: "0.50000000" }, "1.5", "0.5"],
+      ])("returns the usdc left after %s", async (_, sale, amount, sold) => {
+        const { getDeposit, withdrawBalance } = spies({ stages });
+        const getOrder = vi.spyOn(manteca, "getOrder").mockResolvedValue({ ...order, ...sale });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(getOrder).toHaveBeenCalledExactlyOnceWith("order123");
+        expect(getDeposit).toHaveBeenCalledExactlyOnceWith("6b116e825a21fdb97b14badf");
+        expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+          amount,
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+          retry: false,
+        });
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpLeftover",
+              level: "info",
+              contexts: { details: completed, leftover: { deposited: "2", sold } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns the whole deposit with an order outside an entity from the deposit's entity", async () => {
+        const { withdrawBalance } = spies({ stages });
+        const getOrder = vi
+          .spyOn(manteca, "getOrder")
+          .mockResolvedValue({ ...order, status: "CANCELLED", filledAmount: "0", legalEntity: null });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(getOrder).toHaveBeenCalledExactlyOnceWith(order.id);
+        expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+          amount: "2",
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+          retry: false,
+        });
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpLeftover",
+              level: "info",
+              contexts: { details: completed, leftover: { deposited: "2", sold: "0" } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns nothing when the whole deposit sold", async () => {
+        const { withdrawBalance } = spies({ stages });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue(order);
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          contexts: { details: completed },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["an order stage without its order", { ...stages, "2": offrampSynthetic.stages["2"] }],
+        ["no order stage", { "1": stages["1"], "3": stages["3"] }],
+      ])("returns nothing for %s", async (_, ordered) => {
+        const { withdrawBalance } = spies({ stages: ordered });
+        const getOrder = vi.spyOn(manteca, "getOrder");
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(getOrder).not.toHaveBeenCalled();
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpOrderUnexpected",
+              level: "error",
+              contexts: { details: completed, orders: { orders: [] } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a deposit without its amount", { ...stages, "4": offrampSynthetic.stages["1"] }],
+        ["no deposit", { "2": stages["2"], "3": stages["3"] }],
+      ])("returns nothing for %s", async (_, deposits) => {
+        const { withdrawBalance } = spies({ stages: deposits });
+        const getOrder = vi.spyOn(manteca, "getOrder");
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(getOrder).not.toHaveBeenCalled();
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [{ message: "MantecaOfframpDepositUnexpected", level: "error", contexts: { details: completed } }],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns the usdc left after orders without an entity in either form", async () => {
+        const { withdrawBalance } = spies({ stages: { ...stages, "4": { ...stages["2"], orderId: "order456" } } });
+        vi.spyOn(manteca, "getOrder")
+          .mockResolvedValueOnce({ ...order, legalEntity: null, filledAmount: "1" })
+          .mockResolvedValueOnce({ ...order, id: "order456", legalEntity: undefined, filledAmount: "0.5" });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+          amount: "0.5",
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+          retry: false,
+        });
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpLeftover",
+              level: "info",
+              contexts: { details: completed, leftover: { deposited: "2", sold: "1.5" } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns nothing for orders in more than one legal entity", async () => {
+        const { withdrawBalance } = spies({ stages: { ...stages, "4": { ...stages["2"], orderId: "order456" } } });
+        const other = { ...order, id: "order456", legalEntity: "CRYPTO_GLOBAL", filledAmount: "0" };
+        vi.spyOn(manteca, "getOrder")
+          .mockResolvedValueOnce({ ...order, filledAmount: "1" })
+          .mockResolvedValueOnce(other);
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpOrderUnexpected",
+              level: "error",
+              contexts: { details: completed, orders: { orders: [{ ...order, filledAmount: "1" }, other] } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails the delivery when the order lookup fails", async () => {
+        const { withdrawBalance } = spies({ stages });
+        vi.spyOn(manteca, "getOrder").mockRejectedValue(new Error("manteca down"));
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(500);
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+        ]);
+      });
+
+      it.each([
+        ["of another user", { userNumberId: "999" }],
+        ["that buys", { side: "BUY" as const }],
+        ["of another asset", { asset: "USDT" }],
+        ["that sold more than the deposit", { filledAmount: "2.50000000" }],
+        ["with a negative fill", { filledAmount: "-1" }],
+        ["still pending", { status: "PENDING" as const, filledAmount: "0" }],
+      ])("returns nothing for an order %s", async (_, sale) => {
+        const { withdrawBalance } = spies({ stages });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue({ ...order, ...sale });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpOrderUnexpected",
+              level: "error",
+              contexts: { details: completed, orders: { orders: [{ ...order, ...sale }] } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
     });
 
     it("doesn't return a synthetic that expired without a refund", async () => {
@@ -2398,7 +2648,33 @@ describe("manteca hook", () => {
 
     it.each([
       ["a running synthetic", () => synthetic({ status: "ACTIVE" }), expectUnbundled],
-      ["an offramp synthetic", () => synthetic({ externalId: `offramp-${id}` }), expectSilence],
+      [
+        "an offramp synthetic",
+        () => {
+          vi.spyOn(manteca, "getRampSynthetic").mockResolvedValue({
+            id: "synthetic",
+            userExternalId: payer.slice(2),
+            userNumberId: "100117212",
+            stages: {
+              "1": { ...offrampSynthetic.stages["1"], detectedAmount: "1.00000000" },
+              "2": { ...offrampSynthetic.stages["2"], orderId: "order123" },
+              "3": offrampSynthetic.stages["3"],
+            },
+          });
+          vi.spyOn(manteca, "getOrder").mockResolvedValue({
+            id: "order123",
+            userNumberId: "100117212",
+            legalEntity: "CRYPTO_ARG",
+            status: "COMPLETED",
+            side: "SELL",
+            asset: "USDC",
+            assetAmount: "1.00000000",
+            filledAmount: "1.00000000",
+          });
+          return synthetic({ externalId: `offramp-${id}` });
+        },
+        expectSilence,
+      ],
       ["a synthetic without an external id", () => synthetic({ externalId: undefined }), expectSilence],
       ["a pending refund", () => withdraw({ status: "PENDING" }), expectSilence],
       ["a manual refund", () => withdraw({ externalId: `refund-${id}-manual` }), expectSilence],

@@ -79,6 +79,7 @@ export default function manteca(key: string, url: string) {
     getLimits,
     getMinimum,
     getOfframp,
+    getOrder,
     getPayCountries,
     getPaymentLock,
     getProvider,
@@ -415,6 +416,9 @@ export default function manteca(key: string, url: string) {
       });
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
+  }
+  async function getOrder(orderAnyId: string) {
+    return await request(PublicOrder, `/crypto/v2/orders/${orderAnyId}`, {}, undefined, "GET", 10_000);
   }
   async function getRampSynthetic(id: string) {
     return await request(RampSyntheticResponse, `/crypto/v2/synthetics/${id}`, {}, undefined, "GET", 10_000);
@@ -854,12 +858,14 @@ export default function manteca(key: string, url: string) {
       externalId,
       legalEntity,
       network,
+      retry = true,
     }: {
       amount: string;
       cap?: boolean;
       externalId: string;
       legalEntity?: string;
       network?: (typeof networks)[number];
+      retry?: boolean;
     },
   ) {
     if (parseUnits(amount, 18) <= 0n) return;
@@ -872,9 +878,10 @@ export default function manteca(key: string, url: string) {
     if (short) {
       if (await getWithdraw(externalId)) return;
       captureException(new Error("manteca withdraw above balance"), {
-        level: "warning",
+        level: retry ? "warning" : "error",
         contexts: { withdraw: { externalId, amount, balance: assetBalance } },
       });
+      if (!retry) return;
       if (!cap || parseUnits(assetBalance, 18) * 100n < parseUnits(amount, 18) * 99n) {
         throw new Error("asset balance not found");
       }
@@ -1105,8 +1112,21 @@ export const RampSyntheticResponse = object({
       amountToRefund: nullish(string()),
       internalRefund: nullish(boolean()),
       depositIds: nullish(array(string())),
+      detectedAmount: nullish(string()),
+      orderId: nullish(string()),
     }),
   ),
+});
+
+export const PublicOrder = object({
+  id: string(),
+  userNumberId: string(),
+  legalEntity: nullish(string()),
+  status: picklist(orderStatuses),
+  side: picklist(["BUY", "SELL"]),
+  asset: string(),
+  assetAmount: string(),
+  filledAmount: string(),
 });
 
 export const DepositResponse = object({ network: nullish(string()) });
