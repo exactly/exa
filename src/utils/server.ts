@@ -1,6 +1,8 @@
 import { AppState, Platform } from "react-native";
 import { get as assert, create } from "react-native-passkeys";
 
+import { getCalendars } from "expo-localization";
+
 import { sdk } from "@farcaster/miniapp-sdk";
 import { SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
 import { getActiveSpan, startInactiveSpan, withActiveSpan } from "@sentry/react-native";
@@ -125,6 +127,8 @@ const api = hc<ExaAPI>(base, {
     const headers = new Headers(init?.headers);
     if (Platform.OS !== "web" && i18n.language) headers.set("Accept-Language", i18n.language);
     if (Platform.OS === "ios") headers.set("Client-Platform", Platform.OS);
+    const { timeZone } = getCalendars()[0];
+    if (timeZone) headers.set("time-zone", timeZone);
     if (await sdk.isInMiniApp()) {
       const { client } = await sdk.context;
       headers.set("Client-Fid", String(client.clientFid));
