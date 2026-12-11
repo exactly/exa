@@ -9,7 +9,6 @@ import {
   captureException,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   logger,
   setUser,
   spanToJSON,
@@ -491,18 +490,16 @@ describe("manteca hook", () => {
         });
         return [span, response.status] as const;
       });
-      await vi.waitFor(() =>
-        expect(ended.map((span) => spanToJSON(span).description)).toContain("synthetic completed"),
-      );
+      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).name)).toContain("synthetic completed"));
       off?.();
 
       expect(status).toBe(200);
-      const webhook = ended.find((span) => spanToJSON(span).description === "synthetic completed");
+      const webhook = ended.find((span) => spanToJSON(span).name === "synthetic completed");
       expect(webhook && spanToJSON(webhook)).toMatchObject({
         trace_id: traceId,
         parent_span_id: traceId.slice(16),
-        op: "pay.hook",
-        data: expect.objectContaining({
+        attributes: expect.objectContaining({
+          "sentry.op": "pay.hook",
           "pay.code": code,
           "pay.userOpHash": reference,
           "http.response.status_code": 200,
@@ -706,25 +703,21 @@ describe("manteca hook", () => {
         });
         return [span, response.status] as const;
       });
-      const answered = ended.map((span) => spanToJSON(span).description);
+      const answered = ended.map((span) => spanToJSON(span).name);
       const now = Date.now();
       const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5000);
       read.resolve(true);
-      await vi.waitFor(() =>
-        expect(ended.map((span) => spanToJSON(span).description)).toContain("refund withdraw executed"),
-      );
+      await vi.waitFor(() => expect(ended.map((span) => spanToJSON(span).name)).toContain("refund withdraw executed"));
       clock.mockRestore();
       off?.();
 
       expect(status).toBe(200);
       expect(answered).not.toContain("refund withdraw executed");
-      const webhook = ended
-        .map((span) => spanToJSON(span))
-        .find(({ description }) => description === "refund withdraw executed");
+      const webhook = ended.map((span) => spanToJSON(span)).find(({ name }) => name === "refund withdraw executed");
       expect(webhook).toMatchObject({
         trace_id: traceId,
         parent_span_id: traceId.slice(16),
-        op: "pay.hook",
+        attributes: expect.objectContaining({ "sentry.op": "pay.hook" }) as unknown,
         links: [
           {
             trace_id: request.spanContext().traceId,
@@ -734,8 +727,8 @@ describe("manteca hook", () => {
           },
         ],
       });
-      expect(webhook?.timestamp).toBeLessThanOrEqual(now / 1000);
-      expect((webhook?.timestamp ?? Infinity) - (webhook?.start_timestamp ?? 0)).toBeLessThan(1);
+      expect(webhook?.end_timestamp).toBeLessThanOrEqual(now / 1000);
+      expect((webhook?.end_timestamp ?? Infinity) - (webhook?.start_timestamp ?? 0)).toBeLessThan(1);
       expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay hook", {
         "pay.code": code,
         "pay.userOpHash": reference,
@@ -766,7 +759,7 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" }));
       off?.();
-      expect(ended.map((span) => spanToJSON(span).description)).toContain("refund withdraw executed");
+      expect(ended.map((span) => spanToJSON(span).name)).toContain("refund withdraw executed");
       await vi.waitFor(() =>
         expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
       );
@@ -793,7 +786,8 @@ describe("manteca hook", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
-      expect(ended.map((span) => spanToJSON(span).description)).toContain("refund");
+
+      expect(ended.map((span) => spanToJSON(span).name)).toContain("refund");
       await vi.waitFor(() =>
         expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDING" }),
       );
@@ -813,7 +807,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("refund withdraw executed");
+      expect(ended.map((span) => spanToJSON(span).name)).not.toContain("refund withdraw executed");
       expect(logger.info).not.toHaveBeenCalledWith("pay hook", expect.anything());
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("redis down"), { level: "warning" });
     });
@@ -830,7 +824,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(ended.map((span) => spanToJSON(span).description)).not.toContain("refund withdraw executed");
+      expect(ended.map((span) => spanToJSON(span).name)).not.toContain("refund withdraw executed");
       expect(logger.info).not.toHaveBeenCalledWith("pay hook", expect.anything());
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -861,7 +855,7 @@ describe("manteca hook", () => {
         "pay.userOpHash": reference,
         "pay.hook": "refund",
       });
-      const webhook = ended.find((span) => spanToJSON(span).description === "refund");
+      const webhook = ended.find((span) => spanToJSON(span).name === "refund");
       expect(webhook && spanToJSON(webhook).trace_id).toBe(traceId);
       expect(spanToJSON(request).links).toStrictEqual([
         {
@@ -4410,9 +4404,11 @@ describe("manteca hook", () => {
           }),
         }),
       );
-      expect(spans.filter(({ op }) => op?.startsWith("manteca.")).map(({ op }) => op)).toStrictEqual([
-        `manteca.synthetic.${name}`,
-      ]);
+      expect(
+        spans
+          .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))
+          .map(({ attributes }) => attributes["sentry.op"]),
+      ).toStrictEqual([`manteca.synthetic.${name}`]);
       expect(vi.mocked(captureException).mock.calls).toStrictEqual(reports);
     });
   });
@@ -4840,7 +4836,9 @@ describe("manteca hook", () => {
       await deliver(payload);
 
       expect(
-        spans.filter(({ op }) => op?.startsWith("manteca.")).map(({ data, op }) => ({ op, id: data["ramp.id"] })),
+        spans
+          .map(({ attributes }) => ({ op: attributes["sentry.op"], id: attributes["ramp.id"] }))
+          .filter(({ op }) => String(op).startsWith("manteca.")),
       ).toStrictEqual([{ op: `manteca.transfer.${status}`, id: `transfer-${deposit.id}` }]);
     });
 
@@ -5970,13 +5968,13 @@ describe("manteca hook", () => {
       expect(response.status).toBe(500);
       expect(
         spans
-          .filter(({ op }) => op?.startsWith("manteca."))
-          .map(({ data, description, op, status, trace_id: trace }) => ({
-            description,
-            op,
-            status,
+          .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))
+          .map(({ attributes, name, status, trace_id: trace }) => ({
+            description: name,
+            op: attributes["sentry.op"],
+            status: attributes["sentry.status.message"] ?? status,
             trace,
-            ramp: data["ramp.id"],
+            ramp: attributes["ramp.id"],
           })),
       ).toStrictEqual([
         {
@@ -6637,8 +6635,7 @@ describe("manteca hook", () => {
       ["bank transfer", "BANK_TRANSFER"],
       ["pix", "PIX"],
       ["bre-b", "BREB"],
-    ])("keeps the body of a %s withdrawal that fails validation out of sentry", async (_, network) => {
-      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
+    ])("keeps the destination of a %s withdrawal that fails validation out of its capture", async (_, network) => {
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
         data: { id: "withdraw123", externalId: null, network, destination: account },
@@ -6650,7 +6647,6 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "bad manteca" });
-      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad manteca"), {
         fingerprint: ["{{ default }}", "bad manteca"],
         contexts: { validation: { issues: expect.any(Array) as unknown[] } },
@@ -6660,7 +6656,6 @@ describe("manteca hook", () => {
     });
 
     it("alerts a cancelled onchain offramp withdrawal without sweeping", async () => {
-      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
       const payload = {
@@ -6696,7 +6691,6 @@ describe("manteca hook", () => {
           },
         },
       });
-      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -6776,7 +6770,6 @@ describe("manteca hook", () => {
         { ...fiatWithdraw, asset: "COP", destination: "@perez2025", legalEntity: "CRYPTO_GLOBAL", network: "BREB" },
       ],
     ])("alerts %s without sweeping", async (_, withdraw) => {
-      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
       const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...withdraw, userExternalId } };
@@ -6802,7 +6795,6 @@ describe("manteca hook", () => {
           },
         },
       });
-      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -8361,15 +8353,15 @@ describe("manteca hook", () => {
       expect(responses.map(({ status }) => status)).toStrictEqual([200, 200, 200, 200]);
       expect(
         spans
-          .filter(({ op }) => op?.startsWith("manteca."))
-          .map(({ data, description, op, status, trace_id: trace }) => ({
-            description,
-            op,
-            status,
+          .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))
+          .map(({ attributes, name, status, trace_id: trace }) => ({
+            description: name,
+            op: attributes["sentry.op"],
+            status: attributes["sentry.status.message"] ?? status,
             trace,
-            ramp: data["ramp.id"],
+            ramp: attributes["ramp.id"],
           }))
-          .toSorted((a, b) => (a.op ?? "").localeCompare(b.op ?? "")),
+          .toSorted((a, b) => String(a.op).localeCompare(String(b.op))),
       ).toStrictEqual(
         [
           ["order.completed", "offramp-123"],
@@ -8413,13 +8405,13 @@ describe("manteca hook", () => {
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       expect(
         spans
-          .filter(({ op }) => op?.startsWith("manteca."))
-          .map(({ data, description, op, status, trace_id: trace }) => ({
-            description,
-            op,
-            status,
+          .filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))
+          .map(({ attributes, name, status, trace_id: trace }) => ({
+            description: name,
+            op: attributes["sentry.op"],
+            status: attributes["sentry.status.message"] ?? status,
             trace,
-            ramp: data["ramp.id"],
+            ramp: attributes["ramp.id"],
           })),
       ).toStrictEqual([
         {
@@ -8448,7 +8440,9 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(spans.filter(({ op }) => op?.startsWith("manteca."))).toStrictEqual([]);
+      expect(spans.filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))).toStrictEqual(
+        [],
+      );
     });
 
     it("skips the ramp trace without a sentry client", async () => {
@@ -8468,7 +8462,9 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(spans.filter(({ op }) => op?.startsWith("manteca."))).toStrictEqual([]);
+      expect(spans.filter(({ attributes }) => String(attributes["sentry.op"]).startsWith("manteca."))).toStrictEqual(
+        [],
+      );
     });
   });
 });

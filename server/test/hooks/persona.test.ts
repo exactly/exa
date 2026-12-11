@@ -5,11 +5,12 @@ import * as sardine from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
+import { SENTRY_OP } from "@sentry/conventions/attributes";
 import {
   captureException,
   captureMessage,
   getActiveSpan,
-  SEMANTIC_ATTRIBUTE_SENTRY_OP,
+  getClient,
   setUser,
   spanToJSON,
   startSpan,
@@ -19,7 +20,7 @@ import { testClient } from "hono/testing";
 import { v5 } from "uuid";
 import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
@@ -274,8 +275,11 @@ describe("with reference", () => {
   });
 
   it("traces the status of an inquiry", async () => {
-    const { data, status } = await startSpan({ name: "hook" }, async (span) => {
-      const response = await appClient.index.$post({
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const response = await startSpan({ name: "hook" }, () =>
+      appClient.index.$post({
         header: { "persona-signature": "t=1,v1=sha256" },
         json: {
           data: {
@@ -287,11 +291,13 @@ describe("with reference", () => {
             },
           },
         } as never,
-      });
-      return { data: spanToJSON(span).data, status: response.status };
-    });
+      }),
+    );
+    const data = spans.find(
+      ({ attributes }) => attributes["sentry.origin"] === "auto.http.hono.internal_request",
+    )?.attributes;
 
-    expect(status).toBe(200);
+    expect(response.status).toBe(200);
     expect(data).toMatchObject({
       "exa.inquiryId": payPayload.data.attributes.payload.data.id,
       "persona.status": "declined",
@@ -558,7 +564,7 @@ describe("with reference", () => {
         level: "warning",
         contexts: { credential: { referenceId: businessId } },
       });
-      expect(setAttribute).toHaveBeenLastCalledWith(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.business");
+      expect(setAttribute).toHaveBeenLastCalledWith(SENTRY_OP, "persona.inquiry.business");
       expect(sardine.customer).not.toHaveBeenCalled();
       expect(allow.enqueue).not.toHaveBeenCalled();
       expect(panda.createUser).not.toHaveBeenCalled();
@@ -801,8 +807,11 @@ describe("persona hook", () => {
   ])("$name", async ({ times, expected }) => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-18T18:41:12.000Z"));
 
-    const { data, status } = await startSpan({ name: "hook" }, async (span) => {
-      const response = await appClient.index.$post({
+    const spans: ReturnType<typeof spanToJSON>[] = [];
+    const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+    onTestFinished(() => off?.());
+    const response = await startSpan({ name: "hook" }, () =>
+      appClient.index.$post({
         header: { "persona-signature": "t=1,v1=sha256" },
         json: {
           data: {
@@ -819,17 +828,19 @@ describe("persona hook", () => {
             },
           },
         },
-      });
-      return { data: spanToJSON(span).data, status: response.status };
-    });
+      }),
+    );
+    const data = spans.find(
+      ({ attributes }) => attributes["sentry.origin"] === "auto.http.hono.internal_request",
+    )?.attributes;
 
-    expect(status).toBe(200);
+    expect(response.status).toBe(200);
     expect(panda.createUser).toHaveBeenCalledOnce();
-    expect(data["exa.inquiryId"]).toBe("inq_123");
+    expect(data?.["exa.inquiryId"]).toBe("inq_123");
     expect({
-      inquiry: data["persona.inquiry.seconds"],
-      review: data["persona.review.seconds"],
-      hook: data["persona.hook.seconds"],
+      inquiry: data?.["persona.inquiry.seconds"],
+      review: data?.["persona.review.seconds"],
+      hook: data?.["persona.hook.seconds"],
     }).toStrictEqual(expected);
   });
 
