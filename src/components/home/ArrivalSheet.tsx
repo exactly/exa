@@ -136,7 +136,7 @@ export default function ArrivalSheet({ focused }: { focused: boolean }) {
     setArrival(undefined);
   }
   return (
-    <ModalSheet open onClose={close} disableDrag>
+    <ModalSheet open onClose={close} disableDrag queued>
       <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
         <View borderRadius="r5" borderWidth={4} borderColor="backgroundSoft" overflow="hidden">
           <Conversion

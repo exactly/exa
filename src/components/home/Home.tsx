@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { View as RNView } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 import { ScrollView, YStack } from "tamagui";
@@ -85,7 +85,6 @@ const HEALTH_FACTOR_THRESHOLD = (WAD * 11n) / 10n;
 export default function Home() {
   const business = useIsBusiness();
   const router = useRouter();
-  const { maturity: paying } = useLocalSearchParams();
   const { t } = useTranslation();
   const [creditLimitSheetOpen, setCreditLimitSheetOpen] = useState(false);
   const [installmentsSheetOpen, setInstallmentsSheetOpen] = useState(false);
@@ -180,22 +179,7 @@ export default function Home() {
     queryKey: ["settings", "local-currency", abroad],
     enabled: !!abroad,
   });
-  const localCurrencyOpen =
-    !!abroad &&
-    localCurrencySeen === false &&
-    focused &&
-    !spotlightVisible &&
-    !promoSheetOpen &&
-    !creditLimitSheetOpen &&
-    !installmentsSheetOpen &&
-    !payModeSheetOpen &&
-    !spendingLimitSheetOpen &&
-    !cardDetailsOpen &&
-    !visaSignatureModalOpen &&
-    !manualRepaymentSheetOpen &&
-    !unavailableShown &&
-    !rolloverIntro &&
-    !paying;
+  const localCurrencyOpen = !!abroad && localCurrencySeen === false && focused && !spotlightVisible && !promoSheetOpen;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
@@ -475,9 +459,7 @@ export default function Home() {
             onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
             onActionPress={openInstallments}
           />
-          <ArrivalSheet
-            focused={focused && !spotlightVisible && !promoSheetOpen && !creditLimitSheetOpen && !localCurrencyOpen}
-          />
+          <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !localCurrencyOpen} />
           <CreditLimitSheet
             open={creditLimitSheetOpen}
             onClose={() => {

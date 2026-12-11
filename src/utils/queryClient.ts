@@ -156,6 +156,7 @@ const dehydrateOptions = {
       "ens",
       "prices",
       "send",
+      "sheets",
       "subdivisions",
       "update",
       "zxing",
@@ -198,6 +199,7 @@ queryClient.setQueryDefaults(["credential"], {
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });
+queryClient.setQueryDefaults(["sheets"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["update"], { gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["readContract"], {
   queryFn: () => {

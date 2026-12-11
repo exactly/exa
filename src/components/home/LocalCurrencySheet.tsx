@@ -15,7 +15,7 @@ import View from "../shared/View";
 export default function LocalCurrencySheet({ open, onClose }: { onClose: () => void; open: boolean }) {
   const { t } = useTranslation();
   return (
-    <ModalSheet open={open} onClose={onClose}>
+    <ModalSheet open={open} onClose={onClose} queued>
       <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
         <View padded gap="s4">
           <IconButton

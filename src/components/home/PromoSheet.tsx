@@ -40,7 +40,7 @@ export default function PromoSheet({
   } = useTranslation();
   const { promoEnd, refund } = getPromoMonths(language);
   return (
-    <ModalSheet open={open} onClose={onClose} disableDrag>
+    <ModalSheet open={open} onClose={onClose} disableDrag queued>
       <SafeView paddingTop="s0" borderTopLeftRadius="r4" borderTopRightRadius="r4" backgroundColor="backgroundSoft">
         <YStack>
           <View
