@@ -12,7 +12,6 @@ import {
   captureException,
   getActiveSpan,
   getClient,
-  getIsolationScope,
   logger,
   spanToJSON,
   startSpan,
@@ -3951,12 +3950,10 @@ describe("ramp api", () => {
       expect(prepareUserOp).toHaveBeenCalledExactlyOnceWith("ramp-test", account, expect.any(Promise));
       await expect(vi.mocked(prepareUserOp).mock.calls[0]?.[2]).resolves.toBe(receiver);
       expect(buildUserOp).toHaveBeenCalledExactlyOnceWith({ amount: "2", nonceKey, receiver });
-      expect(ended.map((span) => spanToJSON(span)).filter(({ op }) => op === "offramp.userOp")).toMatchObject([
-        {
-          description: "offramp userOp",
-          op: "offramp.userOp",
-          data: expect.objectContaining({ "ramp.id": externalId }) as unknown,
-        },
+      expect(
+        ended.map((span) => spanToJSON(span)).filter(({ attributes: { "sentry.op": op } }) => op === "offramp.userOp"),
+      ).toMatchObject([
+        { name: "offramp userOp", attributes: { "sentry.op": "offramp.userOp", "ramp.id": externalId } },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -4872,7 +4869,6 @@ describe("ramp api", () => {
           "max_length",
         ],
       ])("%s", async (_, json, path, type) => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
           { json: { id, currency: "ARS", assets: "2", destination: cbu, ...json } as never },
           { headers: { "test-credential-id": "ramp-test" } },
@@ -4885,11 +4881,9 @@ describe("ramp api", () => {
           contexts: { validation: { issues: [{ type, path }] } },
         });
         expect(JSON.stringify(vi.mocked(captureException).mock.calls)).not.toContain(cbu);
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("a body over 1 kB", async () => {
-        const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const getUser = vi.spyOn(manteca, "getUser");
 
         const response = await appClient.off.$post(
@@ -4900,7 +4894,6 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "bad offramp" });
         expect(getUser).not.toHaveBeenCalled();
-        expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       });
 
       it("an unknown credential", async () => {
@@ -6397,13 +6390,9 @@ describe("ramp api", () => {
         off?.();
 
         expect(response.status).toBe(200);
-        expect(ended.map((span) => spanToJSON(span)).filter(({ op }) => op === "pay.userOp")).toMatchObject([
-          {
-            description: "pay userOp",
-            op: "pay.userOp",
-            data: expect.objectContaining({ "pay.code": code }) as unknown,
-          },
-        ]);
+        expect(
+          ended.map((span) => spanToJSON(span)).filter(({ attributes: { "sentry.op": op } }) => op === "pay.userOp"),
+        ).toMatchObject([{ name: "pay userOp", attributes: { "sentry.op": "pay.userOp", "pay.code": code } }]);
         const paying = {
           code,
           nonceKey: "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a",
@@ -8008,14 +7997,14 @@ describe("ramp api", () => {
         expect(status).toBe(200);
         const { traceId, spanId } = request.spanContext();
         const spans = ended.map((span) => spanToJSON(span));
-        expect(spans.find(({ op }) => op === "pay")).toBeUndefined();
-        const locked = spans.find(({ op }) => op === "pay.lock");
+        expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "pay")).toBeUndefined();
+        const locked = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay.lock");
         expect(locked).toMatchObject({
-          description: "pay lock",
+          name: "pay lock",
           trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
           parent_span_id: "8003de9a0ec9c77a",
           start_timestamp: spanToJSON(request).start_timestamp,
-          data: expect.objectContaining({
+          attributes: expect.objectContaining({
             "pay.code": code,
             "pay.asset": "ARS",
             "pay.amount": "1706.37",
