@@ -1073,6 +1073,43 @@ describe("updateCardLimit", () => {
   });
 });
 
+describe("updateTaxId", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("patches the tax id of the persona account", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ data: { id: "acct_123", attributes: { fields: { tin: { value: "20123456786" } } } } }),
+      );
+
+    await persona.updateTaxId("acct_123", "20123456786");
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(fetchSpy.mock.calls[0]?.[0]).toContain("/accounts/acct_123");
+    expect(fetchSpy.mock.calls[0]?.[1]).toMatchObject({
+      method: "PATCH",
+      body: JSON.stringify({ data: { attributes: { fields: { tin: "20123456786" } } } }),
+    });
+  });
+});
+
+describe("updateTaxId without the field", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("fails when persona doesn't store the tax id", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ data: { id: "acct_123", attributes: { fields: { tin: { value: null } } } } }),
+    );
+
+    await expect(persona.updateTaxId("acct_123", "20123456786")).rejects.toThrow("tax id not stored");
+  });
+});
+
 describe("getUnknownAccount", () => {
   let fetchSpy: MockInstance<typeof fetch>;
   beforeEach(() => {

@@ -57,6 +57,7 @@ import {
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
@@ -79,8 +80,12 @@ import {
   payCountry,
   payCurrencies,
   payDocument,
+  payerDocuments,
+  payStep,
   syntheticStatuses,
+  taxCountries,
   userStatuses,
+  withLicenses,
 } from "../utils/ramps/manteca";
 import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
@@ -118,7 +123,7 @@ export default function route({
   sardine: ReturnType<typeof createSardine>;
 }) {
   function getBasicAccount(credentialId: string) {
-    return persona.getAccount(credentialId, "basic").catch((error: unknown) => {
+    return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
       if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
         return;
       }
@@ -811,7 +816,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
       describeRoute({
         summary: "Get pay availability",
         description: `
-Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them.
+Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them. When it isn't, but pay is live there and the user can get a document that pays there, \`step\` says what to add: \`cuit\` for an Argentine tax id through \`POST /ramp/pay/tax\`, or \`document\` for a national id or a passport through \`POST /ramp/pay/document\`. A user with only Brazilian documents in Brazil gets no step.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -841,23 +846,196 @@ Whether the authenticated user can pay where the device is, and the currencies t
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) {
-          return c.json({ available: false, currencies: [] } satisfies InferOutput<typeof PayAvailability>, 200);
+          return c.json(availability([], []), 200);
         }
         const [live, account] = await reads;
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
-        const countries = live.value;
-        const personaAccount = account.value;
-        const documents = personaAccount?.attributes.fields.documents.value ?? [];
-        const payable = currenciesOf(countries).filter((currency) => !!payDocument(documents, payCountry(currency)));
-        const country = c.req.valid("header")?.["time-zone"];
         return c.json(
-          {
-            available: payable.some((currency) => payCountry(currency) === country),
-            currencies: payable,
-          } satisfies InferOutput<typeof PayAvailability>,
+          availability(
+            live.value,
+            await payDocuments(persona, live.value, account.value),
+            account.value,
+            c.req.valid("header")?.["time-zone"],
+          ),
           200,
         );
+      },
+    )
+    .post(
+      "/pay/tax",
+      auth,
+      describeRoute({
+        summary: "Add pay tax id",
+        description: `
+Add the tax id \`tin\` of the authenticated user, an Argentine CUIT or CUIL, as the user's pay sender, when pay availability returns \`cuit\` as \`step\`, or it returns \`400\` with \`not needed\`. The tax id must belong to an Argentine national id or driver license of the user, or it returns \`400\` with \`bad tax id\`. A user that already has another tax id gets \`400\` with \`tax id exists\`, and the tax id stays as it was. Send the IANA time zone of the device in the \`time-zone\` header. Returns the pay availability with the tax id.
+        `,
+        tags: ["Pay"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Pay availability",
+            content: { "application/json": { schema: resolver(PayAvailability) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad tax id",
+                      "no credential",
+                      "no persona account",
+                      "not needed",
+                      "not supported",
+                      "tax id exists",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator(
+        "json",
+        object({
+          tin: pipe(
+            string(),
+            transform((tin) => tin.replaceAll(/\D/g, "")),
+          ),
+        }),
+        validatorHook({ code: "bad tax id" }),
+      ),
+      vValidator("header", PayHeaders, validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const { tin } = c.req.valid("json");
+        const reads = Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        setUser({ id: parse(Address, credential.account) });
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const [live, account] = await reads;
+        if (live.status === "rejected") throw live.reason;
+        if (account.status === "rejected") throw account.reason;
+        const personaAccount = account.value;
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
+        const zone = c.req.valid("header")?.["time-zone"];
+        const existing = personaAccount.attributes.fields.tin?.value?.replaceAll(/\D/g, "");
+        if (existing && existing !== tin) return c.json({ code: "tax id exists" }, 400);
+        const documents = await payDocuments(persona, live.value, personaAccount);
+        if (existing) return c.json(availability(live.value, documents, personaAccount, zone), 200);
+        const current = availability(live.value, documents, personaAccount, zone);
+        if (current.step !== "cuit") return c.json({ code: "not needed" }, 400);
+        const withTin = {
+          ...personaAccount,
+          attributes: {
+            ...personaAccount.attributes,
+            fields: { ...personaAccount.attributes.fields, tin: { value: tin } },
+          },
+        };
+        if (
+          !taxCountries(tin).includes("AR") ||
+          !payerDocuments(withTin).some(
+            ({ value }) => value.id_class.value === "tin" && value.id_issuing_country.value === "AR",
+          )
+        ) {
+          return c.json({ code: "bad tax id" }, 400);
+        }
+        const added = availability(
+          live.value,
+          [...documents, ...payerDocuments(withTin).filter(({ value }) => value.id_class.value === "tin")],
+          withTin,
+          zone,
+        );
+        await persona.updateTaxId(personaAccount.id, tin);
+        return c.json(added, 200);
+      },
+    )
+    .post(
+      "/pay/document",
+      auth,
+      describeRoute({
+        summary: "Add pay document",
+        description: `
+Start or resume the persona inquiry where the authenticated user adds a national id or a passport, when pay availability returns \`document\` as \`step\`, or it returns \`400\` with \`not needed\`. Send the IANA time zone of the device in the \`time-zone\` header. Returns the inquiry to complete in \`inquiryId\` and \`sessionToken\`, or \`pending\` while the last one is in review or its document is still being added. When the user can't retry, it returns \`400\` with \`failed\`.
+        `,
+        tags: ["Pay"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Pay document inquiry",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({ code: literal("pending") }),
+                    object({ inquiryId: string(), sessionToken: string() }),
+                  ]),
+                ),
+              },
+            },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({ code: picklist(["failed", "no credential", "not needed", "not supported"]) }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("header", PayHeaders, validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const reads = Promise.allSettled([
+          manteca.getPayCountries(),
+          getBasicAccount(credentialId),
+          persona.getLatestInquiry(credentialId, PAY_TEMPLATE),
+        ]);
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        setUser({ id: parse(Address, credential.account) });
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const [live, account, latest] = await reads;
+        if (live.status === "rejected") throw live.reason;
+        if (account.status === "rejected") throw account.reason;
+        if (latest.status === "rejected") throw latest.reason;
+        const { step } = availability(
+          live.value,
+          await payDocuments(persona, live.value, account.value),
+          account.value,
+          c.req.valid("header")?.["time-zone"],
+        );
+        if (step !== "document") return c.json({ code: "not needed" }, 400);
+        const inquiry = latest.value;
+        if (
+          inquiry?.attributes.status === "completed" ||
+          inquiry?.attributes.status === "needs_review" ||
+          syncing(inquiry)
+        ) {
+          return c.json({ code: "pending" as const }, 200);
+        }
+        if (
+          inquiry?.attributes.status === "declined" ||
+          (inquiry?.attributes.status === "failed" && !(await canRetry(credentialId, PAY_TEMPLATE, persona)))
+        ) {
+          return c.json({ code: "failed" }, 400);
+        }
+        return c.json(await getOrCreateInquiry(credentialId, PAY_TEMPLATE, persona, inquiry), 200);
       },
     )
     .post(
@@ -866,7 +1044,7 @@ Whether the authenticated user can pay where the device is, and the currencies t
       describeRoute({
         summary: "Lock payment",
         description: `
-Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, but an Argentine document is a national id only in Argentina and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. When manteca rejects the sender for another reason, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
+Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, then the CPF of a Brazilian driver license, then the CUIT or CUIL of the user's Argentine national id or driver license, added as tax id, but an Argentine document pays in Argentina only as a national id or a tax id, and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`. When manteca blocks the sender, it returns \`400\` with \`no document\` too. When manteca rejects the sender for another reason, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`not supported currency\`.
 
@@ -969,7 +1147,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         if (account.status === "rejected") throw account.reason;
         const personaAccount = account.value;
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
-        const documents = personaAccount.attributes.fields.documents.value;
+        const documents = await withLicenses(persona, payerDocuments(personaAccount), [country]);
         const document = payDocument(documents, country);
         if (!document) return c.json({ code: "no document" }, 400);
         getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
@@ -1031,7 +1209,11 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
               value.id_issuing_country.value === document.legalIdNationality,
           );
           if (!payDocument(sent, country, currencyCountry)) {
-            const both = payDocument(documents, country, currencyCountry);
+            const both = payDocument(
+              await withLicenses(persona, documents, [country, currencyCountry]),
+              country,
+              currencyCountry,
+            );
             if (!both) return c.json({ code: "no document", asset }, 400);
             getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
             sender = both;
@@ -1510,7 +1692,38 @@ const PayHeaders = optional(
   }),
 );
 
-const PayAvailability = object({ available: boolean(), currencies: array(payCurrencies) });
+const PayAvailability = object({
+  available: boolean(),
+  currencies: array(payCurrencies),
+  step: optional(picklist(["cuit", "document"])),
+});
+
+function payDocuments(
+  persona: Pick<ReturnType<typeof createPersona>, "getDocument">,
+  countries: readonly string[],
+  account?: Parameters<typeof payerDocuments>[0],
+) {
+  return withLicenses(
+    persona,
+    payerDocuments(account),
+    ...currenciesOf(countries).map((currency) => [payCountry(currency)]),
+  );
+}
+
+function availability(
+  countries: readonly string[],
+  documents: Awaited<ReturnType<typeof payDocuments>>,
+  account?: Parameters<typeof payerDocuments>[0],
+  country?: string,
+): InferOutput<typeof PayAvailability> {
+  const payable = currenciesOf(countries).filter((currency) => !!payDocument(documents, payCountry(currency)));
+  if (payable.some((currency) => payCountry(currency) === country)) return { available: true, currencies: payable };
+  const step =
+    country && countries.includes(country) && account
+      ? payStep(documents, country, account.attributes.fields.tin?.value)
+      : undefined;
+  return { available: false, currencies: payable, ...(step && { step }) };
+}
 
 const PayLock = object({
   code: string(),

@@ -457,7 +457,7 @@ describe("with reference", () => {
           message,
           'data/attributes/fields/currentGovernmentId1 Invalid key: Expected "currentGovernmentId1" but received undefined',
           'data/attributes/fields/selectedIdClass1 Invalid key: Expected "selectedIdClass1" but received undefined',
-          'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_TjaqJdQYkht17v645zNFUfkaWNan" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_TjaqJdQYkht17v645zNFUfkaWNan" | "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
           'data/type Invalid type: Expected "case" but received "inquiry"',
           'data/attributes/status Invalid type: Expected ("Approved" | "Declined" | "Open" | "Pending") but received "approved"',
           'data/relationships/caseTemplate Invalid key: Expected "caseTemplate" but received undefined',
@@ -698,13 +698,16 @@ describe("persona hook", () => {
     expect(panda.createUser).not.toHaveBeenCalled();
   });
 
-  it("handles manteca template and adds document", async () => {
+  it.each([
+    ["manteca", mantecaPayload],
+    ["pay", payPayload],
+  ] as const)("handles %s template and adds document", async (_, payload) => {
     vi.spyOn(persona, "addDocument").mockResolvedValueOnce({ data: { id: "doc_manteca" } });
     vi.spyOn(panda, "createUser").mockResolvedValue({ id: "should-not-be-called" });
 
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
-      json: mantecaPayload,
+      json: payload,
     });
 
     expect(response.status).toBe(200);
@@ -2918,6 +2921,22 @@ const mantecaPayload = {
                 id: "itmpl_TjaqJdQYkht17v645zNFUfkaWNan",
               },
             },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+const payPayload = {
+  data: {
+    ...mantecaPayload.data,
+    attributes: {
+      payload: {
+        data: {
+          ...mantecaPayload.data.attributes.payload.data,
+          relationships: {
+            inquiryTemplate: { data: { type: "inquiry-template", id: "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh" } },
           },
         },
       },

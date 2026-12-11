@@ -48,6 +48,7 @@ export const PANDA_BUSINESS_CHECKBOX_TEMPLATE = "itmpl_AWN3X1RFC36VkwnvPJzMF26DU
 export const MANTECA_TEMPLATE_EXTRA_FIELDS = "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo";
 export const MANTECA_TEMPLATE_WITH_ID_CLASS = "itmpl_TjaqJdQYkht17v645zNFUfkaWNan";
 export const ADDRESS_TEMPLATE = "itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx";
+export const PAY_TEMPLATE = "itmpl_AWN3X1RgpHX9XdMybSZJcZuHopa9uh";
 
 const PERSONA_API_VERSION = "2023-01-05";
 
@@ -72,6 +73,7 @@ export default function persona(key: string, url: string) {
     resumeInquiry,
     searchAccounts,
     updateCardLimit,
+    updateTaxId,
   };
 
   async function addDocument(referenceId: string, identityDocument: InferOutput<typeof IdentityDocument>) {
@@ -401,6 +403,22 @@ export default function persona(key: string, url: string) {
     );
     return data;
   }
+  async function updateTaxId(accountId: string, tin: string) {
+    const { data } = await request(
+      object({
+        data: object({
+          id: string(),
+          attributes: object({ fields: object({ tin: object({ value: nullish(string()) }) }) }),
+        }),
+      }),
+      `/accounts/${accountId}`,
+      { data: { attributes: { fields: { tin } } } },
+      "PATCH",
+      10_000,
+    );
+    if (data.attributes.fields.tin.value !== tin) throw new Error("tax id not stored");
+    return data;
+  }
   async function updateCardLimit(referenceId: string, limitUsd: number) {
     const account = await getAccount(referenceId, "cardLimit");
     if (!account) throw new Error("account not found");
@@ -428,6 +446,7 @@ export const Document = object({
     "front-photo": nullable(File),
     "selfie-photo": nullable(File),
     "id-class": string(),
+    "document-number": optional(nullable(string())),
     "name-first": optional(nullable(string())),
     "name-last": optional(nullable(string())),
   }),
@@ -493,6 +512,7 @@ const AccountBasicFields = object({
       }),
     ),
   }),
+  tin: optional(object({ value: nullish(string()) })),
 });
 
 const BaseAccountAttributes = object({

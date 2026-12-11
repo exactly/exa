@@ -41,6 +41,7 @@ import createPersona, {
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
 } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
@@ -2980,12 +2981,84 @@ describe("ramp api", () => {
       it.each([
         ["argentina with an argentine id", "America/Argentina/Buenos_Aires", basicAccount, true, [ar, br]],
         ["a legacy argentine zone", "America/Buenos_Aires", basicAccount, true, [ar, br]],
-        ["argentina with only an argentine passport", "America/Argentina/Cordoba", passportAccount, false, [br]],
+        [
+          "argentina with only an argentine passport",
+          "America/Argentina/Cordoba",
+          passportAccount,
+          false,
+          [br],
+          "document",
+        ],
         ["argentina with a brazilian id", "America/Argentina/Buenos_Aires", foreignAccount, true, [ar]],
         ["argentina with a foreign passport", "America/Argentina/Buenos_Aires", foreignPassportAccount, true, [ar, br]],
         ["brazil with only an argentine passport", "America/Sao_Paulo", passportAccount, true, [br]],
         ["brazil with an argentine id", "America/Sao_Paulo", basicAccount, true, [ar, br]],
         ["brazil with only a brazilian id", "America/Fortaleza", foreignAccount, false, [ar]],
+        ["argentina with a brazilian license", "America/Argentina/Buenos_Aires", licenseAccount("cnh"), true, [ar]],
+        ["brazil with a brazilian license", "America/Sao_Paulo", licenseAccount("cnh"), false, [ar]],
+        [
+          "argentina with a brazilian license without a cpf",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("529.982.247-26"),
+          false,
+          [],
+          "document",
+        ],
+        [
+          "argentina with a brazilian license and a cpf as tax id",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("529.982.247-26", "BR", "52998224725"),
+          false,
+          [],
+          "document",
+        ],
+        [
+          "brazil with a brazilian license and a cpf as tax id",
+          "America/Sao_Paulo",
+          licenseAccount("529.982.247-26", "BR", "52998224725"),
+          false,
+          [],
+        ],
+        [
+          "argentina with only an argentine passport and a cuit as tax id",
+          "America/Argentina/Cordoba",
+          withTin(passportAccount, "20-12345678-6"),
+          false,
+          [br],
+          "document",
+        ],
+        [
+          "argentina with an argentine license and its cuit as tax id",
+          "America/Argentina/Cordoba",
+          withTin(argentineLicense, "20-12345678-6"),
+          true,
+          [ar, br],
+        ],
+        [
+          "argentina with only an argentine passport and a cpf as tax id",
+          "America/Argentina/Cordoba",
+          withTin(passportAccount, "52998224725"),
+          false,
+          [br],
+          "document",
+        ],
+        [
+          "argentina with an argentine license",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("30123456", "AR"),
+          false,
+          [],
+          "cuit",
+        ],
+        [
+          "argentina with a foreign license",
+          "America/Argentina/Buenos_Aires",
+          licenseAccount("D1234567", "US"),
+          false,
+          [],
+          "document",
+        ],
+        ["brazil with a foreign license", "America/Sao_Paulo", licenseAccount("D1234567", "US"), false, [], "document"],
         [
           "brazil without documents",
           "America/Sao_Paulo",
@@ -2998,10 +3071,12 @@ describe("ramp api", () => {
           },
           false,
           [],
+          "document",
         ],
-      ])("answers for %s", async (_, zone, personaAccount, available, currencies) => {
+      ])("answers for %s", async (_, zone, personaAccount, available, currencies, step?: string) => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
+        vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
 
         const response = await appClient.pay.$get(
           {},
@@ -3009,8 +3084,50 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ available, currencies });
+        await expect(response.json()).resolves.toStrictEqual({ available, currencies, ...(step && { step }) });
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("reads no license when a document pays", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...foreignPassportAccount,
+          attributes: {
+            ...foreignPassportAccount.attributes,
+            fields: {
+              ...foreignPassportAccount.attributes.fields,
+              documents: {
+                value: [
+                  ...foreignPassportAccount.attributes.fields.documents.value,
+                  ...licenseAccount("cnh").attributes.fields.documents.value,
+                ],
+              },
+            },
+          },
+        });
+        const getDocument = vi.spyOn(persona, "getDocument");
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: [ar, br] });
+        expect(getDocument).not.toHaveBeenCalled();
+      });
+
+      it("fails when the license read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(licenseAccount("cnh"));
+        vi.spyOn(persona, "getDocument").mockRejectedValueOnce(new Error("persona down"));
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(500);
       });
 
       it.each([
@@ -3069,6 +3186,387 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
         expect(captureException).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("tax", () => {
+      it("returns 400 for no credential", async () => {
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "non-existent", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("adds a cuit of an argentine payer", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
+        const updateTaxId = vi
+          .spyOn(persona, "updateTaxId")
+          .mockResolvedValueOnce({ id: "act_pay", attributes: { fields: { tin: { value: "20123456786" } } } });
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: ["ARS", "BRL"] });
+        expect(updateTaxId).toHaveBeenCalledExactlyOnceWith("act_pay", "20123456786");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("keeps the same tax id", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "20-12345678-6"));
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20123456786" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: ["ARS", "BRL"] });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 when the user has another tax id", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "27-30123456-8"));
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "tax id exists" });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("fails before the write when the account read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockRejectedValueOnce(new Error("persona down"));
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("fails before the write when a license read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...argentineLicense,
+          attributes: {
+            ...argentineLicense.attributes,
+            fields: {
+              ...argentineLicense.attributes.fields,
+              documents: {
+                value: [
+                  ...argentineLicense.attributes.fields.documents.value,
+                  ...licenseAccount("cnh").attributes.fields.documents.value,
+                ],
+              },
+            },
+          },
+        });
+        vi.spyOn(persona, "getDocument").mockRejectedValueOnce(new Error("persona down"));
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("fails before the write when the countries read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockRejectedValueOnce(new Error("manteca down"));
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(argentineLicense);
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Cordoba" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a wrong check digit", argentineLicense, "20-12345678-5", "bad tax id"],
+        ["a cuit with remainder one", argentineLicense, "20-12345693-9", "bad tax id"],
+        ["a cuit of another document", argentineLicense, "27-30123456-8", "bad tax id"],
+        ["a cpf", argentineLicense, "529.982.247-25", "bad tax id"],
+        ["a short number", argentineLicense, "2012345678", "bad tax id"],
+        ["an argentine passport", passportAccount, "20-12345678-6", "not needed"],
+        ["a brazilian license", licenseAccount("529.982.247-26"), "20-12345678-6", "not needed"],
+        ["a document that pays", basicAccount, "20-30123456-1", "not needed"],
+      ])("returns 400 for %s", async (_, personaAccount, tin, expected) => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
+        vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: expected });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 without a persona account", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a business account", async () => {
+        await setBridgeCredential({ salt: business });
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+        const updateTaxId = vi.spyOn(persona, "updateTaxId");
+
+        const response = await appClient.pay.tax.$post(
+          { json: { tin: "20-12345678-6" } },
+          { headers: { "test-credential-id": "ramp-bridge", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        expect(updateTaxId).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("document", () => {
+      const headers = { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" };
+
+      beforeEach(() => {
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValue(licenseAccount("D1234567", "US"));
+      });
+
+      it("returns 400 for no credential", async () => {
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+        const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
+
+        const response = await appClient.pay.document.$post(
+          {},
+          { headers: { ...headers, "test-credential-id": "non-existent" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+        expect(createInquiry).not.toHaveBeenCalled();
+        expect(resumeInquiry).not.toHaveBeenCalled();
+      });
+
+      it("creates the id class inquiry", async () => {
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "createInquiry").mockResolvedValueOnce({
+          data: { id: "inq_pay", type: "inquiry", attributes: { status: "created", "reference-id": "ramp-test" } },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
+          data: { id: "inq_pay", type: "inquiry" },
+          meta: { "session-token": "token_pay" },
+        });
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ inquiryId: "inq_pay", sessionToken: "token_pay" });
+        expect(persona.getLatestInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PAY_TEMPLATE);
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PAY_TEMPLATE);
+      });
+
+      it("resumes a pending inquiry", async () => {
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          id: "inq_open",
+          type: "inquiry",
+          attributes: { status: "pending", "reference-id": "ramp-test" },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
+          data: { id: "inq_open", type: "inquiry" },
+          meta: { "session-token": "token_open" },
+        });
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ inquiryId: "inq_open", sessionToken: "token_open" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["completed", { status: "completed" as const }],
+        ["in review", { status: "needs_review" as const }],
+        ["just approved", { status: "approved" as const, "decisioned-at": new Date().toISOString() }],
+      ])("answers pending while the inquiry is %s", async (_, attributes) => {
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          id: "inq_done",
+          type: "inquiry",
+          attributes: { "reference-id": "ramp-test", ...attributes },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("creates a new inquiry when a failed one can be retried", async () => {
+        const failed = {
+          id: "inq_failed",
+          type: "inquiry" as const,
+          attributes: { status: "failed" as const, "reference-id": "ramp-test" },
+        };
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(failed);
+        vi.spyOn(persona, "getFailedInquiries").mockResolvedValueOnce([failed]);
+        vi.spyOn(persona, "createInquiry").mockResolvedValueOnce({
+          data: { id: "inq_retry", type: "inquiry", attributes: { status: "created", "reference-id": "ramp-test" } },
+        });
+        vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
+          data: { id: "inq_retry", type: "inquiry" },
+          meta: { "session-token": "token_retry" },
+        });
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ inquiryId: "inq_retry", sessionToken: "token_retry" });
+        expect(persona.createInquiry).toHaveBeenCalledExactlyOnceWith("ramp-test", PAY_TEMPLATE);
+      });
+
+      it("returns failed when the inquiry is declined", async () => {
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          id: "inq_declined",
+          type: "inquiry",
+          attributes: { status: "declined", "reference-id": "ramp-test" },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a document pays", basicAccount],
+        ["only brazilian documents in brazil", foreignAccount, "America/Sao_Paulo"],
+      ])("returns not needed when %s", async (_, personaAccount, zone = "America/Argentina/Buenos_Aires") => {
+        vi.spyOn(persona, "getAccount").mockResolvedValue(personaAccount);
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+          id: "inq_approved",
+          type: "inquiry",
+          attributes: { status: "approved", "reference-id": "ramp-test" },
+        });
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers: { ...headers, "time-zone": zone } });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not needed" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("fails when the countries read fails", async () => {
+        vi.spyOn(manteca, "getPayCountries").mockReset().mockRejectedValueOnce(new Error("manteca down"));
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+        const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(500);
+        expect(createInquiry).not.toHaveBeenCalled();
+        expect(resumeInquiry).not.toHaveBeenCalled();
+      });
+
+      it("fails when the account read fails", async () => {
+        vi.spyOn(persona, "getAccount").mockReset().mockRejectedValueOnce(new Error("persona down"));
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+        const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(500);
+        expect(createInquiry).not.toHaveBeenCalled();
+        expect(resumeInquiry).not.toHaveBeenCalled();
+      });
+
+      it("fails when the inquiry read fails", async () => {
+        vi.spyOn(persona, "getLatestInquiry").mockRejectedValueOnce(new Error("persona down"));
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(500);
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("returns failed when the inquiry can't be retried", async () => {
+        const failed = {
+          id: "inq_failed",
+          type: "inquiry" as const,
+          attributes: { status: "failed" as const, "reference-id": "ramp-test" },
+        };
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(failed);
+        vi.spyOn(persona, "getFailedInquiries").mockResolvedValueOnce([failed, failed, failed]);
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post({}, { headers });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "failed" });
+        expect(createInquiry).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for a business account", async () => {
+        await setBridgeCredential({ salt: business });
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const response = await appClient.pay.document.$post(
+          {},
+          { headers: { ...headers, "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        expect(createInquiry).not.toHaveBeenCalled();
       });
     });
 
@@ -3525,6 +4023,44 @@ describe("ramp api", () => {
           paymentDestination: "pix",
           against: "USDC",
           sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks in argentina with the cuit added as tax id as sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(withTin(argentineLicense, "20-12345678-6"));
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(206);
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("locks in argentina with the cpf of a brazilian license as sender", async () => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(licenseAccount("cnh"));
+        const getDocument = vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: undefined });
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(206);
+        expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -6064,6 +6600,53 @@ const foreignAccount = {
     },
   },
 };
+
+function licenseAccount(number: string, issuer = "BR", tin?: string) {
+  const account = {
+    ...basicAccount,
+    attributes: {
+      ...basicAccount.attributes,
+      fields: {
+        ...basicAccount.attributes.fields,
+        documents: {
+          value: [
+            {
+              value: {
+                id_class: { value: "dl" },
+                id_number: { value: number },
+                id_issuing_country: { value: issuer },
+                id_document_id: { value: `doc_${number}` },
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+  return tin === undefined ? account : withTin(account, tin);
+}
+
+const argentineLicense = licenseAccount("12.345.678", "AR");
+
+function licenseDocument(id: string) {
+  return Promise.resolve({
+    id,
+    attributes: {
+      "back-photo": null,
+      "front-photo": null,
+      "selfie-photo": null,
+      "id-class": "dl",
+      "document-number": id === "doc_cnh" ? "529.982.247-25" : undefined,
+    },
+  });
+}
+
+function withTin<T extends typeof basicAccount>(account: T, tin: string) {
+  return {
+    ...account,
+    attributes: { ...account.attributes, fields: { ...account.attributes.fields, tin: { value: tin } } },
+  };
+}
 
 function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: string }, documented = false) {
   return [

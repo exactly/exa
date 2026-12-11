@@ -50,6 +50,7 @@ import {
   MANTECA_TEMPLATE_WITH_ID_CLASS,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
+  PAY_TEMPLATE,
 } from "../utils/persona";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
@@ -230,7 +231,7 @@ export default function hook({
                     relationships: object({
                       inquiryTemplate: object({
                         data: object({
-                          id: literal(MANTECA_TEMPLATE_WITH_ID_CLASS),
+                          id: picklist([MANTECA_TEMPLATE_WITH_ID_CLASS, PAY_TEMPLATE]),
                         }),
                       }),
                     }),
@@ -382,7 +383,12 @@ export default function hook({
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "manteca") {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.manteca");
+        getActiveSpan()?.setAttribute(
+          SEMANTIC_ATTRIBUTE_SENTRY_OP,
+          payload.data.relationships.inquiryTemplate.data.id === PAY_TEMPLATE
+            ? "persona.inquiry.pay"
+            : "persona.inquiry.manteca",
+        );
         await persona.addDocument(payload.data.attributes.referenceId, {
           id_class: { value: payload.data.attributes.fields.selectedIdClass1.value },
           id_number: { value: payload.data.attributes.fields.identificationNumber.value },

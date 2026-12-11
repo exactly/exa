@@ -15,9 +15,14 @@ import createManteca, {
   decodeNonceKey,
   encodeNonceKey,
   entityOf,
+  licenseDocuments,
   payCountry,
   payDocument,
+  payerDocuments,
+  payStep,
   refundCurrencies,
+  taxCountries,
+  withLicenses,
 } from "../../utils/ramps/manteca";
 import ServiceError from "../../utils/ServiceError";
 
@@ -3524,6 +3529,191 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("tax ids", () => {
+    it.each([
+      ["a cpf", "529.982.247-25", ["BR"]],
+      ["a cpf without punctuation", "52998224725", ["BR"]],
+      ["a cuit", "20-12345678-6", ["AR"]],
+      ["a cuil", "27-30123456-8", ["AR"]],
+      ["a cpf with a wrong check digit", "529.982.247-26", []],
+      ["a cuit with a wrong check digit", "20-12345678-5", []],
+      ["a company cuit", "30-12345678-1", []],
+      ["a cuit with remainder one", "20-12345693-9", []],
+      ["repeated digits", "111.111.111-11", []],
+      ["a short number", "2012345678", []],
+      ["letters", "AB123456789", []],
+    ] as const)("reads the country of %s", (_, value, expected) => {
+      expect(taxCountries(value)).toStrictEqual(expected);
+    });
+
+    it.each([
+      ["license", document("dl", "AR", "12.345.678"), "20-12345678-6", "20123456786"],
+      ["national id", document("id", "AR", "12345678"), "20-12345678-6", "12345678"],
+      ["seven digit license", document("dl", "AR", "2.345.678"), "20-02345678-9", "20023456789"],
+    ])("binds a cuit to the user's argentine %s", (_, bound, tin, legalId) => {
+      const documents = payerDocuments(withDocuments([document("pp", "AR"), bound], tin));
+
+      expect(payDocument(documents, "AR")).toStrictEqual({ legalId, legalIdNationality: "AR" });
+    });
+
+    it.each([
+      ["another document", [document("dl", "AR", "30123456")]],
+      ["an argentine passport", [document("pp", "AR", "12345678")]],
+      ["a foreign license", [document("dl", "UY", "12345678")]],
+    ])("ignores a cuit of %s", (_, documents) => {
+      expect(payDocument(payerDocuments(withDocuments(documents, "20-12345678-6")), "AR")).toBeUndefined();
+    });
+
+    it("picks a passport before a tax id outside argentina", () => {
+      const documents = payerDocuments(
+        withDocuments([document("pp", "AR"), document("dl", "AR", "12345678")], "20-12345678-6"),
+      );
+
+      expect(payDocument(documents, "BR")).toStrictEqual({ legalId: "pp-AR", legalIdNationality: "AR" });
+    });
+
+    it("picks an id before a tax id in argentina", () => {
+      const documents = payerDocuments(withDocuments([document("id", "AR")], "20-12345678-6"));
+
+      expect(payDocument(documents, "AR")).toStrictEqual({ legalId: "id-AR", legalIdNationality: "AR" });
+    });
+
+    it("ignores a tax id of a country that issued no document", () => {
+      const documents = payerDocuments(withDocuments([document("pp", "AR")], "529.982.247-25"));
+
+      expect(payDocument(documents, "AR")).toBeUndefined();
+    });
+
+    it("ignores a brazilian tax id", () => {
+      const documents = payerDocuments(withDocuments([document("dl", "BR", "1")], "529.982.247-25"));
+
+      expect(payDocument(documents, "BR")).toBeUndefined();
+      expect(payDocument(documents, "AR")).toBeUndefined();
+    });
+
+    it("keeps documents without a tax id", () => {
+      const documents = [document("id", "AR")];
+
+      expect(payerDocuments(withDocuments(documents))).toBe(documents);
+      expect(payerDocuments(withDocuments(documents, null))).toBe(documents);
+      expect(payerDocuments()).toStrictEqual([]);
+    });
+  });
+
+  describe("licenses", () => {
+    const reader = { getDocument: vi.fn<Parameters<typeof withLicenses>[0]["getDocument"]>() };
+    const numbers: Record<string, string> = { "doc-r1": "529.982.247-25", "doc-r2": "52998224735" };
+
+    beforeEach(() => {
+      reader.getDocument.mockImplementation((id) =>
+        Promise.resolve({
+          id,
+          attributes: {
+            "back-photo": null,
+            "front-photo": null,
+            "selfie-photo": null,
+            "id-class": "dl",
+            "document-number": numbers[id],
+          },
+        }),
+      );
+    });
+
+    afterEach(() => reader.getDocument.mockReset());
+
+    it.each([
+      ["the cpf of a brazilian license in argentina", [document("dl", "BR", "r1")], "AR", ["52998224725", "BR"]],
+      [
+        "a passport before a brazilian license",
+        [document("dl", "BR", "r1"), document("pp", "BR")],
+        "AR",
+        ["pp-BR", "BR"],
+      ],
+      ["an id before a brazilian license", [document("id", "UY"), document("dl", "BR", "r1")], "AR", ["id-UY", "UY"]],
+      ["no brazilian license in brazil", [document("dl", "BR", "r1")], "BR", undefined],
+      ["no brazilian license with a wrong check digit", [document("dl", "BR", "r2")], "AR", undefined],
+      ["no brazilian license without a document number", [document("dl", "BR", "r3")], "AR", undefined],
+      ["no foreign license", [document("dl", "US", "r1")], "AR", undefined],
+    ] as const)("picks %s", async (_, documents, country, expected) => {
+      expect(payDocument(await withLicenses(reader, documents, [country]), country)).toStrictEqual(
+        expected && { legalId: expected[0], legalIdNationality: expected[1] },
+      );
+    });
+
+    it("sends the document number, never the license number", async () => {
+      const documents = await withLicenses(reader, [document("dl", "BR", "52998224725")], ["AR"]);
+
+      expect(reader.getDocument).toHaveBeenCalledWith("doc-52998224725");
+      expect(payDocument(documents, "AR")).toBeUndefined();
+    });
+
+    it.each([
+      ["a document pays", [document("pp", "PT"), document("dl", "BR", "r1")], [["AR"]]],
+      ["only brazil is asked", [document("dl", "BR", "r1")], [["BR"]]],
+      ["no brazilian license", [document("dl", "US", "r1")], [["AR"]]],
+      ["the cpf is already read", [document("cpf", "BR", "52998224725"), document("dl", "BR", "r1")], [["AR"]]],
+    ] as const)("reads no license when %s", async (_, documents, groups) => {
+      expect(await withLicenses(reader, documents, ...groups)).toBe(documents);
+      expect(reader.getDocument).not.toHaveBeenCalled();
+    });
+
+    it("picks the cpf of a brazilian license before a tax id", async () => {
+      const documents = payerDocuments(withDocuments([document("dl", "BR", "r1")], "111.222.333-96"));
+
+      expect(payDocument(await withLicenses(reader, documents, ["AR"]), "AR")).toStrictEqual({
+        legalId: "52998224725",
+        legalIdNationality: "BR",
+      });
+    });
+
+    it("reads every brazilian license", async () => {
+      const documents = [document("dl", "BR", "r2"), document("dl", "BR", "r1")];
+
+      expect(await licenseDocuments(reader, documents)).toStrictEqual([
+        {
+          value: {
+            ...document("dl", "BR", "r1").value,
+            id_class: { value: "cpf" },
+            id_number: { value: "52998224725" },
+          },
+        },
+      ]);
+      expect(reader.getDocument).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("payStep", () => {
+    it.each([
+      ["nothing when a document pays", [document("id", "AR")], "AR", undefined, undefined],
+      ["a document for a brazilian license in argentina", [document("dl", "BR", "1")], "AR", undefined, "document"],
+      ["nothing for brazilian documents in brazil", [document("dl", "BR", "1")], "BR", undefined, undefined],
+      ["a document for an argentine passport in argentina", [document("pp", "AR")], "AR", undefined, "document"],
+      ["a cuit for an argentine license in argentina", [document("dl", "AR", "12.345.678")], "AR", undefined, "cuit"],
+      ["a cuit for an argentine license in brazil", [document("dl", "AR", "12345678")], "BR", undefined, "cuit"],
+      ["a document with another tax id", [document("dl", "AR", "12345678")], "AR", "123", "document"],
+      [
+        "a document for a ten digit argentine license",
+        [document("dl", "AR", "1234567890")],
+        "AR",
+        undefined,
+        "document",
+      ],
+      ["a document for a blank argentine license", [document("dl", "AR", "..... ...")], "AR", undefined, "document"],
+      ["a document for a zero argentine license", [document("dl", "AR", "00.000.000")], "AR", undefined, "document"],
+      ["a document for a foreign license", [document("dl", "US")], "AR", undefined, "document"],
+      [
+        "a document for a foreign license in brazil",
+        [document("dl", "US"), document("dl", "BR", "1")],
+        "BR",
+        undefined,
+        "document",
+      ],
+      ["a document without documents", [], "BR", undefined, "document"],
+    ] as const)("asks %s", (_, documents, country, tin, expected) => {
+      expect(payStep(documents, country, tin)).toBe(expected);
+    });
+  });
+
   describe("nonce key", () => {
     it("decodes the lock code of an onchain nonce", () => {
       expect(decodeNonceKey(hexToBigInt("0x6578610000000000dd1f1124a4c64601a509849e3ab0b8e50000000000000000"))).toBe(
@@ -3792,6 +3982,12 @@ function document(idClass: string, country: string, number = `${idClass}-${count
       id_issuing_country: { value: country },
       id_document_id: { value: `doc-${number}` },
     },
+  };
+}
+
+function withDocuments(documents: ReturnType<typeof document>[], tin?: null | string) {
+  return {
+    attributes: { fields: { documents: { value: documents }, ...(tin !== undefined && { tin: { value: tin } }) } },
   };
 }
 

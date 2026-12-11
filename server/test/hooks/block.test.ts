@@ -5371,8 +5371,39 @@ describe("pay", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("pays a payer whose lock sender is their passport", async () => {
-    const { receipt, operation, withdraw } = await payOnchain("block-pay-passport", code);
+  it.each([
+    ["their passport", "block-pay-passport", passportAccount, "AAA123456"],
+    [
+      "the cuit they added as tax id",
+      "block-pay-tin",
+      {
+        ...passportAccount,
+        attributes: {
+          ...passportAccount.attributes,
+          fields: {
+            ...passportAccount.attributes.fields,
+            documents: {
+              value: [
+                ...passportAccount.attributes.fields.documents.value,
+                {
+                  value: {
+                    id_class: { value: "dl" },
+                    id_number: { value: "12345678" },
+                    id_issuing_country: { value: "AR" },
+                    id_document_id: { value: "doc_dl" },
+                  },
+                },
+              ],
+            },
+            tin: { value: "20123456786" },
+          },
+        },
+      },
+      "20-12345678-6",
+    ],
+    ["the cpf of their brazilian license", "block-pay-license", licenseAccount, "529.982.247-25"],
+  ])("pays a payer whose lock sender is %s", async (_, credentialId, account, legalId) => {
+    const { receipt, operation, withdraw } = await payOnchain(credentialId, code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
     mockLock(
       Response.json({
@@ -5382,7 +5413,7 @@ describe("pay", () => {
         userId: "6adff3dadff8e3ababa6f482",
         userNumberId: "100114169",
         userExternalId: "Exactly-brazil",
-        sender: { exchange: "ARGENTINA", legalId: "AAA123456", name: "ALEXANDER J", surname: "SAMPLE" },
+        sender: { exchange: "ARGENTINA", legalId, name: "ALEXANDER J", surname: "SAMPLE" },
         paymentRecipientName: "TEST USER",
         paymentRecipientLegalId: "123******09",
         paymentAssetAmount: "1.00",
@@ -5395,7 +5426,8 @@ describe("pay", () => {
         creationTime: "2026-11-19T10:03:16.778-03:00",
       }),
     );
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(passportAccount);
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(account);
+    const getDocument = vi.spyOn(persona, "getDocument").mockResolvedValue(licenseDocument);
     const getSettlement = vi.spyOn(manteca, "getSettlement");
     const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
 
@@ -5413,6 +5445,7 @@ describe("pay", () => {
     expect(response.status).toBe(200);
     expect(getSettlement).not.toHaveBeenCalled();
     expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    expect(getDocument.mock.calls).toStrictEqual(account === licenseAccount ? [["doc_dl"]] : []);
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -5505,6 +5538,39 @@ describe("pay", () => {
       lock,
       { cause: "payer", persona: "act_pay" },
     ],
+    [
+      "a payer whose matching tax id is of a country that issued no document",
+      {},
+      {
+        ...passportAccount,
+        attributes: {
+          ...passportAccount.attributes,
+          fields: { ...passportAccount.attributes.fields, tin: { value: "52998224725" } },
+        },
+      },
+      { ...lock, sender: { ...lock.sender, legalId: "529.982.247-25" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
+    [
+      "a payer whose matching tax id belongs to no document of theirs",
+      {},
+      {
+        ...passportAccount,
+        attributes: {
+          ...passportAccount.attributes,
+          fields: { ...passportAccount.attributes.fields, tin: { value: "20123456786" } },
+        },
+      },
+      { ...lock, sender: { ...lock.sender, legalId: "20-12345678-6" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
+    [
+      "a payer whose lock sender is the number of their brazilian license",
+      {},
+      licenseAccount,
+      { ...lock, sender: { ...lock.sender, legalId: "11122233396" } },
+      { cause: "payer", persona: "act_pay" },
+    ],
     ["a payer without persona account", {}, undefined, lock, { cause: "payer" }],
     ["a lock without sender", {}, basicAccount, { ...lock, sender: undefined }, { cause: "payer", persona: "act_pay" }],
   ] as const)("reports %s without executing", async (_, override, account, paymentLock, details) => {
@@ -5518,6 +5584,7 @@ describe("pay", () => {
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(paymentLock);
     const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(account);
+    const getDocument = vi.spyOn(persona, "getDocument").mockResolvedValue(licenseDocument);
     const executePayment = vi.spyOn(manteca, "executePayment");
     const spans = recordSpans();
 
@@ -5526,6 +5593,7 @@ describe("pay", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({});
     expect(getAccount).toHaveBeenCalledExactlyOnceWith("block-pay", "basic");
+    expect(getDocument.mock.calls).toStrictEqual(account === licenseAccount ? [["doc_dl"]] : []);
     expect(executePayment).not.toHaveBeenCalled();
     expectNotExecuted(spans(), details.cause, { "pay.code": code, "pay.userOpHash": userOpHash });
     expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
@@ -10217,6 +10285,39 @@ const passportAccount = {
         ],
       },
     },
+  },
+};
+
+const licenseAccount = {
+  ...basicAccount,
+  attributes: {
+    ...basicAccount.attributes,
+    fields: {
+      ...basicAccount.attributes.fields,
+      documents: {
+        value: [
+          {
+            value: {
+              id_class: { value: "dl" },
+              id_number: { value: "11122233396" },
+              id_issuing_country: { value: "BR" },
+              id_document_id: { value: "doc_dl" },
+            },
+          },
+        ],
+      },
+    },
+  },
+};
+
+const licenseDocument = {
+  id: "doc_dl",
+  attributes: {
+    "back-photo": null,
+    "front-photo": null,
+    "selfie-photo": null,
+    "id-class": "dl",
+    "document-number": "529.982.247-25",
   },
 };
 

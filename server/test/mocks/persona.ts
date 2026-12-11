@@ -47,6 +47,7 @@ const mock = vi.hoisted(() => {
       searchAccounts: (...parameters: Parameters<Persona["searchAccounts"]>) => current().searchAccounts(...parameters),
       updateCardLimit: (...parameters: Parameters<Persona["updateCardLimit"]>) =>
         current().updateCardLimit(...parameters),
+      updateTaxId: (...parameters: Parameters<Persona["updateTaxId"]>) => current().updateTaxId(...parameters),
     },
   };
 });

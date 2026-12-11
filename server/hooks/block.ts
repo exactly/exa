@@ -544,6 +544,7 @@ export default function hook({
                               sender,
                               settlements,
                               logs: events,
+                              persona,
                               refund,
                               accept: (accepted) =>
                                 write(
