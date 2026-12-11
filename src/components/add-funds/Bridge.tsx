@@ -1421,7 +1421,7 @@ export default function Bridge() {
               setAssetMatch({ chainId, destination, token });
               return;
             }
-            setRequested({ amount: 0n, whole: false });
+            if (keyOf(chainId, token.address) !== sourceKey) setRequested({ amount: 0n, whole: false });
             setSelectedSource({ chain: chainId, address: token.address.toLowerCase() });
           }}
         />
@@ -1434,7 +1434,9 @@ export default function Bridge() {
           onClose={() => setAssetMatch(undefined)}
           onConfirm={() => {
             if (!assetMatch) return;
-            setRequested({ amount: 0n, whole: false });
+            if (keyOf(assetMatch.chainId, assetMatch.token.address) !== sourceKey) {
+              setRequested({ amount: 0n, whole: false });
+            }
             setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
             setSelectedDestination({
               address: assetMatch.destination.address,

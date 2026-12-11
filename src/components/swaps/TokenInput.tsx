@@ -107,9 +107,10 @@ export default function TokenInput({
     }
   }, [isActive, amount, token, disabled, significantDecimals, setFieldValue, getFieldValue]);
 
+  const tokenKey = token && `${token.chainId}:${token.address.toLowerCase()}`;
   useEffect(() => {
     setFieldValue("amountInput", "");
-  }, [setFieldValue, token]);
+  }, [setFieldValue, tokenKey]);
 
   return (
     <YStack

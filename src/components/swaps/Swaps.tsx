@@ -407,6 +407,11 @@ export default function Swaps() {
     payableTokens.length === 0;
 
   const handleTokenSelect = (selected: Token, external = isExternal(selected.chainId, selected.address)) => {
+    const current = tokenSelectionType === "from" ? fromToken : toToken;
+    if (current?.external === external && sameToken(selected, current.token)) {
+      updateSwap((old) => ({ ...old, tokenModalOpen: false }));
+      return;
+    }
     const receiving = tokenSelectionType === "to" && !sameToken(selected, fromToken?.token);
     updateSwap((old) => ({
       ...old,
@@ -1260,6 +1265,7 @@ export default function Swaps() {
                               </XStack>
                             )}
                             <TokenInput
+                              key={String(tokenData?.external)}
                               label={t(paying ? "You pay" : "You receive")}
                               token={tokenData?.token}
                               amount={paying ? fromAmount : toAmount}
