@@ -123,8 +123,14 @@ export default function Scanner({
           barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
           onBarcodeScanned={
             ready && !paused
-              ? ({ data }) => {
+              ? ({ data, cornerPoints }) => {
                   if (handledRef.current || lastRef.current === data) return;
+                  if (Platform.OS !== "web" && cornerPoints.length > 0) {
+                    // HACK expo-camera web reports wrong view coordinates
+                    const cx = cornerPoints.reduce((sum, point) => sum + point.x, 0) / cornerPoints.length;
+                    const cy = cornerPoints.reduce((sum, point) => sum + point.y, 0) / cornerPoints.length;
+                    if (cx < (width - hole) / 2 || cx > (width + hole) / 2 || cy < y || cy > y + hole) return;
+                  }
                   lastRef.current = data;
                   if (!onScan(data)) return;
                   handledRef.current = true;
