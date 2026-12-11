@@ -86,6 +86,7 @@ import {
 } from "viem";
 import {
   getBalance,
+  multicall,
   readContract,
   sendRawTransaction,
   signTransaction,
@@ -109,11 +110,13 @@ import {
   bridgePolicyTokens,
   gasReserveBuffer,
   lifiChainsOptions,
+  lifiTokensOptions,
   quoteValidity,
   type Spend,
 } from "./lifi";
 import { login } from "./onesignal";
 import parseAmount from "./parseAmount";
+import { inPriority } from "./priority";
 import publicClient from "./publicClient";
 import queryClient, { type AuthMethod } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
@@ -292,10 +295,47 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     const holdings =
       targetChain.id === chain.id
         ? undefined
-        : queryClient.ensureQueryData(balancesOptions(accountAddress)).then(
-            (all) => all[targetChain.id],
-            () => undefined,
-          );
+        : inPriority()
+          ? (async () => {
+              const cached = queryClient.getQueryData(balancesOptions(accountAddress).queryKey)?.[targetChain.id];
+              if (cached) return cached;
+              const listed = await queryClient
+                .ensureQueryData(lifiTokensOptions)
+                .then((all) =>
+                  all.filter(
+                    (token) =>
+                      token.chainId === (targetChain.id as typeof token.chainId) &&
+                      tokens.includes(token.address.toLowerCase()),
+                  ),
+                );
+              const multicallAddress = await queryClient
+                .ensureQueryData(lifiChainsOptions)
+                .then(
+                  (chains) => chains.find(({ id }) => id === targetChain.id)?.multicallAddress as Address | undefined,
+                );
+              const results = await multicall(rpc, {
+                multicallAddress,
+                contracts: listed.map(
+                  ({ address }) =>
+                    ({
+                      address: getAddress(address),
+                      abi: erc20Abi,
+                      functionName: "balanceOf",
+                      args: [accountAddress],
+                    }) as const,
+                ),
+              });
+              return listed.flatMap((token, index) => {
+                const result = results[index];
+                return result?.status === "success" && result.result > 0n
+                  ? [{ ...token, amount: result.result, at: Date.now() }]
+                  : [];
+              });
+            })().catch(() => undefined)
+          : queryClient.ensureQueryData(balancesOptions(accountAddress)).then(
+              (all) => all[targetChain.id],
+              () => undefined,
+            );
     const [{ callGasLimit, maxFeePerGas, preVerificationGas, verificationGasLimit }, nativeBalance, balances, chains] =
       await Promise.all([
         estimate(sponsor).catch(async (error: unknown) => {

@@ -485,6 +485,7 @@ declare module "@tanstack/react-query" {
       toast?: (error: Error) => [title: string, options?: Parameters<typeof toast.error>[1]] | undefined;
     };
     queryMeta: {
+      background?: boolean;
       dropError?: (error: unknown) => boolean | undefined;
       events?: readonly EventKind[];
       persist?: (data: never) => unknown;

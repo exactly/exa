@@ -53,7 +53,6 @@ import {
   multicall3Abi,
   parseAbi,
   sha256,
-  TimeoutError,
   zeroAddress,
   type Address,
 } from "viem";
@@ -77,6 +76,7 @@ import chain, {
 import { Address as AddressSchema, Hex } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
 
+import { afterPriority, laneFetch } from "./priority";
 import publicClient from "./publicClient";
 import queryClient, { isServer } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
@@ -149,7 +149,9 @@ export function statsOptions(chainId: number, address: string) {
   return queryOptions({
     queryKey: ["lifi", "stats", chainId, address.toLowerCase()],
     staleTime: 5 * 60_000,
-    queryFn: async () => {
+    meta: { background: true },
+    queryFn: async ({ signal }) => {
+      await afterPriority(signal);
       ensureConfig();
       return parse(
         object({
@@ -158,7 +160,7 @@ export function statsOptions(chainId: number, address: string) {
           volumeUSD24H: nullish(number()),
           fdvUSD: nullish(number()),
         }),
-        lifiURL ? await getToken(chainId as ChainId, address) : {},
+        lifiURL ? await getToken(chainId as ChainId, address, { signal }) : {},
       );
     },
   });
@@ -205,7 +207,7 @@ export function balancesOptions(account: Address | undefined) {
     staleTime: 30_000,
     gcTime: isServer ? Infinity : 60_000,
     enabled: !!account && !!lifiURL,
-    meta: { events: ["activity", "card"] },
+    meta: { background: true, events: ["activity", "card"] },
     queryFn: streamedQuery({
       refetchMode: "append",
       initialValue: {} as Record<number, HeldToken[]>,
@@ -213,6 +215,7 @@ export function balancesOptions(account: Address | undefined) {
         Object.fromEntries(Object.entries({ ...balances, ...chunk }).filter(([, tokens]) => tokens.length > 0)),
       async *streamFn({ signal }) {
         if (!account) return;
+        await afterPriority(signal);
         ensureConfig();
         const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
         const known =
@@ -757,7 +760,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
         const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => urls[id as ChainId] ?? []);
         const client = createPublicClient({
           transport: fallback(
-            rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 5000, fetchOptions: { signal } })),
+            rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 0, fetchOptions: { signal }, fetchFn: laneFetch })),
             { retryCount: 1, retryDelay: 300 },
           ),
         });
@@ -854,43 +857,24 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
 }
 
 async function rpc(url: string, method: string, params: unknown[], signal: AbortSignal) {
-  const controller = new AbortController();
-  const abort = () => controller.abort(signal.reason);
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const timeout = setTimeout(
-    () => controller.abort(new TimeoutError({ body: { method }, url: url.slice(0, url.lastIndexOf("/")) })),
-    15_000,
-  );
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      signal: controller.signal,
-    });
-    if (response.status === 400) {
-      const body = safeParse(
-        object({ error: nullish(object({ code: number(), message: string() })) }),
-        await response.json().catch(() => undefined),
-      );
-      const error = body.success ? body.output.error : undefined;
-      return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
-    }
-    if (!response.ok) {
-      throw new HttpRequestError({
-        url: url.slice(0, url.lastIndexOf("/")),
-        status: response.status,
-        body: { method },
-      });
-    }
-    return parse(Balances, await response.json()).result;
-  } catch (error) {
-    throw controller.signal.aborted && !signal.aborted ? controller.signal.reason : error;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", abort);
+  const response = await laneFetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal,
+  });
+  if (response.status === 400) {
+    const body = safeParse(
+      object({ error: nullish(object({ code: number(), message: string() })) }),
+      await response.json().catch(() => undefined),
+    );
+    const error = body.success ? body.output.error : undefined;
+    return error?.code === -32_600 && error.message.includes("not enabled") ? unsupportedMethod : undefined;
   }
+  if (!response.ok) {
+    throw new HttpRequestError({ url: url.slice(0, url.lastIndexOf("/")), status: response.status, body: { method } });
+  }
+  return parse(Balances, await response.json()).result;
 }
 
 const unsupportedMethod = Symbol("unsupported method");
