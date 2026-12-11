@@ -194,5 +194,5 @@ async function reached(target: () => bigint, signal: AbortSignal) {
   }
 }
 
-const kinds: readonly EventKind[] = ["activity", "kyc", "pay", "proposal", "ramp"];
+const kinds: readonly EventKind[] = ["activity", "card", "kyc", "pay", "proposal", "ramp"];
 const authHash = hashKey(["auth"]);

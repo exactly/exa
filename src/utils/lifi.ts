@@ -203,7 +203,7 @@ export function balancesOptions(account: Address | undefined) {
     staleTime: 30_000,
     gcTime: isServer ? Infinity : 60_000,
     enabled: !!account && !!lifiURL,
-    meta: { events: ["activity"] },
+    meta: { events: ["activity", "card"] },
     queryFn: streamedQuery({
       refetchMode: "append",
       initialValue: {} as Record<number, HeldToken[]>,

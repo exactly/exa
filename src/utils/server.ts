@@ -231,6 +231,7 @@ queryClient.setQueryDefaults(["card", "details"], {
   retry: retryUnlessOffboarded,
   meta: {
     dropError: isOffboarded,
+    events: ["card"],
     persist: (card: Card) => ({
       cardId: card.cardId,
       limit: card.limit,
@@ -569,14 +570,14 @@ queryClient.setQueryDefaults(["activity"], {
   staleTime: 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: () => getActivity(),
-  meta: { events: ["activity"] },
+  meta: { events: ["activity", "card"] },
 });
 queryClient.setQueryDefaults(["activity", "card"], {
   queryFn: async () => {
     const activity = await getActivity({ include: "card" });
     return activity.filter((item): item is CardActivity => item.type === "card" || item.type === "panda");
   },
-  meta: {},
+  meta: { events: ["card"] },
 });
 
 export async function getStatement(maturity: number) {

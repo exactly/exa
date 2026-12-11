@@ -18,6 +18,6 @@ export default function useStatement(maturity: number | undefined) {
         activity.filter((item) => item.type !== "repay" || item.currency === symbol),
       [symbol],
     ),
-    meta: {},
+    meta: { events: ["card"] },
   });
 }
