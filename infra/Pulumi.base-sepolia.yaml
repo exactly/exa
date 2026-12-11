@@ -2,7 +2,8 @@ encryptionsalt: v1::v1:AAAAAAAAAAAAAAAb:rYjVO7/uF2+Qv1LhWq5c2S0ZR4rZaQ==
 config:
   gcp:project: exa-dev
   exa:activityMinimum: 1
+  exa:alertChannel: "#monitoring"
   exa:appOrigins: https://business.sandbox.exactly.app
   exa:blockMinimum: 1
-  exa:disabled: [api, chat, manteca, panda, pax, pay]
+  exa:disabled: [api, chat, indexer, manteca, panda, pax, pay]
   exa:whatsappPhoneNumberId: "1284591438064923"

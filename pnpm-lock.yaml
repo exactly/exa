@@ -250,6 +250,8 @@ overrides:
   '@astrojs/starlight>satteri@0.10': ^0.11.7
   '@fastify/cors@8': ^11.3.1
   '@fastify/websocket@10': ^11.3.4
+  '@graphql-tools/utils@10': ^12.1.0
+  '@graphql-tools/utils@11': ^12.1.0
   '@hono/node-server': ^2.1.7
   '@humanfs/node@0.16.7': ^0.16.8
   '@modelcontextprotocol/server@2.0.0': ^2.3.1
@@ -272,6 +274,7 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   css-what@<8.1.0: ^8.1.0
   d3-color@1: ^3.1.0
+  drizzle-orm@0.41.0: ^0.45.2
   esbuild@0.18.20: ^0.25.0
   esbuild@0.27.7: ^0.28.1
   fast-uri@3.1.5: ^3.1.7
@@ -307,6 +310,7 @@ overrides:
   typescript@5: ^5.9.3
   unicorn-magic@0.3.0: ^0.2.0
   use-sync-external-store@1.4.0: ^1.6.0
+  vite@8.3.1: ^8.3.4
   ws@>=8 <8.23.0: ^8.23.0
   ws@>=7 <7.5.14: ^7.5.14
   yauzl: ^3.2.1
@@ -344,6 +348,7 @@ patchedDependencies:
   eslint-config-universe: cfe35ddf48bd80b3df25a30d7d8878394712a39321d2855dcb90a64df2ccc280
   hono@4.13.18: efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035
   nx: c172c800349b5ff79a768314f5b352739f68bb2d5a5199160e72e7f5fc90cb6c
+  ponder@0.18.9: 35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0
   prool@0.2.17: c8576988b7c6649c8f0fa61ec9eef3064a03c2697e3c4ce9f214f76aa8fb565f
   react-native-wagmi-charts: 01b624302beee24f7d17d6ab83fd82ae869911a9fa21c4c8bd37b9b08ee74e27
   viem@2.58.8: 9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4
@@ -914,10 +919,10 @@ importers:
         version: 5.6.1
       modular-account:
         specifier: alchemyplatform/modular-account#c81e7122eb46e13447afa3f2e0d2537cf2792beb
-        version: https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb
+        version: git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb
       modular-account-libs:
         specifier: erc6900/modular-account-libs#v0.7.1
-        version: https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953
+        version: git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953
       solady:
         specifier: ^0.1.26
         version: 0.1.26
@@ -926,10 +931,10 @@ importers:
         version: solady@0.0.227
       webauthn-owner-plugin:
         specifier: exactly/webauthn-owner-plugin#9c0c38b
-        version: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda
+        version: git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda
       webauthn-sol:
         specifier: base/webauthn-sol#v1.0.0
-        version: https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2
+        version: git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2
     devDependencies:
       '@exactly/protocol':
         specifier: ^0.2.25
@@ -948,22 +953,22 @@ importers:
         version: '@openzeppelin/contracts@4.9.6'
       account-abstraction:
         specifier: eth-infinitism/account-abstraction#v0.6.0
-        version: accountabstraction@https://codeload.github.com/eth-infinitism/account-abstraction/tar.gz/abff2aca61a8f0934e533d0d352978055fddbd96
+        version: accountabstraction@git+https://github.com/eth-infinitism/account-abstraction.git#abff2aca61a8f0934e533d0d352978055fddbd96
       forge-std:
         specifier: foundry-rs/forge-std#v1.15.0
-        version: https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398
+        version: git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398
       fresh-crypto-lib:
         specifier: rdubois-crypto/FreshCryptoLib#fd2a0e6e64609ade0b0c165e4d66de8106a70db6
-        version: https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6
+        version: git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6
       solhint:
         specifier: ^6.1.0
         version: 6.1.0(typescript@5.9.3)
       solmate:
         specifier: transmissions11/solmate#v7
-        version: '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc'
+        version: '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc'
       surl:
         specifier: memester-xyz/surl
-        version: https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a
+        version: git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -1006,6 +1011,43 @@ importers:
       starlight-openapi:
         specifier: ^0.26.0
         version: 0.26.0(@astrojs/markdown-satteri@0.4.9)(@astrojs/starlight@0.42.11(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(typescript@5.9.3))(astro@7.4.11(@types/node@25.5.0)(esbuild@0.28.1)(ioredis@5.11.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1))(openapi-types@12.1.3)
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+
+  indexer:
+    dependencies:
+      '@exactly/common':
+        specifier: workspace:^0.0.36
+        version: link:../common
+      '@google-cloud/secret-manager':
+        specifier: ^7.0.0
+        version: 7.0.0
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
+      ponder:
+        specifier: ^0.18.9
+        version: 0.18.9(patch_hash=35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0)(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@5.9.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7)
+      viem:
+        specifier: 'catalog:'
+        version: 2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
+      '@types/pg':
+        specifier: ^8.20.0
+        version: 8.20.0
+      eslint:
+        specifier: 'catalog:'
+        version: 9.39.4
+      eslint-config-universe:
+        specifier: ^15.0.3
+        version: 15.0.3(patch_hash=cfe35ddf48bd80b3df25a30d7d8878394712a39321d2855dcb90a64df2ccc280)(@types/eslint@9.6.1)(eslint-import-resolver-typescript@4.4.4)(eslint@9.39.4)(prettier@3.8.1)(typescript@5.9.3)
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -1105,7 +1147,7 @@ importers:
         version: 0.5.0
       better-auth:
         specifier: ^1.6.25
-        version: 1.6.25(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))(pg@8.20.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@5.0.5)
+        version: 1.6.25(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))(pg@8.20.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@5.0.5)
       bullmq:
         specifier: ^5.81.6
         version: 5.81.6
@@ -1120,7 +1162,7 @@ importers:
         version: 4.4.3
       drizzle-orm:
         specifier: ^0.45.2
-        version: 0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
+        version: 0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
       hono:
         specifier: 'catalog:'
         version: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
@@ -1185,6 +1227,9 @@ importers:
       '@exactly/common':
         specifier: workspace:^0.0.36
         version: link:../common
+      '@exactly/indexer':
+        specifier: workspace:^0.0.0
+        version: link:../indexer
       '@exactly/infra':
         specifier: workspace:^0.6.3
         version: link:../infra
@@ -1298,7 +1343,7 @@ importers:
         version: 9.0.4(debug@4.4.3)
       webauthn-owner-plugin:
         specifier: exactly/webauthn-owner-plugin#9c0c38b
-        version: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda
+        version: git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda
 
 packages:
 
@@ -2531,6 +2576,11 @@ packages:
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
     engines: {node: '>=0.1.90'}
 
+  '@commander-js/extra-typings@12.1.0':
+    resolution: {integrity: sha512-wf/lwQvWAA0goIghcb91dQYpkLBcyhOhQNqG/VgWhnKzgt+UOMvra7EX/2fv70arm5RW+PUHoQHHDa6/p77Eqg==}
+    peerDependencies:
+      commander: ~12.1.0
+
   '@craftzdog/react-native-buffer@6.1.1':
     resolution: {integrity: sha512-YXJ0Jr4V+Hk2CZXpQw0A0NJeuiW2Rv6rAAutJCZ2k/JG13vLsppUibkJ8exSMxODtH9yJUrLiR96rilG3pFZ4Q==}
 
@@ -2785,6 +2835,9 @@ packages:
     resolution: {integrity: sha512-XQsZgjm2EcVUiZQf11UBJQfmZeEmOW8DpI1gsFeln6w0ae0ii4dMQEQ0kjl6DspdWX1aGY1/loyXnP0JS06e/A==}
     engines: {node: '>=0.8.0'}
 
+  '@electric-sql/pglite@0.2.13':
+    resolution: {integrity: sha512-YRY806NnScVqa21/1L1vaysSQ+0/cAva50z7vlwzaGiBOTS9JhdzIRHN0KfgMhobFAphbznZJ7urMso4RtMBIQ==}
+
   '@embedded-postgres/darwin-arm64@18.3.0-beta.16':
     resolution: {integrity: sha512-VBZ/xRS9Qdzq7MQnus9ScgO+89Ri2mHHqvbSVG3AOFY6xYne65Y9Br+6X1OcKOBWGR/mURBIFfe7CIqVp0Uf3Q==}
     engines: {node: '>=16'}
@@ -2874,6 +2927,18 @@ packages:
 
   '@emotion/memoize@0.7.4':
     resolution: {integrity: sha512-Ja/Vfqe3HpuzRsG1oBtWTHk2PGZ7GR+2Vz5iYGelAw8dx32K0y7PjVuxK6z1nMpZOqAFsRUPCkK1YjJ56qJlgw==}
+
+  '@envelop/core@5.6.1':
+    resolution: {integrity: sha512-KEbJ7yrAA+W7IY9MZzpZJ77w/72ndaV/16+hhPapd+0Ohjqffl0mmF3QWy62/m3nRP4qidD+1eiEjJhS/O38Tg==}
+    engines: {node: '>=18.0.0'}
+
+  '@envelop/instrumentation@1.0.1':
+    resolution: {integrity: sha512-FuexE2qd3Yc1Kh1DjTliwGxb9kyyv4ySBNnfJOxnQasVmGdcqX6AkkO5sIMxLWFRftp8PErOcIn2dQW/1RwytQ==}
+    engines: {node: '>=18.0.0'}
+
+  '@envelop/types@5.2.2':
+    resolution: {integrity: sha512-nl9cmUh8F+2/NNzpcLjzNqtaVn0m8XSzzxrPU2ByHhlz4Hqlc5QBfRsemZkoJMKrMviJXyJYdKZiUP1o70F3Kw==}
+    engines: {node: '>=18.0.0'}
 
   '@es-joy/jsdoccomment@0.84.0':
     resolution: {integrity: sha512-0xew1CxOam0gV5OMjh2KjFQZsKL2bByX1+q4j3E73MpYIdyUxcZb/xQct9ccUb+ve5KGUYbCUxyPnYB7RbuP+w==}
@@ -3359,6 +3424,21 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@escape.tech/graphql-armor-max-aliases@2.6.3':
+    resolution: {integrity: sha512-OXdqi9pyfcRC9NTLqkVqO6uBnkwizYSlZjGZlHctlkZ7/x3HuKBrS3pyylMmRIK4+yo1ovjkzTI534HRQPsVIw==}
+    engines: {node: '>=18.0.0'}
+
+  '@escape.tech/graphql-armor-max-depth@2.4.3':
+    resolution: {integrity: sha512-jGo3uqjWhiHEU0dIqyTfbBxJdJabx5AkM7neH4qP6PKouh3k8AhCPfY277HZHTiLBBOLterXU87CILek88bkHw==}
+    engines: {node: '>=18.0.0'}
+
+  '@escape.tech/graphql-armor-max-tokens@2.5.2':
+    resolution: {integrity: sha512-uIAbMkcnwb2Qau4ZEvZfNKK+wn+7yCaYHotRl8AgZQbJRxWFQc+DEcr8QXH7I5VYf4P/zvRj4JGn24RqSHX9Hw==}
+    engines: {node: '>=18.0.0'}
+
+  '@escape.tech/graphql-armor-types@0.7.1':
+    resolution: {integrity: sha512-6UPUYJIEKxu8AR4uIS9zRXjsSm5cxjaxqBgu10gJp9AHJNVoiCFcTvEE2hjx4NhK6WVBHMuzspUSTfUaKgKeaA==}
+
   '@eslint-community/eslint-plugin-eslint-comments@4.7.1':
     resolution: {integrity: sha512-Ql2nJFwA8wUGpILYGOQaT1glPsmvEwE0d+a+l7AALLzQvInqdbXJdx7aSu0DpUX9dB1wMVBMhm99/++S3MdEtQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
@@ -3780,6 +3860,9 @@ packages:
   '@fastify/ajv-compiler@4.0.7':
     resolution: {integrity: sha512-VP0yIfwlc1ohj733keYDqyHm1VWeP9VQxYomunhr90jkC4aNNibbkrRiaNgPgqj1ORxUenILR4qzA/ppYBNAtQ==}
 
+  '@fastify/busboy@3.2.7':
+    resolution: {integrity: sha512-IVR+ecpSAJX1VOn0VsDccT8dIqgekrpzxgDrZxdZoz+DCYh3OyYyaBS52zsz+qu6ruPeMrFo2fjZoMvp8SLYnQ==}
+
   '@fastify/cors@11.3.1':
     resolution: {integrity: sha512-gZXNzd6FLHzOIfvoK4+Az3Wko2V6Y0MIsLxpyo4AEYl7a9q1JBPwPaxLea4nkr++8FCiJiPpYYo6E02uZW0dqw==}
 
@@ -3839,6 +3922,47 @@ packages:
   '@google-cloud/secret-manager@7.0.0':
     resolution: {integrity: sha512-rviFJl79r/fxeXwDFCIziNGu2ZnQ7zOJJpoOl3AXys21Br8C/x5+18Y7gtOkrwGVrPDvqeDPjtB8yEHiaiS7SA==}
     engines: {node: '>=22'}
+
+  '@graphql-tools/executor@1.5.7':
+    resolution: {integrity: sha512-UcXVClkBml+qyGEsQxfEaAkboqySVGFUd9ivn7pDc9jZSckgF6zL21cNxuRH5ZA2exneV3PTtcc0I0rDOdE0Tg==}
+    engines: {node: '>=16.0.0'}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+
+  '@graphql-tools/merge@9.2.8':
+    resolution: {integrity: sha512-OsCEmJ9RIMT4LB/1jBbyKHe7pMIlfGhLAQ0FVNaZqteydDUC+rTI9wZ+yaKqxQpPOFFycD+UtMhovg19lPq92Q==}
+    engines: {node: '>=16.0.0'}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+
+  '@graphql-tools/schema@10.1.5':
+    resolution: {integrity: sha512-F0Onw0ZBREakKGqcgsKhdSCjOXgmntzQWL0QA+/WrwKmnJ7nJRyGKUJavwuVZL2TrXblaIUvQxm4t1h3FuA3cA==}
+    engines: {node: '>=16.0.0'}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+
+  '@graphql-tools/utils@12.1.0':
+    resolution: {integrity: sha512-+mOuIX7u83/BHG0L9JviMzKid1j35cxOWhLoox47TXHAJ6Tnn30RgrmEQPmk1FhmaQbhJEcwYBDVyieUvZopJw==}
+    engines: {node: '>=16.0.0'}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+
+  '@graphql-typed-document-node/core@3.2.0':
+    resolution: {integrity: sha512-mB9oAsNCm9aM3/SOv4YtBMqZbYj10R7dkq8byBqxGY/ncFwhf2oQzMV+LCRlWoDSEBJ3COiR1yeDvMtsoOsuFQ==}
+    peerDependencies:
+      graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
+
+  '@graphql-yoga/logger@2.0.2':
+    resolution: {integrity: sha512-k2QGHCcH10O+GGe1sgXn0paaP9GCK91wxkuNQaA4IvXBF/RcdBLaX15UeZLW9kMG8kfz7bL0r4Yu+BXYe0JOaw==}
+    engines: {node: '>=18.0.0'}
+
+  '@graphql-yoga/subscription@5.1.1':
+    resolution: {integrity: sha512-I48DpyPTxYzmO5TwvKOXxiLI/tsbyeYNhb4/6/oJEBn6nlb8snHL0G0Fw1LC2ApNW1QKYuCPRDTp9yUwVBqhNQ==}
+    engines: {node: '>=18.0.0'}
+
+  '@graphql-yoga/typed-event-target@3.0.3':
+    resolution: {integrity: sha512-j/EgVfZSzKA2lVeiZ0un8E2eVIqWa9Woyqta4A40ht1M93ui9CDVHU6pmphoQTpFa92BNbMVexXdOtMQk8LCjA==}
+    engines: {node: '>=18.0.0'}
 
   '@grpc/grpc-js@1.14.5':
     resolution: {integrity: sha512-7VZM+SVdEcUUqSQeNI3zM8Qs/BhQKZndPo2h5VkYkAM8Iz0wJIa8mKV5ekQGqG8UUsnkQ0NMxIxwkIHYvj0qOw==}
@@ -5226,6 +5350,15 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
+  '@ponder/utils@0.3.1':
+    resolution: {integrity: sha512-2rhmxF3x6huFuiMPxqboaqnkrl3gbWI6fcjxnbhoKTYcou10wHP5z0fSlTh5P2dJ1GXailqJqWl+hUFgco/TjA==}
+    peerDependencies:
+      typescript: ^5.9.3
+      viem: '>=2.35'
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+
   '@posthog/core@1.49.2':
     resolution: {integrity: sha512-AXHDo/4nisUg7OPG1TQNgREK7n+chBQXLQyttp7bDTDsDg2k9lV06TmnpvuNbwJs53q9mP9hjezKEZu4fYadfg==}
 
@@ -5502,8 +5635,8 @@ packages:
       '@types/react':
         optional: true
 
-  '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc':
-    resolution: {gitHosted: true, integrity: sha512-IDkimq4MCCW59JG5wNc9rnNXYnoqPNeu+BI6d7TmQrn6b7w4Cyd17CF8Si8ch4ZTwboDGMpGmr4lo8PJ5pdNXA==, tarball: https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc}
+  '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc':
+    resolution: {commit: eaa7041378f9a6c12f943de08a6c41b31a9870fc, repo: https://github.com/transmissions11/solmate.git, type: git}
     version: 7.0.0-alpha.3
 
   '@react-native-async-storage/async-storage@2.2.0':
@@ -5688,6 +5821,9 @@ packages:
   '@readme/openapi-schemas@3.1.0':
     resolution: {integrity: sha512-9FC/6ho8uFa8fV50+FPy/ngWN53jaUu4GRXlAjcxIRrzhltJnpKkBG2Tp0IDraFJeWrOpk84RJ9EMEEYzaI1Bw==}
     engines: {node: '>=18'}
+
+  '@repeaterjs/repeater@3.1.0':
+    resolution: {integrity: sha512-TaoVksZRSx2KWYYpyLQtMQXXeS98VsgZImzW65xmiVgbYhXLk+aEsmzPLirqVuE4/XuUapH2iMtxUzaBNDzdSQ==}
 
   '@rolldown/binding-android-arm-eabi@1.2.14':
     resolution: {integrity: sha512-aWR+XKH9+rW7m5fWq/5360J3mHycrx/o6xZM2DQFdJnTMdyP7/WzxPjhtLbVWdKo2y612/4U1bWqb3HQhiF7vg==}
@@ -6257,11 +6393,13 @@ packages:
   '@sentry/cli@3.3.4':
     resolution: {integrity: sha512-r97H1GTdaRs1qhTvbzyomclPesrt4vpjY2W7KGtgSOa5ynQsXKajsM5oJOtNW99O1pNNMZFlR1mmGDMHOxYm4g==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/cli@3.6.2':
     resolution: {integrity: sha512-/OcDsuz005C1tuauNhTd8/XNBHCfHiy46Wru4hAKBaziywgSA52lMSEznh6mWmHjPe/FoaDLpYt3Zd9qk3G0RA==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/conventions@0.16.0':
@@ -7211,7 +7349,7 @@ packages:
   '@tamagui/vite-plugin@3.2.0':
     resolution: {integrity: sha512-SmYOhXREgSFkU2+QJC/bT34m1c+JyG7o7bi8Lpv3OSdeDNowqKhz3FvD+IW9JGSaE9ox264p0ib2Zu2iUCt+JA==}
     peerDependencies:
-      vite: ^8.0.3
+      vite: ^8.3.4
     peerDependenciesMeta:
       vite:
         optional: true
@@ -7980,7 +8118,7 @@ packages:
     resolution: {integrity: sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==}
     peerDependencies:
       msw: ^2.4.9 || ^3.0.0
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       msw:
         optional: true
@@ -8032,6 +8170,34 @@ packages:
     resolution: {integrity: sha512-tMgGkt30iVYeLMUKExNmtm019QgyjLtA7lwB0QAizYNEuihlCG2eoAWBBaz/bDeI7LeqAJ9msC6hY3vX+JB97g==}
     peerDependencies:
       react: ^19
+
+  '@whatwg-node/disposablestack@0.0.6':
+    resolution: {integrity: sha512-LOtTn+JgJvX8WfBVJtF08TGrdjuFzGJc4mkP8EdDI8ADbvO7kiexYep1o8dwnt0okb0jYclCDXF13xU7Ge4zSw==}
+    engines: {node: '>=18.0.0'}
+
+  '@whatwg-node/events@0.1.2':
+    resolution: {integrity: sha512-ApcWxkrs1WmEMS2CaLLFUEem/49erT3sxIVjpzU5f6zmVcnijtDSrhoK2zVobOIikZJdH63jdAXOrvjf6eOUNQ==}
+    engines: {node: '>=18.0.0'}
+
+  '@whatwg-node/fetch@0.10.13':
+    resolution: {integrity: sha512-b4PhJ+zYj4357zwk4TTuF2nEe0vVtOrwdsrNo5hL+u1ojXNhh1FgJ6pg1jzDlwlT4oBdzfSwaBwMCtFCsIWg8Q==}
+    engines: {node: '>=18.0.0'}
+
+  '@whatwg-node/node-fetch@0.8.6':
+    resolution: {integrity: sha512-BDMdYFcerLQkwA2RTldxOqRCs6ZQD1S7UgP3pUdGUkcbgTrP/V5ko77ZkCww9DHmC4lpoYuwigGfQYj285gMvA==}
+    engines: {node: '>=18.0.0'}
+
+  '@whatwg-node/promise-helpers@1.3.2':
+    resolution: {integrity: sha512-Nst5JdK47VIl9UcGwtv2Rcgyn5lWtZ0/mhRQ4G8NN2isxpq2TO30iqHzmwoJycjWuyUfg3GFXqP/gFHXeV57IA==}
+    engines: {node: '>=16.0.0'}
+
+  '@whatwg-node/promise-helpers@2.0.2':
+    resolution: {integrity: sha512-RKVGTBAuYfObHxUFjlTFmlDndmuXBxkN56yj3z6EQpNpT55R/xaMhTi4+9yXZ5UoDXbKLAsZHCP8ycoWHM/Vdg==}
+    engines: {node: '>=22.15.0'}
+
+  '@whatwg-node/server@0.10.18':
+    resolution: {integrity: sha512-kMwLlxUbduttIgaPdSkmEarFpP+mSY8FEm+QWMBRJwxOHWkri+cxd8KZHO9EMrB9vgUuz+5WEaCawaL5wGVoXg==}
+    engines: {node: '>=18.0.0'}
 
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
@@ -8129,6 +8295,17 @@ packages:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
     engines: {node: ^20.17.0 || >=22.9.0}
 
+  abitype@0.10.3:
+    resolution: {integrity: sha512-tRN+7XIa7J9xugdbRzFv/95ka5ivR/sRe01eiWvM0HWWjHuigSZEACgKa0sj4wGuekTDtghCx+5Izk/cOi78pQ==}
+    peerDependencies:
+      typescript: ^5.9.3
+      zod: ^4.0.0
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+      zod:
+        optional: true
+
   abitype@0.8.11:
     resolution: {integrity: sha512-bM4v2dKvX08sZ9IU38IN5BKmN+ZkOSd2oI4a9f0ejHYZQYV6cDr7j+d95ga0z2XHG36Y4jzoG5Z7qDqxp7fi/A==}
     peerDependencies:
@@ -8167,8 +8344,8 @@ packages:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
 
-  accountabstraction@https://codeload.github.com/eth-infinitism/account-abstraction/tar.gz/abff2aca61a8f0934e533d0d352978055fddbd96:
-    resolution: {gitHosted: true, integrity: sha512-NvWO0tyLOCZdxK4eQ+iPimXRPLcCG5sqJspWxd5qyZnCAWfktg/s2wHhenmz6pIqP5A2cb/KKseodXKZy63sCg==, tarball: https://codeload.github.com/eth-infinitism/account-abstraction/tar.gz/abff2aca61a8f0934e533d0d352978055fddbd96}
+  accountabstraction@git+https://github.com/eth-infinitism/account-abstraction.git#abff2aca61a8f0934e533d0d352978055fddbd96:
+    resolution: {commit: abff2aca61a8f0934e533d0d352978055fddbd96, repo: https://github.com/eth-infinitism/account-abstraction.git, type: git}
     version: 0.6.0
 
   acorn-import-assertions@1.9.0:
@@ -8261,6 +8438,10 @@ packages:
   ansi-escapes@6.2.1:
     resolution: {integrity: sha512-4nJ3yixlEthEJ9Rk4vPcdBRkZvQZlYyu8j4/Mqz5sgIkddmEnH2Yj2ZrnP9S3tQOvSNRUIgVNF/1yPpRAGNRig==}
     engines: {node: '>=14.16'}
+
+  ansi-escapes@7.3.0:
+    resolution: {integrity: sha512-BvU8nYgGQBxcmMuEeUEmNTvrMVjJNSH7RgW24vXexN4Ven6qCvy4TntnvlnwnMLTVlcRQQdbRY8NKnaIoeWDNg==}
+    engines: {node: '>=18'}
 
   ansi-regex@4.1.1:
     resolution: {integrity: sha512-ILlv4k/3f6vfQ4OoP2AGvirOktlQ98ZEL1k9FaQjxa3L1abBgbuTDAdPOpvbGncC0BTVQrl+OM8xZGK6tWXt7g==}
@@ -9231,6 +9412,10 @@ packages:
     resolution: {integrity: sha512-SL0cVuEdETEp7pN0FuZb01toc3vnODEfVUCooxG1SJN0yIirh7JMb9X9bvfCFf0vzzbT68RdbKDHYTiWy7a7iw==}
     engines: {node: '>=22'}
 
+  copy-anything@4.1.5:
+    resolution: {integrity: sha512-vePst2VLTSqPglW7Q98VwFpGiGpOHTyXIo81MO5VyLecA5zMbZw/P/V1vmwD1jksa2iJpn/YkDrJ3XhTfzUyhQ==}
+    engines: {node: '>=18'}
+
   core-js-compat@3.49.0:
     resolution: {integrity: sha512-VQXt1jr9cBz03b331DFDCCP90b3fanciLkgiOoy8SBHy06gNf+vQ1A3WFLqG7I8TipYIKeYK9wxd0tUrvHcOZA==}
 
@@ -9281,6 +9466,10 @@ packages:
 
   cross-fetch@3.2.0:
     resolution: {integrity: sha512-Q+xVJLoGOeIMXZmbUK4HYk+69cQH6LudR0Vu/pRm2YlU/hDV9CiS0gKUMaWY5f2NeUH9C1nV3bsTlCo0FsTV1Q==}
+
+  cross-inspect@1.0.1:
+    resolution: {integrity: sha512-Pcw1JTvZLSJH83iiGWt6fRcT+BjZlCDRVwYLbUcHzv/CRpB7r0MlSrGbIyQvVSNyGnbt7G4AXuyCiDR3POvZ1A==}
+    engines: {node: '>=16.0.0'}
 
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
@@ -9583,6 +9772,9 @@ packages:
 
   dataloader@1.4.0:
     resolution: {integrity: sha512-68s5jYdlvasItOJnCuI2Q9s4q98g0pCyL3HrcKJu8KNugUl8ahgmZYg38ysLTgQjjXX3H8CJLkAvWrclWfcalw==}
+
+  dataloader@2.2.3:
+    resolution: {integrity: sha512-y2krtASINtPFS1rSDjacrFgn1dcUuoREVabwlOGOe4SdxenREqwjwjElAdwvbGM7kgZz9a3KVicWR7vcz8rnzA==}
 
   date-fns@4.1.0:
     resolution: {integrity: sha512-Ukq0owbQXxa/U3EGtsdVBkR1w7KOQ5gIBqdH2hkvknzZPYvBxb/aa6E8L7tmjFtkwZBu3UXBbjIgPo/Ez4xaNg==}
@@ -9967,6 +10159,10 @@ packages:
   env-paths@4.0.0:
     resolution: {integrity: sha512-pxP8eL2SwwaTRi/KHYwLYXinDs7gL3jxFcBYmEdYfZmZXbaVDvdppd0XBU8qVz03rDfKZMXg1omHCbsJjZrMsw==}
     engines: {node: '>=20'}
+
+  environment@1.1.0:
+    resolution: {integrity: sha512-xUtoPkMggbz0MPyPiIWr1Kp4aeWJjDZ6SMvURhimjdZgsRuDplF5/s9hcgGhyXMhs+6vpnuoiZ2kFiu3FMnS8Q==}
+    engines: {node: '>=18'}
 
   err-code@2.0.3:
     resolution: {integrity: sha512-2bmlRpNKBxT/CRmPOlyISQpNj+qSeYvcym/uT0Jx2bMOlKLtSy1ZmLuVxSEKKyor/N5yhvp/ZiG1oE3DEYMSFA==}
@@ -10975,8 +11171,8 @@ packages:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
     engines: {node: '>= 0.4'}
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398:
-    resolution: {gitHosted: true, integrity: sha512-nm0eLdbGRP9DY/keWSyz6nGNGLQeXw5o++DsZK2bkOJWliJZiGptMtQ7utvA7JyO0mxbuGJZkNbtYswALq66qg==, tarball: https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398}
+  forge-std@git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398:
+    resolution: {commit: 0844d7e1fc5e60d77b68e469bff60265f236c398, repo: https://github.com/foundry-rs/forge-std.git, type: git}
     version: 1.15.0
 
   form-data-encoder@2.1.4:
@@ -11012,8 +11208,8 @@ packages:
   framesync@6.0.1:
     resolution: {integrity: sha512-fUY88kXvGiIItgNC7wcTOl0SNRCVXMKSWW2Yzfmn7EKNc+MpCzcz9DhdHcdjbrtN3c6R4H5dTY2jiCpPdysEjA==}
 
-  fresh-crypto-lib@https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6:
-    resolution: {gitHosted: true, integrity: sha512-9f3WvfKlrlLTfC4Z0TjfnCYz/ZexRumY/mGBx4QBRiNaVVx00aJrA+ersfpIpaadnl2zQRatlv480tjc9ShBbw==, tarball: https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6}
+  fresh-crypto-lib@git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6:
+    resolution: {commit: fd2a0e6e64609ade0b0c165e4d66de8106a70db6, repo: https://github.com/rdubois-crypto/FreshCryptoLib.git, type: git}
     version: 0.0.0
 
   fresh@0.5.2:
@@ -11234,6 +11430,20 @@ packages:
 
   graphemesplit@2.6.0:
     resolution: {integrity: sha512-rG9w2wAfkpg0DILa1pjnjNfucng3usON360shisqIMUBw/87pojcBSrHmeE4UwryAuBih7g8m1oilf5/u8EWdQ==}
+
+  graphql-yoga@5.17.1:
+    resolution: {integrity: sha512-Izb2uVWfdoWm+tF4bi39KE6F4uml3r700/EwULPZYOciY8inmy4hw+98c6agy3C+xceXvTkP7Li6mY/EI8XliA==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      graphql: ^15.2.0 || ^16.0.0
+
+  graphql@16.15.0:
+    resolution: {integrity: sha512-32kz9FecohDiC/tgcViwnRXM7HFBVTPiW7pHO+DikKOI5KjhU/jNULOReXsrFqt2WAYbE9xFXsTffJw6iTO8qw==}
+    engines: {node: ^12.22.0 || ^14.16.0 || ^16.0.0 || >=17.0.0}
+
+  graphql@16.8.2:
+    resolution: {integrity: sha512-cvVIBILwuoSyD54U4cF/UXDh5yAobhNV/tPygI4lZhgOIJQE/WLWC4waBRb4I6bDVYb3OVx3lfHbaQOEoUD5sg==}
+    engines: {node: ^12.22.0 || ^14.16.0 || ^16.0.0 || >=17.0.0}
 
   gray-matter@4.0.3:
     resolution: {integrity: sha512-5v6yZd4JK3eMI3FqqCouswVqwugaA9r4dNZB1wwcmrD02QkV5H0y7XBQW8QwQqEaZY1pM9aqORSORhJRdNK44Q==}
@@ -13033,12 +13243,12 @@ packages:
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
 
-  modular-account-libs@https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953:
-    resolution: {gitHosted: true, integrity: sha512-nvoIGwsRt7LfsuZ5B3TyLOHnNXNsVphE6sGOnrTuzmKa77pAQLMXClfz1fp/vIbmCzMs3zgxmLZEpB3fzqHLjA==, tarball: https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953}
+  modular-account-libs@git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953:
+    resolution: {commit: 5d9d0e403332251045eee2954c2a8b7ea0bae953, repo: https://github.com/erc6900/modular-account-libs.git, type: git}
     version: 0.7.0
 
-  modular-account@https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb:
-    resolution: {gitHosted: true, integrity: sha512-srHbFjSh7iy8d6vFYRxDtkXduu3gau730cKhi8uCB5nOouvZGEuwWMsvHfYWN0VP6oRid96S6V7LP4iM/bpaLA==, tarball: https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb}
+  modular-account@git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb:
+    resolution: {commit: c81e7122eb46e13447afa3f2e0d2537cf2792beb, repo: https://github.com/alchemyplatform/modular-account.git, type: git}
     version: v1.0.1
 
   module-details-from-path@1.0.4:
@@ -13342,6 +13552,9 @@ packages:
     resolution: {integrity: sha512-gXah6aZrcUxjWg2zR2MwouP2eHlCBzdV4pygudehaKXSGW4v2AsRQUK+lwwXhii6KFZcunEnmSUoYp5CXibxtA==}
     engines: {node: '>= 0.4'}
 
+  obuf@1.1.2:
+    resolution: {integrity: sha512-PX1wu0AmAdPqOL1mWhqmlOd8kOIZQwGZw6rh7uby9fTc5lhaOWFLX3I6R1hrF9k3zUY40e6igsLGkDXK92LJNg==}
+
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
@@ -13641,6 +13854,9 @@ packages:
   pg-connection-string@2.12.0:
     resolution: {integrity: sha512-U7qg+bpswf3Cs5xLzRqbXbQl85ng0mfSV/J0nnA31MCLgvEaAo7CIhmeyrmJpOr7o+zm0rXK+hNnT5l9RHkCkQ==}
 
+  pg-copy-streams@6.0.6:
+    resolution: {integrity: sha512-Z+Dd2C2NIDTsjyFKmc6a9QLlpM8tjpERx+43RSx0WmL7j3uNChERi3xSvZUL0hWJ1oRUn4S3fhyt3apdSrTyKQ==}
+
   pg-int8@1.0.1:
     resolution: {integrity: sha512-WCtabS6t3c8SkpDBUlb1kjOs7l66xsGdKpIPZsg4wR+B3+u9UAum2odSsF9tnvxg80h4ZxLWMy4pRjOsFIqQpw==}
     engines: {node: '>=4.0.0'}
@@ -13652,6 +13868,9 @@ packages:
 
   pg-protocol@1.13.0:
     resolution: {integrity: sha512-zzdvXfS6v89r6v7OcFCHfHlyG/wvry1ALxZo4LqgUoy7W9xhBDMaqOuMiF3qEV45VqsN6rdlcehHrfDtlCPc8w==}
+
+  pg-query-emscripten@5.1.0:
+    resolution: {integrity: sha512-H1ZWOzLRddmHuE4GZqFjjo55hA9zMiePz/WDDGANA/EnvILCJps9pcRucyGd+MFvapeYOy6TWSYz6DbtBOaxRQ==}
 
   pg-types@2.2.0:
     resolution: {integrity: sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA==}
@@ -13772,6 +13991,18 @@ packages:
   points-on-path@0.2.1:
     resolution: {integrity: sha512-25ClnWWuw7JbWZcgqY/gJ4FQWadKxGWk+3kR/7kD0tCaDtPPMj7oHu2ToLaVhfpnHrZzYby2w6tUA0eOIuUg8g==}
 
+  ponder@0.18.9:
+    resolution: {integrity: sha512-wLlSRzUEvinB8T2h6P1dKDt3bMKFBu36cEm7zVshEYzK3shS1i2l5HkvHXGTX0MNP+Fp26/vNkPObRRA1QhmLw==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      hono: '>=4.5'
+      typescript: ^5.9.3
+      viem: '>=2.35'
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+
   popmotion@11.0.3:
     resolution: {integrity: sha512-Y55FLdj3UxkR7Vl3s7Qr4e9m0onSnP8W7d/xQLsoJM40vs6UKHFdygs6SWryasTZYqugMjm3BepCF4CWXDiHgA==}
 
@@ -13888,6 +14119,11 @@ packages:
   prom-client@14.2.0:
     resolution: {integrity: sha512-sF308EhTenb/pDRPakm+WgiN+VdM/T1RaHj1x+MvAuT8UiQP8JmOEbxVqtkbfR4LrvOg5n7ic01kRBDGXjYikA==}
     engines: {node: '>=10'}
+    deprecated: prom-client has been replaced by @prometheus-io/client
+
+  prom-client@15.1.3:
+    resolution: {integrity: sha512-6ZiOBfCywsD4k1BN9IX0uZhF+tJkV8q8llP64G5Hajs4JOeVLPCwpPVcpXy3BwYiUGgyJzsJJQeOIv7+hDSq8g==}
+    engines: {node: ^16 || ^18 || >=20}
     deprecated: prom-client has been replaced by @prometheus-io/client
 
   promise-all-reject-late@1.0.1:
@@ -15111,6 +15347,10 @@ packages:
   suffix-thumb@5.0.2:
     resolution: {integrity: sha512-I5PWXAFKx3FYnI9a+dQMWNqTxoRt6vdBdb0O+BJ1sxXCWtSoQCusc13E58f+9p4MYx/qCnEMkD5jac6K2j3dgA==}
 
+  superjson@2.2.7:
+    resolution: {integrity: sha512-QK/H+tosbovdRvIuGqcWn8g3IxPZY7B8ZPowCAmWsV8bPvCk+bGMlZt90C4AxZjnzMO2WBRDacr1+0i1AOy/5g==}
+    engines: {node: '>=16'}
+
   supports-color@5.5.0:
     resolution: {integrity: sha512-QjVjwdXIt408MIiAqCX4oUKsgU2EqAGzs2Ppkm4aQYbjm+ZEWEcW4SfFNTr4uMNZma0ey4f5lgLrkB0aX0QMow==}
     engines: {node: '>=4'}
@@ -15131,8 +15371,8 @@ packages:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
 
-  surl@https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a:
-    resolution: {gitHosted: true, integrity: sha512-DKIsQPjjOnqlUi2/h7oapmNRfwWLNqn6V/tLMUbAiPb0mVnWD1rvLWekMCiEqvP52dn00nhE9vK4sTsrK1AZTQ==, tarball: https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a}
+  surl@git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a:
+    resolution: {commit: 5f92a5260c8e0198ca3ee6a16255d6cda4e0887a, repo: https://github.com/memester-xyz/surl.git, type: git}
     version: 0.0.0
 
   svg-arc-to-cubic-bezier@3.2.0:
@@ -15198,6 +15438,10 @@ packages:
   terminal-link@2.1.1:
     resolution: {integrity: sha512-un0FmiRUQNr5PJqy9kP7c40F5BOfpGlYTrxonDChEZB7pzZxRNp/bt+ymiy9/npwXya9KH99nJ/GXFIiUkYGFQ==}
     engines: {node: '>=8'}
+
+  terminal-size@4.0.1:
+    resolution: {integrity: sha512-avMLDQpUI9I5XFrklECw1ZEUPJhqzcwSWsyyI8blhRLT+8N1jLJWLWWYQpB2q2xthq8xDvjZPISVh53T/+CLYQ==}
+    engines: {node: '>=18'}
 
   terser@5.51.4:
     resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
@@ -15357,6 +15601,9 @@ packages:
 
   tslib@2.8.1:
     resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
+
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
   tsx@4.22.4:
     resolution: {integrity: sha512-X8EX+XV4QR5xCsrgxaED954zTDfY8KqlDtskKEL0cHhyS/P8b4IFOvGDQpsC9Q1XnLq915wEfwwY/zzskCtmhg==}
@@ -15670,6 +15917,9 @@ packages:
     resolution: {integrity: sha512-oCwdVC7mTuWiPyjLUz/COz5TLk6wgp0RCsN+wHZ2Ekneac9w8uuV0njcbbie2ME+Vs+d6duwmYuR3HgQXs1fOg==}
     engines: {node: '>= 0.4'}
 
+  urlpattern-polyfill@10.1.0:
+    resolution: {integrity: sha512-IGjKp/o0NL3Bso1PymYURCJxMPNAf/ILOpendP9f5B6e1rTJgdgiOvgfoT8VxCAdY+Wisb9uhGaJJf3yZ2V9nw==}
+
   use-callback-ref@1.3.3:
     resolution: {integrity: sha512-jQL3lRnocaFtu3V00JToYz/4QkNWswxijDaCVNZRiRTO3HQDLsdu1ZtmIUvV4yPp+rvWm5j0y0TG/S61cuijTg==}
     engines: {node: '>=10'}
@@ -15879,7 +16129,7 @@ packages:
   vitefu@1.1.3:
     resolution: {integrity: sha512-ub4okH7Z5KLjb6hDyjqrGXqWtWvoYdU3IGm/NorpgHncKoLTCfRIbvlhBm7r0YstIaQRYlp4yEbFqDcKSzXSSg==}
     peerDependencies:
-      vite: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       vite:
         optional: true
@@ -15900,7 +16150,7 @@ packages:
       '@vitest/ui': 5.0.5
       happy-dom: '*'
       jsdom: '*'
-      vite: ^6.4.0 || ^7.0.0 || ^8.0.0
+      vite: ^8.3.4
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -15981,15 +16231,15 @@ packages:
     resolution: {integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==}
     engines: {node: '>= 8'}
 
-  webauthn-owner-plugin@https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda:
-    resolution: {gitHosted: true, integrity: sha512-yibBPzOEH5biyThe7DG6cYJeP5z5bj4TTvU5F8A8zCq4uJHxABm9AxSbPjhpZmRX9CKgobrFoObcT1wFxqVesg==, tarball: https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda}
+  webauthn-owner-plugin@git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda:
+    resolution: {commit: 9c0c38bd63c2aa70b60c03c815e9de108e264cda, repo: https://github.com/exactly/webauthn-owner-plugin.git, type: git}
     version: 0.0.0
 
   webauthn-p256@0.0.10:
     resolution: {integrity: sha512-EeYD+gmIT80YkSIDb2iWq0lq2zbHo1CxHlQTeJ+KkCILWpVy3zASH3ByD4bopzfk0uCwXxLqKGLqp2W4O28VFA==}
 
-  webauthn-sol@https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2:
-    resolution: {gitHosted: true, integrity: sha512-pTBB+/Emirl8CQgUGY2vXDWPNAt8+wO251JDofOIjoQ/9uGCwzuebMnSE5EvsgqAse9LsSB7EKdM8pBclLAovA==, tarball: https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2}
+  webauthn-sol@git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2:
+    resolution: {commit: 619f20ab0f074fef41066ee4ab24849a913263b2, repo: https://github.com/base/webauthn-sol.git, type: git}
     version: 0.0.0
 
   webcrypto-core@1.8.1:
@@ -16199,6 +16449,7 @@ packages:
 
   yuku-analyzer@0.6.1:
     resolution: {integrity: sha512-MDfksqhepu1Fneo9i3EL2tsqWBBUNVcdtLtyEwaGTeFdcMfQ+pya9UatnjeRRTZTmlkJpyIy9mOfWYbxtYwINg==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod-from-json-schema@0.5.6:
     resolution: {integrity: sha512-U33AJ7ZWS6y9XNSzMWcdy8hRAvZmWhTtpYJu0SXPT5AArbc9nq2ur7Magzmn5RF9KBV4b3FP0nCpmqqlfXlR9w==}
@@ -17971,12 +18222,12 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
 
-  '@better-auth/drizzle-adapter@1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))':
+  '@better-auth/drizzle-adapter@1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))':
     dependencies:
       '@better-auth/core': 1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0)
       '@better-auth/utils': 0.4.2
     optionalDependencies:
-      drizzle-orm: 0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
+      drizzle-orm: 0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
 
   '@better-auth/kysely-adapter@1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(kysely@0.28.17)':
     dependencies:
@@ -18242,6 +18493,10 @@ snapshots:
   '@colors/colors@1.5.0':
     optional: true
 
+  '@commander-js/extra-typings@12.1.0(commander@12.1.0)':
+    dependencies:
+      commander: 12.1.0
+
   '@craftzdog/react-native-buffer@6.1.1(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))(react@19.2.0)':
     dependencies:
       ieee754: 1.2.1
@@ -18484,6 +18739,8 @@ snapshots:
     dependencies:
       '@types/hammerjs': 2.0.46
 
+  '@electric-sql/pglite@0.2.13': {}
+
   '@embedded-postgres/darwin-arm64@18.3.0-beta.16':
     optional: true
 
@@ -18573,6 +18830,23 @@ snapshots:
 
   '@emotion/memoize@0.7.4':
     optional: true
+
+  '@envelop/core@5.6.1':
+    dependencies:
+      '@envelop/instrumentation': 1.0.1
+      '@envelop/types': 5.2.2
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
+
+  '@envelop/instrumentation@1.0.1':
+    dependencies:
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
+
+  '@envelop/types@5.2.2':
+    dependencies:
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
 
   '@es-joy/jsdoccomment@0.84.0':
     dependencies:
@@ -18826,6 +19100,32 @@ snapshots:
     optional: true
 
   '@esbuild/win32-x64@0.28.1':
+    optional: true
+
+  '@escape.tech/graphql-armor-max-aliases@2.6.3':
+    dependencies:
+      graphql: 16.15.0
+    optionalDependencies:
+      '@envelop/core': 5.6.1
+      '@escape.tech/graphql-armor-types': 0.7.1
+
+  '@escape.tech/graphql-armor-max-depth@2.4.3':
+    dependencies:
+      graphql: 16.15.0
+    optionalDependencies:
+      '@envelop/core': 5.6.1
+      '@escape.tech/graphql-armor-types': 0.7.1
+
+  '@escape.tech/graphql-armor-max-tokens@2.5.2':
+    dependencies:
+      graphql: 16.15.0
+    optionalDependencies:
+      '@envelop/core': 5.6.1
+      '@escape.tech/graphql-armor-types': 0.7.1
+
+  '@escape.tech/graphql-armor-types@0.7.1':
+    dependencies:
+      graphql: 16.15.0
     optional: true
 
   '@eslint-community/eslint-plugin-eslint-comments@4.7.1(eslint@9.39.4)':
@@ -19645,6 +19945,8 @@ snapshots:
       ajv-formats: 3.0.1
       fast-uri: 4.2.3
 
+  '@fastify/busboy@3.2.7': {}
+
   '@fastify/cors@11.3.1':
     dependencies:
       fastify-plugin: 6.0.1
@@ -19712,6 +20014,57 @@ snapshots:
   '@google-cloud/secret-manager@7.0.0':
     dependencies:
       google-gax: 6.0.2
+
+  '@graphql-tools/executor@1.5.7(graphql@16.8.2)':
+    dependencies:
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
+      '@graphql-typed-document-node/core': 3.2.0(graphql@16.8.2)
+      '@repeaterjs/repeater': 3.1.0
+      '@whatwg-node/disposablestack': 0.0.6
+      '@whatwg-node/promise-helpers': 1.3.2
+      graphql: 16.8.2
+      tslib: 2.8.1
+
+  '@graphql-tools/merge@9.2.8(graphql@16.8.2)':
+    dependencies:
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
+      graphql: 16.8.2
+      tslib: 2.8.1
+
+  '@graphql-tools/schema@10.1.5(graphql@16.8.2)':
+    dependencies:
+      '@graphql-tools/merge': 9.2.8(graphql@16.8.2)
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
+      graphql: 16.8.2
+      tslib: 2.8.1
+
+  '@graphql-tools/utils@12.1.0(graphql@16.8.2)':
+    dependencies:
+      '@graphql-typed-document-node/core': 3.2.0(graphql@16.8.2)
+      '@whatwg-node/promise-helpers': 2.0.2
+      cross-inspect: 1.0.1
+      graphql: 16.8.2
+      tslib: 2.8.1
+
+  '@graphql-typed-document-node/core@3.2.0(graphql@16.8.2)':
+    dependencies:
+      graphql: 16.8.2
+
+  '@graphql-yoga/logger@2.0.2':
+    dependencies:
+      tslib: 2.8.1
+
+  '@graphql-yoga/subscription@5.1.1':
+    dependencies:
+      '@graphql-yoga/typed-event-target': 3.0.3
+      '@repeaterjs/repeater': 3.1.0
+      '@whatwg-node/events': 0.1.2
+      tslib: 2.8.1
+
+  '@graphql-yoga/typed-event-target@3.0.3':
+    dependencies:
+      '@repeaterjs/repeater': 3.1.0
+      tslib: 2.8.1
 
   '@grpc/grpc-js@1.14.5':
     dependencies:
@@ -21453,6 +21806,12 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
+  '@ponder/utils@0.3.1(typescript@5.9.3)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))':
+    dependencies:
+      viem: 2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
+    optionalDependencies:
+      typescript: 5.9.3
+
   '@posthog/core@1.49.2':
     dependencies:
       '@posthog/types': 1.407.1
@@ -21710,7 +22069,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.14
 
-  '@rari-capital/solmate@https://codeload.github.com/transmissions11/solmate/tar.gz/eaa7041378f9a6c12f943de08a6c41b31a9870fc': {}
+  '@rari-capital/solmate@git+https://github.com/transmissions11/solmate.git#eaa7041378f9a6c12f943de08a6c41b31a9870fc': {}
 
   '@react-native-async-storage/async-storage@2.2.0(react-native@0.83.4(@babel/core@7.29.0)(@types/react@19.2.14)(bufferutil@4.1.0)(react@19.2.0)(utf-8-validate@5.0.10))':
     dependencies:
@@ -22028,6 +22387,8 @@ snapshots:
       openapi-types: 12.1.3
 
   '@readme/openapi-schemas@3.1.0': {}
+
+  '@repeaterjs/repeater@3.1.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.14':
     optional: true
@@ -25297,7 +25658,7 @@ snapshots:
 
   '@types/sax@1.2.7':
     dependencies:
-      '@types/node': 24.12.0
+      '@types/node': 25.5.0
 
   '@types/semver@7.8.0': {}
 
@@ -25719,6 +26080,43 @@ snapshots:
       lodash: 4.18.0
       react: 19.2.0
 
+  '@whatwg-node/disposablestack@0.0.6':
+    dependencies:
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
+
+  '@whatwg-node/events@0.1.2':
+    dependencies:
+      tslib: 2.8.1
+
+  '@whatwg-node/fetch@0.10.13':
+    dependencies:
+      '@whatwg-node/node-fetch': 0.8.6
+      urlpattern-polyfill: 10.1.0
+
+  '@whatwg-node/node-fetch@0.8.6':
+    dependencies:
+      '@fastify/busboy': 3.2.7
+      '@whatwg-node/disposablestack': 0.0.6
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
+
+  '@whatwg-node/promise-helpers@1.3.2':
+    dependencies:
+      tslib: 2.8.1
+
+  '@whatwg-node/promise-helpers@2.0.2':
+    dependencies:
+      tslib: 2.9.1
+
+  '@whatwg-node/server@0.10.18':
+    dependencies:
+      '@envelop/instrumentation': 1.0.1
+      '@whatwg-node/disposablestack': 0.0.6
+      '@whatwg-node/fetch': 0.10.13
+      '@whatwg-node/promise-helpers': 1.3.2
+      tslib: 2.8.1
+
   '@workflow/serde@4.1.0': {}
 
   '@workflow/serde@4.1.0-beta.2': {}
@@ -25768,6 +26166,11 @@ snapshots:
 
   abbrev@4.0.0: {}
 
+  abitype@0.10.3(typescript@5.9.3)(zod@4.6.7):
+    optionalDependencies:
+      typescript: 5.9.3
+      zod: 4.6.7
+
   abitype@0.8.11(typescript@5.9.3)(zod@3.25.76):
     dependencies:
       typescript: 5.9.3
@@ -25802,7 +26205,7 @@ snapshots:
       mime-types: 3.0.2
       negotiator: 1.0.0
 
-  accountabstraction@https://codeload.github.com/eth-infinitism/account-abstraction/tar.gz/abff2aca61a8f0934e533d0d352978055fddbd96:
+  accountabstraction@git+https://github.com/eth-infinitism/account-abstraction.git#abff2aca61a8f0934e533d0d352978055fddbd96:
     dependencies:
       '@gnosis.pm/safe-contracts': '@favware/skip-dependency@1.2.2'
       '@nomiclabs/hardhat-etherscan': '@favware/skip-dependency@1.2.2'
@@ -25915,6 +26318,10 @@ snapshots:
       type-fest: 0.21.3
 
   ansi-escapes@6.2.1: {}
+
+  ansi-escapes@7.3.0:
+    dependencies:
+      environment: 1.1.0
 
   ansi-regex@4.1.1: {}
 
@@ -26447,10 +26854,10 @@ snapshots:
       jsonpointer: 5.0.1
       leven: 3.1.0
 
-  better-auth@1.6.25(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))(pg@8.20.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@5.0.5):
+  better-auth@1.6.25(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))(pg@8.20.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@5.0.5):
     dependencies:
       '@better-auth/core': 1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0)
-      '@better-auth/drizzle-adapter': 1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))
+      '@better-auth/drizzle-adapter': 1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0))
       '@better-auth/kysely-adapter': 1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)(kysely@0.28.17)
       '@better-auth/memory-adapter': 1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)
       '@better-auth/mongo-adapter': 1.6.25(@better-auth/core@1.6.25(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.9.1)(better-call@1.3.7(zod@4.6.7))(jose@6.2.2)(kysely@0.28.17)(nanostores@1.2.0))(@better-auth/utils@0.4.2)
@@ -26468,7 +26875,7 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       drizzle-kit: 0.31.10
-      drizzle-orm: 0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
+      drizzle-orm: 0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
       pg: 8.20.0
       react: 19.2.0
       react-dom: 19.2.0(react@19.2.0)
@@ -27058,6 +27465,8 @@ snapshots:
 
   cookie@2.0.2: {}
 
+  copy-anything@4.1.5: {}
+
   core-js-compat@3.49.0:
     dependencies:
       browserslist: 4.28.8
@@ -27114,6 +27523,10 @@ snapshots:
       node-fetch: 2.7.0
     transitivePeerDependencies:
       - encoding
+
+  cross-inspect@1.0.1:
+    dependencies:
+      tslib: 2.8.1
 
   cross-spawn@7.1.2:
     dependencies:
@@ -27513,6 +27926,8 @@ snapshots:
 
   dataloader@1.4.0: {}
 
+  dataloader@2.2.3: {}
+
   date-fns@4.1.0: {}
 
   dateformat@4.6.3: {}
@@ -27682,8 +28097,9 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.22.4
 
-  drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0):
+  drizzle-orm@0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0):
     optionalDependencies:
+      '@electric-sql/pglite': 0.2.13
       '@opentelemetry/api': 1.9.1
       '@types/pg': 8.20.0
       kysely: 0.28.17
@@ -27785,6 +28201,8 @@ snapshots:
   env-paths@4.0.0:
     dependencies:
       is-safe-filename: 0.1.1
+
+  environment@1.1.0: {}
 
   err-code@2.0.3: {}
 
@@ -29289,7 +29707,7 @@ snapshots:
     dependencies:
       is-callable: 1.2.7
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/0844d7e1fc5e60d77b68e469bff60265f236c398: {}
+  forge-std@git+https://github.com/foundry-rs/forge-std.git#0844d7e1fc5e60d77b68e469bff60265f236c398: {}
 
   form-data-encoder@2.1.4: {}
 
@@ -29335,7 +29753,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  fresh-crypto-lib@https://codeload.github.com/rdubois-crypto/FreshCryptoLib/tar.gz/fd2a0e6e64609ade0b0c165e4d66de8106a70db6: {}
+  fresh-crypto-lib@git+https://github.com/rdubois-crypto/FreshCryptoLib.git#fd2a0e6e64609ade0b0c165e4d66de8106a70db6: {}
 
   fresh@0.5.2: {}
 
@@ -29575,6 +29993,26 @@ snapshots:
     dependencies:
       js-base64: 3.7.8
       unicode-trie: 2.0.0
+
+  graphql-yoga@5.17.1(graphql@16.8.2):
+    dependencies:
+      '@envelop/core': 5.6.1
+      '@envelop/instrumentation': 1.0.1
+      '@graphql-tools/executor': 1.5.7(graphql@16.8.2)
+      '@graphql-tools/schema': 10.1.5(graphql@16.8.2)
+      '@graphql-tools/utils': 12.1.0(graphql@16.8.2)
+      '@graphql-yoga/logger': 2.0.2
+      '@graphql-yoga/subscription': 5.1.1
+      '@whatwg-node/fetch': 0.10.13
+      '@whatwg-node/promise-helpers': 1.3.2
+      '@whatwg-node/server': 0.10.18
+      graphql: 16.8.2
+      lru-cache: 10.4.3
+      tslib: 2.8.1
+
+  graphql@16.15.0: {}
+
+  graphql@16.8.2: {}
 
   gray-matter@4.0.3:
     dependencies:
@@ -31877,9 +32315,9 @@ snapshots:
       pkg-types: 1.3.1
       ufo: 1.6.3
 
-  modular-account-libs@https://codeload.github.com/erc6900/modular-account-libs/tar.gz/5d9d0e403332251045eee2954c2a8b7ea0bae953: {}
+  modular-account-libs@git+https://github.com/erc6900/modular-account-libs.git#5d9d0e403332251045eee2954c2a8b7ea0bae953: {}
 
-  modular-account@https://codeload.github.com/alchemyplatform/modular-account/tar.gz/c81e7122eb46e13447afa3f2e0d2537cf2792beb: {}
+  modular-account@git+https://github.com/alchemyplatform/modular-account.git#c81e7122eb46e13447afa3f2e0d2537cf2792beb: {}
 
   module-details-from-path@1.0.4: {}
 
@@ -32323,6 +32761,8 @@ snapshots:
       define-properties: 1.2.1
       es-object-atoms: 1.1.1
 
+  obuf@1.1.2: {}
+
   obug@3.0.0: {}
 
   ofetch@1.5.1:
@@ -32695,6 +33135,10 @@ snapshots:
 
   pg-connection-string@2.12.0: {}
 
+  pg-copy-streams@6.0.6:
+    dependencies:
+      obuf: 1.1.2
+
   pg-int8@1.0.1: {}
 
   pg-pool@3.13.0(pg@8.20.0):
@@ -32702,6 +33146,8 @@ snapshots:
       pg: 8.20.0
 
   pg-protocol@1.13.0: {}
+
+  pg-query-emscripten@5.1.0: {}
 
   pg-types@2.2.0:
     dependencies:
@@ -32860,6 +33306,87 @@ snapshots:
       path-data-parser: 0.1.0
       points-on-curve: 0.2.0
 
+  ponder@0.18.9(patch_hash=35b88a5b775384aaa6319ba872ccef22e87c2d6881d5f563a56d0a0da015c1d0)(@opentelemetry/api@1.9.1)(@types/node@25.5.0)(@types/pg@8.20.0)(bufferutil@4.1.0)(esbuild@0.28.1)(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))(kysely@0.28.17)(terser@5.51.4)(tsx@4.22.4)(typescript@5.9.3)(utf-8-validate@5.0.10)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))(yaml@2.9.1)(zod@4.6.7):
+    dependencies:
+      '@babel/code-frame': 7.29.7
+      '@commander-js/extra-typings': 12.1.0(commander@12.1.0)
+      '@electric-sql/pglite': 0.2.13
+      '@escape.tech/graphql-armor-max-aliases': 2.6.3
+      '@escape.tech/graphql-armor-max-depth': 2.4.3
+      '@escape.tech/graphql-armor-max-tokens': 2.5.2
+      '@hono/node-server': 2.1.7(hono@4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035))
+      '@ponder/utils': 0.3.1(typescript@5.9.3)(viem@2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
+      abitype: 0.10.3(typescript@5.9.3)(zod@4.6.7)
+      ansi-escapes: 7.3.0
+      commander: 12.1.0
+      dataloader: 2.2.3
+      dotenv: 16.6.1
+      drizzle-orm: 0.45.2(@electric-sql/pglite@0.2.13)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.28.17)(pg@8.20.0)
+      glob: 14.0.7
+      graphql: 16.8.2
+      graphql-yoga: 5.17.1(graphql@16.8.2)
+      hono: 4.13.18(patch_hash=efa460b1475e30391ad273397f29bf9f0207662815e122b696b4abe5b1f09035)
+      pg: 8.20.0
+      pg-connection-string: 2.12.0
+      pg-copy-streams: 6.0.6
+      pg-query-emscripten: 5.1.0
+      picocolors: 1.1.1
+      pino: 8.21.0
+      prom-client: 15.1.3
+      semver: 7.8.5
+      stacktrace-parser: 0.1.11
+      superjson: 2.2.7
+      terminal-size: 4.0.1
+      viem: 2.58.8(patch_hash=9b02073199dfaf420804d3ff630e173792f1a115425902ec12cacda7b9e7f8c4)(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
+      vite: 8.3.8(@types/node@25.5.0)(esbuild@0.28.1)(terser@5.51.4)(tsx@4.22.4)(yaml@2.9.1)
+      ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+    optionalDependencies:
+      typescript: 5.9.3
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@cloudflare/workers-types'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/node'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@vitejs/devtools'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bufferutil
+      - bun-types
+      - esbuild
+      - expo-sqlite
+      - gel
+      - jiti
+      - knex
+      - kysely
+      - less
+      - mysql2
+      - pg-native
+      - postgres
+      - prisma
+      - sass
+      - sass-embedded
+      - sql.js
+      - sqlite3
+      - stylus
+      - sugarss
+      - terser
+      - tsx
+      - utf-8-validate
+      - yaml
+      - zod
+
   popmotion@11.0.3:
     dependencies:
       framesync: 6.0.1
@@ -32945,6 +33472,11 @@ snapshots:
 
   prom-client@14.2.0:
     dependencies:
+      tdigest: 0.1.3
+
+  prom-client@15.1.3:
+    dependencies:
+      '@opentelemetry/api': 1.9.1
       tdigest: 0.1.3
 
   promise-all-reject-late@1.0.1: {}
@@ -34422,6 +34954,10 @@ snapshots:
 
   suffix-thumb@5.0.2: {}
 
+  superjson@2.2.7:
+    dependencies:
+      copy-anything: 4.1.5
+
   supports-color@5.5.0:
     dependencies:
       has-flag: 3.0.0
@@ -34441,7 +34977,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  surl@https://codeload.github.com/memester-xyz/surl/tar.gz/5f92a5260c8e0198ca3ee6a16255d6cda4e0887a: {}
+  surl@git+https://github.com/memester-xyz/surl.git#5f92a5260c8e0198ca3ee6a16255d6cda4e0887a: {}
 
   svg-arc-to-cubic-bezier@3.2.0: {}
 
@@ -34595,6 +35131,8 @@ snapshots:
       ansi-escapes: 4.3.2
       supports-hyperlinks: 2.3.0
 
+  terminal-size@4.0.1: {}
+
   terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.11
@@ -34731,6 +35269,8 @@ snapshots:
   tslib@1.14.1: {}
 
   tslib@2.8.1: {}
+
+  tslib@2.9.1: {}
 
   tsx@4.22.4:
     dependencies:
@@ -35041,6 +35581,8 @@ snapshots:
       punycode: 1.4.1
       qs: 6.16.1
 
+  urlpattern-polyfill@10.1.0: {}
+
   use-callback-ref@1.3.3(@types/react@19.2.14)(react@19.2.0):
     dependencies:
       react: 19.2.0
@@ -35303,14 +35845,14 @@ snapshots:
 
   web-streams-polyfill@3.3.3: {}
 
-  webauthn-owner-plugin@https://codeload.github.com/exactly/webauthn-owner-plugin/tar.gz/9c0c38bd63c2aa70b60c03c815e9de108e264cda: {}
+  webauthn-owner-plugin@git+https://github.com/exactly/webauthn-owner-plugin.git#9c0c38bd63c2aa70b60c03c815e9de108e264cda: {}
 
   webauthn-p256@0.0.10:
     dependencies:
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
 
-  webauthn-sol@https://codeload.github.com/base/webauthn-sol/tar.gz/619f20ab0f074fef41066ee4ab24849a913263b2: {}
+  webauthn-sol@git+https://github.com/base/webauthn-sol.git#619f20ab0f074fef41066ee4ab24849a913263b2: {}
 
   webcrypto-core@1.8.1:
     dependencies:
