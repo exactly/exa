@@ -2,6 +2,7 @@ import { queryOptions, skipToken } from "@tanstack/react-query";
 import { getAbiItem } from "viem";
 import { getLogs } from "viem/actions";
 
+import chain from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 
 import exaConfig from "./wagmi/exa";
@@ -19,7 +20,7 @@ export default function executionOptions(
   return queryOptions({
     queryKey: ["proposal", "execution", chainId, account, proposalManager, String(nonce), String(since)],
     retry: false,
-    meta: { warnError: () => true },
+    meta: { warnError: () => true, ...(chainId === chain.id && { events: ["proposal"] as const }) },
     queryFn:
       account && proposalManager && nonce !== undefined && since !== undefined
         ? async () => {
@@ -34,6 +35,10 @@ export default function executionOptions(
           }
         : skipToken,
     refetchInterval: ({ state }) =>
-      state.data ? false : state.dataUpdateCount + state.errorUpdateCount >= 240 ? exhausted : 5000,
+      chainId === chain.id || state.data
+        ? false
+        : state.dataUpdateCount + state.errorUpdateCount >= 240
+          ? exhausted
+          : 5000,
   });
 }

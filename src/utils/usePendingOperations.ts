@@ -40,7 +40,7 @@ export default function usePendingOperations() {
           }
         : skipToken,
       gcTime: 0,
-      refetchInterval: 30_000,
+      ...(chainId === chain.id ? { meta: { events: ["proposal"] } } : { refetchInterval: 30_000 }),
     })),
     combine: useCallback(
       <T extends { chainId: number; nonce: bigint; proposalManager: Address }>(results: UseQueryResult<T[]>[]) => ({

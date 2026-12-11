@@ -2,12 +2,16 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { hashKey, type Query } from "@tanstack/react-query";
+import { getBlockNumber } from "@wagmi/core";
 import { createParser } from "eventsource-parser";
 import { fetch } from "expo/fetch";
+
+import chain from "@exactly/common/generated/chain";
 
 import { base } from "./connectivity";
 import queryClient, { isServer } from "./queryClient";
 import reportError from "./reportError";
+import exa from "./wagmi/exa";
 
 import type { EventKind } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 
@@ -75,7 +79,7 @@ export default function useEvents() {
       const auth = queryClient.getQueryData<number>(["auth"]);
       let since = Date.now();
       const parser = createParser({
-        onEvent: ({ event }) => {
+        onEvent: ({ event, data }) => {
           if (event === "ready") {
             live = true;
             attempts = 0;
@@ -84,7 +88,9 @@ export default function useEvents() {
             return;
           }
           const kind = kinds.find((candidate) => candidate === event);
-          if (kind) schedule([kind]);
+          if (!kind) return;
+          if (/^\d+$/.test(data)) hold(kind, BigInt(data));
+          else schedule([kind]);
         },
         onComment: () => {
           queryClient
@@ -96,12 +102,31 @@ export default function useEvents() {
         },
       });
       let stall: ReturnType<typeof setTimeout> | undefined;
+      let target: bigint | undefined;
+      const held = new Set<EventKind>();
       request = controller;
       watch();
       stream(`${base}/events`, controller.signal, (chunk) => {
         watch();
         parser.feed(chunk);
       }).then(end, () => end(0));
+
+      function hold(kind: EventKind, block: bigint) {
+        held.add(kind);
+        if (target !== undefined) {
+          if (block > target) target = block;
+          return;
+        }
+        target = block;
+        reached(() => target ?? block, controller.signal)
+          .catch(reportError)
+          .finally(() => {
+            target = undefined;
+            if (controller.signal.aborted) return;
+            schedule([...held]);
+            held.clear();
+          });
+      }
 
       function watch() {
         clearTimeout(stall);
@@ -112,6 +137,7 @@ export default function useEvents() {
         clearTimeout(stall);
         if (request !== controller) return;
         request = undefined;
+        controller.abort();
         if (status === 401) rejected = auth;
         const failed = !live;
         live = false;
@@ -161,5 +187,12 @@ function invalidate(predicate: (query: Query) => boolean) {
   }
 }
 
-const kinds: readonly EventKind[] = ["activity", "kyc", "pay", "ramp"];
+async function reached(target: () => bigint, signal: AbortSignal) {
+  for (let attempt = 0; attempt < 30 && !signal.aborted; attempt++) {
+    if ((await getBlockNumber(exa, { chainId: chain.id, cacheTime: 0 })) >= target()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+const kinds: readonly EventKind[] = ["activity", "kyc", "pay", "proposal", "ramp"];
 const authHash = hashKey(["auth"]);

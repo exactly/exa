@@ -13,7 +13,7 @@ import {
 } from "viem";
 import { ChainNotConfiguredError, useReadContract, useReadContracts, type UseWriteContractReturnType } from "wagmi";
 
-import { alchemyChains, appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, appPreviewerCode, appPreviewerDeployedCode } from "@exactly/common/generated/chain";
 import {
   appPreviewerAbi,
   auditorAbi,
@@ -259,9 +259,13 @@ export function useProposalPreview({
       refetchInterval: ({ state: { data, error } }) =>
         error
           ? 20_000
-          : poll && data && data[0].wallet.proposalManager.queueNonce > data[0].wallet.proposalManager.nonce
+          : poll &&
+              chainId !== chain.id &&
+              data &&
+              data[0].wallet.proposalManager.queueNonce > data[0].wallet.proposalManager.nonce
             ? 5000
             : false,
+      meta: { events: ["proposal"] },
     },
   });
   const data = !fresh || reads.isFetchedAfterMount ? reads.data : undefined;
