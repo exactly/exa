@@ -1,6 +1,14 @@
 import "../mocks/sentry";
 
-import { captureException, continueTrace, getClient, setUser, startSpan } from "@sentry/node";
+import {
+  captureException,
+  continueTrace,
+  getActiveSpan,
+  getClient,
+  setUser,
+  spanToJSON,
+  startSpan,
+} from "@sentry/node";
 import { Queue, QueueEvents } from "bullmq";
 import { createHmac, randomBytes } from "node:crypto";
 import { lookup } from "node:dns";
@@ -38,6 +46,8 @@ const queue = new Queue<Hook, void, "hook">("hook", { connection: bullmq });
 const events = new QueueEvents("hook", { connection: bullmq, lastEventId: await tip(bullmq, queue) });
 const webhooks = new Map<string, unknown>();
 const own = new Set<string>();
+const traces = new Set<string>();
+const unscoped = globalThis.fetch;
 const reported: Event[] = [];
 getClient()?.on("beforeSendEvent", (event) => {
   if (event.type === undefined) reported.push(event);
@@ -205,12 +215,17 @@ describe("hook worker", () => {
     vi.restoreAllMocks();
     webhooks.clear();
     own.clear();
-    mocks.getWebhook.mockReset().mockImplementation((id) => Promise.resolve(webhooks.get(id)));
+    traces.clear();
+    mocks.getWebhook.mockReset().mockImplementation((id) => {
+      const current = trace();
+      if (current && own.has(id)) traces.add(current);
+      return Promise.resolve(webhooks.get(id));
+    });
   });
 
   it("delivers transaction created webhooks", async () => {
     transaction("wk-created", { exchangeRate: 1.17 });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-created");
 
@@ -270,9 +285,7 @@ describe("hook worker", () => {
 
   it("delivers without exchange rate on matching currencies", async () => {
     transaction("wk-same", { localAmount: 100, localCurrency: "usd" });
-    const mockFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() => Promise.resolve(Response.json({ code: "ok" })));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(Response.json({ code: "ok" })));
 
     await jobFinished("wk-same");
 
@@ -292,7 +305,7 @@ describe("hook worker", () => {
 
   it("delivers transaction updated webhooks", async () => {
     transaction("wk-updated", { authorizationUpdateAmount: -2000, exchangeRate: 1.17, status: "reversed" }, "updated");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-updated");
 
@@ -312,7 +325,7 @@ describe("hook worker", () => {
 
   it("delivers transaction completed webhooks with receipts", async () => {
     transaction("wk-completed", { exchangeRate: 1.17, status: "completed" }, "completed");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-completed", undefined, { receipt: { blockNumber: 7, transactionHash: "0x1234" } });
 
@@ -329,7 +342,7 @@ describe("hook worker", () => {
 
   it("delivers transactions of cards held by another company user", async () => {
     transaction("wk-company", { userId: "webhook-company-user" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-company");
 
@@ -347,7 +360,7 @@ describe("hook worker", () => {
 
   it("fans out to routed and fallback urls", async () => {
     transaction("wk-multi", { cardId: "webhook-card-multi", exchangeRate: 1.17 });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-multi");
 
@@ -372,7 +385,7 @@ describe("hook worker", () => {
     ["notActivated", "INACTIVE"],
   ])("delivers card %s updates", async (status, mapped) => {
     card(`wk-card-${status}`, status);
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished(`wk-card-${status}`);
 
@@ -394,7 +407,7 @@ describe("hook worker", () => {
 
   it("routes card updates", async () => {
     card("wk-card-route", "active", { id: "webhook-card-multi" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-card-route");
 
@@ -406,7 +419,7 @@ describe("hook worker", () => {
 
   it("delivers card updates of cards held by another company user", async () => {
     card("wk-card-company", "active", { userId: "webhook-company-user" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-card-company");
 
@@ -430,7 +443,7 @@ describe("hook worker", () => {
 
   it("delivers user updates with credential ids", async () => {
     user("wk-user", "webhook-user");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-user");
 
@@ -446,7 +459,7 @@ describe("hook worker", () => {
 
   it("routes user updates", async () => {
     user("wk-user-route", "webhook-user-multi");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-user-route");
 
@@ -472,7 +485,7 @@ describe("hook worker", () => {
       },
     ]);
     transaction(id, { declinedReason, status: "declined" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished(id);
 
@@ -493,7 +506,7 @@ describe("hook worker", () => {
       },
     ]);
     transaction("wk-requested-reason", { declinedReason: "webhook declined", status: "declined" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-requested-reason");
 
@@ -503,7 +516,7 @@ describe("hook worker", () => {
 
   it("keeps webhook declined without a transaction", async () => {
     transaction("wk-no-tx", { declinedReason: "webhook declined", status: "declined" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-no-tx");
 
@@ -521,7 +534,7 @@ describe("hook worker", () => {
       },
     ]);
     transaction("wk-no-requested", { declinedReason: "webhook declined", status: "declined" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-no-requested");
 
@@ -531,7 +544,7 @@ describe("hook worker", () => {
 
   it("keeps other declined reasons", async () => {
     transaction("wk-blocked", { declinedReason: "blocked mcc", status: "declined" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-blocked");
 
@@ -541,7 +554,7 @@ describe("hook worker", () => {
 
   it("skips requested transactions", async () => {
     transaction("wk-requested", {}, "requested");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-requested");
 
@@ -556,7 +569,7 @@ describe("hook worker", () => {
       requestBody: { resource: "dispute", action: "created", body: { id: "dispute" }, id: "wk-dispute" },
       requestSentAt: "2026-01-01T00:00:00.000Z",
     });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-dispute");
 
@@ -571,7 +584,7 @@ describe("hook worker", () => {
       requestBody: { resource: "company", action: "updated", body: { id: "company" }, id: "wk-company" },
       requestSentAt: "2026-01-01T00:00:00.000Z",
     });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-company");
 
@@ -596,7 +609,7 @@ describe("hook worker", () => {
       },
       requestSentAt: "2026-01-01T00:00:00.000Z",
     });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-notification");
 
@@ -607,7 +620,7 @@ describe("hook worker", () => {
 
   it("skips unknown cards", async () => {
     transaction("wk-ghost", { cardId: "webhook-ghost" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-ghost");
 
@@ -618,7 +631,7 @@ describe("hook worker", () => {
 
   it("skips unknown users", async () => {
     user("wk-ghost-user", "webhook-ghost");
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-ghost-user");
 
@@ -629,7 +642,7 @@ describe("hook worker", () => {
 
   it("skips sourceless users", async () => {
     transaction("wk-sourceless", { cardId: "webhook-card-sourceless" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-sourceless");
 
@@ -658,7 +671,7 @@ describe("hook worker", () => {
 
   it("fails without retries on invalid configs", async () => {
     transaction("wk-bad-config", { cardId: "webhook-card-broken" });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     const result = jobFinished("wk-bad-config", { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
@@ -692,7 +705,7 @@ describe("hook worker", () => {
       },
       requestSentAt: "2026-01-01T00:00:00.000Z",
     });
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    const mockFetch = deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     const result = jobFinished("wk-bad-body", { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
@@ -711,8 +724,7 @@ describe("hook worker", () => {
 
   it("retries failed deliveries", async () => {
     transaction("wk-retry", {});
-    const mockFetch = vi
-      .spyOn(globalThis, "fetch")
+    const mockFetch = deliveries()
       .mockImplementationOnce(() => Promise.resolve(new Response("oops", { status: 500 })))
       .mockImplementation(() => Promise.resolve(new Response("OK")));
 
@@ -726,9 +738,7 @@ describe("hook worker", () => {
   it("captures terminal delivery failures", async () => {
     const account = parse(Address, padHex("0xfab1", { size: 20 }));
     transaction("wk-terminal", {});
-    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-      Promise.resolve(Response.json({ code: "err" }, { status: 500 })),
-    );
+    deliveries().mockImplementation(() => Promise.resolve(Response.json({ code: "err" }, { status: 500 })));
 
     const result = jobFinished(
       "wk-terminal",
@@ -772,9 +782,9 @@ describe("hook worker", () => {
       .fn<() => Promise<Response>>()
       .mockImplementationOnce(() => Promise.resolve(new Response("oops", { status: 500 })))
       .mockImplementation(() => Promise.resolve(new Response("OK")));
-    const mockFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation((url) => (url === "https://routed.test/tx" ? routed() : Promise.resolve(new Response("OK"))));
+    const mockFetch = deliveries().mockImplementation((url) =>
+      url === "https://routed.test/tx" ? routed() : Promise.resolve(new Response("OK")),
+    );
 
     await jobFinished("wk-partial", { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
@@ -789,7 +799,7 @@ describe("hook worker", () => {
 
   it("logs delivery errors", async () => {
     transaction("wk-error", {});
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("boom"));
+    deliveries().mockRejectedValue(new Error("boom"));
 
     const result = jobFinished("wk-error");
 
@@ -799,7 +809,7 @@ describe("hook worker", () => {
 
   it("skips logging non-error delivery failures", async () => {
     transaction("wk-non-error", {});
-    vi.spyOn(globalThis, "fetch").mockRejectedValue("boom");
+    deliveries().mockRejectedValue("boom");
 
     const result = jobFinished("wk-non-error");
 
@@ -809,7 +819,7 @@ describe("hook worker", () => {
 
   it("continues sentry traces", async () => {
     transaction("wk-trace", {});
-    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("OK")));
+    deliveries().mockImplementation(() => Promise.resolve(new Response("OK")));
 
     await jobFinished("wk-trace", undefined, { sentryBaggage: "baggage", sentryTrace: "trace" });
 
@@ -935,6 +945,20 @@ function user(id: string, pandaId: string) {
     },
     requestSentAt: "2026-01-01T00:00:00.000Z",
   });
+}
+
+function trace() {
+  const span = getActiveSpan();
+  return span && spanToJSON(span).trace_id;
+}
+
+function deliveries() {
+  const delivered = vi.fn<typeof globalThis.fetch>();
+  vi.spyOn(globalThis, "fetch").mockImplementation((...parameters) => {
+    const current = trace();
+    return current && traces.has(current) ? delivered(...parameters) : unscoped(...parameters);
+  });
+  return delivered;
 }
 
 function captures() {
