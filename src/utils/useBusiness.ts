@@ -19,7 +19,7 @@ export default function useBusiness(poll = false) {
     refetchOnMount: poll ? "always" : true,
   });
   const application = useQuery<KYCStatus>({
-    queryKey: ["kyc", "panda-business"],
+    queryKey: ["kyc", "panda"],
     enabled: business,
     refetchOnMount: poll ? "always" : true,
   });
@@ -34,10 +34,10 @@ export default function useBusiness(poll = false) {
   });
   const refresh = useCallback(() => {
     if (!business) return;
-    const state = safeParse(KYB, queryClient.getQueryData(["kyc", "panda-business"]));
+    const state = safeParse(KYB, queryClient.getQueryData(["kyc", "panda"]));
     const stale = [
       waiting(profileStep(queryClient.getQueryData<KYCStatus>(["kyc", "status"]))) && ["kyc", "status"],
-      waiting(cardStep(state.success ? state.output : undefined)) && ["kyc", "panda-business"],
+      waiting(cardStep(state.success ? state.output : undefined)) && ["kyc", "panda"],
       waiting(transfersStep(queryClient.getQueryData<RampProviders>(["ramp", "providers", redirectURL])?.bridge)) && [
         "ramp",
         "providers",
