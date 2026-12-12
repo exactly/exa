@@ -33,6 +33,8 @@ The stream starts with a \`ready\` event and then sends an event named after wha
 
 An event that carries data sends JSON with the new state in \`data\` and, for an onchain change, the home chain block number it is visible at in \`block\`. An event with only a block sends the block number alone, and an event with neither sends empty data. Write \`data\` over what was read before; get onchain state again from a node that reached \`block\`.
 
+\`card\` data is the card as \`GET /card\` returns it without its secrets, challenge, provisioning, \`displayName\`, \`lastFour\` and \`provider\`, read when the issuer updates the card or its status or mode is changed, with \`DELETED\` as its status once it is canceled. When credit mode turns on by itself, the data is only \`cardId\` and \`mode\`. Purchase events carry no data, and collections and refunds carry their block.
+
 \`kyc\` data has the status of each scope the account uses: \`basic\`, or \`business\` and \`panda\` for a business account. \`basic\` and \`business\` carry the \`code\` that \`GET /kyc\` returns for that scope, and \`panda\` the whole body \`GET /kyc\` returns for \`panda-business\`. \`country\` is the country of the user, when known, as the \`User-Country\` header gives it. Links carry no language, since it depends on the request.
 
 \`pay\` data is the payment as \`GET /ramp/pay/{userOpHash}\` returns it, with its \`userOpHash\`. Statuses of one payment can arrive out of order: keep \`REFUNDED\` and \`FAILED\` over any later status, and \`COMPLETED\` over any later status but \`REFUNDING\` and \`REFUNDED\`, since a completed payment can be refunded.

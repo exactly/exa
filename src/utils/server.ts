@@ -232,6 +232,13 @@ queryClient.setQueryDefaults(["card", "details"], {
   meta: {
     dropError: isOffboarded,
     events: ["card"],
+    receive: {
+      card: (card, current: CardDetails | undefined) => {
+        if (card.cardId !== current?.cardId || ("status" in card && card.status === "DELETED")) return;
+        if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
+        return "status" in card ? { ...current, ...card, status: card.status } : { ...current, mode: card.mode };
+      },
+    },
     persist: (card: Card) => ({
       cardId: card.cardId,
       limit: card.limit,

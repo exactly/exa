@@ -55,6 +55,7 @@ import ServiceError from "../../utils/ServiceError";
 import wallet, { signer } from "../../utils/wallet";
 import createWalletExtension from "../../utils/walletExtension";
 import createCredit from "../../workers/credit/queue";
+import listen from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 import type * as sentry from "@sentry/node";
@@ -346,6 +347,8 @@ describe("authenticated", () => {
       pandaId: credentialId,
     });
     await database.insert(cards).values({ id: credentialId, credentialId, tenant: "OP", lastFour: "1004" });
+    const events = await listen(padHex("0x40d2", { size: 20 }));
+    vi.spyOn(panda, "getCard").mockResolvedValue({ ...cardTemplate, id: credentialId, last4: "1004" });
     const max =
       (await publicClient.readContract({
         address: marketUSDCAddress,
@@ -365,6 +368,7 @@ describe("authenticated", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, credentialId) }),
     ).resolves.toStrictEqual({ mode: max });
+    await vi.waitFor(() => expect(events).toHaveBeenLastCalledWith("card", expect.objectContaining({ mode: max })));
 
     const debit = await appClient.index.$patch({
       // @ts-expect-error - bad hono patch type
@@ -377,6 +381,17 @@ describe("authenticated", () => {
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, credentialId) }),
     ).resolves.toStrictEqual({ mode: 0 });
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenLastCalledWith("card", {
+        cardId: credentialId,
+        expirationMonth: "9",
+        expirationYear: "2029",
+        limit: { amount: 5000, frequency: "per24HourPeriod" },
+        mode: 0,
+        productId: PLATINUM_PRODUCT_ID,
+        status: "ACTIVE",
+      }),
+    );
     expect(updateCard).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -2424,6 +2439,8 @@ describe("authenticated", () => {
     vi.spyOn(panda, "createCard").mockResolvedValueOnce(cardResponse);
     vi.spyOn(panda, "updateCard").mockResolvedValueOnce({ ...cardResponse, status: "canceled" });
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({ ...cardResponse, status: "canceled" });
+    const events = await listen(padHex("0x5", { size: 20 }));
 
     const response = await appClient.index.$post({ header: { "test-credential-id": "cancel" } });
 
@@ -2444,6 +2461,12 @@ describe("authenticated", () => {
       event: "CardDeleted",
       properties: { source: null },
     });
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith(
+        "card",
+        expect.objectContaining({ cardId: id, status: "DELETED" }),
+      ),
+    );
   });
 
   it("returns 404 no card when a status change follows a webhook cancel", async () => {
@@ -3929,6 +3952,12 @@ describe("authenticated", () => {
         await database.update(cards).set({ status: "FROZEN" }).where(eq(cards.id, CARD));
       }
       vi.spyOn(panda, "updateCard").mockResolvedValueOnce({ ...cardTemplate, id: CARD, status: "canceled" });
+      vi.spyOn(panda, "getCard").mockResolvedValueOnce({
+        ...cardTemplate,
+        id: CARD,
+        status: status === "DELETED" ? "canceled" : "active",
+      });
+      const events = await listen(padHex("0x4e7e", { size: 20 }));
 
       const response = await appClient.index.$patch(
         // @ts-expect-error - bad hono patch type
@@ -3947,6 +3976,9 @@ describe("authenticated", () => {
           sessionKey: "login-session",
           customer: { id: "card-events", type: "customer" },
         }),
+      );
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledExactlyOnceWith("card", expect.objectContaining({ cardId: CARD, status })),
       );
     });
 

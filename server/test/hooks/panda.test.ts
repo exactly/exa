@@ -25,6 +25,7 @@ import { E_TIMEOUT, Mutex, withTimeout } from "async-mutex";
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { testClient } from "hono/testing";
+import { Pipeline } from "ioredis";
 import { once } from "node:events";
 import { v5 } from "uuid";
 import { literal, number, object, parse, safeParse, union } from "valibot";
@@ -71,6 +72,7 @@ import chain, {
   usdcAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
+import { PLATINUM_PRODUCT_ID } from "@exactly/common/panda";
 import ProposalType from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
 import { Address, type Hash } from "@exactly/common/validation";
@@ -4688,6 +4690,7 @@ describe("card updated", () => {
     const events = await listen(account);
     const id = crypto.randomUUID();
     await database.insert(cards).values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392" }]);
+    const getCard = vi.spyOn(panda, "getCard").mockResolvedValueOnce(liveCard(id, "canceled"));
 
     const response = await appClient.index.$post({
       ...cardUpdated,
@@ -4709,15 +4712,206 @@ describe("card updated", () => {
       properties: { source: null },
     });
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("card", {
+        cardId: id,
+        expirationMonth: "11",
+        expirationYear: "2029",
+        limit: { amount: 1_000_000, frequency: "per7DayPeriod" },
+        mode: 0,
+        productId: PLATINUM_PRODUCT_ID,
+        status: "DELETED",
+      }),
+    );
+    expect(getCard).toHaveBeenCalledExactlyOnceWith(id);
     expect(captureException).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("card"));
+  });
+
+  it("sends the live card over the webhook body", async () => {
+    const events = await listen(account);
+    const id = crypto.randomUUID();
+    await database
+      .insert(cards)
+      .values([{ id, credentialId: "cred", tenant: "OP", lastFour: "1234", status: "FROZEN", mode: 3 }]);
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce({
+      ...liveCard(id, "locked"),
+      limit: { amount: 5000, frequency: "per24HourPeriod" },
+    });
+
+    const response = await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        id,
+        body: {
+          ...cardUpdated.json.body,
+          id,
+          status: "locked",
+          limit: { amount: 1000, frequency: "per24HourPeriod" },
+          tokenWallets: ["Apple"],
+          userId: "cred",
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("card", {
+        cardId: id,
+        expirationMonth: "11",
+        expirationYear: "2029",
+        limit: { amount: 5000, frequency: "per24HourPeriod" },
+        mode: 3,
+        productId: PLATINUM_PRODUCT_ID,
+        status: "FROZEN",
+      }),
+    );
+    expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("sends only the latest card read", async () => {
+    const events = await listen(account);
+    const id = crypto.randomUUID();
+    await database.insert(cards).values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392" }]);
+    const older = Promise.withResolvers<ReturnType<typeof liveCard>>();
+    const publishes = vi.spyOn(Pipeline.prototype, "eval");
+    vi.spyOn(panda, "getCard")
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({ ...liveCard(id, "active"), limit: { amount: 5000, frequency: "per24HourPeriod" } });
+    function update() {
+      return appClient.index.$post({
+        ...cardUpdated,
+        json: {
+          ...cardUpdated.json,
+          id,
+          body: { ...cardUpdated.json.body, id, tokenWallets: ["Apple"], userId: "cred" },
+        },
+      });
+    }
+
+    await update();
+    await vi.waitFor(() => expect(panda.getCard).toHaveBeenCalledOnce());
+    await update();
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith(
+        "card",
+        expect.objectContaining({ limit: { amount: 5000, frequency: "per24HourPeriod" } }),
+      ),
+    );
+    older.resolve(liveCard(id, "active"));
+    await vi.waitFor(() => expect(publishes).toHaveBeenCalledTimes(2));
+    await flush();
+
+    expect(events).toHaveBeenCalledOnce();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed card read and sends no card event", async () => {
+    const events = await listen(account);
+    const id = crypto.randomUUID();
+    await database.insert(cards).values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392" }]);
+    const error = new Error("panda down");
+    vi.spyOn(panda, "getCard").mockRejectedValueOnce(error);
+
+    const response = await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        id,
+        body: { ...cardUpdated.json.body, id, tokenWallets: ["Apple"], userId: "cred" },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+    await flush();
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it("ignores updated cards of another tenant", async () => {
+    const events = await listen(account);
+    const id = crypto.randomUUID();
+    await database.insert(cards).values([{ id, credentialId: "cred", tenant: "BASE", lastFour: "7392" }]);
+    const getCard = vi.spyOn(panda, "getCard");
+    const findFirst = database.query.cards.findFirst.bind(database.query.cards);
+    const reads: Promise<unknown>[] = [];
+    vi.spyOn(database.query.cards, "findFirst").mockImplementation((config) => {
+      const query = findFirst(config);
+      const run = query.execute.bind(query);
+      vi.spyOn(query, "execute").mockImplementation(() => {
+        const read = run();
+        reads.push(read);
+        return read;
+      });
+      return query;
+    });
+
+    const response = await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        id,
+        body: { ...cardUpdated.json.body, id, tokenWallets: ["Apple"], userId: "cred" },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    await Promise.allSettled(reads);
+    await flush();
+    expect(getCard).not.toHaveBeenCalled();
+    expect(events).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pending card read when a card of another tenant updates", async () => {
+    const events = await listen(account);
+    const id = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    await database.insert(cards).values([
+      { id, credentialId: "cred", tenant: "OP", lastFour: "7392" },
+      { id: other, credentialId: "cred", tenant: "BASE", lastFour: "7393" },
+    ]);
+    const pending = Promise.withResolvers<ReturnType<typeof liveCard>>();
+    const getCard = vi.spyOn(panda, "getCard").mockReturnValueOnce(pending.promise);
+
+    await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        id,
+        body: { ...cardUpdated.json.body, id, tokenWallets: ["Apple"], userId: "cred" },
+      },
+    });
+    await vi.waitFor(() => expect(getCard).toHaveBeenCalledOnce());
+    await appClient.index.$post({
+      ...cardUpdated,
+      json: {
+        ...cardUpdated.json,
+        id: other,
+        body: { ...cardUpdated.json.body, id: other, tokenWallets: ["Apple"], userId: "cred" },
+      },
+    });
+    await flush();
+    pending.resolve(liveCard(id, "active"));
+
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("card", expect.objectContaining({ cardId: id, status: "ACTIVE" })),
+    );
+    expect(getCard).toHaveBeenCalledExactlyOnceWith(id);
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("skips tracking already deleted card", async () => {
+    const events = await listen(account);
     const id = crypto.randomUUID();
     await database
       .insert(cards)
       .values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392", status: "DELETED" }]);
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce(liveCard(id, "canceled"));
 
     const response = await appClient.index.$post({
       ...cardUpdated,
@@ -4735,11 +4929,19 @@ describe("card updated", () => {
     ).resolves.toStrictEqual({ status: "DELETED" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith(
+        "card",
+        expect.objectContaining({ cardId: id, status: "DELETED" }),
+      ),
+    );
     expect(captureException).not.toHaveBeenCalled();
   });
 
   it("ignores unknown canceled card", async () => {
+    const events = await listen(account);
     const id = crypto.randomUUID();
+    const getCard = vi.spyOn(panda, "getCard");
 
     const response = await appClient.index.$post({
       ...cardUpdated,
@@ -4755,12 +4957,17 @@ describe("card updated", () => {
     await expect(database.query.cards.findFirst({ where: eq(cards.id, id) })).resolves.toBeUndefined();
     expect(segment.track).not.toHaveBeenCalled();
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    await flush();
+    expect(getCard).not.toHaveBeenCalled();
+    expect(events).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
 
   it.each(["active", "locked", "notActivated"] as const)("keeps card status when %s", async (status) => {
+    const events = await listen(account);
     const id = crypto.randomUUID();
     await database.insert(cards).values([{ id, credentialId: "cred", tenant: "OP", lastFour: "7392" }]);
+    vi.spyOn(panda, "getCard").mockResolvedValueOnce(liveCard(id, status));
 
     const response = await appClient.index.$post({
       ...cardUpdated,
@@ -4778,6 +4985,9 @@ describe("card updated", () => {
     ).resolves.toStrictEqual({ status: "ACTIVE" });
     expect(segment.track).not.toHaveBeenCalled();
     expect(hookQueue.enqueue).toHaveBeenCalledExactlyOnceWith({ account }, id);
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledExactlyOnceWith("card", expect.objectContaining({ cardId: id, status: "ACTIVE" })),
+    );
     expect(captureException).not.toHaveBeenCalled();
   });
 });
@@ -9086,6 +9296,19 @@ const cardUpdated = {
     },
   },
 } as const;
+
+function liveCard(id: string, status: "active" | "canceled" | "locked" | "notActivated") {
+  return {
+    id,
+    userId: "cred",
+    type: "virtual" as const,
+    status,
+    limit: { amount: 1_000_000, frequency: "per7DayPeriod" as const },
+    last4: "7392",
+    expirationMonth: "11",
+    expirationYear: "2029",
+  };
+}
 
 const cardNotification = {
   header: { signature: "panda-signature" },
