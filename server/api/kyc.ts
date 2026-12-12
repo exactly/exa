@@ -115,7 +115,10 @@ export default function route({
 }) {
   const Scope = pipe(
     picklist(scopes),
-    check((scope) => business || (scope !== "business" && scope !== "panda-business"), "business disabled"),
+    check(
+      (scope) => business || (scope !== "business" && scope !== "panda" && scope !== "panda-business"),
+      "business disabled",
+    ),
   );
   return new Hono()
     .get(
@@ -128,7 +131,7 @@ Get the verification status of the authenticated user for \`scope\`, \`basic\` b
 
 With \`countryCode=true\`, the \`User-Country\` header carries the country of the user when it is known.
 
-The \`panda-business\` scope returns the state of the company application, and \`processing\` while it is in review.
+The \`panda\` scope returns the state of the company application, and \`processing\` while it is in review. \`panda-business\` is the older name of \`panda\`.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -224,7 +227,7 @@ The \`panda-business\` scope returns the state of the company application, and \
         description: `
 Start or resume the verification of the authenticated user for \`scope\`, \`basic\` by default.
 
-Returns the persona inquiry to complete, with its session token. The \`panda-business\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved.
+Returns the persona inquiry to complete, with its session token. The \`panda\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved. \`panda-business\` is the older name of \`panda\`.
         `,
         tags: ["KYC"],
         security: [{ credentialAuth: [] }],
@@ -305,7 +308,7 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
         setUser({ id: account });
         setContext("exa", { credential });
 
-        if (scope === "panda-business") {
+        if (scope === "panda" || scope === "panda-business") {
           const ip = c.req.valid("header")?.ip;
           if (!ip) {
             return c.json({ code: "bad request", message: ["missing valid client IP address"] }, 400);

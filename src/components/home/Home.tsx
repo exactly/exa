@@ -245,7 +245,7 @@ export default function Home() {
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }),
       queryClient.invalidateQueries({ queryKey: balancesOptions(account).queryKey }),
-      business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
+      business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda"], exact: true }) : undefined,
       revalidateUnsupported(),
       refreshNetworks(),
       account ? refetchBytecode() : undefined,

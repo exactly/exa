@@ -129,7 +129,7 @@ export default function Card() {
       queryClient.invalidateQueries({ queryKey: ["activity", "card"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "cardLimit"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
-      business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
+      business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda"], exact: true }) : undefined,
       address ? refetchBytecode() : undefined,
       address && credential ? refetchPlugin() : undefined,
       refreshNetworks(),

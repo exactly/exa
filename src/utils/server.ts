@@ -450,7 +450,7 @@ const KYCCode = picklist([
   "terms",
 ]);
 
-queryClient.setQueryDefaults(["kyc", "panda-business"], {
+queryClient.setQueryDefaults(["kyc", "panda"], {
   meta: {
     events: ["kyc"],
     receive: {
@@ -470,7 +470,7 @@ queryClient.setQueryDefaults(["kyc", "panda-business"], {
   staleTime: 5 * 60_000,
   gcTime: isServer ? Infinity : 60 * 60_000,
   queryFn: async () => {
-    const application = await getKYCStatus("panda-business").catch(kycFallback);
+    const application = await getKYCStatus("panda").catch(kycFallback);
     if (application.code === "ok" && !queryClient.getQueryData(["card", "details"])) {
       await queryClient.invalidateQueries({ queryKey: ["card", "details"] });
     }
@@ -485,7 +485,7 @@ function localized<T extends { params: Record<string, string> }>(link: T | undef
 
 export async function startApplication() {
   await auth();
-  const response = await api.kyc.$post({ json: { scope: "panda-business" } });
+  const response = await api.kyc.$post({ json: { scope: "panda" } });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("POST", response, code);

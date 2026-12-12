@@ -71,7 +71,7 @@ export default function Setup() {
         case "not started":
         case "processing":
           queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }).catch(reportError);
-          queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }).catch(reportError);
+          queryClient.invalidateQueries({ queryKey: ["kyc", "panda"], exact: true }).catch(reportError);
           return;
         case "email already exists":
           toast.error(t("This email is already registered for transfers. Contact support to continue."), {
@@ -94,7 +94,7 @@ export default function Setup() {
     reportError(error);
   }
   const application = useMutation({
-    mutationKey: ["kyc", "panda-business"],
+    mutationKey: ["kyc", "panda"],
     async mutationFn() {
       const data = await startApplication();
       if (data.type !== "persona") return kybLink(data);
@@ -103,7 +103,7 @@ export default function Setup() {
     },
     onSuccess: (uri) => {
       if (uri) setHandoff(uri);
-      queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"] }).catch(reportError);
+      queryClient.invalidateQueries({ queryKey: ["kyc", "panda"] }).catch(reportError);
     },
     onError: fail,
   });
