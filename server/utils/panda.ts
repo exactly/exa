@@ -603,6 +603,20 @@ export const Transaction = variant("action", [
   }),
 ]);
 
+export const CardLimit = object({
+  amount: number(),
+  frequency: picklist([
+    "per24HourPeriod",
+    "per7DayPeriod",
+    "per30DayPeriod",
+    "perYearPeriod",
+    "allTime",
+    "perAuthorization",
+  ]),
+});
+
+export const ProductId = picklist([BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID]);
+
 const Card = variant("action", [
   object({
     id: string(),
@@ -613,17 +627,7 @@ const Card = variant("action", [
       expirationYear: pipe(string(), length(4)),
       id: string(),
       last4: pipe(string(), length(4)),
-      limit: object({
-        amount: number(),
-        frequency: picklist([
-          "per24HourPeriod",
-          "per7DayPeriod",
-          "per30DayPeriod",
-          "perYearPeriod",
-          "allTime",
-          "perAuthorization",
-        ]),
-      }),
+      limit: CardLimit,
       status: picklist(["notActivated", "active", "locked", "canceled"]),
       tokenWallets: optional(union([array(literal("Apple")), array(literal("Google Pay"))])),
       type: literal("virtual"),
