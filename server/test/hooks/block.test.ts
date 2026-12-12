@@ -679,6 +679,7 @@ describe("proposal", () => {
         [failure, { level: "error" }],
         [failure, { level: "error" }],
       ]);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
     });
 
     it("ignores proposals emitted by another contract", async () => {
