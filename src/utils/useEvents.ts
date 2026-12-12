@@ -50,7 +50,11 @@ export default function useEvents() {
     }
 
     function refresh(events: readonly EventKind[]) {
-      invalidate(({ meta }) => !!meta?.events?.some((kind) => events.includes(kind)));
+      invalidate(
+        ({ meta }) =>
+          meta?.events?.some((kind) => events.includes(kind) && !(meta.receive as Receivers | undefined)?.[kind]) ??
+          false,
+      );
     }
 
     function catchUp(since?: number) {
@@ -83,8 +87,8 @@ export default function useEvents() {
           if (!kind) return;
           if (data.startsWith("{")) {
             const block = receive(kind, data);
-            if (block !== undefined) hold(kind, block, false);
-          } else if (/^\d+$/.test(data)) hold(kind, BigInt(data), true);
+            if (block !== undefined) hold(kind, block);
+          } else if (/^\d+$/.test(data)) hold(kind, BigInt(data));
           else refresh([kind]);
         },
         onComment: () => {
@@ -98,7 +102,7 @@ export default function useEvents() {
       });
       let stall: ReturnType<typeof setTimeout> | undefined;
       let target: bigint | undefined;
-      const held = new Map<EventKind, boolean>();
+      const held = new Set<EventKind>();
       request = controller;
       watch();
       stream(`${base}/events`, controller.signal, (chunk) => {
@@ -106,8 +110,8 @@ export default function useEvents() {
         parser.feed(chunk);
       }).then(end, () => end(0));
 
-      function hold(kind: EventKind, block: bigint, all: boolean) {
-        held.set(kind, all || held.get(kind) === true);
+      function hold(kind: EventKind, block: bigint) {
+        held.add(kind);
         if (target !== undefined) {
           if (block > target) target = block;
           return;
@@ -118,15 +122,9 @@ export default function useEvents() {
           .finally(() => {
             target = undefined;
             if (controller.signal.aborted) return;
-            const done = new Map(held);
+            const done = [...held];
             held.clear();
-            invalidate(
-              ({ meta }) =>
-                meta?.events?.some(
-                  (event) =>
-                    done.get(event) === true || (done.has(event) && !(meta.receive as Receivers | undefined)?.[event]),
-                ) ?? false,
-            );
+            refresh(done);
           });
       }
 
