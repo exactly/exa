@@ -68,6 +68,9 @@ export default function useBusiness(poll = false) {
     profile: profileStep(status),
     card,
     cardLink: approved ? undefined : kybLink(application.data),
+    reason: (["ownership", "owners", "details", "documents", "photos", "selfie"] as const).find(
+      (reason) => kyb.success && kyb.output.reason?.split(",").some((code) => reasons.get(code.trim()) === reason),
+    ),
     approved,
     requirement,
     transfers,
@@ -106,6 +109,7 @@ const Link = object({
 const KYB = object({
   code: string(),
   completionLink: nullish(Link),
+  reason: nullish(string()),
   status: nullish(string()),
   verificationLink: nullish(Link),
 });
@@ -117,6 +121,50 @@ export function kybLink(payload: unknown) {
   if (!link?.url.startsWith("https://")) return;
   return `${link.url}?${String(new URLSearchParams(link.params))}`;
 }
+
+const reasons = new Map(
+  Object.entries({
+    ADDITIONAL_DOCUMENT_REQUIRED: "documents",
+    BACK_SIDE_MISSING: "documents",
+    BAD_PROOF_OF_ADDRESS: "documents",
+    BAD_PROOF_OF_IDENTITY: "documents",
+    BAD_SELFIE: "selfie",
+    BAD_VIDEO_SELFIE: "selfie",
+    BLACK_AND_WHITE: "photos",
+    CAMERA_OR_LIGHTING_ISSUES: "selfie",
+    COMPANY_DATA_MISMATCH: "details",
+    COMPANY_INCORRECT_DATA: "details",
+    COMPANY_NOT_DEFINED_BENEFICIARIES: "ownership",
+    COMPANY_NOT_DEFINED_OWNERSHIP_STRUCTURE: "ownership",
+    COMPANY_NOT_DEFINED_REPRESENTATIVES: "ownership",
+    COMPANY_NOT_DEFINED_STRUCTURE: "ownership",
+    COMPANY_NOT_VALIDATED_BENEFICIAL_OWNERS: "owners",
+    COMPANY_NOT_VALIDATED_BENEFICIARIES: "owners",
+    COMPANY_NOT_VALIDATED_DIRECTORS: "owners",
+    COMPANY_NOT_VALIDATED_REPRESENTATIVES: "owners",
+    DIGITAL_DOCUMENT: "documents",
+    DOCUMENT_DAMAGED: "documents",
+    DOCUMENT_MISSING: "documents",
+    DOCUMENT_PAGE_MISSING: "documents",
+    EXPIRATION_DATE: "documents",
+    FRONT_SIDE_MISSING: "documents",
+    ID_INVALID: "documents",
+    INCOMPATIBLE_LANGUAGE: "documents",
+    INCOMPLETE_DOCUMENT: "documents",
+    INCORRECT_SOCIAL_NUMBER: "details",
+    LOW_QUALITY: "photos",
+    MORE_DOCUMENTS_REQUIRED: "documents",
+    NO_SUITABLE_DOCS: "documents",
+    NOT_DOCUMENT: "documents",
+    OUTDATED_DOCUMENT_VERSION: "documents",
+    REQUESTED_DATA_MISMATCH: "details",
+    SCREENSHOTS: "photos",
+    UNFILLED_ID: "documents",
+    UNSATISFACTORY_PHOTOS: "photos",
+    UNSUITABLE_DOCUMENT: "documents",
+    WRONG_ADDRESS: "details",
+  } as const),
+);
 
 export type Step = "action" | "completed" | "failed" | "pending" | "review" | "unavailable";
 
