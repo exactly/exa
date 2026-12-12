@@ -46,6 +46,7 @@ export default function Setup() {
     profile,
     card: cardStep,
     cardLink,
+    reason,
     approved,
     locked,
     redirectURL,
@@ -177,7 +178,24 @@ export default function Setup() {
                 title={t("Get an Exa Card for your business")}
                 description={
                   card === "action"
-                    ? t("We need more information before we can continue.")
+                    ? reason
+                      ? {
+                          details: t(
+                            "Some business details don’t match your documents. Check the name, registration number, tax ID and address.",
+                          ),
+                          documents: t("Some documents are missing or can’t be accepted. Upload them to continue."),
+                          owners: t(
+                            "Some owners or directors haven’t passed their ID check. Ask each of them to complete or retry it.",
+                          ),
+                          ownership: t(
+                            "We couldn’t confirm who owns and runs your business. Add every owner with 25% or more and the people who run it.",
+                          ),
+                          photos: t("Some documents are hard to read. Upload clear, full-color photos or scans."),
+                          selfie: t(
+                            "One of the selfies couldn’t be verified. Ask whoever took it to retake it in good light.",
+                          ),
+                        }[reason]
+                      : t("We need more information before we can continue.")
                     : requirement === "terms"
                       ? t("Your business is approved. Accept the terms to continue.")
                       : requirement === "representative"
