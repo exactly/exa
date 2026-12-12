@@ -484,7 +484,11 @@ export default function bridge(key: string, url: string) {
     const file = await response.blob();
     return encodeFile(new File([file], fileName));
   }
-  function futureRequirement(bridgeUser: InferOutput<typeof CustomerResponse>, redirectUri: string | undefined) {
+  function futureRequirement(
+    bridgeUser: InferOutput<typeof CustomerResponse>,
+    redirectUri: string | undefined,
+    links?: false,
+  ) {
     const next = bridgeUser.endorsements
       .flatMap((endorsement) => endorsement.future_requirements ?? [])
       .flatMap((requirement) => {
@@ -495,6 +499,7 @@ export default function bridge(key: string, url: string) {
       })
       .toSorted((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
     if (!next) return;
+    if (links === false) return Promise.resolve({ url: "", date: next });
     return getKYCLink(bridgeUser.id, redirectUri)
       .then((link) => ({ url: link, date: next }))
       .catch((error: unknown): undefined => {
@@ -939,6 +944,7 @@ export default function bridge(key: string, url: string) {
       countryCode?: string;
       credentialId: string;
       customerId?: null | string;
+      links?: false;
       redirectURL?: string;
     },
     persona: ReturnType<typeof createPersona>,
@@ -1005,6 +1011,7 @@ export default function bridge(key: string, url: string) {
                 return String(redirect);
               })(),
               params.accountType,
+              params.links,
             ),
           };
         case "active":
@@ -1025,6 +1032,7 @@ export default function bridge(key: string, url: string) {
                   return String(redirect);
                 })(),
                 params.accountType,
+                params.links,
               ),
             };
           }
@@ -1096,9 +1104,9 @@ export default function bridge(key: string, url: string) {
         ),
       };
       const [requirement, fix] = await Promise.all([
-        futureRequirement(bridgeUser, redirectURL),
+        futureRequirement(bridgeUser, redirectURL, params.links),
         kycCurrencies.onramp.length > 0 || kycCurrencies.offramp.length > 0
-          ? getKYCLink(bridgeUser.id, redirectURL, undefined, true)
+          ? (params.links === false ? Promise.resolve("") : getKYCLink(bridgeUser.id, redirectURL, undefined, true))
               .then((kycLink) => ({ kycLink, kycCurrencies }))
               .catch((error: unknown): undefined => {
                 captureException(error, { level: "error" });
@@ -1131,14 +1139,17 @@ export default function bridge(key: string, url: string) {
     if (params.accountType === "business") {
       return {
         status: "NOT_STARTED" as const,
-        tosLink: await agreementLink(
-          (() => {
-            if (!params.redirectURL) return;
-            const redirect = new URL(params.redirectURL);
-            redirect.searchParams.set("provider", "bridge");
-            return String(redirect);
-          })(),
-        ),
+        tosLink:
+          params.links === false
+            ? ""
+            : await agreementLink(
+                (() => {
+                  if (!params.redirectURL) return;
+                  const redirect = new URL(params.redirectURL);
+                  redirect.searchParams.set("provider", "bridge");
+                  return String(redirect);
+                })(),
+              ),
         onramp: {
           currencies: [
             ...currencies.onramp,
@@ -1189,14 +1200,17 @@ export default function bridge(key: string, url: string) {
 
     return {
       status: "NOT_STARTED" as const,
-      tosLink: await agreementLink(
-        (() => {
-          if (!params.redirectURL) return;
-          const redirect = new URL(params.redirectURL);
-          redirect.searchParams.set("provider", "bridge");
-          return String(redirect);
-        })(),
-      ),
+      tosLink:
+        params.links === false
+          ? ""
+          : await agreementLink(
+              (() => {
+                if (!params.redirectURL) return;
+                const redirect = new URL(params.redirectURL);
+                redirect.searchParams.set("provider", "bridge");
+                return String(redirect);
+              })(),
+            ),
       onramp: {
         currencies: [...currencies.onramp, ...endorsements.flatMap((endorsement) => fiat(endorsement, "onramp"))],
       },
@@ -1369,6 +1383,7 @@ export default function bridge(key: string, url: string) {
     bridgeUser: InferOutput<typeof CustomerResponse>,
     redirectUri: string | undefined,
     accountType: "business" | "consumer",
+    links?: false,
   ) {
     if (unfixable(bridgeUser)) return;
 
@@ -1412,6 +1427,7 @@ export default function bridge(key: string, url: string) {
           ) || endorsement.requirements.issues.some((issue) => hasIssue(issue)),
       )
     ) {
+      if (links === false) return "";
       return getKYCLink(bridgeUser.id, redirectUri).catch((error: unknown): undefined => {
         captureException(error, { level: "error" });
       });

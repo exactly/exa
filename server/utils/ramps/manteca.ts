@@ -87,6 +87,7 @@ export default function manteca(key: string, url: string) {
     getQuote,
     getSettlement,
     getSettlements,
+    getState,
     getSynthetic,
     getTopUp,
     getUser,
@@ -320,25 +321,32 @@ export default function manteca(key: string, url: string) {
     );
   }
   async function getProvider(account: Address, countryCode?: string) {
+    return await read(account, getSupported(countryCode), false);
+  }
+  async function read<C extends (typeof mantecaCurrencies)[number][] | undefined>(
+    account: Address,
+    currencies: C,
+    strict: boolean,
+  ) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
 
-    const currencies = getSupported(countryCode);
     const mantecaUser = await getUser(account);
     if (!mantecaUser) {
       return { onramp: { currencies }, status: "NOT_STARTED" as const };
     }
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
-      const exchange = mantecaUser.exchange;
-      const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
-        captureException(error, { level: "error" });
-      });
+      const limits = await (strict
+        ? getLimits(mantecaUser.numberId)
+        : getLimits(mantecaUser.numberId).catch((error: unknown) => {
+            captureException(error, { level: "error" });
+          }));
       const exchangeLimits = limits?.find((limit) => limit.type === "EXCHANGE");
       return {
         onramp: {
-          currencies: currenciesByExchange[exchange],
+          currencies: currenciesByExchange[mantecaUser.exchange],
           ...(exchangeLimits
             ? {
                 limits: {
@@ -534,6 +542,9 @@ export default function manteca(key: string, url: string) {
         throw error;
       },
     );
+  }
+  async function getState(account: Address) {
+    return await read(account, undefined, true);
   }
   function getSupported(countryCode?: string): (typeof mantecaCurrencies)[number][] {
     if (!countryCode) return [];

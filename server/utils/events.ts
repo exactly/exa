@@ -16,6 +16,8 @@ import { Address, Hash } from "@exactly/common/validation";
 
 import { Payment } from "../workers/pay/job";
 
+import type createBridge from "./ramps/bridge";
+import type createManteca from "./ramps/manteca";
 import type { Redis } from "ioredis";
 
 const kinds = ["activity", "card", "kyc", "pay", "proposal", "ramp"] as const;
@@ -23,7 +25,12 @@ const Kind = picklist(kinds);
 export type Kind = (typeof kinds)[number];
 
 export const EventData = { pay: intersect([object({ userOpHash: Hash }), Payment]) };
-export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> };
+export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> } & {
+  ramp: {
+    bridge?: Awaited<ReturnType<ReturnType<typeof createBridge>["getProvider"]>>;
+    manteca?: Awaited<ReturnType<ReturnType<typeof createManteca>["getState"]>>;
+  };
+};
 type Detail<K extends Kind> = (K extends keyof Data ? { data?: Data[K] } : object) & { block?: bigint | number };
 
 type Listener = (kind: "ready" | Kind, event?: { block?: string; data?: unknown }) => unknown;
@@ -38,6 +45,32 @@ export function emit<K extends Kind>(redis: Redis, account: Address, kind: K, de
     .publish(kind, JSON.stringify({ account, block, data }))
     .catch((error: unknown) => captureException(error, { level: "error" }));
 }
+
+export async function emitLatest<K extends keyof Data>(
+  redis: Redis,
+  account: Address,
+  kind: K,
+  source: string,
+  read: () => Promise<Data[K]>,
+) {
+  const key = `events:${account}:${kind}:${source}`;
+  const results = await redis.multi().incr(key).expire(key, 86_400).exec();
+  const version = results?.[0]?.[1];
+  const data = await read();
+  const message = `${key}:${String(version)}`;
+  const published = await redis
+    .multi()
+    .set(message, JSON.stringify({ account, data }), "PX", 60_000)
+    .eval(latest, 2, key, message, String(version), kind)
+    .exec();
+  const error = published?.find(([failure]) => failure)?.[0];
+  if (error) throw error;
+}
+
+const latest = `local message = redis.call("get", KEYS[2])
+redis.call("del", KEYS[2])
+if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("publish", ARGV[2], message) end
+return 0`;
 
 export function listen(redis: Redis) {
   const subscriber = redis.duplicate();
