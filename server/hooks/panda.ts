@@ -87,6 +87,7 @@ import {
   type Transaction,
 } from "../utils/panda";
 import publicClient from "../utils/publicClient";
+import publishCard from "../utils/publishCard";
 import revertFingerprint from "../utils/revertFingerprint";
 import { session } from "../utils/sardine";
 import traceClient, { type CallFrame } from "../utils/traceClient";
@@ -272,7 +273,9 @@ export default function hook({
             }
           }
         }
-        if (account && payload.resource === "card" && payload.action !== "notification") emit(redis, account, "card");
+        if (account && payload.resource === "card" && payload.action === "updated") {
+          publishCard(database, redis, panda, account, payload.body.id);
+        }
         return c.json({ code: "ok" });
       }
 
