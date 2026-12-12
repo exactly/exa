@@ -20,6 +20,7 @@ import { captureException as captureNodeException } from "@sentry/node";
 import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { testClient } from "hono/testing";
+import { Redis } from "ioredis";
 import { env } from "node:process";
 import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
 import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash, type Hex } from "viem";
@@ -5323,6 +5324,7 @@ describe("ramp api", () => {
         ["EXECUTED", "REFUNDED"],
         ["CANCELLED", "EXPIRED"],
       ] as const)("returns the refund of a cancelled synthetic with a %s withdraw", async (withdraw, status) => {
+        const sendCommand = vi.spyOn(Redis.prototype, "sendCommand");
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "CANCELLED" });
@@ -5338,6 +5340,11 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ status });
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
+        expect(
+          sendCommand.mock.calls.some(
+            ([command]) => command.name === "hgetall" && String(command.args[0]).endsWith(`:${userOpHash}`),
+          ),
+        ).toBe(false);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
       });

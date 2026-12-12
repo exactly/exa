@@ -120,7 +120,7 @@ export default function api({
 }
 
 export type ExaAPI = ReturnType<typeof api>["app"];
-export type { Kind as EventKind } from "../utils/events";
+export type { Data as EventData, Kind as EventKind } from "../utils/events";
 export type ErrorCode = Code<Endpoint<ExaAPI extends Hono<Env, infer S> ? S : never>>;
 
 type Endpoint<S> =

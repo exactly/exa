@@ -951,7 +951,7 @@ export default function hook({
                   },
                   onReceipt: (receipt) => {
                     if (receipt.status === "reverted") return;
-                    emit(redis, account, "card", receipt.blockNumber);
+                    emit(redis, account, "card", { block: receipt.blockNumber });
                     return webhook
                       .enqueue(
                         {
