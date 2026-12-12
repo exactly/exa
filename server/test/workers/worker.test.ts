@@ -303,17 +303,18 @@ describe("worker", () => {
         {
           attempts: 2,
           span: expect.objectContaining({
-            data: expect.objectContaining({
+            attributes: expect.objectContaining({
               "messaging.destination.name": name,
               "messaging.message.body.size": expect.any(Number) as number,
               "messaging.message.id": "exhausted",
               "messaging.message.receive.latency": expect.any(Number) as number,
               "messaging.message.retry.count": 1,
               "messaging.system": "redis",
+              "sentry.op": "queue.process",
+              "sentry.status.message": "exhausted",
             }) as unknown,
-            description: "exhaust",
-            op: "queue.process",
-            status: "exhausted",
+            name: "exhaust",
+            status: "error",
             trace_id: "0123456789abcdef0123456789abcdef", // cspell:ignore abcdef
           }) as unknown,
           user: { id: "exhausted" },
@@ -357,9 +358,12 @@ describe("worker", () => {
         {
           attempts: 1,
           span: expect.objectContaining({
-            description: "unrecoverable",
-            op: "queue.process",
-            status: "unrecoverable",
+            attributes: expect.objectContaining({
+              "sentry.op": "queue.process",
+              "sentry.status.message": "unrecoverable",
+            }) as unknown,
+            name: "unrecoverable",
+            status: "error",
           }) as unknown,
         },
       ]);

@@ -4425,14 +4425,14 @@ describe("ramp api", () => {
         expect(status).toBe(200);
         const { traceId, spanId } = request.spanContext();
         const spans = ended.map((span) => spanToJSON(span));
-        expect(spans.find(({ op }) => op === "pay")).toBeUndefined();
-        const locked = spans.find(({ op }) => op === "pay.lock");
+        expect(spans.find(({ attributes: { "sentry.op": op } }) => op === "pay")).toBeUndefined();
+        const locked = spans.find(({ attributes: { "sentry.op": op } }) => op === "pay.lock");
         expect(locked).toMatchObject({
-          description: "pay lock",
+          name: "pay lock",
           trace_id: "8d0f05d6fb174adc8003de9a0ec9c77a",
           parent_span_id: "8003de9a0ec9c77a",
           start_timestamp: spanToJSON(request).start_timestamp,
-          data: expect.objectContaining({
+          attributes: expect.objectContaining({
             "pay.code": code,
             "pay.asset": "ARS",
             "pay.amount": "1706.37",

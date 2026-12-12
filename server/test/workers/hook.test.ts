@@ -759,6 +759,7 @@ describe("hook worker", () => {
     const event = await vi.waitUntil(() => reported.find(({ extra }) => extra?.id === "wk-terminal"));
     expect(event.user).toStrictEqual({ id: account });
     expect(event.contexts?.trace).toStrictEqual({
+      data: { "thread.id": expect.any(String) as unknown, "thread.name": expect.any(String) as unknown },
       parent_span_id: expect.stringMatching(/^[\da-f]{16}$/) as unknown,
       span_id: expect.stringMatching(/^[\da-f]{16}$/) as unknown,
       trace_id: "fedcba9876543210fedcba9876543210",

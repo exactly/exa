@@ -5,6 +5,7 @@ import {
   continueTrace,
   spanToBaggageHeader,
   spanToTraceHeader,
+  startNewTrace,
   startSpan,
 } from "@sentry/node";
 import { Queue, Worker, type Job } from "bullmq";
@@ -99,7 +100,7 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
   }
   return job.data.sentryTrace || job.data.sentryBaggage
     ? continueTrace({ sentryTrace: job.data.sentryTrace, baggage: job.data.sentryBaggage }, callback)
-    : callback();
+    : startNewTrace(callback);
 }
 
 const queue = new Queue<CheckDebts | ScanChunk>(queueName, {

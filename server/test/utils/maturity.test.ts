@@ -1,7 +1,7 @@
 import sendPushNotificationMock from "../mocks/onesignal";
 import "../mocks/sentry";
 
-import { addBreadcrumb, captureException } from "@sentry/node";
+import { addBreadcrumb, captureException, spanToJSON, startSpan } from "@sentry/node";
 import { Queue, QueueEvents, type Job } from "bullmq";
 import { inArray, like, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -30,6 +30,7 @@ import { bullmq, close as closeRedis } from "../../utils/redis";
 import { finished, tip } from "../redis";
 
 import type * as publicClientModule from "../../utils/publicClient";
+import type * as sentry from "@sentry/node";
 
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
@@ -505,6 +506,26 @@ describe("worker", () => {
 
     expect(await notificationJobs()).toHaveLength(0);
     expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("starts a trace for each scheduled check", async () => {
+    const maturity = nextMaturity();
+    const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
+    const traces: string[] = [];
+    vi.mocked(startSpan).mockImplementation(((options, callback) =>
+      realStartSpan(options, (span) => {
+        if (options.name === "check-debts worker") traces.push(spanToJSON(span).trace_id);
+        return callback(span);
+      })) as typeof startSpan);
+    try {
+      await checkDoneAt("check-debts", maturity, "24h");
+      await checkDoneAt("check-debts", maturity, "1h");
+    } finally {
+      vi.mocked(startSpan).mockRestore();
+    }
+
+    expect(traces).toHaveLength(2);
+    expect(new Set(traces).size).toBe(2);
   });
 
   it("handles position with principal = 0 and fee > 0", async () => {
