@@ -467,7 +467,29 @@ export async function getCredential() {
   return credential;
 }
 
-export async function createCredential(hints?: string[]) {
+export function createCredential(hints?: string[]) {
+  return register(hints).catch(async (error: unknown) => {
+    if (
+      Platform.OS !== "android" ||
+      !(error instanceof Error && "code" in error && error.code === "Passkey Create" && error.message === "Interrupted")
+    ) {
+      throw error;
+    }
+    reportError(error, { level: "warning", fingerprint: ["Passkey Create", "Interrupted", "retried"] });
+    if (AppState.currentState !== "active") {
+      await new Promise<void>((resolve) => {
+        const subscription = AppState.addEventListener("change", (state) => {
+          if (state !== "active") return;
+          subscription.remove();
+          resolve();
+        });
+      });
+    }
+    return register(hints);
+  });
+}
+
+async function register(hints?: string[]) {
   const method = queryClient.getQueryData<AuthMethod>(["method"]);
   const credentialId = method === "siwe" ? getConnection(ownerConfig).address : undefined;
   if (method === "siwe" && !credentialId) throw new Error("invalid operation");
