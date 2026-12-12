@@ -160,7 +160,8 @@ export default function Home() {
     usage,
     pending: cardLimitPending,
     processing: cardLimitProcessing,
-  } = useCardLimit(card?.limit.amount);
+    period: cardLimitPeriod,
+  } = useCardLimit(card);
   const { data: spotlightShown } = useQuery<boolean>({ queryKey: ["settings", "installments-spotlight"] });
   const { max: maxInstallments, last: lastInstallments } = useCardInstallments();
   const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
@@ -288,7 +289,7 @@ export default function Home() {
               {usage >= 0.9 && !cardLimitPending && !cardLimitProcessing && (
                 <InfoAlert
                   variant="warning"
-                  title={t("You've reached 90% of your weekly card spending limit.")}
+                  title={cardLimitPeriod.warning}
                   actionText={t("Increase spending limit")}
                   onPress={increaseLimit}
                 />

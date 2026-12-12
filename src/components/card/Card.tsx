@@ -104,7 +104,7 @@ export default function Card() {
     isPending: isCardPending,
   } = useQuery<CardDetailsData>({ queryKey: ["card", "details"], retry: false, gcTime: 0, staleTime: 0 });
 
-  const { increase, limit, spent, pending, processing } = useCardLimit(cardDetails?.limit.amount, !!cardDetails);
+  const { increase, limit, spent, pending, processing, period } = useCardLimit(cardDetails, !!cardDetails);
 
   const { address } = useAccount();
   const {
@@ -529,7 +529,7 @@ export default function Card() {
                       <XStack gap="s3" justifyContent="flex-start" alignItems="center">
                         <DollarSign size={24} color="backgroundBrand" />
                         <Text subHeadline color="uiNeutralPrimary">
-                          {t("Weekly spending limit")}
+                          {period.limit}
                         </Text>
                       </XStack>
                       <XStack alignItems="center">
@@ -613,6 +613,7 @@ export default function Card() {
           open={spendingLimitsOpen}
           limit={limit}
           spent={spent}
+          title={period.title}
           increase={increase}
           pending={pending}
           processing={processing}

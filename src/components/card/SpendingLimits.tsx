@@ -21,6 +21,7 @@ export default function SpendingLimits({
   spent,
   pending,
   processing,
+  title,
 }: {
   increase: () => void;
   limit?: number;
@@ -29,6 +30,7 @@ export default function SpendingLimits({
   pending: boolean;
   processing: boolean;
   spent: number;
+  title: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -47,7 +49,7 @@ export default function SpendingLimits({
                   </Text>
                 </YStack>
                 <YStack paddingBottom="s4">
-                  <SpendingLimit title={t("Weekly")} limit={limit} spent={spent} />
+                  <SpendingLimit title={title} limit={limit} spent={spent} />
                 </YStack>
                 {processing ? (
                   <InfoAlert
