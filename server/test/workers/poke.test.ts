@@ -202,6 +202,30 @@ function captures() {
   return scoped(recorded);
 }
 
+function spyPokeBlock() {
+  const implementation = vi.mocked(wallet).getMockImplementation();
+  if (!implementation) throw new Error("missing wallet");
+  const sends: MockInstance<ReturnType<typeof wallet>["exaSend"]>[] = [];
+  vi.mocked(wallet).mockImplementation((...parameters) => {
+    const instance = implementation(...parameters);
+    sends.push(vi.spyOn(instance, "exaSend"));
+    return instance;
+  });
+  return () => {
+    const receipt = sends
+      .flatMap(({ mock }) =>
+        mock.settledResults.filter(
+          (_, index) =>
+            mock.calls[index]?.[0].name === "poke account" && mock.calls[index][0].attributes?.account === account,
+        ),
+      )
+      .map((result) => (result.type === "fulfilled" ? result.value : undefined))
+      .findLast(Boolean);
+    if (!receipt) throw new Error("no poke receipt");
+    return String(receipt.blockNumber);
+  };
+}
+
 function walletCalls() {
   return scoped(wallets);
 }
@@ -561,6 +585,7 @@ describe("poke worker", () => {
     const setAttribute = await spySpanSetAttribute(`${request.chainId}-${account}`);
     await anvilClient.setBalance({ address: account, value: deposit });
     const add = vi.spyOn(Queue.prototype, "add");
+    const pokedAt = spyPokeBlock();
 
     const job = await jobFinished(request);
 
@@ -582,7 +607,8 @@ describe("poke worker", () => {
         },
       ],
     ]);
-    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
+    const block = pokedAt();
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity", block));
     expect(setAttribute.mock.calls.filter(([attribute]) => attribute === "exa.new")).toStrictEqual([["exa.new", true]]);
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ forceTransaction: true, name: "poke worker" }),
@@ -834,11 +860,13 @@ describe("poke worker", () => {
       failed = true;
       return Promise.reject(error);
     });
+    const pokedAt = spyPokeBlock();
 
     await expect(jobFinished({ ...request, assets: [token], origin: "activity" })).rejects.toThrow("update failed");
 
     expect(await getMarket(account, token)).toMatchObject({ isCollateral: true });
-    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
+    const block = pokedAt();
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity", block));
   });
 
   it("queues credit after each partial activity poke", async () => {
@@ -904,6 +932,7 @@ describe("poke worker", () => {
   });
 
   it("deploys and pokes other chains without queuing credit", async () => {
+    const published = await listen(account);
     const deposit = parseEther("5");
     await anvil2Client.setBalance({ address: account, value: deposit });
     await allow(account);
@@ -921,6 +950,7 @@ describe("poke worker", () => {
     expect(credits(add)).toStrictEqual([]);
     expect(pushes()).toHaveLength(1);
     expect(captures()).toStrictEqual([]);
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith("activity"));
   });
 
   it("deploys without poking on networks without the protocol", async () => {

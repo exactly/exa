@@ -214,7 +214,12 @@ export default function worker({
             continue;
           }
           poked = true;
-          emit(bullmq, job.data.account, "activity");
+          emit(
+            bullmq,
+            job.data.account,
+            "activity",
+            chain.id === exaChain.id ? { block: receipt.blockNumber } : undefined,
+          );
           if (job.data.origin === "activity") {
             await job.updateData({
               ...job.data,
