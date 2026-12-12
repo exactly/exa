@@ -17,6 +17,7 @@ import { Address, Hash } from "@exactly/common/validation";
 import { Payment } from "../workers/pay/job";
 
 import type getKYC from "./kyc";
+import type { CardLimit, ProductId } from "./panda";
 import type createBridge from "./ramps/bridge";
 import type createManteca from "./ramps/manteca";
 import type { Redis } from "ioredis";
@@ -27,6 +28,17 @@ export type Kind = (typeof kinds)[number];
 
 export const EventData = { pay: intersect([object({ userOpHash: Hash }), Payment]) };
 export type Data = { [K in keyof typeof EventData]: InferOutput<(typeof EventData)[K]> } & {
+  card:
+    | {
+        cardId: string;
+        expirationMonth: string;
+        expirationYear: string;
+        limit: InferOutput<typeof CardLimit>;
+        mode: number;
+        productId: InferOutput<typeof ProductId>;
+        status: "ACTIVE" | "DELETED" | "FROZEN";
+      }
+    | { cardId: string; mode: number };
   kyc: Partial<Record<"basic" | "business", Pick<KYC, "code">> & Record<"panda", KYC>> & { country?: string };
   ramp: {
     bridge?: Awaited<ReturnType<ReturnType<typeof createBridge>["getProvider"]>>;
@@ -54,12 +66,13 @@ export async function emitLatest<K extends keyof Data>(
   account: Address,
   kind: K,
   source: string,
-  read: () => Promise<Data[K]>,
+  read: () => Promise<Data[K] | undefined>,
 ) {
   const key = `events:${account}:${kind}:${source}`;
   const results = await redis.multi().incr(key).expire(key, 86_400).exec();
   const version = results?.[0]?.[1];
   const data = await read();
+  if (data === undefined) return;
   const message = `${key}:${String(version)}`;
   const published = await redis
     .multi()

@@ -47,8 +47,9 @@ import clientIP from "../utils/clientIP";
 import exceptionType from "../utils/exceptionType";
 import { cardName, lossless } from "../utils/identity";
 import issueCard from "../utils/issueCard";
-import { partner } from "../utils/panda";
+import { CardLimit, partner, ProductId } from "../utils/panda";
 import publicClient from "../utils/publicClient";
+import publishCard from "../utils/publishCard";
 import { session, signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
@@ -80,19 +81,9 @@ const CardResponse = object({
   pin: optional(nullable(object({ data: string(), iv: string() }))),
   provider: pipe(literal("panda"), metadata({ examples: ["panda"] })),
   status: pipe(picklist(["ACTIVE", "FROZEN"]), metadata({ examples: ["ACTIVE", "FROZEN"] })),
-  limit: object({
-    amount: number(),
-    frequency: picklist([
-      "per24HourPeriod",
-      "per7DayPeriod",
-      "per30DayPeriod",
-      "perYearPeriod",
-      "allTime",
-      "perAuthorization",
-    ]),
-  }),
+  limit: CardLimit,
   productId: pipe(
-    picklist([BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID]),
+    ProductId,
     metadata({ examples: [BASE_PRODUCT_ID, CLASSIC_PRODUCT_ID, PLATINUM_PRODUCT_ID, SIGNATURE_PRODUCT_ID] }),
   ),
   challenge: optional(pipe(string(), metadata({ examples: ["1a2b3c"] }))),
@@ -971,6 +962,7 @@ async function encryptPIN(pin: string) {
                   if (mode > max) return c.json({ code: "too many installments", max }, 400);
                 }
                 await database.update(cards).set({ mode }).where(eq(cards.id, card.id));
+                publishCard(database, redis, panda, account, card.id);
                 return c.json({ mode } satisfies InferOutput<typeof UpdatedCardResponse>, 200);
               }
               case "status": {
@@ -983,6 +975,7 @@ async function encryptPIN(pin: string) {
                   .where(and(eq(cards.id, card.id), ne(cards.status, "DELETED")))
                   .returning({ id: cards.id });
                 if (updated) {
+                  publishCard(database, redis, panda, account, card.id);
                   segment.track({
                     userId: account,
                     event: ({ ACTIVE: "CardUnfrozen", DELETED: "CardDeleted", FROZEN: "CardFrozen" } as const)[status],
