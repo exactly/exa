@@ -390,7 +390,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockOrderResponse, status: "COMPLETED" }));
 
-      await expect(manteca.convertBalanceToUsdc("456", "ARS")).resolves.toBeUndefined();
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).resolves.toBe("1000.00");
 
       const orderCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(orderCall?.[1]?.body as string) as Record<string, unknown>;
