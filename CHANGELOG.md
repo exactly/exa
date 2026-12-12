@@ -1,5 +1,18 @@
 # @exactly/mobile
 
+## 1.2.85
+
+### Patch Changes
+
+- [#2515](https://github.com/exactly/exa/pull/2515) [`236556d`](https://github.com/exactly/exa/commit/236556d8caaba284cabe1d45a75b1deeba4bd378) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 follow card limit frequency
+
+- [#2503](https://github.com/exactly/exa/pull/2503) [`8d1dfc5`](https://github.com/exactly/exa/commit/8d1dfc5a1a80290e718a237277fe8afcf6075f4c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 queue automatic sheets behind open sheets
+
+- [#2502](https://github.com/exactly/exa/pull/2502) [`1ee4497`](https://github.com/exactly/exa/commit/1ee449775c6daa8af5147764277d73230135e325) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ reduce balance scan traffic
+
+- Updated dependencies [[`fd72edb`](https://github.com/exactly/exa/commit/fd72edbd9234778c4f84f7cbd2ef16348fded34d), [`b354003`](https://github.com/exactly/exa/commit/b3540033b5f081f741860eb0a801db0e7847b3ab)]:
+  - @exactly/server@0.21.1
+
 ## 1.2.84
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @exactly/server
 
+## 0.21.1
+
+### Patch Changes
+
+- [#2513](https://github.com/exactly/exa/pull/2513) [`fd72edb`](https://github.com/exactly/exa/commit/fd72edbd9234778c4f84f7cbd2ef16348fded34d) Thanks [@pikonha](https://github.com/pikonha)! - 📈 record pay destination rejection
+
+- [#2508](https://github.com/exactly/exa/pull/2508) [`b354003`](https://github.com/exactly/exa/commit/b3540033b5f081f741860eb0a801db0e7847b3ab) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 reject unendorsed currencies on quote
+
 ## 0.21.0
 
 ### Minor Changes
