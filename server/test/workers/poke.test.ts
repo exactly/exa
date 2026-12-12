@@ -827,7 +827,13 @@ describe("poke worker", () => {
     const published = await listen(account);
     const error = new Error("update failed");
     await mint(token, account, parseEther("2"));
-    vi.spyOn(QueueJob.prototype, "updateData").mockRejectedValueOnce(error);
+    const updateData = QueueJob.prototype.updateData; // eslint-disable-line @typescript-eslint/unbound-method
+    let failed = false;
+    vi.spyOn(QueueJob.prototype, "updateData").mockImplementation(function (this: QueueJob<Poke>, data) {
+      if (failed || this.data.account !== account) return updateData.call(this, data);
+      failed = true;
+      return Promise.reject(error);
+    });
 
     await expect(jobFinished({ ...request, assets: [token], origin: "activity" })).rejects.toThrow("update failed");
 
