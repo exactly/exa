@@ -1907,6 +1907,26 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it.each([
+      [400, "PAYMENT_DESTINATION"],
+      [400, "PAYMENT_DESTINATION_AMOUNT"],
+      [400, "PAYMENT_DESTINATION_DECODING_ERROR"],
+      [409, "PAYMENT_DESTINATION_NOT_FOUND"],
+    ])("records the %s %s pay rejection", async (status, internalStatus) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify({ internalStatus })));
+
+      await expect(
+        manteca.lockPayment({
+          paymentDestination: "qr3",
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+        }),
+      ).rejects.toThrow(new Error("invalid pay"));
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
+    });
+
     it("rethrows an unavailable destination decoder", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         mockFetchError(503, JSON.stringify({ internalStatus: "PAYMENT_DESTINATION_DECODING_DISABLED" })),
@@ -1927,9 +1947,12 @@ describe("manteca utils", () => {
         "an unlisted status",
         JSON.stringify({ internalStatus: "PAYMENT_DESTINATION_UNLISTED" }),
         "PAYMENT_DESTINATION_UNLISTED",
+        true,
       ],
-      ["a non-json body", "PAYMENT_DESTINATION rejected", "unknown"],
-    ])("throws invalid pay and warns for %s", async (_, body, fingerprint) => {
+      ["a non-json body without an active span", "PAYMENT_DESTINATION rejected", "unknown", false],
+    ])("throws invalid pay and warns for %s", async (_, body, fingerprint, active) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      if (active) vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(400, body));
 
       await expect(
@@ -1943,6 +1966,7 @@ describe("manteca utils", () => {
         level: "warning",
         fingerprint: ["pay-destination-unknown", fingerprint],
       });
+      expect(setAttributes.mock.calls).toStrictEqual(active ? [[{ "pay.rejection": "unknown" }]] : []);
     });
 
     it("rethrows a destination status on a server error", async () => {

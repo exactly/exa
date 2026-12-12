@@ -572,7 +572,8 @@ export default function manteca(key: string, url: string) {
           if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
           if (error.status < 500) {
             const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), cause);
-            switch (refusal.success && refusal.output.internalStatus) {
+            const status = refusal.success ? refusal.output.internalStatus : undefined;
+            switch (status) {
               case "PAYMENT_DESTINATION_MISSING_AMOUNT":
                 throw new Error("missing amount", { cause: error });
               case "PAYMENT_DESTINATION_EXPIRED":
@@ -581,12 +582,14 @@ export default function manteca(key: string, url: string) {
               case "PAYMENT_DESTINATION_AMOUNT":
               case "PAYMENT_DESTINATION_DECODING_ERROR":
               case "PAYMENT_DESTINATION_NOT_FOUND":
+                getActiveSpan()?.setAttributes({ "pay.rejection": status });
                 throw new Error("invalid pay", { cause: error });
             }
             if (cause.includes("PAYMENT_DESTINATION")) {
+              getActiveSpan()?.setAttributes({ "pay.rejection": "unknown" });
               captureException(error, {
                 level: "warning",
-                fingerprint: ["pay-destination-unknown", refusal.success ? refusal.output.internalStatus : "unknown"],
+                fingerprint: ["pay-destination-unknown", status ?? "unknown"],
               });
               throw new Error("invalid pay", { cause: error });
             }
