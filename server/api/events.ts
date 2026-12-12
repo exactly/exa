@@ -37,7 +37,7 @@ An event that carries data sends JSON with the new state in \`data\` and, for an
 
 \`activity\` events carry their block for changes on the home chain, when the change has one; changes on other chains carry none.
 
-\`kyc\` data has the status of each scope the account uses: \`basic\`, or \`business\` and \`panda\` for a business account. \`basic\` and \`business\` carry the \`code\` that \`GET /kyc\` returns for that scope, and \`panda\` the whole body \`GET /kyc\` returns for \`panda-business\`. \`country\` is the country of the user, when known, as the \`User-Country\` header gives it. Links carry no language, since it depends on the request.
+\`kyc\` data has the status of each scope the account uses: \`basic\`, or \`business\` and \`panda\` for a business account. \`basic\` and \`business\` carry the \`code\` that \`GET /kyc\` returns for that scope, and \`panda\` the whole body \`GET /kyc\` returns for \`panda\`. \`country\` is the country of the user, when known, as the \`User-Country\` header gives it. Links carry no language, since it depends on the request.
 
 \`pay\` data is the payment as \`GET /ramp/pay/{userOpHash}\` returns it, with its \`userOpHash\`. Statuses of one payment can arrive out of order: keep \`REFUNDED\` and \`FAILED\` over any later status, and \`COMPLETED\` over any later status but \`REFUNDING\` and \`REFUNDED\`, since a completed payment can be refunded.
 

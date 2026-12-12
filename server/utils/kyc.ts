@@ -36,7 +36,7 @@ export const businessSteps = [
   ["representative", BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE],
 ] as const;
 
-export const scopes = ["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"] as const;
+export const scopes = ["basic", "bridge", "business", "cardLimit", "manteca", "panda", "panda-business"] as const;
 
 export default async function getKYC(
   scope: (typeof scopes)[number],
@@ -62,7 +62,7 @@ export default async function getKYC(
   function reply<const B, const S extends 200 | 400>(body: B, status: S) {
     return { body, country, status };
   }
-  if (scope === "panda-business") {
+  if (scope === "panda" || scope === "panda-business") {
     const application = await panda.getCompanyApplication(credential.id);
     if (!application) return reply({ code: "not started" }, 400);
     const status = application.applicationStatus ?? "unknown";
@@ -296,7 +296,7 @@ export function publishKYC(
         parse(Address, credential.salt) === business
           ? Promise.all([
               getKYC("business", credential, providers, { withCountry: true }),
-              getKYC("panda-business", credential, providers),
+              getKYC("panda", credential, providers),
             ]).then(([company, application]) => ({
               business: { code: company.body.code },
               country: company.country,
