@@ -16,11 +16,12 @@ import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { chains, exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import database, { cards, credentials } from "../../database";
 import createPersonaHook from "../../hooks/persona";
-import createPanda from "../../utils/panda";
+import createPanda, { BusinessApplicationError } from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona, {
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -29,8 +30,11 @@ import createPersona, {
   CARD_LIMIT_TEMPLATE,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
 } from "../../utils/persona";
+import createBridge from "../../utils/ramps/bridge";
+import createManteca from "../../utils/ramps/manteca";
+import { started } from "../../utils/ramps/onboarding";
 import redis from "../../utils/redis";
-import createSardine from "../../utils/sardine";
+import createSardine, { session as deviceSession } from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
 import createAllow from "../../workers/allow/queue";
 import listen, { flush } from "../events";
@@ -42,12 +46,16 @@ const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const paxConfig = { associateKey: "pax", key: "pax", url: "https://pax.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
+const bridge = createBridge("bridge", "https://bridge.test");
+const manteca = createManteca("manteca", "https://manteca.test");
 const panda = createPanda(pandaConfig);
 const persona = createPersona(personaConfig.key, personaConfig.url);
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
 const personaHook = createPersonaHook({
   allow,
+  bridge,
   database,
+  manteca,
   panda,
   pax: createPax(paxConfig),
   persona,
@@ -573,6 +581,7 @@ describe("with reference", () => {
           'data/relationships/inquiryTemplate/data/id Invalid type: Expected "itmpl_AWN3X1Rf5Qg7tHSAsT6toxZbCGenVo" but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
           'data/attributes/status Invalid type: Expected ("completed" | "declined" | "expired" | "failed" | "needs_review") but received "approved"',
           'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_AWN3X1RWCb3p8frTdiMmi8Y3mxRjNE" | "itmpl_gjYZshv7bc1DK8DNL8YYTQ1muejo" | "itmpl_AWN3X1RFC36VkwnvPJzMF26DUMwmjV") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
+          'data/type Invalid type: Expected "account" but received "inquiry"',
           'data/relationships/inquiryTemplate/data/id Invalid type: Expected ("itmpl_FTHNSXqJjoMvUTBc85QECGHogrZx" | "itmpl_HSA4M3SwiH2wiWVpvFn4ny1kPws2" | "itmpl_8uim4FvD5P3kFpKHX37CW817") but received "itmpl_1igCJVqgf3xuzqKYD87HrSaDavU2"',
         ],
       });
@@ -677,7 +686,9 @@ describe("persona hook", () => {
       testClient(
         createPersonaHook({
           allow,
+          bridge,
           database,
+          manteca,
           panda,
           persona,
           personaWebhookSecret: "persona",
@@ -731,7 +742,9 @@ describe("persona hook", () => {
     const client = testClient(
       createTenantHook({
         allow,
+        bridge,
         database: tenantDatabase,
+        manteca,
         panda,
         persona,
         personaWebhookSecret: "persona",
@@ -892,6 +905,349 @@ describe("persona hook", () => {
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     },
   );
+});
+
+describe("ramp onboarding", () => {
+  const referenceId = "persona-onboarding";
+  const owner = privateKeyToAddress(padHex("0xb0a"));
+  const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: zeroHash });
+  const mantecaKey = started(referenceId, "manteca");
+  const bridgeKey = started(referenceId, "bridge");
+
+  beforeAll(async () => {
+    await database.insert(credentials).values({
+      id: referenceId,
+      publicKey: new Uint8Array(hexToBytes(owner)),
+      account,
+      factory: exaAccountFactoryAddress,
+      salt: zeroAddress,
+    });
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await redis.del(mantecaKey, bridgeKey);
+  });
+
+  it("ignores accounts without a pending onboarding", async () => {
+    const start = vi.spyOn(manteca, "onboarding");
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("ignores accounts without a reference id", async () => {
+    const mget = vi.spyOn(redis, "mget");
+
+    const response = await postAccount(null);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(mget).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("finishes manteca onboarding", async () => {
+    const events = await listen(account);
+    const start = vi.spyOn(manteca, "onboarding").mockResolvedValueOnce();
+    await redis.set(mantecaKey, JSON.stringify({ provider: "manteca" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(start).toHaveBeenCalledExactlyOnceWith(account, referenceId, persona);
+    await expect(redis.exists(mantecaKey)).resolves.toBe(0);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("finishes bridge onboarding", async () => {
+    const events = await listen(account);
+    sardine.customer.mockClear();
+    const start = vi.spyOn(bridge, "onboarding").mockImplementationOnce(async (_, __, ___, screen) => {
+      await screen();
+    });
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      { accountType: "consumer", acceptedTermsId: "terms", credentialId: referenceId, customerId: null },
+      database,
+      persona,
+      expect.any(Function),
+    );
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+      flow: { name: "bridge onboarding", type: "onboarding" },
+      checkpoints: ["onboarding"],
+      customer: { id: referenceId, type: "customer" },
+    });
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("finishes each pending provider on its own", async () => {
+    const events = await listen(account);
+    vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(new Error("missing fields"));
+    vi.spyOn(bridge, "onboarding").mockResolvedValueOnce();
+    await redis.set(mantecaKey, JSON.stringify({ provider: "manteca" }));
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.get(mantecaKey)).resolves.toBe(JSON.stringify({ provider: "manteca" }));
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it.each([
+    new Error("missing fields"),
+    new Error("no document"),
+    new Error("not enabled", { cause: "missing fields" }),
+  ])("waits for the user on $message", async (error) => {
+    const events = await listen(account);
+    vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(error);
+    await redis.set(mantecaKey, JSON.stringify({ provider: "manteca" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(mantecaKey)).resolves.toBe(1);
+    expect(captureException).not.toHaveBeenCalled();
+    await flush();
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it("reports a document that never reaches bridge", async () => {
+    const events = await listen(account);
+    vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(new Error("no document"));
+    vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+      id: "inq_doc_approved",
+      type: "inquiry" as const,
+      attributes: {
+        status: "approved" as const,
+        "reference-id": referenceId,
+        "decisioned-at": new Date(Date.now() - 600_000).toISOString(),
+        fields: { "selected-id-class-1": "pp" },
+      },
+    });
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "document not added" }),
+      { level: "error", contexts: { credential: { account, bridgeId: null, salt: zeroAddress } } },
+    );
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("waits for a document persona is still syncing", async () => {
+    const events = await listen(account);
+    vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(new Error("no document"));
+    vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
+      id: "inq_doc_syncing",
+      type: "inquiry" as const,
+      attributes: {
+        status: "approved" as const,
+        "reference-id": referenceId,
+        "decisioned-at": new Date(Date.now() - 10_000).toISOString(),
+        fields: { "selected-id-class-1": "pp" },
+      },
+    });
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(1);
+    expect(captureException).not.toHaveBeenCalled();
+    await flush();
+    expect(events).not.toHaveBeenCalled();
+    await redis.del(bridgeKey);
+  });
+
+  it("screens the bridge onboarding with the device session", async () => {
+    sardine.customer.mockClear();
+    vi.spyOn(bridge, "onboarding").mockImplementationOnce(async (_, __, ___, screen) => {
+      await screen();
+    });
+    await redis.set(deviceSession(referenceId), "device-session", "EX", 60);
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    expect(sardine.customer).toHaveBeenCalledExactlyOnceWith({
+      flow: { name: "bridge onboarding", type: "onboarding" },
+      checkpoints: ["onboarding"],
+      sessionKey: "device-session",
+      customer: { id: referenceId, type: "customer" },
+    });
+    await redis.del(deviceSession(referenceId));
+  });
+
+  it("finishes a business onboarding once its verification is approved", async () => {
+    const events = await listen(account);
+    const start = vi
+      .spyOn(bridge, "onboarding")
+      .mockRejectedValueOnce(new BusinessApplicationError("business inquiry is not complete", "processing"))
+      .mockResolvedValueOnce();
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const reviewing = await postAccount(referenceId);
+
+    expect(reviewing.status).toBe(200);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(1);
+
+    const approved = await postAccount(referenceId);
+
+    expect(approved.status).toBe(200);
+    expect(start).toHaveBeenCalledTimes(2);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("drops a refused business application quietly", async () => {
+    const events = await listen(account);
+    vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(new BusinessApplicationError("bad kyb", "bad kyb"));
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("keeps the pending onboarding of an unknown credential", async () => {
+    const unknownKey = started("persona-onboarding-unknown", "manteca");
+    const start = vi.spyOn(manteca, "onboarding");
+    await redis.set(unknownKey, JSON.stringify({ provider: "manteca" }));
+
+    const response = await postAccount("persona-onboarding-unknown");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(start).not.toHaveBeenCalled();
+    await expect(redis.exists(unknownKey)).resolves.toBe(1);
+    await redis.del(unknownKey);
+  });
+
+  it("finishes a business bridge onboarding", async () => {
+    const businessId = "persona-onboarding-business";
+    const businessOwner = privateKeyToAddress(padHex("0xb0c"));
+    const businessAccount = deriveAddress(exaAccountFactoryAddress, {
+      salt: business,
+      x: padHex(businessOwner),
+      y: zeroHash,
+    });
+    const businessKey = started(businessId, "bridge");
+    await database.insert(credentials).values({
+      id: businessId,
+      publicKey: new Uint8Array(hexToBytes(businessOwner)),
+      account: businessAccount,
+      factory: exaAccountFactoryAddress,
+      salt: business,
+    });
+    const start = vi.spyOn(bridge, "onboarding").mockResolvedValueOnce();
+    await redis.set(businessKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(businessId);
+
+    expect(response.status).toBe(200);
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      { accountType: "business", acceptedTermsId: "terms", credentialId: businessId, customerId: null },
+      database,
+      persona,
+      expect.any(Function),
+    );
+    await expect(redis.exists(businessKey)).resolves.toBe(0);
+  });
+
+  it("drops a refused onboarding", async () => {
+    const events = await listen(account);
+    vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(new Error("manteca user inactive"));
+    await redis.set(mantecaKey, JSON.stringify({ provider: "manteca" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(mantecaKey)).resolves.toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
+
+  it("reports a refusal the api also reports", async () => {
+    const error = new Error("denylisted country");
+    vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(error);
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+    });
+  });
+
+  it.each([
+    new ServiceError("Bridge", 400, "bad request"),
+    new AggregateError([new ServiceError("Manteca", 400, "bad request")], "manteca onboarding incomplete"),
+  ])("drops a provider refusal: $message", async (error) => {
+    vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(error);
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const response = await postAccount(referenceId);
+
+    expect(response.status).toBe(200);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+    });
+  });
+
+  it.each([
+    new Error("sardine timeout"),
+    new ServiceError("Bridge", 429, "too many requests"),
+    new ServiceError("Bridge", 403, "forbidden"),
+    new Error("bridge customer lookup failed", { cause: new ServiceError("Bridge", 404, "page missing") }),
+    new AggregateError(
+      [new ServiceError("Manteca", 400, "bad request"), new ServiceError("Manteca", 500, "internal error")],
+      "manteca onboarding incomplete",
+    ),
+  ])("finishes on a retry after $message", async (error) => {
+    const events = await listen(account);
+    const start = vi.spyOn(bridge, "onboarding").mockRejectedValueOnce(error).mockResolvedValueOnce();
+    await redis.set(bridgeKey, JSON.stringify({ provider: "bridge", acceptedTermsId: "terms" }));
+
+    const failed = await postAccount(referenceId);
+
+    expect(failed.status).toBe(500);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(1);
+
+    const retried = await postAccount(referenceId);
+
+    expect(retried.status).toBe(200);
+    expect(start).toHaveBeenCalledTimes(2);
+    await expect(redis.exists(bridgeKey)).resolves.toBe(0);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+  });
 });
 
 describe("ignored template", () => {
@@ -2081,6 +2437,18 @@ function representativePayload({
     },
   } as const;
 }
+function postAccount(referenceId: null | string) {
+  return appClient.index.$post({
+    header: { "persona-signature": "t=1,v1=sha256" },
+    json: {
+      data: {
+        id: "evt_account_fields",
+        attributes: { payload: { data: { type: "account", id: "act_onboarding", attributes: { referenceId } } } },
+      },
+    },
+  });
+}
+
 function ignoredPayload<T extends string>(templateId: T) {
   return {
     data: {

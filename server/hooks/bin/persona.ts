@@ -7,6 +7,8 @@ import supervise, { disabled, own } from "../../supervise";
 import createPanda from "../../utils/panda";
 import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
+import createBridge from "../../utils/ramps/bridge";
+import createManteca from "../../utils/ramps/manteca";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createAllow from "../../workers/allow/queue";
@@ -17,7 +19,13 @@ const secrets = new SecretManagerServiceClient();
 supervise(
   "persona",
   Promise.all([
+    Promise.all([secret("persona-bridge-api-key", secrets), secret("bridge-api-url", secrets)]).then(([key, url]) =>
+      createBridge(key, url),
+    ),
     secret("persona-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    Promise.all([secret("persona-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
+      createManteca(key, url),
+    ),
     Promise.all([secret("persona-panda-api-key", secrets), secret("panda-api-url", secrets)]).then(([key, url]) =>
       createPanda({ key, url }),
     ),
@@ -38,8 +46,19 @@ supervise(
     Promise.all([secret("persona-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
-  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine]) => {
-    const hook = persona({ allow, database, panda, pax, persona: provider, personaWebhookSecret, redis, sardine });
+  ]).then(([bridge, database, manteca, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine]) => {
+    const hook = persona({
+      allow,
+      bridge,
+      database,
+      manteca,
+      panda,
+      pax,
+      persona: provider,
+      personaWebhookSecret,
+      redis,
+      sardine,
+    });
     return own(
       { ...hook, ready: Promise.all([hook.ready, allow.ready()]) },
       () => database.$client.end(),

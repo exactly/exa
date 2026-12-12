@@ -141,6 +141,19 @@ describe("e2e", () => {
         });
         await hook(body);
       }
+      personaAccounts.synced = (referenceId: string) =>
+        hook(
+          JSON.stringify({
+            data: {
+              type: "event",
+              id: `evt_${crypto.randomUUID()}`,
+              attributes: {
+                name: "account.updated-fields",
+                payload: { data: { type: "account", id: `act_${referenceId}`, attributes: { referenceId } } },
+              },
+            },
+          }),
+        );
       async function hook(body: string) {
         const t = Date.now();
         const response = await app.request("/hooks/persona", {
@@ -605,6 +618,9 @@ type Inquiry = {
 };
 
 const inquiries = vi.hoisted(() => new Map<string, Inquiry>());
+const personaAccounts = vi.hoisted(() => ({
+  synced: undefined as ((referenceId: string) => Promise<void>) | undefined,
+}));
 
 type Company = Awaited<ReturnType<ReturnType<typeof panda.default>["createCompanyApplication"]>>;
 
@@ -1206,7 +1222,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         .mockImplementation((account: string) =>
           Promise.resolve(users.has(account) ? { exchange: "ARGENTINA", status: "ACTIVE" } : null),
         ),
-      onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
+      onboarding: vi.fn().mockImplementation(async (account: string, credentialId: string) => {
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
         if (!sandbox && !inquiries.has(key)) {
           inquiries.set(key, {
@@ -1217,10 +1233,11 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             status: "approved",
             templateId: MANTECA_TEMPLATE_WITH_ID_CLASS,
           });
-          return Promise.reject(new Error("no document", { cause: { country: "AR", idClasses: [] } }));
+          if (!personaAccounts.synced) throw new Error("no persona hook");
+          await personaAccounts.synced(credentialId);
+          throw new Error("no document", { cause: { country: "AR", idClasses: [] } });
         }
         users.add(account);
-        return Promise.resolve();
       }),
     }),
   };

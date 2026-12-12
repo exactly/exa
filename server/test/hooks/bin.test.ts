@@ -244,7 +244,9 @@ describe("hook bin", () => {
       accounts: [],
       config: {
         allow: queue,
+        bridge,
         database,
+        manteca,
         panda,
         pax,
         persona,
@@ -255,7 +257,11 @@ describe("hook bin", () => {
       load: () => import("../../hooks/bin/persona"),
       name: "persona",
       secrets: [
+        "persona-bridge-api-key",
+        "bridge-api-url",
         "persona-postgres-url",
+        "persona-manteca-api-key",
+        "manteca-api-url",
         "persona-panda-api-key",
         "panda-api-url",
         "pax-associate-id-key",
@@ -330,7 +336,11 @@ describe("hook bin", () => {
     if (!handle) throw new Error("missing persona hook");
 
     expect(mocks.secret.mock.calls.map(([secret]) => secret)).toStrictEqual([
+      "persona-bridge-api-key",
+      "bridge-api-url",
       "persona-postgres-url",
+      "persona-manteca-api-key",
+      "manteca-api-url",
       "persona-panda-api-key",
       "panda-api-url",
       "persona-persona-api-key",
@@ -343,7 +353,9 @@ describe("hook bin", () => {
     expect(mocks.pax).not.toHaveBeenCalled();
     expect(mocks.hook).toHaveBeenCalledExactlyOnceWith({
       allow: queue,
+      bridge,
       database,
+      manteca,
       panda,
       pax: undefined,
       persona,

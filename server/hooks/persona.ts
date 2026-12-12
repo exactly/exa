@@ -33,12 +33,14 @@ import { bytesToHex } from "viem";
 import domain from "@exactly/common/domain";
 import { chains, isBase } from "@exactly/common/generated/chain";
 import { CLASSIC_PRODUCT_ID } from "@exactly/common/panda";
+import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
 import { cards, credentials } from "../database/schema";
 import { emit } from "../utils/events";
 import { cardName } from "../utils/identity";
 import issueCard from "../utils/issueCard";
+import { BusinessApplicationError } from "../utils/panda";
 import {
   ADDRESS_TEMPLATE,
   BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
@@ -52,7 +54,9 @@ import {
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
+  syncing,
 } from "../utils/persona";
+import { documented, Onboarding, refused, screen, started, waiting } from "../utils/ramps/onboarding";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 
@@ -60,6 +64,8 @@ import type * as schema from "../database/schema";
 import type createPanda from "../utils/panda";
 import type createPax from "../utils/pax";
 import type createPersona from "../utils/persona";
+import type createBridge from "../utils/ramps/bridge";
+import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createAllow from "../workers/allow/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -89,7 +95,9 @@ const Session = pipe(
 
 export default function hook({
   allow,
+  bridge,
   database,
+  manteca,
   panda,
   pax,
   persona,
@@ -98,7 +106,9 @@ export default function hook({
   sardine,
 }: {
   allow: ReturnType<typeof createAllow>;
+  bridge: ReturnType<typeof createBridge>;
   database: NodePgDatabase<typeof schema>;
+  manteca: ReturnType<typeof createManteca>;
   panda: ReturnType<typeof createPanda>;
   pax?: ReturnType<typeof createPax>;
   persona: ReturnType<typeof createPersona>;
@@ -329,6 +339,12 @@ export default function hook({
               ),
               pipe(
                 object({
+                  data: object({ type: literal("account"), attributes: object({ referenceId: nullable(string()) }) }),
+                }),
+                transform((payload) => ({ template: "account" as const, ...payload })),
+              ),
+              pipe(
+                object({
                   data: object({
                     id: string(),
                     attributes: object({ status: string(), referenceId: string() }),
@@ -353,6 +369,64 @@ export default function hook({
       const payload = c.req.valid("json").data.attributes.payload;
 
       if (payload.template === "ignored") return c.json({ code: "ok" }, 200);
+      if (payload.template === "account") {
+        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.account.fields");
+        const { referenceId } = payload.data.attributes;
+        if (referenceId === null) return c.json({ code: "ok" }, 200);
+        const starts = await redis.mget(started(referenceId, "manteca"), started(referenceId, "bridge"));
+        if (starts.every((start) => start === null)) return c.json({ code: "ok" }, 200);
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true, bridgeId: true, salt: true },
+          where: eq(credentials.id, referenceId),
+        });
+        if (!credential) return c.json({ code: "ok" }, 200);
+        const account = parse(Address, credential.account);
+        const outcomes = await Promise.allSettled(
+          starts.map(async (start) => {
+            if (start === null) return;
+            const ramp = parse(Onboarding, JSON.parse(start));
+            const drop = async (error?: unknown) => {
+              await redis.del(started(referenceId, ramp.provider));
+              if (error !== undefined) captureException(error, { level: "error", contexts: { credential } });
+              emit(redis, account, "ramp");
+            };
+            try {
+              await (ramp.provider === "manteca"
+                ? manteca.onboarding(account, referenceId, persona)
+                : bridge.onboarding(
+                    {
+                      accountType: parse(Address, credential.salt) === business ? "business" : "consumer",
+                      acceptedTermsId: ramp.acceptedTermsId,
+                      credentialId: referenceId,
+                      customerId: credential.bridgeId,
+                    },
+                    database,
+                    persona,
+                    screen(sardine, redis, referenceId),
+                  ));
+            } catch (error) {
+              if (error instanceof Error && error.message === "no document") {
+                const verification = await persona.getLatestInquiry(referenceId, MANTECA_TEMPLATE_WITH_ID_CLASS);
+                const { issue } = documented(ramp.provider, error, verification);
+                if (issue && !syncing(verification)) return drop(new Error(issue, { cause: error }));
+                return;
+              }
+              if (waiting(error)) return;
+              if (!refused(error)) throw error;
+              return drop(
+                error instanceof BusinessApplicationError ||
+                  (error instanceof Error &&
+                    ["manteca user inactive", "not available", "not supported chain id"].includes(error.message))
+                  ? undefined
+                  : error,
+              );
+            }
+            await drop();
+          }),
+        );
+        for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
+        return c.json({ code: "ok" }, 200);
+      }
       if (
         payload.template === "status" ||
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))

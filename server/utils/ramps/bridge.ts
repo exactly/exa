@@ -1435,15 +1435,13 @@ export default function bridge(key: string, url: string) {
     persona: ReturnType<typeof createPersona>,
     screen: () => Promise<void>,
   ) {
-    if (params.customerId) {
-      const stored = await getCustomer(params.customerId).then(Boolean, (error: unknown) => {
-        captureException(error, {
-          contexts: { bridge: { credentialId: params.credentialId, bridgeId: params.customerId } },
-          level: "warning",
-        });
-        return true;
-      });
-      if (stored) return;
+    if (
+      params.customerId &&
+      (await getCustomer(params.customerId).catch((error: unknown) => {
+        throw new Error("bridge customer lookup failed", { cause: error });
+      }))
+    ) {
+      return;
     }
 
     if (!supportedChains[chain.id]) {
