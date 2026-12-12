@@ -1,4 +1,4 @@
-import { captureException, setContext, setUser, startSpan } from "@sentry/node";
+import { captureException, setContext, setUser } from "@sentry/node";
 import createDebug from "debug";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -23,10 +23,8 @@ import {
   picklist,
   pipe,
   record,
-  regex,
   safeParse,
   string,
-  toUpperCase,
   transform,
   trim,
   union,
@@ -34,30 +32,15 @@ import {
 import { sha256, verifyMessage } from "viem";
 import { parseSiweMessage } from "viem/siwe";
 
-import accountInit from "@exactly/common/accountInit";
-import {
-  chains,
-  exaAccountFactoryAddress,
-  exaPluginAddress,
-  upgradeableModularAccountAbi,
-} from "@exactly/common/generated/chain";
+import { chains } from "@exactly/common/generated/chain";
 import { Address, Hex } from "@exactly/common/validation";
 
 import { credentials, walletAddresses } from "../database/schema";
 import { origin } from "../utils/appOrigin";
 import clientIP from "../utils/clientIP";
-import decodePublicKey from "../utils/decodePublicKey";
+import getKYC, { businessSteps, canRetry, localize, merge, scopes } from "../utils/kyc";
 import { Application, UpdateApplicationRequest as ApplicationUpdate, BusinessApplicationError } from "../utils/panda";
-import {
-  BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
-  BUSINESS_TEMPLATE,
-  CARD_LIMIT_TEMPLATE,
-  CRYPTOMATE_TEMPLATE,
-  PANDA_BUSINESS_CHECKBOX_TEMPLATE,
-  PANDA_TEMPLATE,
-  syncing,
-} from "../utils/persona";
-import publicClient from "../utils/publicClient";
+import { BUSINESS_TEMPLATE, CARD_LIMIT_TEMPLATE, syncing } from "../utils/persona";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
@@ -72,7 +55,6 @@ import type { Redis } from "ioredis";
 const debug = createDebug("exa:kyc");
 Object.assign(debug, { inspectOpts: { depth: undefined } });
 
-const MAX_FAILED_INQUIRIES = 3;
 const UNSETTLED_STATUSES = new Set([401, 408, 409, 429, 502, 503, 504]);
 
 const canonicalize = import("canonicalize").then(({ default: serialize }) => serialize);
@@ -109,11 +91,6 @@ const Language = fallback(
   () => undefined,
 );
 
-const businessSteps = [
-  ["terms", PANDA_BUSINESS_CHECKBOX_TEMPLATE],
-  ["representative", BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE],
-] as const;
-
 function buildBaseResponse(example = "string") {
   return object({
     code: pipe(string(), metadata({ examples: [example] })),
@@ -137,7 +114,7 @@ export default function route({
   redis: Redis;
 }) {
   const Scope = pipe(
-    picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"]),
+    picklist(scopes),
     check((scope) => business || (scope !== "business" && scope !== "panda-business"), "business disabled"),
   );
   return new Hono()
@@ -228,168 +205,15 @@ The \`panda-business\` scope returns the state of the company application, and \
         setUser({ id: account });
         setContext("exa", { credential });
 
-        if (scope === "panda-business") {
-          const application = await panda.getCompanyApplication(credentialId);
-          if (!application) return c.json({ code: "not started" }, 400);
-          const status = application.applicationStatus ?? "unknown";
-          const code =
-            status === "approved"
-              ? "ok"
-              : status === "denied" || status === "locked" || status === "canceled"
-                ? "bad kyb"
-                : "processing";
-          const state = {
-            completionLink: localize(application.applicationCompletionLink, c.req.valid("header")?.["accept-language"]),
-            reason: application.applicationReason ?? "unknown",
-            status,
-            verificationLink: localize(
-              application.applicationExternalVerificationLink,
-              c.req.valid("header")?.["accept-language"],
-            ),
-          };
-          if (code === "bad kyb") return c.json({ ...state, code }, 400);
-          if (code === "processing") return c.json({ ...state, code }, 200);
-          for (const [step, template] of businessSteps) {
-            const inquiry = await persona.getInquiry(credentialId, template);
-            if (!inquiry) return c.json({ code: step }, 400);
-            switch (inquiry.attributes.status) {
-              case "approved":
-                break;
-              case "created":
-              case "pending":
-              case "expired":
-                return c.json({ code: step }, 400);
-              case "completed":
-              case "needs_review":
-                return c.json({ code: "processing" }, 400);
-              case "failed":
-              case "declined":
-                return c.json({ code: "bad kyc" }, 400);
-              default:
-                throw new Error("unknown inquiry status");
-            }
-          }
-          return c.json({ ...state, code }, 200);
-        }
-
-        if (scope === "cardLimit") {
-          const unknownAccount = c.req.valid("query").countryCode
-            ? await persona.getUnknownAccount(credentialId).catch((error: unknown): undefined => {
-                captureException(error, {
-                  level: "error",
-                  contexts: { details: { credentialId, scope: "cardLimit" } },
-                });
-              })
-            : undefined;
-          const countryCode = unknownAccount?.data[0]?.attributes["country-code"];
-          countryCode && c.header("User-Country", countryCode);
-          const cardLimit = await persona.getCardLimitStatus(credentialId, unknownAccount);
-
-          switch (cardLimit.status) {
-            case "resolved":
-              return c.json({ code: "ok" }, 200);
-            case "noTemplate":
-              return c.json({ code: "no kyc" }, 400);
-            case "noInquiry":
-            case "created":
-            case "pending":
-            case "expired":
-              return c.json({ code: "not started" }, 400);
-            case "approved":
-            case "completed":
-            case "needs_review":
-              return c.json({ code: "processing" }, 400);
-            case "failed":
-            case "declined":
-              return c.json({ code: "bad kyc" }, 400);
-            default:
-              throw new Error("unknown inquiry status");
-          }
-        }
-
-        if (scope === "basic" && credential.pandaId) {
-          if (c.req.valid("query").countryCode) {
-            const unknownAccount = await persona.getUnknownAccount(credentialId).catch((error: unknown) => {
-              captureException(error, { level: "error", contexts: { details: { credentialId, scope } } });
-            });
-            const countryCode = unknownAccount?.data[0]?.attributes["country-code"];
-            countryCode && c.header("User-Country", countryCode);
-          }
-          return c.json({ code: "ok", legacy: "ok" }, 200);
-        }
-
-        if (await isLegacy(credentialId, account, credential.factory, credential.publicKey, credential.salt, persona)) {
-          return c.json({ code: "legacy kyc", legacy: "legacy kyc" }, 200);
-        }
-
-        const unknownAccount =
-          scope !== "business" && c.req.valid("query").countryCode
-            ? await persona.getUnknownAccount(credentialId)
-            : undefined;
-        let inquiryTemplateId: Awaited<ReturnType<(typeof persona)["getPendingInquiryTemplate"]>>;
-        try {
-          inquiryTemplateId = unknownAccount
-            ? await persona.evaluateAccount(unknownAccount, scope)
-            : await persona.getPendingInquiryTemplate(credentialId, scope);
-        } catch (error: unknown) {
-          if (error instanceof Error && error.message === "not supported") {
-            return c.json({ code: "not supported" }, 400);
-          }
-          throw error;
-        }
-        if (!inquiryTemplateId) {
-          const countryCode =
-            scope === "business"
-              ? c.req.valid("query").countryCode &&
-                (await Promise.all([
-                  persona.getAccount(credentialId, scope),
-                  persona.getInquiry(credentialId, BUSINESS_TEMPLATE),
-                ])
-                  .then(([personaAccount, inquiry]) => {
-                    const result = safeParse(
-                      pipe(string(), trim(), toUpperCase(), regex(/^[A-Z]{2}$/)),
-                      merge(personaAccount?.attributes.fields, inquiry?.attributes.fields).country_code_2,
-                    );
-                    return result.success ? result.output : undefined;
-                  })
-                  .catch((error: unknown) => {
-                    captureException(error, { level: "error", contexts: { details: { credentialId, scope } } });
-                  }))
-              : unknownAccount?.data[0]?.attributes["country-code"];
-          countryCode && c.header("User-Country", countryCode);
-          return c.json({ code: "ok", legacy: "ok" }, 200);
-        }
-        const inquiry = await persona.getInquiry(credentialId, inquiryTemplateId);
-        if (
-          !inquiry ||
-          (inquiry.attributes.status === "failed" &&
-            scope !== "business" &&
-            (await canRetry(credentialId, inquiryTemplateId, persona)))
-        ) {
-          return c.json({ code: "not started", legacy: "kyc not started" }, 400);
-        }
-        switch (inquiry.attributes.status) {
-          case "approved":
-            if (!syncing(inquiry)) {
-              captureException(new Error("inquiry approved but account not updated"), {
-                level: "error",
-                contexts: { inquiry: { templateId: inquiryTemplateId, referenceId: credentialId } },
-              });
-            }
-            return c.json({ code: "ok", legacy: "ok" }, 200);
-          case "created":
-          case "pending":
-          case "expired":
-            return c.json({ code: "not started", legacy: "kyc not started" }, 400);
-          case "completed":
-          case "needs_review":
-            return c.json({ code: "processing", legacy: "kyc not approved" }, 400);
-          case "failed":
-          case "declined":
-            return c.json({ code: "bad kyc", legacy: "kyc not approved" }, 400);
-          default:
-            throw new Error("unknown inquiry status");
-        }
+        const result = await getKYC(
+          scope,
+          credential,
+          { panda, persona },
+          { lang: c.req.valid("header")?.["accept-language"], withCountry: !!c.req.valid("query").countryCode },
+        );
+        if (result.country) c.header("User-Country", result.country);
+        if (result.status === 200) return c.json(result.body, 200);
+        return c.json(result.body, 400);
       },
     )
     .post(
@@ -1175,60 +999,9 @@ The admin should add a member using [addMember method](https://www.better-auth.c
     );
 }
 
-async function isLegacy(
-  credentialId: string,
-  account: Address,
-  factory: string,
-  publicKey: Uint8Array<ArrayBuffer>,
-  salt: string,
-  persona: ReturnType<typeof createPersona>,
-): Promise<boolean> {
-  if (factory === exaAccountFactoryAddress) return false;
-  return await startSpan({ name: "exa.kyc", op: "isLegacy" }, async () => {
-    const installedPlugin = await publicClient.readContract({
-      address: account,
-      functionName: "getInstalledPlugins",
-      abi: upgradeableModularAccountAbi,
-      factory: parse(Address, factory),
-      factoryData: accountInit({ ...decodePublicKey(publicKey), salt }),
-    });
-    if (installedPlugin.length === 0) return false;
-    if (installedPlugin.includes(exaPluginAddress)) return false;
-    const [legacyKYC, inquiry] = await Promise.all([
-      persona.getInquiry(credentialId, CRYPTOMATE_TEMPLATE),
-      persona.getInquiry(credentialId, PANDA_TEMPLATE),
-    ]);
-
-    return legacyKYC?.attributes.status === "approved" && !inquiry;
-  });
-}
-
-export async function canRetry(credentialId: string, templateId: string, persona: ReturnType<typeof createPersona>) {
-  const failed = await persona.getFailedInquiries(credentialId, templateId, MAX_FAILED_INQUIRIES);
-  return failed.length < MAX_FAILED_INQUIRIES;
-}
-
 async function generateInquiryTokens(inquiryId: string, persona: ReturnType<typeof createPersona>) {
   const { meta: sessionTokenMeta } = await persona.resumeInquiry(inquiryId);
   return { inquiryId, sessionToken: sessionTokenMeta["session-token"], type: "persona" };
-}
-
-function localize<T extends { params: Record<string, string> }>(link: null | T | undefined, lang?: "es") {
-  if (!link) return;
-  return lang ? { ...link, params: { ...link.params, lang } } : link;
-}
-
-function merge(account: Record<string, unknown> = {}, inquiry: Record<string, unknown> = {}) {
-  const profile = { ...account };
-  for (const [name, value] of Object.entries(inquiry)) {
-    const field = name.replaceAll("-", "_");
-    if (
-      is(nullish(pipe(string(), trim(), maxLength(0))), profile[field]) &&
-      !is(nullish(pipe(string(), trim(), maxLength(0))), value)
-    )
-      profile[field] = value;
-  }
-  return profile;
 }
 
 const BusinessFields = object({
