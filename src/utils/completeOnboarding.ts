@@ -11,7 +11,7 @@ export default async function completeOnboarding(
   acceptedTermsId?: string,
   network?: string,
   direction: "offramp" | "onramp" = "onramp",
-  { poll, resume, signal }: { poll?: boolean; resume?: boolean; signal?: AbortSignal } = {},
+  { resume, signal }: { resume?: boolean; signal?: AbortSignal } = {},
 ) {
   const offramp = direction === "offramp";
   try {
@@ -31,7 +31,6 @@ export default async function completeOnboarding(
       });
       return;
     }
-    if (poll && result.code === "pending") return "pending";
     router.replace({
       pathname: offramp ? "/send-funds/status" : "/add-funds/status",
       params: {
@@ -41,8 +40,6 @@ export default async function completeOnboarding(
         pending: "true",
         network,
         direction,
-        acceptedTermsId: result.code === "pending" ? acceptedTermsId : undefined,
-        poll: result.code === "pending" ? "true" : undefined,
       },
     });
   } catch (error) {

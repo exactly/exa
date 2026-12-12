@@ -7,7 +7,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, YStack } from "tamagui";
 
-import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
 import MantecaDisclaimer from "./MantecaDisclaimer";
@@ -19,7 +19,6 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
-import completeOnboarding from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import fundingExit from "../../utils/fundingExit";
 import { newMessage } from "../../utils/intercom";
@@ -38,13 +37,11 @@ export default function Status() {
   const { t } = useTranslation();
   const router = useRouter();
 
-  const { currency, network, status, pending, poll, provider, direction, acceptedTermsId } = useLocalSearchParams<{
-    acceptedTermsId?: string;
+  const { currency, network, status, pending, provider, direction } = useLocalSearchParams<{
     currency?: string;
     direction?: string;
     network?: string;
     pending?: string;
-    poll?: string;
     provider?: string;
     status: string;
   }>();
@@ -69,26 +66,6 @@ export default function Status() {
     const timeout = setTimeout(() => setTimedOut(true), 5000);
     return () => clearTimeout(timeout);
   }, [isPending]);
-
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
-  useQuery({
-    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
-    queryFn:
-      (poll === "true" || !!acceptedTermsId) && currency && timedOut
-        ? async ({ signal }) =>
-            (await completeOnboarding(
-              router,
-              currency,
-              typedProvider,
-              acceptedTermsId,
-              network,
-              offramp ? "offramp" : "onramp",
-              { poll: true, signal },
-            )) ?? null
-        : skipToken,
-    gcTime: 0,
-    meta: { events: ["kyc", "ramp"] },
-  });
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
   const redirectURL = `${origin}/${offramp ? "send-funds" : "add-funds"}`;
