@@ -7,6 +7,7 @@ import { isBase, marketUSDCAddress, previewerAbi, previewerAddress } from "@exac
 import { attempts, name, type Job } from "./job";
 import { cards, credentials } from "../../database/schema";
 import t from "../../i18n";
+import { emitLatest } from "../../utils/events";
 import publicClient from "../../utils/publicClient";
 import createWorker from "../worker";
 
@@ -71,6 +72,9 @@ export default function worker({
         if (card?.mode === 0) {
           await database.update(cards).set({ mode: 1 }).where(eq(cards.id, card.id));
           span.setAttribute("exa.mode", 1);
+          emitLatest(bullmq, job.data.account, "card", card.id, () =>
+            Promise.resolve({ cardId: card.id, mode: 1 }),
+          ).catch((error: unknown) => captureException(error, { level: "error" }));
           await onesignal
             .sendPushNotification({
               userId: job.data.account,
