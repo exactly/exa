@@ -975,6 +975,65 @@ describe("address activity", () => {
     expect(response.status).toBe(200);
   });
 
+  it("sends each account the latest home chain block of its own activity", async () => {
+    const secondOwner = privateKeyToAccount(generatePrivateKey());
+    const secondAccount = deriveAddress(exaAccountFactoryAddress, { x: padHex(secondOwner.address), y: zeroHash });
+    await database.insert(credentials).values({
+      id: secondAccount,
+      publicKey: new Uint8Array(hexToBytes(secondOwner.address)),
+      account: secondAccount,
+      factory: exaAccountFactoryAddress,
+      salt: zeroAddress,
+    });
+    const events = await listen(account);
+    const secondEvents = await listen(secondAccount);
+
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [
+            { ...activityPayload.json.event.activity[0], toAddress: account, blockNum: "0x10" },
+            { ...activityPayload.json.event.activity[0], toAddress: account, blockNum: "0x20" },
+            { ...activityPayload.json.event.activity[0], toAddress: secondAccount, blockNum: "0x30" },
+            { ...activityPayload.json.event.activity[0], toAddress: account, blockNum: "0x18" },
+            { ...activityPayload.json.event.activity[0], toAddress: account, blockNum: "0x" },
+          ],
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("activity", "32"));
+    await vi.waitFor(() => expect(secondEvents).toHaveBeenCalledExactlyOnceWith("activity", "48"));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("sends no block for activity on another network", async () => {
+    const network = activityChain("OPT_MAINNET");
+    if (!network) throw new Error("missing OPT_MAINNET");
+    const events = await listen(account);
+    const transfer = activityPayload.json.event.activity[2];
+    mockLifiTokens({ [network.id]: [{ address: transfer.rawContract.address }] });
+
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        webhookId: "OPT_MAINNET",
+        event: { network: "OPT_MAINNET", activity: [{ ...transfer, toAddress: account, blockNum: "0x20" }] },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("activity"));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("queues one job per account with unique assets", async () => {
     const events = await listen(account);
     const secondOwner = privateKeyToAccount(generatePrivateKey());
