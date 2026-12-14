@@ -4,6 +4,7 @@ export default define({
   features: ["business", "pax"],
   services: {
     api: {
+      concurrency: 1000,
       secrets: [
         "auth-secret",
         "bridge-api-key",
@@ -27,6 +28,7 @@ export default define({
         "redis-url",
         "sardine-api-url",
       ],
+      timeout: "3600s",
     },
     activity: {
       secrets: ["alchemy-webhooks-key", "manteca-api-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
@@ -169,14 +171,23 @@ function define({
 
 function modules(specs: Configs, common: readonly string[]) {
   return Object.fromEntries(
-    Object.entries(specs).map(([name, { env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
-      name,
-      { env, secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common], signers, timeout },
-    ]),
+    Object.entries(specs).map(
+      ([name, { concurrency, env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
+        name,
+        {
+          concurrency,
+          env,
+          secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
+          signers,
+          timeout,
+        },
+      ],
+    ),
   );
 }
 
 type Config = {
+  readonly concurrency?: number;
   readonly env?: Readonly<Record<string, string>>;
   readonly secrets?: readonly string[];
   readonly shared?: readonly string[];
@@ -188,6 +199,7 @@ type Exact<Specs extends Configs> = Specs & {
   readonly [Name in keyof Specs]: Record<Exclude<keyof Specs[Name], keyof Config>, never>;
 };
 type Module<Name extends string, Spec extends Config, Common extends readonly string[]> = {
+  readonly concurrency: Config["concurrency"];
   readonly env: NonNullable<Config["env"]>;
   readonly secrets: readonly [
     ...(Spec["secrets"] extends infer Secrets extends readonly string[]

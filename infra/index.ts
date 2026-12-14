@@ -178,6 +178,8 @@ export const services = Object.fromEntries(
             ports: { containerPort: 3000 },
             resources: { ...container.resources, cpuIdle: false, startupCpuBoost: true },
           })),
+          maxInstanceRequestConcurrency: fields.concurrency,
+          timeout: fields.timeout,
         },
       },
       { dependsOn: [run, gateway, ...service.dependencies] },
