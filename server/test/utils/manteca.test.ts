@@ -178,24 +178,52 @@ describe("manteca utils", () => {
 
   describe("getDepositDetails", () => {
     const account = parse(Address, padHex("0xa11ce", { size: 20 }));
+    const address = "0000003100000000000001";
     const brCode =
       "00020126580014br.gov.bcb.pix0136a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d5204000053039865802BR5911Maria Silva6009Sao Paulo62070503***6304ABCD";
 
-    it("returns ARS deposit details for argentina", async () => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
+    it("returns the user's own cvu for argentina", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ address, status: "ACTIVE", currency: "ARS", externalId: `${account.slice(2)}-ARS` }),
+        );
 
       await expect(manteca.getDepositDetails(account, "ARS", "ARGENTINA")).resolves.toStrictEqual([
         {
-          beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-          cbu: "0000234100000000000529",
-          depositAlias: "exa.ars",
+          cbu: address,
           displayName: "CVU",
           estimatedProcessingTime: "300",
           fee: "0.0",
           network: "ARG_FIAT_TRANSFER",
         },
       ]);
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/wallet/v1/accounts/${account.slice(2)}-ARS`);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports the cvu pending for a pending account", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ address, status: "PENDING", externalId: `${account.slice(2)}-ARS` }),
+      );
+
+      await expect(manteca.getDepositDetails(account, "ARS", "ARGENTINA")).rejects.toThrow("account pending");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["without an address", {}],
+      ["with an empty address", { address: "" }],
+    ])("reports an unavailable cvu when ACTIVE %s", async (_, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ status: "ACTIVE", externalId: `${account.slice(2)}-ARS`, ...body }),
+      );
+
+      await expect(manteca.getDepositDetails(account, "ARS", "ARGENTINA")).rejects.toThrow("account pending");
+      expect(captureException).toHaveBeenLastCalledWith(new Error("virtual account unavailable"), {
+        level: "error",
+        contexts: { details: { currency: "ARS", status: "ACTIVE", address: false } },
+      });
     });
 
     it("returns USD deposit details for argentina", async () => {
@@ -293,6 +321,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ id: "va1", address: "a1b2", status: "PENDING", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "PENDING",
       });
@@ -314,6 +343,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "ACTIVE", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "ACTIVE",
       });
@@ -359,6 +389,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ address: "a1b2", status: "PENDING", externalId }));
 
       await expect(manteca.assignVirtualAccount(account, "BRL")).resolves.toStrictEqual({
+        address: "a1b2",
         externalId,
         status: "PENDING",
       });
@@ -923,6 +954,7 @@ describe("manteca utils", () => {
     it("returns ACTIVE status and limits when user is ACTIVE", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)))
         .mockResolvedValueOnce(mockFetchResponse(mockLimitsResponse));
 
       const result = await manteca.getProvider(account, "AR");
@@ -1056,7 +1088,8 @@ describe("manteca utils", () => {
     it("returns ACTIVE with no limits when limits fetch fails", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
-        .mockResolvedValueOnce(mockFetchError(500, "limits error"));
+        .mockResolvedValueOnce(mockFetchError(500, "limits error"))
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)));
 
       const result = await manteca.getProvider(account, "AR");
 
@@ -1275,6 +1308,7 @@ describe("manteca utils", () => {
             onboarding: { BASIC_PERSONAL_DATA_DEFINITION_VA: { required: true, status: "REVIEWING" } },
           }),
         )
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)))
         .mockResolvedValueOnce(mockFetchResponse([]));
 
       await expect(manteca.getProvider(account, "AR")).resolves.toMatchObject({ status: "ACTIVE" });
@@ -1463,11 +1497,19 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("returns early when user is already active", async () => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(mockActiveUser));
+    it("only assigns the cvu when user is already active", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)));
 
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
-      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
+        userAnyId: account.slice(2),
+        asset: "ARS",
+        externalId: `${account.slice(2)}-ARS`,
+      });
     });
 
     it.each([
@@ -1698,7 +1740,8 @@ describe("manteca utils", () => {
               TYC_ACCEPTANCE: { required: true, status: "COMPLETED" },
             },
           }),
-        );
+        )
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)));
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
       vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
       const getDocument = vi.spyOn(persona, "getDocument");
@@ -1795,14 +1838,15 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
         .mockRejectedValueOnce(timeout)
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, onboarding }));
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, onboarding }))
+        .mockResolvedValueOnce(mockFetchResponse(cvu(account)));
       vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
       vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
       const getDocument = vi.spyOn(persona, "getDocument");
 
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
 
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
       expect(getDocument).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(timeout, {
         level: "warning",
@@ -3891,6 +3935,10 @@ const mockUserBase = {
 };
 
 const mockActiveUser = { ...mockUserBase, status: "ACTIVE" as const };
+
+function cvu(account: Address) {
+  return { address: "0000003100000000000001", status: "ACTIVE", externalId: `${account.slice(2)}-ARS` };
+}
 const mockInactiveUser = { ...mockUserBase, status: "INACTIVE" as const };
 const mockOnboardingUser = { ...mockUserBase, status: "ONBOARDING" as const };
 const owed = {

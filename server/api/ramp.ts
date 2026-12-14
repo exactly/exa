@@ -1461,7 +1461,7 @@ const RampResponse = object({
         depositAlias: optional(string()),
         cbu: string(),
         displayName: picklist(["CBU", "CVU"]),
-        beneficiaryName: string(),
+        beneficiaryName: optional(string()),
         fee: string(),
         estimatedProcessingTime: string(),
       }),

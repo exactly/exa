@@ -16,6 +16,8 @@
   "We received your {{amount}} {{asset}} transfer.": "Recibimos tu transferencia de {{amount}} {{asset}}.",
   "Withdraw completed": "Retiro completado",
   "Withdrawal in progress": "Retiro en curso",
+  "You now have your own CVU to deposit pesos": "Ya tienes tu propio CVU para depositar pesos",
+  "Your CVU is ready": "Tu CVU está listo",
   "Your card is now in credit mode": "Tu tarjeta ahora está en modo crédito",
   "Your debt is due in 1 hour. Repay now to avoid penalties.": "Tu deuda vence en 1 hora. Repágala ahora para evitar penalidades.",
   "Your debt is due in 24 hours. Repay now to avoid penalties.": "Tu deuda vence en 24 horas. Repágala ahora para evitar penalidades.",

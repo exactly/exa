@@ -313,9 +313,15 @@ describe("ramp api", () => {
         });
       });
 
-      it("returns quote and deposit info for manteca ARS", async () => {
+      it("returns quote and the user's own cvu for manteca ARS", async () => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1000", sellRate: "1010" });
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          Response.json(
+            { address: "0000003100000000000001", status: "ACTIVE", externalId: `${account.slice(2)}-ARS` },
+            { status: 200 },
+          ),
+        );
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS" } },
@@ -327,9 +333,7 @@ describe("ramp api", () => {
           quote: { buyRate: "1000", sellRate: "1010" },
           depositInfo: [
             {
-              beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-              cbu: "0000234100000000000529",
-              depositAlias: "exa.ars",
+              cbu: "0000003100000000000001",
               displayName: "CVU",
               estimatedProcessingTime: "300",
               fee: "0.0",

@@ -1039,6 +1039,24 @@ export default function manteca(key: string, url: string) {
   async function withdrawOrder(withdraw: InferInput<typeof Withdraw>) {
     return await request(WithdrawResponse, "/crypto/v2/withdraws", {}, withdraw, "POST", 10_000);
   }
+  async function activeAccount<T>(
+    account: Address,
+    currency: (typeof virtualCurrencies)[number],
+    details: (virtual: InferOutput<typeof AccountResponse>) => null | T | undefined,
+  ) {
+    const virtual = await getVirtualAccount(account, currency);
+    const status = virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN");
+    const usable = virtual && status === "ACTIVE" ? details(virtual) : undefined;
+    if (usable) return usable;
+    if (status && status !== "PENDING") {
+      const field = ({ ARS: "address", BRL: "qrCode" } as const)[currency];
+      captureException(new Error("virtual account unavailable"), {
+        level: "error",
+        contexts: { details: { currency, status, [field]: !!virtual[field] } },
+      });
+    }
+    throw new Error("account pending");
+  }
   async function getDepositDetails(
     account: Address,
     currency: (typeof mantecaCurrencies)[number],
@@ -1046,18 +1064,18 @@ export default function manteca(key: string, url: string) {
   ) {
     const network = `${currency}-${exchange}` as const;
     switch (network) {
-      case "ARS-ARGENTINA":
+      case "ARS-ARGENTINA": {
+        const cvu = await activeAccount(account, "ARS", ({ address }) => address);
         return [
           {
-            beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-            cbu: "0000234100000000000529",
-            depositAlias: "exa.ars",
+            cbu: cvu,
             displayName: "CVU",
             estimatedProcessingTime: "300",
             fee: "0.0",
             network: "ARG_FIAT_TRANSFER",
           } as const,
         ];
+      }
       case "USD-ARGENTINA":
         return [
           {
@@ -1071,28 +1089,20 @@ export default function manteca(key: string, url: string) {
           } as const,
         ];
       case "BRL-BRAZIL": {
-        const virtual = await getVirtualAccount(account, "BRL");
-        const status = virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN");
-        const beneficiaryName = virtual?.qrCode && merchant(virtual.qrCode);
-        if (status === "ACTIVE" && virtual?.qrCode && beneficiaryName) {
-          return [
-            {
-              network: "PIX-BR",
-              displayName: "PIX BR",
-              beneficiaryName,
-              brCode: virtual.qrCode,
-              fee: "0.0",
-              estimatedProcessingTime: "300",
-            } as const,
-          ];
-        }
-        if (status && status !== "PENDING") {
-          captureException(new Error("virtual account unavailable"), {
-            level: "error",
-            contexts: { details: { currency, status, qrCode: !!virtual.qrCode } },
-          });
-        }
-        throw new Error("account pending");
+        const { brCode, beneficiaryName } = await activeAccount(account, "BRL", ({ qrCode }) => {
+          const holder = qrCode ? merchant(qrCode) : undefined;
+          return qrCode && holder ? { brCode: qrCode, beneficiaryName: holder } : undefined;
+        });
+        return [
+          {
+            network: "PIX-BR",
+            displayName: "PIX BR",
+            beneficiaryName,
+            brCode,
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+          } as const,
+        ];
       }
       default:
         captureException(new Error("manteca not supported currency"), {
@@ -1237,6 +1247,7 @@ export const RampSyntheticResponse = object({
 export const DepositResponse = object({ network: nullish(string()) });
 
 const AccountResponse = object({
+  address: nullish(string()),
   externalId: nullish(string()),
   qrCode: nullish(string()),
   status: nullish(string()),
@@ -1422,7 +1433,7 @@ export const nationalities: Record<CountryCode, string> = {
 
 export const mantecaCurrencies = ["ARS", "USD", "BRL"] as const satisfies readonly (typeof currencies)[number][];
 
-export const virtualCurrencies = ["BRL"] as const satisfies readonly (typeof mantecaCurrencies)[number][];
+export const virtualCurrencies = ["ARS", "BRL"] as const satisfies readonly (typeof mantecaCurrencies)[number][];
 export const virtualAccountStatuses = ["PENDING", "ACTIVE", "FAILED", "INACTIVE"] as const;
 
 export const currenciesByExchange: Record<(typeof exchanges)[number], (typeof mantecaCurrencies)[number][]> = {

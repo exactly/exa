@@ -1038,17 +1038,7 @@ export default function hook({
             event: "RampAccount",
             properties: { provider: "manteca", source: credential.source },
           });
-          const exchange = classify("exchange", exchanges, user.exchange, "UNKNOWN");
-          if (exchange !== "UNKNOWN" && currenciesByExchange[exchange].some((currency) => !isVirtual(currency))) {
-            onesignal
-              .sendPushNotification({
-                userId: credential.account,
-                headings: t("Fiat onramp activated"),
-                contents: t("Your fiat onramp account has been activated"),
-                idempotencyKey: id,
-              })
-              .catch((error: unknown) => captureException(error, { level: "error" }));
-          }
+          classify("exchange", exchanges, user.exchange, "UNKNOWN");
           return c.json({ code: "ok" }, 200);
         }
       }
@@ -1060,8 +1050,9 @@ export default function hook({
     onesignal
       .sendPushNotification({
         userId: owner,
-        headings: t("Fiat onramp activated"),
-        contents: t("Your fiat onramp account has been activated"),
+        ...(externalId.endsWith("-ARS")
+          ? { headings: t("Your CVU is ready"), contents: t("You now have your own CVU to deposit pesos") }
+          : { headings: t("Fiat onramp activated"), contents: t("Your fiat onramp account has been activated") }),
         idempotencyKey: v5(`https://exact.ly/manteca-account/${externalId}/active`, v5.URL),
       })
       .catch((error: unknown) => captureException(error, { level: "error" }));
