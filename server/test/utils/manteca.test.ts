@@ -472,6 +472,17 @@ describe("manteca utils", () => {
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("blocked uif");
     });
 
+    it("tells how much the refused order tried to convert", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(mockFetchError(400, JSON.stringify({ internalStatus: "BLOCKED_UIF" })));
+
+      await expect(manteca.convertBalanceToUsdc("456", "ARS", { upTo: "250" })).rejects.toMatchObject({
+        message: "blocked uif",
+        amount: "250",
+      });
+    });
+
     it("throws user needs extra doc when an extra document is needed", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
