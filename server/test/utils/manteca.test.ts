@@ -393,7 +393,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockOrderResponse, status: "COMPLETED" }));
 
-      await expect(manteca.convertBalanceToUsdc("456", "ARS")).resolves.toBeUndefined();
+      await expect(manteca.convertBalanceToUsdc("456", "ARS")).resolves.toBe(true);
 
       const orderCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(orderCall?.[1]?.body as string) as Record<string, unknown>;
@@ -427,7 +427,7 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }));
 
-      await expect(manteca.convertBalanceToUsdc("456", "ARS", { skipEmpty: true })).resolves.toBeUndefined();
+      await expect(manteca.convertBalanceToUsdc("456", "ARS", { skipEmpty: true })).resolves.toBe(false);
       expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
@@ -552,24 +552,26 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    const active = { externalId: "offramp-1", status: "ACTIVE" };
+    const cancelled = { externalId: "offramp-1", status: "CANCELLED" };
+    const completed = { externalId: "offramp-1", status: "COMPLETED" };
     it.each([
-      ["waits while an offramp is in flight", mockFetchResponse({ externalId: "offramp-1", status: "ACTIVE" }), 0],
-      [
-        "leaves the fiat of a cancelled offramp",
-        mockFetchResponse({ externalId: "offramp-1", status: "CANCELLED" }),
-        0,
-      ],
-      ["leaves the fiat of an offramp manteca can't find", mockFetchError(404, "SYNTHETIC_NF"), 0],
-      ["converts once the offramp completed", mockFetchResponse({ externalId: "offramp-1", status: "COMPLETED" }), 1],
-    ])("%s", async (_, synthetic, count) => {
+      ["waits while an offramp is in flight", active, false, 0],
+      ["waits while a funded offramp is in flight", active, true, 0],
+      ["leaves the fiat of a funded offramp that was cancelled", cancelled, true, 0],
+      ["leaves the fiat of a funded offramp manteca can't find", null, true, 0],
+      ["converts after an offramp that was never funded was cancelled", cancelled, false, 1],
+      ["converts after an offramp that was never funded is gone", null, false, 1],
+      ["converts once the offramp completed", completed, true, 1],
+    ])("%s", async (_, synthetic, claimed, count) => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(synthetic)
+        .mockResolvedValueOnce(synthetic ? mockFetchResponse(synthetic) : mockFetchError(404, "SYNTHETIC_NF"))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
 
-      await manteca.convertFiat("456", JSON.stringify({ address: "0x1", synthetic: "offramp-1" }));
+      await manteca.convertFiat("456", { claimed, synthetic: "offramp-1" });
 
       expect(fetchSpy.mock.calls[0]?.[0]).toContain("/crypto/v2/synthetics/offramp-1");
       expect(orders(fetchSpy)).toHaveLength(count);
@@ -1128,6 +1130,8 @@ describe("manteca utils", () => {
         [[mockActiveUser.numberId]],
       ],
       ["an onboarding crypto platform", { ...mockActiveUser, platformStatus: { CRIPTO: "ONBOARDING" } }, []],
+      ["a null platform status", { ...mockActiveUser, platformStatus: null }, [[mockActiveUser.numberId]]],
+      ["a null crypto platform", { ...mockActiveUser, platformStatus: { CRIPTO: null } }, [[mockActiveUser.numberId]]],
       ["an onboarding user", mockOnboardingUser, []],
     ])("tells the caller about %s", async (_, user, calls) => {
       vi.spyOn(globalThis, "fetch")
