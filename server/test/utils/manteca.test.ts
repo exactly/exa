@@ -2612,7 +2612,7 @@ describe("manteca utils", () => {
           id: "1",
           type: "RAMP_OPERATION",
           details: { price: "1400", depositAddress: padHex("0xdeb051", { size: 20 }) },
-          stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW" } },
+          stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW", legalEntity: "WALLET_ARG" } },
         }),
       );
 
