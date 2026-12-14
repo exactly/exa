@@ -243,7 +243,69 @@ describe("ramp api", () => {
       });
     });
 
-    it("converts fiat left in manteca when the provider finds an active user", async () => {
+    it.each([
+      ["no offramp", undefined, undefined, "COMPLETED", null],
+      [
+        "an offramp never funded",
+        "ramp-offramp-1",
+        false,
+        "COMPLETED",
+        { claimed: false, reclaimable: false, settled: false, synthetic: "ramp-offramp-1" },
+      ],
+      [
+        "a funded offramp",
+        "ramp-offramp-1",
+        true,
+        "COMPLETED",
+        { claimed: true, reclaimable: false, settled: false, synthetic: "ramp-offramp-1" },
+      ],
+      [
+        "an older funded offramp in flight",
+        "ramp-offramp-1",
+        false,
+        undefined,
+        { claimed: true, reclaimable: false, settled: false, synthetic: "ramp-offramp-0" },
+      ],
+      [
+        "an older funded offramp active",
+        "ramp-offramp-1",
+        false,
+        "ACTIVE",
+        { claimed: true, reclaimable: false, settled: false, synthetic: "ramp-offramp-0" },
+      ],
+      [
+        "an older funded offramp cancelled",
+        "ramp-offramp-1",
+        false,
+        "CANCELLED",
+        { claimed: false, reclaimable: false, settled: false, synthetic: "ramp-offramp-1" },
+      ],
+    ])("converts fiat left in manteca for an active user with %s", async (_, synthetic, claimed, status, last) => {
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.credentialId, "ramp-test"));
+      });
+      if (synthetic) {
+        await database.insert(transactions).values([
+          {
+            id: "ramp-offramp-0",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", address: account, at: 3, expireAt: 2, claim: "holder", status },
+          },
+          {
+            id: synthetic,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", address: account, at: 2, expireAt: 2, ...(claimed && { claim: "holder" }) },
+          },
+          {
+            id: "ramp-offramp-2",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", address: account },
+          },
+        ]);
+      }
       vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
         onActive?.("456");
         return Promise.resolve({ onramp: { currencies: ["ARS"] }, offramp: { currencies: ["ARS"] }, status: "ACTIVE" });
@@ -253,12 +315,85 @@ describe("ramp api", () => {
         offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
-      const convert = vi.spyOn(manteca, "convertFiat").mockResolvedValue();
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(false);
 
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
-      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", null));
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
+        bridge: {
+          provider: "bridge",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
+      });
+      await vi.waitFor(() => expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("456", last));
+    });
+
+    it.each([
+      ["a cancelled offramp left to reclaim", { reclaimable: true }, true],
+      ["a cancelled offramp already reclaimed", { reclaimable: true, reclaimed: true }, false],
+    ])("tells the conversion about %s", async (_, flags, reclaimable) => {
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.credentialId, "ramp-test"));
+      });
+      await database.insert(transactions).values({
+        id: "ramp-offramp-1",
+        credentialId: "ramp-test",
+        hashes: [],
+        payload: {
+          type: "offramp",
+          address: account,
+          at: 2,
+          expireAt: 2,
+          claim: "holder",
+          status: "CANCELLED",
+          ...flags,
+        },
+      });
+      vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
+        onActive?.("456");
+        return Promise.resolve({ onramp: { currencies: ["ARS"] }, offramp: { currencies: ["ARS"] }, status: "ACTIVE" });
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(false);
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
+        bridge: {
+          provider: "bridge",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("456", {
+          claimed: true,
+          reclaimable,
+          settled: true,
+          synthetic: "ramp-offramp-1",
+        }),
+      );
     });
 
     it.each([{}, { offramp: "bridge" } as unknown as { offramp: "manteca" }])(

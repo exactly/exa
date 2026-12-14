@@ -66,7 +66,9 @@ import {
   offramp,
   orderStatuses,
   payFailure,
+  reclaim,
   recover,
+  recoverFiat,
   sweep,
   SyntheticState,
   syntheticStatuses,
@@ -709,18 +711,24 @@ export default function hook({
         }
         const account = safeParse(Address, `0x${synthetic.userExternalId}`);
         if (account.success) setUser({ id: account.output });
-        const settle = async (status: string) => {
-          await database
+        const settle = async (status: string, reclaimable = false) => {
+          const [row] = await database
             .update(transactions)
             .set({
               payload: sql`${transactions.payload} || ${JSON.stringify({
                 status,
+                ...(reclaimable && { reclaimable }),
                 ...(paid.success && { amount: Number(paid.output) }),
                 ...(destination.success && { destination: destination.output.address }),
               })}::jsonb`,
             })
-            .where(and(eq(transactions.id, externalId), sql`${transactions.payload}->>'type' = 'offramp'`));
+            .where(and(eq(transactions.id, externalId), sql`${transactions.payload}->>'type' = 'offramp'`))
+            .returning({
+              credentialId: transactions.credentialId,
+              reclaimed: sql<boolean>`${transactions.payload} ? 'reclaimed'`,
+            });
           if (account.success) emit(redis, account.output, "activity");
+          return row;
         };
         let outcome: {
           contents: ReturnType<typeof t>;
@@ -843,8 +851,15 @@ export default function hook({
           });
           amounts.set(entity, leftover);
         } else {
-          await settle(details.status);
           const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
+          const usdc = refunds.filter(
+            ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
+          );
+          const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
+          const reclaimable = refunds.some(
+            ({ assetToRefund, internalRefund }) => assetToRefund === "ARS" && internalRefund === true,
+          );
+          const settled = await settle(details.status, reclaimable);
           if (refunds.length === 0) {
             const detected = stages.filter(
               ({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length,
@@ -857,18 +872,37 @@ export default function hook({
             }
             return c.json({ code: "ok" }, 200);
           }
-          const usdc = refunds.filter(
-            ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
-          );
-          const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
-          captureEvent({
-            message: "MantecaOfframpRefund",
-            level: amount > 0n ? "info" : "error",
-            contexts: { details },
-          });
+          const refunded = (level: "error" | "info") =>
+            captureEvent({ message: "MantecaOfframpRefund", level, contexts: { details } });
           if (amount <= 0n) {
-            notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+            const support = () => {
+              refunded("error");
+              notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+            };
+            if (settled?.reclaimed && reclaimable) {
+              refunded("info");
+              return c.json({ code: "ok" }, 200);
+            }
+            if (settled?.credentialId && reclaimable) {
+              recoverFiat(database, manteca, settled.credentialId, synthetic.userNumberId)
+                .then((reclaimed) => {
+                  if (reclaimed) refunded("info");
+                  else support();
+                })
+                .catch((error: unknown) => {
+                  captureException(error, { level: "error" });
+                  support();
+                });
+              return c.json({ code: "ok" }, 200);
+            }
+            support();
             return c.json({ code: "ok" }, 200);
+          }
+          refunded("info");
+          if (settled?.credentialId && reclaimable && !settled.reclaimed) {
+            recoverFiat(database, manteca, settled.credentialId, synthetic.userNumberId).catch((error: unknown) =>
+              captureException(error, { level: "error" }),
+            );
           }
           outcome = {
             headings: t("Withdraw canceled"),
@@ -1075,45 +1109,70 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "COMPLETED") {
-            if (payload.data.externalId?.startsWith(recover)) {
+            const reclaiming = payload.data.externalId?.startsWith(reclaim);
+            if (reclaiming || payload.data.externalId?.startsWith(recover)) {
               onesignal
                 .sendPushNotification({
                   userId: account,
-                  headings: t("Deposited funds"),
-                  contents: t("{{amount}} {{asset}} deposited", {
-                    amount: f(Number(payload.data.assetAmount) * Number(payload.data.effectivePrice)),
-                    asset: payload.data.against,
-                  }),
+                  ...(reclaiming
+                    ? {
+                        headings: t("Withdraw canceled"),
+                        contents: t("{{amount}} USDC is on its way back to your account.", {
+                          amount: f(payload.data.assetAmount),
+                        }),
+                      }
+                    : {
+                        headings: t("Deposited funds"),
+                        contents: t("{{amount}} {{asset}} deposited", {
+                          amount: f(
+                            (Number(payload.data.assetAmount) * Number(payload.data.effectivePrice)).toFixed(2),
+                          ),
+                          asset: payload.data.against,
+                        }),
+                      }),
                   idempotencyKey: v5(`https://exact.ly/manteca-order/${payload.data.id}/recovered`, v5.URL),
                 })
                 .catch((error: unknown) => captureException(error, { level: "error" }));
             }
-            sardine
-              .customer(
-                ramp("manteca", "onramp", {
-                  account,
-                  credentialId: credential.id,
-                  id: payload.data.id,
-                  usdc: Number(payload.data.assetAmount),
-                  fiat: {
-                    amount: Number(payload.data.assetAmount) * Number(payload.data.effectivePrice),
-                    currency: payload.data.against,
-                  },
-                  at: eventTime(payload.data.updatedAt),
-                }),
-              )
-              .catch((error: unknown) => captureException(error, { level: "error" }));
-            segment.track({
-              userId: account,
-              event: "Onramp",
-              properties: {
-                currency: payload.data.against,
-                amount: Number(payload.data.assetAmount) * Number(payload.data.effectivePrice),
-                provider: "manteca",
-                source: credential.source,
-                usdcAmount: Number(payload.data.assetAmount),
-              },
-            });
+            if (reclaiming) {
+              await database
+                .update(transactions)
+                .set({ payload: sql`${transactions.payload} || ${JSON.stringify({ reclaimed: true })}::jsonb` })
+                .where(
+                  and(
+                    eq(transactions.credentialId, credential.id),
+                    sql`${transactions.payload}->>'type' = 'offramp'`,
+                    sql`${transactions.payload} ? 'reclaimable'`,
+                  ),
+                );
+            } else {
+              sardine
+                .customer(
+                  ramp("manteca", "onramp", {
+                    account,
+                    credentialId: credential.id,
+                    id: payload.data.id,
+                    usdc: Number(payload.data.assetAmount),
+                    fiat: {
+                      amount: Number(payload.data.assetAmount) * Number(payload.data.effectivePrice),
+                      currency: payload.data.against,
+                    },
+                    at: eventTime(payload.data.updatedAt),
+                  }),
+                )
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+              segment.track({
+                userId: account,
+                event: "Onramp",
+                properties: {
+                  currency: payload.data.against,
+                  amount: Number(payload.data.assetAmount) * Number(payload.data.effectivePrice),
+                  provider: "manteca",
+                  source: credential.source,
+                  usdcAmount: Number(payload.data.assetAmount),
+                },
+              });
+            }
             await manteca.withdrawBalance(payload.data.userNumberId, payload.data.asset, account, {
               amount: payload.data.assetAmount,
               cap: true,
@@ -1207,10 +1266,9 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
-          redis
-            .get(`deposit:${account}`)
-            .then((pending) => manteca.convertFiat(user.id, pending))
-            .catch((error: unknown) => captureException(error, { level: "error" }));
+          recoverFiat(database, manteca, credential.id, user.id).catch((error: unknown) =>
+            captureException(error, { level: "error" }),
+          );
           const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);
           segment.track({
             messageId: id,
@@ -1283,8 +1341,10 @@ async function handleDepositDetected(
         .convertBalanceToUsdc(data.userNumberId, data.asset, { skipEmpty: true })
         .catch((error: unknown) => {
           if (!noFunds(error)) throw error;
+          return false;
         })
-        .then(() => {
+        .then((ordered) => {
+          if (!ordered) return;
           onesignal
             .sendPushNotification({
               userId: account,
