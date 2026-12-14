@@ -525,30 +525,22 @@ describe("manteca utils", () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
 
       await manteca.convertFiat("456");
 
-      expect(orders(fetchSpy)).toMatchObject([
-        {
-          userAnyId: "456",
-          side: "BUY",
-          against: "ARS",
-          againstAmount: "1000.00",
-        },
-        {
-          userAnyId: "456",
-          side: "BUY",
-          against: "USD",
-          againstAmount: "20",
-        },
-      ]);
-      expect(orders(fetchSpy).map(({ externalId }) => String(externalId).startsWith("recover-"))).toStrictEqual([
-        true,
-        true,
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      const body = {
+        userAnyId: "456",
+        side: "BUY",
+        disallowDebt: true,
+        asset: "USDC",
+        externalId: expect.stringMatching(/^recover-/) as unknown,
+      };
+      expect(orders(fetchSpy)).toStrictEqual([
+        { ...body, against: "ARS", againstAmount: "1000.00" },
+        { ...body, against: "USD", againstAmount: "20" },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -569,7 +561,6 @@ describe("manteca utils", () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(synthetic ? mockFetchResponse(synthetic) : mockFetchError(404, "SYNTHETIC_NF"))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
 
@@ -601,9 +592,7 @@ describe("manteca utils", () => {
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(cancelled))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: held }))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: held }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: held }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
 
       await expect(manteca.convertFiat("456", { claimed: true, reclaim: true, synthetic: "offramp-1" })).resolves.toBe(
@@ -621,7 +610,6 @@ describe("manteca utils", () => {
     it("tells the caller no reclaim was placed when the order fails", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(cancelled))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchError(400, "NO_FUNDS"));
 
@@ -648,7 +636,6 @@ describe("manteca utils", () => {
     ])("leaves the balance quietly on %s", async (_, refusal) => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchError(400, JSON.stringify(refusal)));
 
       await expect(manteca.convertFiat("456")).resolves.toBe(false);
@@ -659,9 +646,7 @@ describe("manteca utils", () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
         .mockResolvedValueOnce(mockFetchError(500, "boom"))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
 
       await manteca.convertFiat("456");

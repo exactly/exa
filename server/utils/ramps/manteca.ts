@@ -162,15 +162,18 @@ export default function manteca(key: string, url: string) {
       if (skipEmpty && against in BalancesResponse.entries.balance.entries) return false;
       throw new Error("asset balance not found");
     }
-
+    await buyUsdc(userNumberId, against, assetBalance, externalId);
+    return true;
+  }
+  async function buyUsdc(userAnyId: string, against: string, againstAmount: string, externalId?: string) {
     await createOrder({
       ...(externalId && { externalId }),
-      userAnyId: userNumberId,
+      userAnyId,
       side: "BUY",
       disallowDebt: true,
       asset: "USDC",
       against,
-      againstAmount: assetBalance,
+      againstAmount,
     }).catch((error: unknown) => {
       if (!(error instanceof ServiceError)) throw error;
       if (error.status < 500) {
@@ -187,7 +190,6 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
-    return true;
   }
   async function convertFiat(
     userAnyId: string,
@@ -215,28 +217,29 @@ export default function manteca(key: string, url: string) {
     const { balance } = await balances(userAnyId);
     let reclaimed = false;
     for (const asset of currencies) {
-      if (Number(balance[asset] ?? 0) <= 0) continue;
+      const amount = balance[asset];
+      if (!amount || Number(amount) <= 0) continue;
       const reclaiming = cancelled && asset === Offramp.entries.against.literal;
-      const placed = await convertBalanceToUsdc(userAnyId, asset, {
-        externalId: `${reclaiming ? reclaim : recover}${randomUUID()}`,
-        skipEmpty: true,
-      }).catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          (error.message === "blocked uif" ||
-            error.message === "user needs extra doc" ||
-            error.message === "invalid order size")
-        ) {
+      const placed = await buyUsdc(userAnyId, asset, amount, `${reclaiming ? reclaim : recover}${randomUUID()}`).then(
+        () => true,
+        (error: unknown) => {
+          if (
+            error instanceof Error &&
+            (error.message === "blocked uif" ||
+              error.message === "user needs extra doc" ||
+              error.message === "invalid order size")
+          ) {
+            return false;
+          }
+          if (noFunds(error)) return false;
+          captureException(error, {
+            level: "error",
+            fingerprint: ["manteca-convert-fiat"],
+            contexts: { fiat: { asset } },
+          });
           return false;
-        }
-        if (noFunds(error)) return false;
-        captureException(error, {
-          level: "error",
-          fingerprint: ["manteca-convert-fiat"],
-          contexts: { fiat: { asset } },
-        });
-        return false;
-      });
+        },
+      );
       if (reclaiming && placed) reclaimed = true;
     }
     return reclaimed;
