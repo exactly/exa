@@ -1,15 +1,18 @@
 import React from "react";
+import type { Ref } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
+import type { TamaguiElement } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { X } from "../../generated/icons/X";
 import estimate from "../../utils/estimate";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import AssetLogo from "../shared/AssetLogo";
+import cascade from "../shared/cascade";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
@@ -28,6 +31,7 @@ export default function Pending({
   network,
   duration,
   onClose,
+  target,
 }: {
   duration?: number;
   fromAmount: bigint;
@@ -35,6 +39,7 @@ export default function Pending({
   fromUsdAmount: number;
   network?: string;
   onClose: () => void;
+  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
@@ -60,20 +65,22 @@ export default function Pending({
         <ScrollView showsVerticalScrollIndicator={false} flex={1} padding="s4">
           <YStack gap="s7" paddingBottom="s9">
             <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
-            <XStack justifyContent="center" alignItems="center">
-              <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
-                <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />
-              </Square>
+            <XStack {...cascade(0)} justifyContent="center" alignItems="center">
+              <View ref={target} width="s11" height="s11" margin={-8} alignItems="center" justifyContent="center">
+                <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
+                  <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />
+                </Square>
+              </View>
             </XStack>
             <YStack gap="s4_5" justifyContent="center" alignItems="center">
-              <Text secondary body>
+              <Text {...cascade(1)} secondary body>
                 <Trans
                   i18nKey="Processing <em>swap request</em>"
                   components={{ em: <Text secondary body emphasized /> }}
                 />
               </Text>
               {network ? (
-                <Text footnote secondary textAlign="center">
+                <Text {...cascade(2)} footnote secondary textAlign="center">
                   {duration
                     ? t("Funds are on their way to {{network}}. This can take ~{{minutes}} min.", {
                         network,
@@ -82,10 +89,10 @@ export default function Pending({
                     : t("Funds are on their way to {{network}}. This can take a few minutes.", { network })}
                 </Text>
               ) : null}
-              <Text title primary color="uiNeutralPrimary">
+              <Text {...cascade(3)} title primary color="uiNeutralPrimary">
                 {`$${fromUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(4)} gap="s2" alignItems="center">
                 <AssetLogo
                   uri={fromToken.logoURI}
                   symbol={fromToken.symbol}
@@ -97,11 +104,13 @@ export default function Pending({
                   {formatTokenAmount(fromAmount, fromToken.decimals, language)}
                 </Text>
               </XStack>
-              <ArrowDown size={24} color="interactiveBaseBrandDefault" />
-              <Text title primary color="uiNeutralPrimary">
+              <View {...cascade(5)}>
+                <ArrowDown size={24} color="interactiveBaseBrandDefault" />
+              </View>
+              <Text {...cascade(6)} title primary color="uiNeutralPrimary">
                 {`$${toUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(7)} gap="s2" alignItems="center">
                 <AssetLogo
                   uri={toToken.logoURI}
                   symbol={toToken.symbol}

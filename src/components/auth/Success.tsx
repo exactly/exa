@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 
 import accountCreated from "../../assets/images/account-created.webp";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
+import Animation from "../shared/Animation";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -51,6 +52,7 @@ export default function Success() {
           </View>
         </View>
       </View>
+      <Animation name="confetti" position="absolute" top={0} left={0} right={0} height={480} />
     </SafeView>
   );
 }
