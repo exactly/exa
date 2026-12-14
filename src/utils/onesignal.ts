@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import type * as OneSignalNative from "react-native-onesignal";
 import type OneSignalWeb from "react-onesignal";
 
@@ -12,6 +12,12 @@ const { enablePrompt, login, logout } = (
   Platform.OS === "web"
     ? () => {
         const OneSignal = require("react-onesignal") as typeof OneSignalWeb; // eslint-disable-line unicorn/prefer-module
+        queryClient.setQueryDefaults(["onesignal", "prompt"], {
+          initialData: false,
+          gcTime: Infinity,
+          staleTime: Infinity,
+          queryFn: () => false,
+        });
         const init =
           appId && typeof window !== "undefined" && window.isSecureContext
             ? OneSignal.init({
@@ -72,6 +78,12 @@ const { enablePrompt, login, logout } = (
           staleTime: Infinity,
           queryFn: () => queryClient.getQueryData(["onesignal", "dismiss"]),
         });
+        queryClient.setQueryDefaults(["onesignal", "prompt"], {
+          initialData: true,
+          gcTime: Infinity,
+          staleTime: Infinity,
+          queryFn: () => queryClient.getQueryData(["onesignal", "prompt"]) ?? false,
+        });
         if (appId) OneSignal.initialize(appId);
         const ready =
           appId && process.env.EXPO_PUBLIC_ENV === "e2e"
@@ -99,27 +111,49 @@ const { enablePrompt, login, logout } = (
           uncover?.();
           uncover = undefined;
         }
-        if (Platform.OS === "android") {
-          OneSignal.InAppMessages.addEventListener("willDisplay", () => {
-            release();
-            uncover = cover();
-          });
+        let shown = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        function prompt(value: boolean, delay?: number) {
+          clearTimeout(timer);
+          timer = undefined;
+          if (delay === undefined) queryClient.setQueryData(["onesignal", "prompt"], value);
+          else timer = setTimeout(prompt, delay, value);
         }
+        OneSignal.InAppMessages.addEventListener("willDisplay", () => {
+          shown = true;
+          prompt(true);
+          if (Platform.OS !== "android") return;
+          release();
+          uncover = cover();
+        });
         OneSignal.InAppMessages.addEventListener("didDismiss", () => {
+          shown = false;
           queryClient.setQueryData(["onesignal", "dismiss"], Date.now());
           persist().catch(reportError);
           OneSignal.InAppMessages.removeTrigger("onboard");
           release();
+          if (AppState.currentState === "active") prompt(false, 1000);
+        });
+        AppState.addEventListener("change", (status) => {
+          if (shown || !queryClient.getQueryData(["onesignal", "prompt"])) return;
+          if (status === "active") prompt(false);
+          else clearTimeout(timer);
         });
         return {
           enablePrompt: () => {
             Promise.all([hydrated, ready]).then(
               () => {
                 const lastDismiss = queryClient.getQueryData<number>(["onesignal", "dismiss"]) ?? 0;
-                if (!appId || lastDismiss + DISMISS_EXPIRY >= Date.now()) return;
+                if (!appId || lastDismiss + DISMISS_EXPIRY >= Date.now()) {
+                  prompt(false);
+                  return;
+                }
                 OneSignal.InAppMessages.addTrigger("onboard", "1");
+                if (!shown) prompt(false, 3000);
               },
-              () => undefined,
+              () => {
+                prompt(false);
+              },
             );
           },
           login: (userId: string) => {
