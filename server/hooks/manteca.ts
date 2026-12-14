@@ -40,6 +40,7 @@ import {
   transform,
   union,
   unknown,
+  ValiError,
   variant,
   type InferInput,
 } from "valibot";
@@ -677,13 +678,39 @@ export default function hook({
             }),
           );
         }
-        if (!isOfframp || (details.status !== "CANCELLED" && details.status !== "COMPLETED")) {
+        const { externalId } = details;
+        if (!externalId?.startsWith(offramp) || (details.status !== "CANCELLED" && details.status !== "COMPLETED")) {
           return c.json({ code: "ok" }, 200);
         }
         const synthetic = await manteca.getRampSynthetic(details.id);
         const stages = Object.values(synthetic.stages);
+        const payout =
+          details.status === "COMPLETED"
+            ? stages.find(({ stageType, asset }) => stageType === "WITHDRAW" && asset === "ARS")
+            : undefined;
+        const paid = safeParse(Amount, payout?.amount);
+        const destination = safeParse(object({ address: string() }), payout?.destination);
+        if (payout && !paid.success) {
+          captureException(new ValiError(paid.issues), {
+            level: "error",
+            contexts: { offramp: { id: externalId, provider: "manteca" } },
+          });
+        }
         const account = safeParse(Address, `0x${synthetic.userExternalId}`);
         if (account.success) setUser({ id: account.output });
+        const settle = async (status: string) => {
+          await database
+            .update(transactions)
+            .set({
+              payload: sql`${transactions.payload} || ${JSON.stringify({
+                status,
+                ...(paid.success && { amount: Number(paid.output) }),
+                ...(destination.success && { destination: destination.output.address }),
+              })}::jsonb`,
+            })
+            .where(and(eq(transactions.id, externalId), sql`${transactions.payload}->>'type' = 'offramp'`));
+          if (account.success) emit(redis, account.output, "activity");
+        };
         let outcome: {
           contents: ReturnType<typeof t>;
           headings: ReturnType<typeof t>;
@@ -703,6 +730,14 @@ export default function hook({
             })
             .catch((error: unknown) => captureException(error, { level: "error" }));
         };
+        const unconfirmed = () =>
+          paid.success
+            ? notify(t("Withdraw completed"), t("Your funds are on the way to your bank"))
+            : notify(
+                t("Withdrawal in progress"),
+                t("We're checking your withdrawal. Contact support if it doesn't arrive."),
+                "review",
+              );
         const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
         const fallbackEntity =
           funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
@@ -720,7 +755,8 @@ export default function hook({
               tags: { reason: deposits.length === 0 ? "no deposit" : "no amount" },
               contexts: { details, leftover: { deposited: formatUnits(deposited, 18) } },
             });
-            notify(t("Withdraw completed"), t("Your funds are on the way to your bank"));
+            await settle(details.status);
+            unconfirmed();
             return c.json({ code: "ok" }, 200);
           }
           const ordered = stages.filter(({ stageType }) => stageType === "ORDER");
@@ -750,6 +786,7 @@ export default function hook({
                       ) && "unexpected order"
                 : "no order id";
           const totals = { deposited: formatUnits(deposited, 18), sold: formatUnits(sold, 18) };
+          await settle(!reason && sold === 0n ? "CANCELLED" : details.status);
           if (reason) {
             captureEvent({
               message: "MantecaOfframpOrderUnexpected",
@@ -757,18 +794,14 @@ export default function hook({
               tags: { reason },
               contexts: { details, leftover: totals, orders: { orders: sales.map(({ order }) => order) } },
             });
-            notify(t("Withdraw completed"), t("Your funds are on the way to your bank"));
+            unconfirmed();
             return c.json({ code: "ok" }, 200);
           }
           const leftover = withdrawable(deposited - sold);
-          const paid = safeParse(
-            Amount,
-            stages.find(({ stageType, asset }) => stageType === "WITHDRAW" && asset === "ARS")?.amount,
-          );
-          const payout = paid.success ? paid.output : undefined;
+          const pesos = paid.success ? paid.output : undefined;
           const withdrawn = {
-            amount: f(payout ?? formatUnits(sold, 18)),
-            asset: payout ? "ARS" : "USDC",
+            amount: f(pesos ?? formatUnits(sold, 18)),
+            asset: pesos ? "ARS" : "USDC",
             rest: f(formatUnits(leftover, 18)),
           };
           if (leftover === 0n) {
@@ -799,6 +832,7 @@ export default function hook({
           });
           amounts.set(entity, leftover);
         } else {
+          await settle(details.status);
           const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
           if (refunds.length === 0) {
             const detected = stages.filter(
