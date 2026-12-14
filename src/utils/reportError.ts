@@ -1,4 +1,6 @@
+import { HTTPError } from "@lifi/sdk";
 import { captureException, withActiveSpan, withScope, type Span } from "@sentry/react-native";
+import { object, safeParse, string } from "valibot";
 import { BaseError, ContractFunctionRevertedError, HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 
 import revertReason from "@exactly/common/revertReason";
@@ -136,10 +138,13 @@ function parseError(error: unknown) {
           root.message.length > 0
         ? normalizeMessage(root.message)
         : undefined;
+  const lifi = root instanceof HTTPError ? root : undefined;
+  if (lifi) status = String(lifi.status);
+  const body = lifi && safeParse(object({ message: string() }), lifi.responseBody);
   const fetchFailure = raw?.match(
     /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.) \(([^)]+)\)$/,
   );
-  const message = fetchFailure?.[1] ?? raw;
+  const message = lifi ? (body?.success ? stableMessage(body.output.message) : undefined) : (fetchFailure?.[1] ?? raw);
   const rpc = rpcFingerprint(error);
   const revert =
     rpc === undefined &&
@@ -157,7 +162,12 @@ function parseError(error: unknown) {
     route ??
     (request instanceof HttpRequestError || request instanceof RpcRequestError || request instanceof TimeoutError
       ? `${/"method":"([^"]+)"/.exec(request.metaMessages?.join(" ") ?? "")?.[1] ?? "rpc"} ${/^[a-z]+:\/\/([^/?#]+)/i.exec(request.url)?.[1] ?? "unknown"}`
-      : fetchFailure?.[2]);
+      : fetchFailure?.[2]) ??
+    (lifi &&
+      /^[a-z]+:\/\/([^/?#]+)([^?#]*)/i
+        .exec(typeof lifi.url === "string" ? lifi.url : "href" in lifi.url ? lifi.url.href : lifi.url.url)
+        ?.slice(1)
+        .join(" "));
   return { code, endpoint, message, name, reason, revert, rpc, status };
 }
 
@@ -221,7 +231,7 @@ function classify({ code, endpoint, message, name, reason, revert, rpc, status }
           ? undefined
           : [code];
   const value =
-    (name === "APIError" && status !== undefined
+    ((name === "APIError" || name === "HTTPError") && status !== undefined
       ? [
           ...(message === undefined || message.endsWith("[object Object]") ? [status] : [status, message]),
           ...(endpoint === undefined ? [] : [endpoint]),
