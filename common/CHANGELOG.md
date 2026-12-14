@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.0
+
+### Minor Changes
+
+- [#2523](https://github.com/exactly/exa/pull/2523) [`03c91d0`](https://github.com/exactly/exa/commit/03c91d01cf13568f0693b50b5bac3a0aeab1bb7b) Thanks [@pikonha](https://github.com/pikonha)! - ✨ flag open amount on pay codes
+
 ## 0.0.37
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @exactly/server
 
+## 0.21.2
+
+### Patch Changes
+
+- [#2522](https://github.com/exactly/exa/pull/2522) [`8cc8e7f`](https://github.com/exactly/exa/commit/8cc8e7f6f190fdf12f9a3423593691f9880d97a7) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 reject blocked payers on pay
+
+- [#2522](https://github.com/exactly/exa/pull/2522) [`44c47e2`](https://github.com/exactly/exa/commit/44c47e2126ffb000f2a94f074927fe146de38d52) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 add country to pay document errors
+
+- [#2523](https://github.com/exactly/exa/pull/2523) [`dc578cd`](https://github.com/exactly/exa/commit/dc578cd1b40cbc723f8b6649d3bc6faf094a81ad) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 wait for merchant amount on qr
+
 ## 0.21.1
 
 ### Patch Changes

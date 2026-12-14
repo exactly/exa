@@ -1,5 +1,25 @@
 # @exactly/mobile
 
+## 1.2.86
+
+### Patch Changes
+
+- [#2530](https://github.com/exactly/exa/pull/2530) [`cb3732b`](https://github.com/exactly/exa/commit/cb3732bf68c29096b33821836486c95b27d890b1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 keep max repay amount across assets
+
+- [#2521](https://github.com/exactly/exa/pull/2521) [`8449739`](https://github.com/exactly/exa/commit/84497393851e5a20df737521a6f0f681a96f5bb3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 show every card verification problem
+
+- [#2517](https://github.com/exactly/exa/pull/2517) [`2643fad`](https://github.com/exactly/exa/commit/2643fad0f86361fa27153e7f03e7d77202defaf6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 retry interrupted android passkey registration
+
+- [#2518](https://github.com/exactly/exa/pull/2518) [`aaee226`](https://github.com/exactly/exa/commit/aaee226b67610bf73d41c281f09b176f423558a3) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 show what business card verification needs
+
+- [#2531](https://github.com/exactly/exa/pull/2531) [`b3a4f09`](https://github.com/exactly/exa/commit/b3a4f09c0ae80c36d3749580457225e18300fa53) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💫 remove tab indicator overshoot
+
+- [#2528](https://github.com/exactly/exa/pull/2528) [`9a3c9cd`](https://github.com/exactly/exa/commit/9a3c9cd593e88511b9aa62a948716b0e4058e4f1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 disable transfer without simulation
+
+- Updated dependencies [[`03c91d0`](https://github.com/exactly/exa/commit/03c91d01cf13568f0693b50b5bac3a0aeab1bb7b), [`8cc8e7f`](https://github.com/exactly/exa/commit/8cc8e7f6f190fdf12f9a3423593691f9880d97a7), [`44c47e2`](https://github.com/exactly/exa/commit/44c47e2126ffb000f2a94f074927fe146de38d52), [`dc578cd`](https://github.com/exactly/exa/commit/dc578cd1b40cbc723f8b6649d3bc6faf094a81ad)]:
+  - @exactly/common@0.1.0
+  - @exactly/server@0.21.2
+
 ## 1.2.85
 
 ### Patch Changes
