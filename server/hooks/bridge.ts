@@ -17,16 +17,29 @@ import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { createHash, createVerify } from "node:crypto";
 import { v5 } from "uuid";
-import { literal, nullish, object, optional, parse, picklist, string, unknown, variant } from "valibot";
+import {
+  literal,
+  nullish,
+  object,
+  optional,
+  parse,
+  picklist,
+  safeParse,
+  string,
+  unknown,
+  ValiError,
+  variant,
+} from "valibot";
 import { keccak256, toBytes } from "viem";
 
 import { business } from "@exactly/common/tenants";
-import { Address } from "@exactly/common/validation";
+import { Address, Hash } from "@exactly/common/validation";
 
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { bridgeCurrencies, publicKey } from "../utils/ramps/bridge";
+import { Amount } from "../utils/ramps/manteca";
 import { ramp } from "../utils/sardine";
 import { tenant } from "../utils/segment";
 import validatorHook from "../utils/validatorHook";
@@ -182,7 +195,13 @@ export default function hook({
             destination: object({ currency: string(), external_account_id: nullish(string()) }),
             id: string(),
             on_behalf_of: string(),
-            receipt: optional(object({ initial_amount: string(), final_amount: string() })),
+            receipt: optional(
+              object({
+                initial_amount: nullish(string()),
+                final_amount: nullish(string()),
+                source_tx_hash: nullish(string()),
+              }),
+            ),
             state: picklist([
               "awaiting_funds",
               "canceled",
@@ -479,8 +498,54 @@ export default function hook({
             },
           });
           return c.json({ code: "ok" }, 200);
-        case "transfer.updated.status_transitioned":
+        case "transfer.updated.status_transitioned": {
           if (!payload.event_object.destination.external_account_id) return c.json({ code: "ok" }, 200);
+          const { id, state, destination, receipt } = payload.event_object;
+          const status =
+            state === "payment_processed"
+              ? "COMPLETED"
+              : (["canceled", "refunded", "returned", "undeliverable"] as string[]).includes(state)
+                ? "CANCELLED"
+                : "ACTIVE";
+          const paid = safeParse(Amount, receipt?.final_amount);
+          if (status === "COMPLETED" && receipt && !paid.success) {
+            captureException(new ValiError(paid.issues), {
+              level: "error",
+              contexts: { offramp: { id, provider: "bridge" } },
+            });
+          }
+          const record = {
+            type: "offramp",
+            provider: "bridge",
+            status,
+            currency: destination.currency.toUpperCase(),
+            ...(status === "COMPLETED" && paid.success && { amount: Number(paid.output) }),
+          };
+          const merged = sql`${status === "COMPLETED" && !paid.success ? transactions.payload : sql`(${transactions.payload} - 'amount')`} || ${JSON.stringify(record)}::jsonb`;
+          const ordered = sql`(${transactions.payload}->>'status' = 'ACTIVE' OR ${status} = 'CANCELLED' OR (${status} = 'COMPLETED' AND ${transactions.payload}->>'status' <> 'CANCELLED'))`;
+          const deposit = safeParse(Hash, receipt?.source_tx_hash);
+          if (deposit.success || (status !== "ACTIVE" && (receipt || state !== "canceled"))) {
+            const hashes = deposit.success ? [deposit.output.toLowerCase()] : [];
+            await database
+              .insert(transactions)
+              .values({ id, credentialId: credential.id, hashes, payload: record })
+              .onConflictDoUpdate({
+                target: transactions.id,
+                set: {
+                  ...(deposit.success && { hashes }),
+                  payload: sql`CASE WHEN ${ordered} THEN ${merged} ELSE ${transactions.payload} END`,
+                },
+                setWhere: sql`${transactions.payload}->>'type' = 'offramp'`,
+              });
+            emit(redis, account, "activity");
+          } else if (status !== "ACTIVE") {
+            const updated = await database
+              .update(transactions)
+              .set({ payload: sql`CASE WHEN ${ordered} THEN ${merged} ELSE ${transactions.payload} END` })
+              .where(and(eq(transactions.id, id), sql`${transactions.payload}->>'type' = 'offramp'`))
+              .returning({ id: transactions.id });
+            if (updated.length > 0) emit(redis, account, "activity");
+          }
           switch (payload.event_object.state) {
             case "funds_received":
               onesignal
@@ -497,15 +562,17 @@ export default function hook({
                 .catch((error: unknown) => captureException(error, { level: "error" }));
               return c.json({ code: "ok" }, 200);
             case "payment_processed":
-              if (!payload.event_object.receipt) return c.json({ code: "ok" }, 200);
+              if (!receipt) return c.json({ code: "ok" }, 200);
               onesignal
                 .sendPushNotification({
                   userId: account,
                   headings: t("Withdraw completed"),
-                  contents: t("{{amount}} {{asset}} withdrawn", {
-                    amount: f(payload.event_object.receipt.final_amount),
-                    asset: payload.event_object.destination.currency.toUpperCase(),
-                  }),
+                  contents: paid.success
+                    ? t("{{amount}} {{asset}} withdrawn", {
+                        amount: f(paid.output),
+                        asset: destination.currency.toUpperCase(),
+                      })
+                    : t("Your funds are on the way to your bank"),
                   idempotencyKey: v5(
                     `https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`,
                     v5.URL,
@@ -513,16 +580,17 @@ export default function hook({
                   topic: `bridge-transfer/${payload.event_object.id}`,
                 })
                 .catch((error: unknown) => captureException(error, { level: "error" }));
+              if (!receipt.initial_amount || !paid.success) return c.json({ code: "ok" }, 200);
               sardine
                 .customer(
                   ramp("bridge", "offramp", {
                     account,
                     credentialId: credential.id,
                     id: payload.event_object.id,
-                    usdc: Number(payload.event_object.receipt.initial_amount),
+                    usdc: Number(receipt.initial_amount),
                     fiat: {
-                      amount: Number(payload.event_object.receipt.final_amount),
-                      currency: payload.event_object.destination.currency,
+                      amount: Number(paid.output),
+                      currency: destination.currency,
                     },
                   }),
                 )
@@ -532,17 +600,18 @@ export default function hook({
                 event: "Offramp",
                 messageId: v5(`https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`, v5.URL),
                 properties: {
-                  currency: payload.event_object.destination.currency,
-                  amount: Number(payload.event_object.receipt.final_amount),
+                  currency: destination.currency,
+                  amount: Number(paid.output),
                   provider: "bridge",
                   source: credential.source,
-                  usdcAmount: Number(payload.event_object.receipt.initial_amount),
+                  usdcAmount: Number(receipt.initial_amount),
                 },
               });
               return c.json({ code: "ok" }, 200);
             default:
               return c.json({ code: "ok" }, 200);
           }
+        }
       }
     },
   );

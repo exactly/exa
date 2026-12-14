@@ -2287,6 +2287,39 @@ describe("proposal", () => {
       expect(getOfframp).toHaveBeenCalledOnce();
     });
 
+    it("executes against the quote next to a bridge offramp", async () => {
+      quoted.push("tr_bridge");
+      await database.insert(transactions).values({
+        id: "tr_bridge",
+        credentialId: "bob",
+        hashes: [],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 3 },
+      });
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const zadd = spyZadd();
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+      const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
+
+      const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(removed).toStrictEqual([1]);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-111");
+      expect(zadd.mock.calls.filter(([key]) => key === "proposals")).toHaveLength(1);
+      expect(captureException).not.toHaveBeenCalled();
+      await expect(claimOf("offramp-111")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { hashes: true, payload: true },
+          where: eq(transactions.id, "tr_bridge"),
+        }),
+      ).resolves.toStrictEqual({
+        hashes: [],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 3 },
+      });
+    });
+
     it("executes a withdraw to another receiver without reading manteca", async () => {
       await database
         .update(transactions)
