@@ -45,6 +45,7 @@ import { getUserOperationReceipt, UserOperationReceiptNotFoundError } from "viem
 import { base, baseSepolia, optimism, optimismSepolia } from "viem/chains";
 
 import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import parsePay from "@exactly/common/pay";
 import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
@@ -575,13 +576,22 @@ export default function manteca(key: string, url: string) {
             const status = refusal.success ? refusal.output.internalStatus : undefined;
             switch (status) {
               case "PAYMENT_DESTINATION_MISSING_AMOUNT":
+                getActiveSpan()?.setAttributes({ "pay.rejection": status });
                 throw new Error("missing amount", { cause: error });
               case "PAYMENT_DESTINATION_EXPIRED":
+                getActiveSpan()?.setAttributes({ "pay.rejection": status });
                 throw new Error("expired pay", { cause: error });
-              case "PAYMENT_DESTINATION":
-              case "PAYMENT_DESTINATION_AMOUNT":
               case "PAYMENT_DESTINATION_DECODING_ERROR":
               case "PAYMENT_DESTINATION_NOT_FOUND":
+                if (lock.amount === undefined && parsePay(lock.paymentDestination)?.open) {
+                  getActiveSpan()?.setAttributes({ "pay.rejection": status, "pay.pending": true });
+                  throw new Error("missing amount", { cause: error });
+                }
+                getActiveSpan()?.setAttributes({ "pay.rejection": status });
+                throw new Error("invalid pay", { cause: error });
+
+              case "PAYMENT_DESTINATION":
+              case "PAYMENT_DESTINATION_AMOUNT":
                 getActiveSpan()?.setAttributes({ "pay.rejection": status });
                 throw new Error("invalid pay", { cause: error });
             }

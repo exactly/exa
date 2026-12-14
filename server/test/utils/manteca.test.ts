@@ -1907,11 +1907,13 @@ describe("manteca utils", () => {
     });
 
     it.each([
-      [400, "PAYMENT_DESTINATION"],
-      [400, "PAYMENT_DESTINATION_AMOUNT"],
-      [400, "PAYMENT_DESTINATION_DECODING_ERROR"],
-      [409, "PAYMENT_DESTINATION_NOT_FOUND"],
-    ])("records the %s %s pay rejection", async (status, internalStatus) => {
+      [400, "PAYMENT_DESTINATION", "invalid pay"],
+      [400, "PAYMENT_DESTINATION_AMOUNT", "invalid pay"],
+      [400, "PAYMENT_DESTINATION_DECODING_ERROR", "invalid pay"],
+      [409, "PAYMENT_DESTINATION_NOT_FOUND", "invalid pay"],
+      [400, "PAYMENT_DESTINATION_MISSING_AMOUNT", "missing amount"],
+      [409, "PAYMENT_DESTINATION_EXPIRED", "expired pay"],
+    ])("records the %s %s pay rejection", async (status, internalStatus, code) => {
       const setAttributes = vi.fn<Span["setAttributes"]>();
       vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify({ internalStatus })));
@@ -1922,8 +1924,58 @@ describe("manteca utils", () => {
           against: "USDC",
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
-      ).rejects.toThrow(new Error("invalid pay"));
+      ).rejects.toThrow(new Error(code));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
+    });
+
+    describe.each([
+      [400, "PAYMENT_DESTINATION_DECODING_ERROR"],
+      [409, "PAYMENT_DESTINATION_NOT_FOUND"],
+    ])("with a %i %s", (status, internalStatus) => {
+      it.each([
+        ["missing amount", "a static emv code without amount", "00020101021153030325802AR6304E01B", undefined, true],
+        ["missing amount", "a dynamic emv code without amount", "00020101021253030325802AR6304E069", undefined, true],
+        ["invalid pay", "an emv code without amount sent with one", "00020101021153030325802AR6304E01B", "100", false],
+        ["invalid pay", "an emv code with an amount", "00020101021153030325406100.005802AR6304205F", undefined, false],
+        ["invalid pay", "a code that isn't emv", "qr3", undefined, false],
+        [
+          "invalid pay",
+          "an emv code with a zero amount",
+          "000201010211530303254040.005802AR63049B53",
+          undefined,
+          false,
+        ],
+      ])("throws %s for %s", async (code, _, paymentDestination, amount, pending) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify({ internalStatus })));
+
+        await expect(
+          manteca.lockPayment({
+            paymentDestination,
+            amount,
+            against: "USDC",
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          }),
+        ).rejects.toThrow(new Error(code));
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith(
+          pending ? { "pay.rejection": internalStatus, "pay.pending": true } : { "pay.rejection": internalStatus },
+        );
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("throws missing amount without an active span", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify({ internalStatus })));
+
+        await expect(
+          manteca.lockPayment({
+            paymentDestination: "00020101021153030325802AR6304E01B",
+            against: "USDC",
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          }),
+        ).rejects.toThrow(new Error("missing amount"));
+        expect(captureException).not.toHaveBeenCalled();
+      });
     });
 
     it("rethrows an unavailable destination decoder", async () => {
