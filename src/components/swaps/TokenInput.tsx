@@ -208,6 +208,7 @@ export default function TokenInput({
                     </YStack>
                   )}
                   {Platform.OS === "ios" && !disabled && (
+                    // eslint-disable-next-line @typescript-eslint/no-deprecated -- react native names no replacement yet
                     <InputAccessoryView nativeID={id}>
                       <XStack
                         justifyContent="flex-end"
