@@ -396,6 +396,49 @@ describe("ramp api", () => {
       );
     });
 
+    it.each([
+      ["the conversion fails", () => vi.spyOn(manteca, "convertFiat").mockRejectedValue(new Error("convert")), 1],
+      [
+        "the offramp lookup fails",
+        () => vi.spyOn(database.query.transactions, "findFirst").mockRejectedValueOnce(new Error("convert")),
+        0,
+      ],
+    ])("reports and still answers when %s", async (_, fail, conversions) => {
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue(false);
+      fail();
+      vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
+        onActive?.("456");
+        return Promise.resolve({ onramp: { currencies: ["ARS"] }, offramp: { currencies: ["ARS"] }, status: "ACTIVE" });
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
+        bridge: {
+          provider: "bridge",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("convert"), { level: "error" }),
+      );
+      expect(manteca.convertFiat).toHaveBeenCalledTimes(conversions);
+    });
+
     it.each([{}, { offramp: "bridge" } as unknown as { offramp: "manteca" }])(
       "hides manteca offramp currencies with query %o",
       async (query) => {
