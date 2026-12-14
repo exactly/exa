@@ -6,6 +6,8 @@ import { useIsFocused } from "expo-router";
 
 import { toast } from "@tamagui/toast";
 
+import { continueTrace } from "@sentry/browser";
+import { startInactiveSpan } from "@sentry/react-native";
 import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-query";
 import { getCallsStatus } from "@wagmi/core/actions";
 import { digits, number, object, optional, pipe, safeParse, string, transform } from "valibot";
@@ -114,7 +116,7 @@ export default function useBridges() {
     const done = new Set<Hex>();
     const results = new Map<Hex, Pick<Bridge, "amount" | "quoted" | "result" | "toToken">>();
     const settled = new Set<number>();
-    for (const { id, state, result, amount, toToken, fromChain, toChain } of states) {
+    for (const { id, state, result, amount, toToken, fromChain, toChain, tool, trace } of states) {
       if (result) continue;
       const key = `${id}:${state}`;
       const received =
@@ -147,6 +149,23 @@ export default function useBridges() {
         continue;
       }
       applied.add(key);
+      if (trace) {
+        continueTrace({ sentryTrace: trace.parent, baggage: undefined }, () =>
+          startInactiveSpan({
+            name: "bridge.arrival",
+            op: "bridge.arrival",
+            startTime: trace.start,
+            attributes: {
+              "bridge.state": state,
+              "bridge.provider": tool,
+              "bridge.to": toChain,
+              "bridge.seen.delay": received?.timestamp && Date.now() - received.timestamp * 1000,
+            },
+          })
+            .setStatus(state === "done" || state === "partial" ? { code: 1 } : { code: 2, message: "internal_error" })
+            .end(received?.timestamp && Math.max(received.timestamp * 1000, trace.start)),
+        );
+      }
       if (state === "done") done.add(id);
       else {
         const { decimals, logoURI, symbol } = received?.token ?? toToken;
@@ -185,7 +204,7 @@ export function bridgesOptions(account: Address | undefined) {
 export function track(
   account: Address | undefined,
   bridge: Omit<Bridge, "result" | "timestamp">,
-  { replaces, submission }: { replaces?: Hex; submission?: number } = {},
+  { replaces, submission, trace }: { replaces?: Hex; submission?: number; trace?: Bridge["trace"] } = {},
 ) {
   if (!account || bridge.fromChain === bridge.toChain) return;
   if (submission !== undefined) submissions.set(submission, bridge.id);
@@ -200,6 +219,7 @@ export function track(
       proposal: proposal && { nonce: proposal.nonce, proposalManager: proposal.proposalManager, since: proposal.since },
       toToken: { decimals, logoURI, symbol },
       timestamp: Date.now(),
+      trace: trace ?? old.find((item) => item.id === bridge.id || item.id === replaces)?.trace,
     },
   ]);
 }
@@ -290,6 +310,7 @@ export type Bridge = {
   toChain: number;
   tool?: string;
   toToken: { chainId?: number; decimals: number; logoURI?: string; symbol: string };
+  trace?: { parent: string; start: number };
   wallet?: boolean;
 };
 
@@ -302,6 +323,7 @@ type Result = "failed" | "partial" | "refunded";
 const Received = object({
   amount: pipe(string(), digits(), transform<string, bigint>(BigInt)),
   chainId: optional(number()),
+  timestamp: optional(number()),
   token: object({ decimals: number(), logoURI: optional(string()), symbol: string() }),
 });
 

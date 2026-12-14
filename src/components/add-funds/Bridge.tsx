@@ -7,6 +7,8 @@ import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
 
+import { spanToTraceHeader, startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, startSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { switchChain } from "@wagmi/core";
 import { is, literal, object } from "valibot";
@@ -165,6 +167,9 @@ export default function Bridge() {
   const [refreshed, setRefreshed] = useState<string>();
   const sourceKeptRef = useRef(false);
   const mountedRef = useRef(true);
+  const traceRef = useRef<Span>(undefined);
+  const sendingRef = useRef(false);
+  const failedRef = useRef(false);
   const [bridgePreview, setBridgePreview] = useState<
     undefined | { operation: "bridge" | "swap" | "transfer"; sourceAmount: bigint; sourceToken: Token }
   >();
@@ -516,6 +521,7 @@ export default function Bridge() {
     error: bridgeQuoteError,
     isFetching: isBridgeQuoteFetching,
     refetch: refetchQuote,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
   } = useQuery<RouteFrom>({
     queryKey: [
       "bridge",
@@ -529,7 +535,7 @@ export default function Bridge() {
       sourceAmount,
       isTransfer,
     ],
-    queryFn: () => {
+    queryFn: ({ queryKey }) => {
       if (
         !senderAddress ||
         !account ||
@@ -540,15 +546,24 @@ export default function Bridge() {
         isTransfer
       )
         throw new Error("invalid bridge parameters");
-      return getRouteFrom({
-        fromChainId: source.chain,
-        toChainId: destinationChainId,
-        fromTokenAddress: sourceToken.address,
-        toTokenAddress: destinationToken.address,
-        fromAmount: sourceAmount,
-        fromAddress: senderAddress,
-        toAddress: account,
-      });
+      return startSpan(
+        {
+          name: "bridge.quote",
+          op: "bridge.quote",
+          parentSpan: queryClient.getQueryData(queryKey) === undefined ? traceRef.current : null,
+          onlyIfParent: true,
+        },
+        () =>
+          getRouteFrom({
+            fromChainId: source.chain,
+            toChainId: destinationChainId,
+            fromTokenAddress: sourceToken.address,
+            toTokenAddress: destinationToken.address,
+            fromAmount: sourceAmount,
+            fromAddress: senderAddress,
+            toAddress: account,
+          }),
+      );
     },
     enabled: bridgeQuoteEnabled,
     refetchInterval: 15_000,
@@ -568,11 +583,25 @@ export default function Bridge() {
   const quoteExpired = !!quote && now >= quoteUpdatedAt + quoteValidity;
   useEffect(() => {
     mountedRef.current = true;
+    const root = startNewTrace(() => startInactiveSpan({ name: "bridge", op: "bridge" }));
+    traceRef.current = root;
     return () => {
       mountedRef.current = false;
+      if (!sendingRef.current && root.isRecording()) {
+        root.setStatus({ code: 2, message: failedRef.current ? "internal_error" : "cancelled" }).end();
+      }
       if (sourceKeptRef.current) switchChain(ownerConfig, { chainId: chain.id }).catch(reportError);
     };
   }, []);
+  function report(error: unknown) {
+    sendingRef.current = false;
+    const { authKnown } = reportError(error);
+    if (!authKnown) failedRef.current = true;
+    if (!mountedRef.current) {
+      traceRef.current?.setStatus({ code: 2, message: failedRef.current ? "internal_error" : "cancelled" }).end();
+    }
+    return authKnown;
+  }
   const toAmount = isTransfer
     ? sourceAmount
     : quote
@@ -762,6 +791,17 @@ export default function Bridge() {
         .find({ predicate: ({ state }) => state.variables === variables })?.mutationId;
       if (!senderAddress || !source || !account) throw new Error("missing bridge context");
       if (isTransfer) throw new Error("invalid bridge context");
+      const root = traceRef.current;
+      sendingRef.current = true;
+      root?.setAttributes({
+        "bridge.operation": isSwap ? "swap" : "bridge",
+        "bridge.sender": isExaSender ? "exa" : "wallet",
+        "bridge.provider": from.tool,
+        "bridge.from": source.chain,
+        "bridge.to": destinationChainId,
+        "bridge.asset": sourceToken?.symbol,
+        "bridge.quote.age": Date.now() - at,
+      });
       const spender = from.estimate.approvalAddress;
       const requiresApproval =
         !!spender &&
@@ -774,7 +814,9 @@ export default function Bridge() {
       if (requiresApproval) {
         setBridgeStatus(t("Checking allowance..."));
         try {
-          const result = await refetchAllowance();
+          const result = await startSpan({ name: "bridge.allowance", op: "bridge.allowance", parentSpan: root }, () =>
+            refetchAllowance(),
+          );
           if (result.data !== undefined) {
             currentAllowance = result.data;
           }
@@ -787,7 +829,9 @@ export default function Bridge() {
         setBridgeStatus(
           t("Switching to {{chain}}...", { chain: selectedGroup?.chain.name ?? `Chain ${from.chainId}` }),
         );
-        await switchChain(senderConfig, { chainId: source.chain });
+        await startSpan({ name: "wallet.switch", op: "wallet.switch", parentSpan: root }, () =>
+          switchChain(senderConfig, { chainId: source.chain }),
+        );
       }
       sourceKeptRef.current = false;
       let expired = false;
@@ -801,17 +845,19 @@ export default function Bridge() {
         setBridgeStatus(t("Submitting bridge transaction..."));
         const calls = routeCalls(from, requiresApproval ? (currentAllowance ?? 0n) : maxUint256);
         const forceAtomic = is(object({ atomic: object({ status: literal("supported") }) }), sourceCapabilities);
-        const sent = isExaSender
-          ? await sendCallsTx({
-              chainId: source.chain,
-              forceAtomic,
-              calls,
-              capabilities: {
-                spend: from.spend,
-                retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
-              },
-            })
-          : await sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls });
+        const sent = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+          isExaSender
+            ? sendCallsTx({
+                chainId: source.chain,
+                forceAtomic,
+                calls,
+                capabilities: {
+                  spend: from.spend,
+                  retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
+                },
+              })
+            : sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls }),
+        );
         const tracked = destinationToken && {
           amount: from.toAmount,
           duration: from.estimate.executionDuration,
@@ -822,8 +868,17 @@ export default function Bridge() {
           wallet: !isExaSender,
         };
         const bundle = isHex(sent.id) ? sent.id : stringToHex(sent.id);
-        if (tracked) track(account, { ...tracked, bundle: sent.id, id: bundle }, { submission });
-        const { status, hash } = await callsResult(senderConfig, sent.id);
+        if (tracked) {
+          track(
+            account,
+            { ...tracked, bundle: sent.id, id: bundle },
+            { submission, trace: root && { parent: spanToTraceHeader(root), start: Date.now() } },
+          );
+        }
+        const { status, hash } = await startSpan(
+          { name: "wallet.receipt", op: "wallet.receipt", parentSpan: root },
+          () => callsResult(senderConfig, sent.id),
+        );
         if (status === "failure") {
           fail(account, bundle);
           throw new Error("failed to submit bridge transaction");
@@ -837,7 +892,14 @@ export default function Bridge() {
       }
     },
     onSuccess: (sent) => {
+      sendingRef.current = false;
       if (sent === false) {
+        if (!mountedRef.current) {
+          traceRef.current
+            ?.setAttribute("bridge.reason", "quote expired")
+            .setStatus({ code: 2, message: "cancelled" })
+            .end();
+        }
         toast.warning(
           mountedRef.current
             ? t("The quote expired. Review the new amount and confirm again.")
@@ -848,6 +910,7 @@ export default function Bridge() {
         resetBridgeMutation();
         return;
       }
+      traceRef.current?.setStatus({ code: 1 }).end();
       toast.success(
         bridgePreview?.operation === "swap" ? t("Swap transaction submitted") : t("Bridge transaction submitted"),
         { duration: 1000 },
@@ -864,7 +927,7 @@ export default function Bridge() {
       ).catch(reportError);
     },
     onError(error) {
-      if (reportError(error).authKnown) {
+      if (report(error)) {
         setBridgePreview(undefined);
         resetBridgeMutation();
         return;
@@ -897,7 +960,18 @@ export default function Bridge() {
     mutationFn: async () => {
       if (!senderAddress || !source || !account) throw new Error("missing transfer context");
       if (!isTransfer) throw new Error("transfer mutation invoked for different chains");
-      await switchChain(senderConfig, { chainId: source.chain });
+      const root = traceRef.current;
+      sendingRef.current = true;
+      root?.setAttributes({
+        "bridge.operation": "transfer",
+        "bridge.sender": "wallet",
+        "bridge.from": source.chain,
+        "bridge.to": source.chain,
+        "bridge.asset": sourceToken?.symbol,
+      });
+      await startSpan({ name: "wallet.switch", op: "wallet.switch", parentSpan: root }, () =>
+        switchChain(senderConfig, { chainId: source.chain }),
+      );
       try {
         setBridgeStatus(t("Submitting transfer transaction..."));
         if (!isNativeSource && !transferSimulation) throw new Error("missing transfer simulation");
@@ -909,8 +983,14 @@ export default function Bridge() {
                 dataSuffix: transferSimulation.request.dataSuffix,
               }
             : { to: getAddress(account), value: sourceAmount };
-        const { id } = await sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] });
-        if ((await callsStatus(senderConfig, id)) === "failure") {
+        const { id } = await startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: root }, () =>
+          sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] }),
+        );
+        if (
+          (await startSpan({ name: "wallet.receipt", op: "wallet.receipt", parentSpan: root }, () =>
+            callsStatus(senderConfig, id),
+          )) === "failure"
+        ) {
           throw new Error("failed to submit transfer transaction");
         }
         setBridgeStatus(t("Transfer transaction submitted"));
@@ -920,20 +1000,24 @@ export default function Bridge() {
     },
     onSuccess: async () => {
       toast.success(t("Transfer transaction submitted"), { duration: 1000 });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: balancesOptions(senderAddress).queryKey }),
-        queryClient.invalidateQueries({
-          queryKey: balancesOptions(account).queryKey,
-          refetchType:
-            isNativeSource ||
-            marketsOn(destinationChainId)?.some(({ asset }) => asset.toLowerCase() === source?.address.toLowerCase())
-              ? "none"
-              : "active",
-        }),
-      ]);
+      await startSpan({ name: "balance", op: "balance", parentSpan: traceRef.current }, () =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: balancesOptions(senderAddress).queryKey }),
+          queryClient.invalidateQueries({
+            queryKey: balancesOptions(account).queryKey,
+            refetchType:
+              isNativeSource ||
+              marketsOn(destinationChainId)?.some(({ asset }) => asset.toLowerCase() === source?.address.toLowerCase())
+                ? "none"
+                : "active",
+          }),
+        ]),
+      );
+      sendingRef.current = false;
+      traceRef.current?.setStatus({ code: 1 }).end();
     },
     onError(error) {
-      if (reportError(error).authKnown) {
+      if (report(error)) {
         setBridgePreview(undefined);
         resetTransferMutation();
         return;
