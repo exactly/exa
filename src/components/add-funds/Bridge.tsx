@@ -917,7 +917,7 @@ export default function Bridge() {
     isBridgeQuoteLoading ||
     isBridging ||
     isTransferring ||
-    isTransferSimulationPending ||
+    (isTransfer && !isNativeSource && (!transferSimulation || !!transferSimulationError)) ||
     !senderAddress ||
     !account ||
     !sourceToken ||
