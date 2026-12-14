@@ -1,5 +1,6 @@
 import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 
+import i18n from "i18next";
 import { safeParse } from "valibot";
 
 import { Address } from "@exactly/common/validation";
@@ -56,7 +57,9 @@ export const { login, loginUnidentified, logout, newMessage, present, presentArt
             return Promise.resolve(true);
           },
           presentCollection: async (collectionId: string) => {
-            await openBrowser(`https://intercom.help/exa-app/en/collections/${collectionId}`);
+            const base = (i18n.resolvedLanguage ?? i18n.language).split("-")[0] ?? "en";
+            const language = base === "pt" ? "pt-BR" : base;
+            await openBrowser(`https://intercom.help/exa-app/${language}/collections/${collectionId}`);
             return true;
           },
           newMessage: (message: string) => {
