@@ -3925,7 +3925,7 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL", country: "AR" });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
@@ -4012,7 +4012,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", country: "BR" });
         expect(lockPayment).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -4091,7 +4091,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL", country: "AR" });
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
@@ -4634,7 +4634,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account", country: "AR" });
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
@@ -4648,7 +4648,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no persona account", country: "AR" });
         expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
           `${env.PERSONA_URL}/accounts?page[size]=1&filter[reference-id]=ramp-test`,
           expect.objectContaining({ method: "GET" }),
@@ -4736,7 +4736,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "no document", country: "AR" });
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
