@@ -68,7 +68,7 @@ export default function useBusiness(poll = false) {
     profile: profileStep(status),
     card,
     cardLink: approved ? undefined : kybLink(application.data),
-    reason: (["ownership", "owners", "details", "documents", "photos", "selfie"] as const).find(
+    reasons: (["ownership", "owners", "details", "documents", "photos", "selfie"] as const).filter(
       (reason) => kyb.success && kyb.output.reason?.split(",").some((code) => reasons.get(code.trim()) === reason),
     ),
     approved,
