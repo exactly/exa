@@ -69,7 +69,7 @@ export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } a
 export default function manteca(key: string, url: string) {
   let company:
     | undefined
-    | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
+    | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof BankingResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   let principals: undefined | { expiry: number; response: Promise<string[]> };
   let live: undefined | { at: number; value: string[] };
@@ -574,7 +574,7 @@ export default function manteca(key: string, url: string) {
       const previous = company?.response;
       company = {
         expiry: Date.now() + 10 * 60_000,
-        response: request(CompanyResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000).then(
+        response: request(BankingResponse, "/crypto/v2/company", {}, undefined, "GET", 10_000).then(
           (value) => ({ at: Date.now(), value }),
           async (error: unknown) => {
             const last = await previous;
@@ -593,7 +593,7 @@ export default function manteca(key: string, url: string) {
       value: { banking },
     } = await company.response;
     const network = supportedChains[chain.id];
-    return (kind: "COLLECT" | "SETTLEMENT", entity: string) =>
+    return (kind: "SETTLEMENT", entity: string) =>
       banking.addresses
         .filter(
           ({ acceptedNetworks, address, legalEntity, type }) =>
@@ -864,8 +864,8 @@ export default function manteca(key: string, url: string) {
           const level = value < 250_000_000n ? "error" : "warning";
           captureException(new Error("pay reserve low"), {
             level,
-            fingerprint: ["pay-reserve-low", entity, level],
-            tags: { entity },
+            fingerprint: ["pay-reserve-low", entity, user, level],
+            tags: { entity, principal: user },
             contexts: { reserve: { balance, userOpHash, withdraw: withdraw.id } },
           });
         }
@@ -878,16 +878,30 @@ export default function manteca(key: string, url: string) {
   async function topUp(userOpHash: string, amount: bigint, currency: string) {
     const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
-    const [address, ...others] = new Set((await getAddresses())("COLLECT", entityOf(currency)));
-    if (!address) throw new Error("missing collect address");
-    if (others.length > 0) throw new Error("ambiguous collect address");
+    const user = principal(payCountry(currency));
+    if (!user) throw new Error("not supported currency");
+    const entity = entityOf(currency);
+    const { banking } = await request(BankingResponse, `/crypto/v2/users/${user}`, {}, undefined, "GET", 10_000);
+    const [address, ...others] = new Set(
+      banking.addresses
+        .filter(
+          (deposit) =>
+            deposit.type === "DEPOSIT" &&
+            deposit.legalEntity === entity &&
+            deposit.acceptedNetworks.includes(network) &&
+            safeParse(Address, deposit.address).success,
+        )
+        .map((deposit) => parse(Address, deposit.address)),
+    );
+    if (!address) throw new Error("missing deposit address");
+    if (others.length > 0) throw new Error("ambiguous deposit address");
     await request(
       object({}),
       "/crypto/v2/accounting/withdraws",
       {},
       {
         externalId: `topup-${userOpHash}`,
-        group: entityOf(currency),
+        group: entity,
         asset: "USDC",
         amount: formatUnits(amount, 6),
         network,
@@ -1392,7 +1406,7 @@ export const PublicOrder = object({
 
 export const DepositResponse = object({ network: nullish(string()) });
 
-const CompanyResponse = object({
+const BankingResponse = object({
   banking: object({
     addresses: array(
       object({
@@ -1572,7 +1586,18 @@ function principal(country: string) {
   return [...Principals].find(([, code]) => code === country)?.[0];
 }
 export const CompanyUser = custom<`Exactly-${string}`>((value) => typeof value === "string" && Principals.has(value));
-export const refundCurrencies: string[] = ["ARS"];
+export const refundCurrencies: string[] = ["ARS", "BOB", "COP", "PEN", "PYG", "VES"];
+export function refundCurrency(
+  sent: readonly { receiver: Address }[],
+  settlements: Partial<Record<string, readonly Address[]>> | undefined,
+  paid?: string,
+) {
+  return refundCurrencies.find(
+    (currency) =>
+      (paid === undefined ? entityOf(currency) !== "CRYPTO_GLOBAL" : currency === paid) &&
+      sent.some(({ receiver }) => settlements?.[entityOf(currency)]?.includes(receiver)),
+  );
+}
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
