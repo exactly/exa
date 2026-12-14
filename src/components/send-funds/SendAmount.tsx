@@ -30,6 +30,7 @@ import reportError from "../../utils/reportError";
 import { APIError, getRampQuote } from "../../utils/server";
 import useAsset from "../../utils/useAsset";
 import useDraft from "../../utils/useDraft";
+import useIsBusiness from "../../utils/useIsBusiness";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
@@ -48,6 +49,7 @@ function isFiatCurrency(value: string): value is (typeof bridgeFiatCurrencies)[n
 }
 
 export default function SendAmount() {
+  const business = useIsBusiness();
   const {
     t,
     i18n: { language },
@@ -121,7 +123,7 @@ export default function SendAmount() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925774" : "8950801").catch(reportError);
             }}
           />
         </XStack>

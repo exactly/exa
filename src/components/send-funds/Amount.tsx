@@ -36,6 +36,7 @@ import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
 import { useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDraft from "../../utils/useDraft";
+import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio from "../../utils/usePortfolio";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
@@ -47,6 +48,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Amount() {
+  const business = useIsBusiness();
   const router = useRouter();
   const {
     t,
@@ -314,7 +316,7 @@ export default function Amount() {
               icon={CircleHelp}
               aria-label={t("Help")}
               onPress={() => {
-                presentArticle(advanced ? "17069822" : "9056481").catch(reportError);
+                presentArticle(business ? "18925786" : advanced ? "17069822" : "9056481").catch(reportError);
               }}
             />
           </XStack>

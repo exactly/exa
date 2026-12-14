@@ -31,6 +31,7 @@ import reportError from "../../utils/reportError";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useCover from "../../utils/useCover";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -50,6 +51,7 @@ function isFiatCurrency(value: string): value is (typeof bridgeFiatCurrencies)[n
 const MINIMUM_USDC = 10;
 
 export default function Review() {
+  const business = useIsBusiness();
   const { t } = useTranslation();
   const theme = useTheme();
   const router = useRouter();
@@ -296,7 +298,7 @@ export default function Review() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925774" : "8950801").catch(reportError);
             }}
           />
         </XStack>

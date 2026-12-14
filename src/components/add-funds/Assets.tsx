@@ -18,6 +18,7 @@ import { lifiTokensOptions, tokenCorrelation } from "../../utils/lifi";
 import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
 import useInsets from "../../utils/useInsets";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
@@ -28,6 +29,7 @@ import View from "../shared/View";
 import TokenSelectModal from "../swaps/SelectorModal";
 
 export default function Assets() {
+  const business = useIsBusiness();
   const router = useRouter();
   const insets = useInsets();
   const { t } = useTranslation();
@@ -93,7 +95,7 @@ export default function Assets() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925786" : "8950801").catch(reportError);
             }}
           />
         </XStack>

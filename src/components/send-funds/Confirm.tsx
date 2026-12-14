@@ -77,6 +77,7 @@ import useAccount from "../../utils/useAccount";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -99,6 +100,7 @@ import type { ExtendedTransactionInfo } from "@lifi/sdk";
 import type { Hex, Log } from "viem";
 
 export default function Confirm() {
+  const business = useIsBusiness();
   const router = useRouter();
   const { address } = useAccount();
   const {
@@ -1013,7 +1015,7 @@ export default function Confirm() {
               icon={CircleHelp}
               aria-label={t("Help")}
               onPress={() => {
-                presentArticle(advanced ? "17069822" : "9056481").catch(reportError);
+                presentArticle(business ? "18925786" : advanced ? "17069822" : "9056481").catch(reportError);
               }}
             />
           </XStack>

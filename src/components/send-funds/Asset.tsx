@@ -36,6 +36,7 @@ import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDepos
 import useDestinations from "../../utils/useDestinations";
 import useDraft from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
+import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
 import AssetLogo from "../shared/AssetLogo";
 import ChainLogo from "../shared/ChainLogo";
@@ -51,6 +52,7 @@ import UnsupportedSheet from "../shared/UnsupportedSheet";
 import View from "../shared/View";
 
 export default function AssetSelection() {
+  const business = useIsBusiness();
   const router = useRouter();
   const insets = useInsets();
   const {
@@ -322,7 +324,7 @@ export default function AssetSelection() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle(advanced ? "17069822" : "9056481").catch(reportError);
+              presentArticle(business ? "18925786" : advanced ? "17069822" : "9056481").catch(reportError);
             }}
           />
         </XStack>

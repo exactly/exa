@@ -22,6 +22,7 @@ import reportError from "../../utils/reportError";
 import useAllowlists from "../../utils/useAllowlists";
 import { useNetworkMarkets } from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
 import useReceiveNetworks, { cardNetworks as cards } from "../../utils/useReceiveNetworks";
 import ChainLogo from "../shared/ChainLogo";
@@ -34,6 +35,7 @@ import View from "../shared/View";
 import type { CardDetails } from "../../utils/server";
 
 export default function Network() {
+  const business = useIsBusiness();
   const router = useRouter();
   const insets = useInsets();
   const { t } = useTranslation();
@@ -149,7 +151,7 @@ export default function Network() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925786" : "8950801").catch(reportError);
             }}
           />
         </XStack>

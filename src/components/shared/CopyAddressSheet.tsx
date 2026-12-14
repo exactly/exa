@@ -22,6 +22,7 @@ import networkNames from "../../utils/networkNames";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists, { chains as allowedChains } from "../../utils/useAllowlists";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useReceiveNetworks, { cardNetworks as cards } from "../../utils/useReceiveNetworks";
 import QR from "../add-funds/QR";
 
@@ -182,6 +183,7 @@ function Copied({
   qr?: boolean;
   warning: string;
 }) {
+  const business = useIsBusiness();
   const { t } = useTranslation();
   return (
     <YStack gap="s7">
@@ -227,7 +229,7 @@ function Copied({
             caption2
             color="uiWarningSecondary"
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925786" : "8950801").catch(reportError);
             }}
           >
             {t("Learn more about adding funds.")}

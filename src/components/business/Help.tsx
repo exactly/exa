@@ -5,7 +5,7 @@ import { Pressable } from "react-native";
 import { XStack } from "tamagui";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
-import { present } from "../../utils/intercom";
+import { presentCollection } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import Text from "../shared/Text";
 
@@ -17,7 +17,7 @@ export default function Help() {
       style={{ alignSelf: "center" }}
       hitSlop={15}
       onPress={() => {
-        present().catch(reportError);
+        presentCollection("19829680").catch(reportError);
       }}
     >
       <XStack alignItems="center" gap="s2">

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { YStack } from "tamagui";
 
+import Article from "./Article";
 import Help from "./Help";
 import documents from "../../assets/images/documents.webp";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -39,6 +40,7 @@ export default function Intro({
             <Text footnote textAlign="center" color="uiNeutralPlaceholder">
               {t("Your account is ready. We need a few details before you can start using it.")}
             </Text>
+            <Article center id="18925751" label={t("What you need")} />
           </YStack>
         </YStack>
         <YStack gap="s5">

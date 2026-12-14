@@ -135,7 +135,7 @@ export default function AddFunds() {
               icon={CircleHelp}
               aria-label={t("Help")}
               onPress={() => {
-                presentArticle("8950801").catch(reportError);
+                presentArticle(business ? (type === "fiat" ? "18925772" : "18925906") : "8950801").catch(reportError);
               }}
             />
           </XStack>
@@ -288,7 +288,7 @@ export default function AddFunds() {
                 caption2
                 color="uiBrandSecondary"
                 onPress={() => {
-                  presentArticle("8950805").catch(reportError);
+                  presentArticle(business ? "18925786" : "8950805").catch(reportError);
                 }}
               >
                 &nbsp;{t("Learn more about collateral.")}

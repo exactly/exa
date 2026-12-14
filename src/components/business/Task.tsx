@@ -13,6 +13,7 @@ export default function Task({
   description,
   action,
   disabled,
+  link,
   loading,
   onPress,
 }: {
@@ -20,6 +21,7 @@ export default function Task({
   description: string;
   disabled?: boolean;
   icon: React.ReactNode;
+  link?: React.ReactNode;
   loading?: boolean;
   onPress?: () => void;
   tag?: React.ReactElement;
@@ -49,6 +51,7 @@ export default function Task({
             <Text footnote secondary>
               {description}
             </Text>
+            {link}
           </YStack>
         </XStack>
       </YStack>

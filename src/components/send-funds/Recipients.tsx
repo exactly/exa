@@ -21,6 +21,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, deleteExternalAccount, listExternalAccounts } from "../../utils/server";
 import useInsets from "../../utils/useInsets";
+import useIsBusiness from "../../utils/useIsBusiness";
 import AddFundsOption from "../add-funds/AddFundsOption";
 import Blocky from "../shared/Blocky";
 import IconButton from "../shared/IconButton";
@@ -32,6 +33,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Recipients() {
+  const business = useIsBusiness();
   const { t } = useTranslation();
   const router = useRouter();
   const insets = useInsets();
@@ -92,7 +94,7 @@ export default function Recipients() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925774" : "8950801").catch(reportError);
             }}
           />
         </XStack>

@@ -49,6 +49,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
 import useDraft from "../../utils/useDraft";
+import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import SelectSheet from "../shared/SelectSheet";
@@ -57,6 +58,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function NewRecipient() {
+  const business = useIsBusiness();
   const { t } = useTranslation();
   const router = useRouter();
   const { currency, provider, scan, step: position } = useLocalSearchParams();
@@ -241,7 +243,7 @@ export default function NewRecipient() {
             icon={CircleHelp}
             aria-label={t("Help")}
             onPress={() => {
-              presentArticle("8950801").catch(reportError);
+              presentArticle(business ? "18925774" : "8950801").catch(reportError);
             }}
           />
         </XStack>

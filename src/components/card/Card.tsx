@@ -340,7 +340,9 @@ export default function Card() {
                       color="uiNeutralSecondary"
                       aria-label={t("Help")}
                       onPress={() => {
-                        presentArticle("10022626").catch(reportError);
+                        presentArticle(business ? (cardDetails ? "18925769" : "18925766") : "10022626").catch(
+                          reportError,
+                        );
                       }}
                     />
                   </View>

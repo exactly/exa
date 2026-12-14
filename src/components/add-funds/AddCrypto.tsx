@@ -27,6 +27,7 @@ import openShare from "../../utils/openShare";
 import reportError from "../../utils/reportError";
 import { getRampQuote } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useIsBusiness from "../../utils/useIsBusiness";
 import useMarkets from "../../utils/useMarkets";
 import { cardNetworks } from "../../utils/useReceiveNetworks";
 import AssetLogo from "../shared/AssetLogo";
@@ -43,6 +44,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function AddCrypto() {
+  const business = useIsBusiness();
   const router = useRouter();
   const fontScale = PixelRatio.getFontScale();
   const { address: accountAddress } = useAccount();
@@ -313,7 +315,7 @@ export default function AddCrypto() {
                   setSupportedAssetsShown(false);
                 }}
                 title={t("Supported assets")}
-                article="8950805"
+                article={business ? "18925786" : "8950805"}
               >
                 <XStack
                   backgroundColor="backgroundMild"

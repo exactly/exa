@@ -9,6 +9,7 @@ import { ScrollView, XStack, YStack } from "tamagui";
 
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 
+import Article from "./Article";
 import Handoff from "./Handoff";
 import Help from "./Help";
 import Question from "./Question";
@@ -176,6 +177,13 @@ export default function Setup() {
                 icon={<CreditCard size={20} color="uiBrandSecondary" />}
                 tag={card === "action" ? <Tag label={t("Action needed")} variant="error" /> : undefined}
                 title={t("Get an Exa Card for your business")}
+                link={
+                  card === "action" ? (
+                    <Article id="18925764" label={t("Learn more")} />
+                  ) : requirement === "representative" ? (
+                    <Article id="18925767" label={t("Who can be the card user?")} />
+                  ) : undefined
+                }
                 description={
                   card === "action"
                     ? reasons.length > 0
@@ -295,33 +303,39 @@ export default function Setup() {
           <YStack gap="s4">
             {[
               {
+                article: "18925751",
                 question: t("Which documents do I need to verify my business?"),
                 answer: t(
                   "Have ready your company’s formation document (such as the certificate of incorporation), a document showing who owns 25% or more (shareholder register, operating agreement or signed cap table), proof of your business address from the last 90 days, and your company’s tax ID. Each owner with 25% or more also completes an ID check with a selfie.",
                 ),
               },
               {
+                article: "18925766",
                 question: t("How do I get an Exa Business Card?"),
                 answer: t(
                   "Tap “Get an Exa Card for your business” and verify your company. Once it’s approved, accept the card terms and add the name and email of the person who will use the card. After a short review of that person, the card is issued in the app.",
                 ),
               },
               {
+                article: "18925772",
                 question: t("What types of accounts can I open?"),
                 answer: t(
                   "Two virtual accounts: one in USD (account and routing number) for ACH and wires, and one in EUR (IBAN) for SEPA. Money you receive is converted to USDC in your Exa account, and you can withdraw to your company’s bank account in USD or EUR.",
                 ),
               },
               {
+                article: "18925762",
                 question: t("How long does verification take?"),
                 answer: t(
                   "Usually 3 to 5 business days once you’ve submitted everything. The card and the USD/EUR transfers are reviewed separately, so one can be approved before the other.",
                 ),
               },
-            ].map(({ question, answer }, index) => (
+            ].map(({ article, question, answer }, index) => (
               <React.Fragment key={question}>
                 {index > 0 && <YStack height={1} backgroundColor="borderNeutralSoft" />}
-                <Question question={question} answer={answer} />
+                <Question question={question} answer={answer}>
+                  <Article id={article} label={t("Read more")} />
+                </Question>
               </React.Fragment>
             ))}
           </YStack>
@@ -329,6 +343,7 @@ export default function Setup() {
         </YStack>
       </ScrollView>
       <Handoff
+        kyb={!approved}
         open={!!handoff}
         onClose={() => {
           setHandoff(undefined);
@@ -381,6 +396,7 @@ function Progress({ step, title, review }: { review?: string; step?: Step; title
           title={title}
           description={t("Contact support to continue.")}
           tag={<Tag label={step === "failed" ? t("Failed") : t("Not available")} variant="error" />}
+          link={<Article id={step === "failed" ? "18925764" : "18925746"} label={t("Learn more")} />}
           onPress={() => {
             present().catch(reportError);
           }}

@@ -157,7 +157,9 @@ export default function SendFunds() {
               icon={CircleHelp}
               aria-label={t("Help")}
               onPress={() => {
-                presentArticle(type === "fiat" ? "8950801" : "9056481").catch(reportError);
+                presentArticle(
+                  type === "fiat" ? (business ? "18925774" : "8950801") : business ? "18925786" : "9056481",
+                ).catch(reportError);
               }}
             />
           </XStack>
