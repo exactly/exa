@@ -18,6 +18,10 @@ import {
   type TokenAmount,
 } from "@lifi/sdk";
 import { base58, bech32, bech32m, createBase58check } from "@scure/base";
+import {
+  experimental_createQueryPersister as createQueryPersister,
+  type PersistedQuery,
+} from "@tanstack/query-persist-client-core";
 import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
 import {
   array,
@@ -56,7 +60,7 @@ import {
   zeroAddress,
   type Address,
 } from "viem";
-import { base } from "viem/chains";
+import { anvil, base } from "viem/chains";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, {
@@ -78,8 +82,9 @@ import { WAD } from "@exactly/lib";
 
 import adaptiveFetch from "./adaptiveFetch";
 import publicClient from "./publicClient";
-import queryClient, { isServer } from "./queryClient";
+import queryClient, { cacheStorage, isServer } from "./queryClient";
 import reportError, { classifyError } from "./reportError";
+import release from "../generated/release";
 
 export const chainTypes = [ChainType.EVM, ChainType.MVM, ChainType.SVM, ChainType.TVM, ChainType.UTXO]; // cspell:ignore UTXO
 
@@ -120,6 +125,16 @@ export const lifiTokensOptions = queryOptions({
   staleTime: Infinity,
   gcTime: Infinity,
   retry: 3,
+  persister: createQueryPersister({
+    storage: lifiURL && chain.id !== anvil.id ? cacheStorage : undefined,
+    buster: release,
+    prefix: `lifi-${chain.id}`,
+    deserialize: (value) => {
+      const persisted = JSON.parse(value) as PersistedQuery & { state: { data: Token[] } };
+      restoredAt.set(persisted.state.data, persisted.state.dataUpdatedAt);
+      return persisted;
+    },
+  }).persisterFn,
   queryFn: async () => {
     if (!lifiURL) {
       if (!exaPreviewerCode) throw new Error("missing exa previewer code");
@@ -139,6 +154,7 @@ export const lifiTokensOptions = queryOptions({
     const allTokens = Object.values(tokens)
       .flat()
       .filter((token) => token.verificationStatus !== "flagged")
+      .map(({ verificationStatusBreakdown: _, ...token }) => token)
       .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
     if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
       throw new Error("missing destination tokens");
@@ -223,7 +239,7 @@ export function balancesOptions(account: Address | undefined) {
           new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
         knownTokens.set(lifiTokens, known);
         const list = queryClient.getQueryState(lifiTokensOptions.queryKey);
-        const listAt = list?.data === lifiTokens ? list.dataUpdatedAt : 0;
+        const listAt = restoredAt.get(lifiTokens) ?? (list?.data === lifiTokens ? list.dataUpdatedAt : 0);
         const fresh = Date.now() - listAt <= priceAge;
         const saved = queryClient.getQueryData<Record<number, HeldToken[]>>(queryKey);
         const repricing: Promise<Record<number, HeldToken[]> | undefined>[] = [];
@@ -928,6 +944,7 @@ const Balances = object({
 });
 
 const knownTokens = new WeakMap<Token[], Map<string, Token>>();
+const restoredAt = new WeakMap<Token[], number>();
 
 const weekdays = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" });
 const hours = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });

@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
+import { cacheDirectory, deleteAsync, moveAsync, readAsStringAsync, writeAsStringAsync } from "expo-file-system/legacy";
+
 import type { toast } from "@tamagui/toast";
 
 import { sdk } from "@farcaster/miniapp-sdk";
@@ -15,6 +17,7 @@ import {
   skipToken,
   type Query,
 } from "@tanstack/react-query";
+import { del, get, set } from "idb-keyval";
 import { zeroAddress } from "viem";
 import { deserialize, serialize } from "wagmi";
 import { hashFn, structuralSharing } from "wagmi/query";
@@ -86,6 +89,26 @@ const storage = {
   removeItem: (name: string) => base.removeItem(name),
   setItem: (name: string, value: string) => (frozen ? Promise.resolve() : base.setItem(name, value)),
 };
+export const cacheStorage = cacheDirectory
+  ? {
+      getItem: (name: string) => readAsStringAsync(file(name)).catch(() => null),
+      removeItem: (name: string) => enqueue(() => deleteAsync(file(name), { idempotent: true })),
+      setItem: (name: string, value: string) => {
+        const path = file(name);
+        return enqueue(() =>
+          frozen
+            ? Promise.resolve()
+            : writeAsStringAsync(`${path}.tmp`, value).then(() => moveAsync({ from: `${path}.tmp`, to: path })),
+        );
+      },
+    }
+  : typeof indexedDB === "undefined"
+    ? undefined
+    : {
+        getItem: (name: string) => get<string>(name).catch(() => null),
+        removeItem: (name: string) => enqueue(() => del(name)),
+        setItem: (name: string, value: string) => enqueue(() => (frozen ? Promise.resolve() : set(name, value))),
+      };
 export const persister = createAsyncStoragePersister({
   key,
   serialize: serializeClient,
@@ -594,5 +617,15 @@ function removeCache(name: string) {
     AsyncStorage.multiRemove(stored.filter((row) => row === name || row.startsWith(`${name}.`))),
   );
 }
+function enqueue(task: () => Promise<void>) {
+  cacheQueue = cacheQueue.then(task).catch((error: unknown) => {
+    reportError(error);
+  });
+  return cacheQueue;
+}
+function file(name: string) {
+  return `${cacheDirectory}${encodeURIComponent(name)}`;
+}
 
 const limit = 500_000;
+let cacheQueue = Promise.resolve();
