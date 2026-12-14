@@ -86,17 +86,22 @@ export default function Pay() {
   const { markets, queryKey: marketsQueryKey } = useMarkets();
   const available = markets ? withdrawLimit(markets, marketUSDCAddress) : 0n;
   const timeZone = useTimeZone();
-  const { data: pay } = useQuery(availabilityOptions(timeZone));
+  const { data: pay, isFetching: checkingAvailability } = useQuery(availabilityOptions(timeZone));
   const { data: quotes } = useQuery(quotesOptions(pay?.currencies));
   const beginKYC = useBeginKYC();
   const [focused, setFocused] = useState(false);
   const focusedRef = useRef(false);
   const depositingRef = useRef(false);
+  const settingUpRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
       focusedRef.current = true;
       returnAfterFunding();
+      if (settingUpRef.current) {
+        settingUpRef.current = false;
+        queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "lock"] }).catch(reportError);
+      }
       if (depositingRef.current) {
         depositingRef.current = false;
         queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
@@ -250,13 +255,7 @@ export default function Pay() {
     refetch: refresh,
   } = useQuery({
     queryKey: ["ramp", "pay", "lock", code, submitted],
-    queryFn: async () => {
-      const result = await traced("lock", { parent: screen(code), tag: nonceTag }, (span) =>
-        lockPayment(code, submitted, span),
-      );
-      if (submitted === undefined) queryClient.setQueryData(["ramp", "pay", "destination", code], result);
-      return result;
-    },
+    queryFn: () => lockFor(code, submitted),
     enabled: !!code,
     staleTime: Infinity,
     gcTime: 0,
@@ -527,13 +526,15 @@ export default function Pay() {
         title={t("We couldn't process this QR code")}
         description={
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
-            ? currency === "BRL" && device === "BR"
-              ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
-              : currency === "ARS" && device === "AR"
-                ? t(
-                    "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
-                  )
-                : t("Verify your identity to pay this QR code.")
+            ? lockError.text === "no document" && pay?.step === "cuit" && currency === "ARS" && device === "AR"
+              ? t("Add your CUIT or CUIL to pay with QR")
+              : currency === "BRL" && device === "BR"
+                ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
+                : currency === "ARS" && device === "AR"
+                  ? t(
+                      "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
+                    )
+                  : t("Verify your identity to pay this QR code.")
             : lockError instanceof APIError && lockError.text === "payer rejected"
               ? t("The ID on your account can't pay this QR code.")
               : lockError instanceof APIError && lockError.text === "merchant blocked"
@@ -606,16 +607,24 @@ export default function Pay() {
             </Button.Icon>
           </Button>
         ) : lockError instanceof APIError && lockError.text === "no document" ? (
-          pay?.step ? (
+          checkingAvailability ? (
+            <Button primary width="100%" disabled loading>
+              <Button.Text>{t("Please wait...")}</Button.Text>
+              <Button.Icon>
+                <ArrowRight />
+              </Button.Icon>
+            </Button>
+          ) : pay?.step ? (
             <Button
               primary
               width="100%"
               onPress={() => {
                 queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "available"] }).catch(reportError);
-                router.push("/qr/setup");
+                settingUpRef.current = true;
+                router.push({ pathname: "/qr/setup", params: { resume: "1" } });
               }}
             >
-              <Button.Text>{t("Add document")}</Button.Text>
+              <Button.Text>{pay.step === "cuit" ? t("Add CUIT or CUIL") : t("Add document")}</Button.Text>
               <Button.Icon>
                 <ArrowRight />
               </Button.Icon>
@@ -1026,8 +1035,7 @@ export default function Pay() {
                 queryClient
                   .fetchQuery({
                     queryKey: ["ramp", "pay", "lock", code, value],
-                    queryFn: () =>
-                      traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, value, span)),
+                    queryFn: () => lockFor(code, value),
                     retry: false,
                     meta: { warnError: rejected },
                   })
@@ -1105,6 +1113,19 @@ async function sent(sender: Address, nonceKey: Hex) {
 type Trace = { code: string; hash?: Hex; root: Span; settle?: Span; span: Span };
 const screens = new Map<string, Span>();
 const traces = new Map<Hex, Trace>();
+
+async function lockFor(code: string, value?: string) {
+  const result = await traced("lock", { parent: screen(code), tag: nonceTag }, (span) =>
+    lockPayment(code, value, span),
+  ).catch((error: unknown) => {
+    if (error instanceof APIError && error.text === "no document") {
+      queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "available"] }).catch(reportError);
+    }
+    throw error;
+  });
+  if (value === undefined) queryClient.setQueryData(["ramp", "pay", "destination", code], result);
+  return result;
+}
 
 function screen(code: string) {
   let span = screens.get(code);

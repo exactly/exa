@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState } from "react-native";
 
-import { Redirect, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, YStack } from "tamagui";
 
@@ -33,6 +33,8 @@ export default function Setup() {
   const { t } = useTranslation();
   const timeZone = useTimeZone();
   const { data: pay, refetch } = useQuery(availabilityOptions(timeZone));
+  const { resume } = useLocalSearchParams();
+  const resuming = resume === "1" && router.canGoBack();
   const [tin, setTin] = useState("");
   const [invalid, setInvalid] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -47,6 +49,10 @@ export default function Setup() {
       subscription.remove();
     };
   }, [verifying, refetch]);
+
+  useEffect(() => {
+    if (pay?.available && resuming) router.back();
+  }, [pay?.available, resuming, router]);
 
   function close() {
     if (router.canGoBack()) router.back();
@@ -86,7 +92,7 @@ export default function Setup() {
     },
   });
 
-  if (pay?.available) return <Redirect href="/qr" />;
+  if (pay?.available) return resuming ? null : <Redirect href="/qr" />;
   if (pay && !pay.step) return <Redirect href="/(main)/(home)" />;
   if (!pay) return null;
 
