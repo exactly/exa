@@ -59,6 +59,25 @@ describe("instrument", () => {
     });
   });
 
+  it("filters the withdraw destination out of breadcrumbs and spans", () => {
+    const url = "https://manteca.test/crypto/v2/info/withdraw-destination/mi.alias?country=ARGENTINA";
+    const filtered = "https://manteca.test/crypto/v2/info/withdraw-destination/[Filtered]?country=ARGENTINA";
+
+    expect(config.beforeBreadcrumb?.({ category: "fetch", data: { url } })).toStrictEqual({
+      category: "fetch",
+      data: { url: filtered },
+    });
+    expect(
+      config.beforeSendSpan?.({
+        description: `GET ${url}`,
+        data: { "url.full": url, "url.path": "/crypto/v2/info/withdraw-destination/mi.alias" },
+      } as never),
+    ).toStrictEqual({
+      description: `GET ${filtered}`,
+      data: { "url.full": filtered, "url.path": "/crypto/v2/info/withdraw-destination/[Filtered]" },
+    });
+  });
+
   it("titles failed queries by their database cause", () => {
     const cause = new Error('column "salt" does not exist');
     const error = new DrizzleQueryError("select salt from credentials", [], cause);
@@ -614,6 +633,40 @@ describe("instrument", () => {
     expect(event).toStrictEqual({
       message: "failed",
       exception: { values: [{ type: "Error", value: "boom", mechanism: { type: "generic", handled: true } }] },
+    });
+  });
+
+  describe("request body", () => {
+    const body = (config.integrations as Integration[]).find(({ name }) => name === "RequestBody");
+    function process(event: unknown) {
+      return body?.processEvent?.(event as ErrorEvent, {}, {} as never) as ErrorEvent;
+    }
+
+    it("drops the body of requests that ignore it", () => {
+      const sdkProcessingMetadata = { ignoreRequestBody: true };
+
+      expect(
+        process({ sdkProcessingMetadata, request: { url: "https://exa.test/a", method: "POST", data: { b: "1" } } }),
+      ).toStrictEqual({ sdkProcessingMetadata, request: { url: "https://exa.test/a", method: "POST" } });
+      expect(process({ type: "transaction", sdkProcessingMetadata, request: { data: "{}" } })).toStrictEqual({
+        type: "transaction",
+        sdkProcessingMetadata,
+        request: {},
+      });
+      expect(process({ sdkProcessingMetadata, message: "log" })).toStrictEqual({
+        sdkProcessingMetadata,
+        message: "log",
+      });
+    });
+
+    it("keeps the body of other requests", () => {
+      expect(process({ request: { url: "https://exa.test/a", data: { b: "1" } } })).toStrictEqual({
+        request: { url: "https://exa.test/a", data: { b: "1" } },
+      });
+      expect(process({ sdkProcessingMetadata: {}, request: { data: "{}" } })).toStrictEqual({
+        sdkProcessingMetadata: {},
+        request: { data: "{}" },
+      });
     });
   });
 

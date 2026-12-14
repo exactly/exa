@@ -7,6 +7,10 @@ import {
   check,
   custom,
   fallback,
+  getDotPath,
+  is,
+  literal,
+  looseObject,
   nullable,
   nullish,
   object,
@@ -76,13 +80,16 @@ export default function manteca(key: string, url: string) {
     balances,
     checkCredit,
     convertBalanceToUsdc,
+    createOfframp,
     createOrder,
     executePayment,
     getDeposit,
     getDepositDetails,
+    getDestination,
     getLimits,
     getMinimum,
     getOfframp,
+    getOfframps,
     getOrder,
     getPayCountries,
     getPaymentLock,
@@ -171,6 +178,23 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
+  async function createOfframp(ramp: InferInput<typeof Offramp>) {
+    return await request(OfframpSynthetic, "/crypto/v2/synthetics/ramp-off", {}, ramp, "POST", 10_000).catch(
+      async (error: unknown) => {
+        if (!(error instanceof ServiceError)) return shapeless(error);
+        const cause = String(error.cause);
+        if (cause.includes("SYNTHETIC_EXISTS")) {
+          const synthetic = await getOfframp(ramp.externalId);
+          if (synthetic) return { ...synthetic, existing: true as const };
+        }
+        if (cause.includes("MIN_SIZE")) throw new Error("invalid order size");
+        if (cause.includes("WITHDRAW_DESTINATION") || cause.includes("ADDRESS_LOOP")) {
+          throw new Error("invalid destination");
+        }
+        return shapeless(error);
+      },
+    );
+  }
   async function createOrder(order: InferInput<typeof Order>) {
     return await request(OrderResponse, "/crypto/v2/orders", {}, order, "POST", 10_000);
   }
@@ -239,6 +263,25 @@ export default function manteca(key: string, url: string) {
   }
   async function getDeposit(id: string) {
     return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
+  }
+  async function getDestination(destination: string) {
+    return await request(
+      DestinationResponse,
+      `/crypto/v2/info/withdraw-destination/${encodeURIComponent(destination)}?country=ARGENTINA`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).catch((error: unknown) => {
+      if (
+        error instanceof ServiceError &&
+        typeof error.cause === "string" &&
+        error.cause.includes("WITHDRAW_DESTINATION")
+      ) {
+        return null;
+      }
+      return shapeless(error);
+    });
   }
   async function getLimits(userNumberId: string) {
     return await request(LimitsResponse, `/crypto/v2/limits/${userNumberId}`, {}, undefined, "GET", 10_000);
@@ -433,6 +476,39 @@ export default function manteca(key: string, url: string) {
     }
     return { onramp: { currencies }, status: "ONBOARDING" as const };
   }
+  async function getOfframp(externalId: string) {
+    return await request(OfframpSynthetic, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
+      (error: unknown) => {
+        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
+          return null;
+        }
+        return shapeless(error);
+      },
+    );
+  }
+  async function getOfframps(userAnyId: string) {
+    const { data } = await request(
+      object({ data: array(unknown()) }),
+      `/crypto/v2/synthetics?${String(new URLSearchParams([["userAnyId", userAnyId], ...["STARTING", "ACTIVE", "WAITING", "PAUSED"].map((status) => ["status", status]), ["type", "RAMP_OPERATION"], ["limit", "50"]]))}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    ).catch(shapeless);
+    try {
+      return parse(
+        array(object({ ...OfframpSynthetic.entries, externalId: string() })),
+        data.filter(
+          (item) =>
+            is(looseObject({ externalId: string(), userExternalId: string() }), item) &&
+            item.externalId.startsWith(offramp) &&
+            item.userExternalId.toLowerCase() === userAnyId.toLowerCase(),
+        ),
+      ).filter((synthetic) => synthetic.stages["2"]?.side === "SELL");
+    } catch (error: unknown) {
+      return shapeless(error);
+    }
+  }
   async function getOrder(orderAnyId: string) {
     return await request(PublicOrder, `/crypto/v2/orders/${orderAnyId}`, {}, undefined, "GET", 10_000);
   }
@@ -531,16 +607,6 @@ export default function manteca(key: string, url: string) {
   }
   async function getSynthetic(externalId: string) {
     return await request(SyntheticResponse, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
-      (error: unknown) => {
-        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
-          return null;
-        }
-        throw error;
-      },
-    );
-  }
-  async function getOfframp(externalId: string) {
-    return await request(OfframpSynthetic, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
         if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
           return null;
@@ -885,7 +951,14 @@ export default function manteca(key: string, url: string) {
     }
     const rawBody = await response.arrayBuffer();
     if (rawBody.byteLength === 0) return parse(schema, {});
-    return parse(schema, JSON.parse(new TextDecoder().decode(rawBody)));
+    const payload = (() => {
+      try {
+        return JSON.parse(new TextDecoder().decode(rawBody)) as unknown;
+      } catch {
+        throw new Error("unexpected manteca body");
+      }
+    })();
+    return parse(schema, payload);
   }
   async function uploadIdentityFile(
     userAnyId: string,
@@ -1184,11 +1257,39 @@ const Amount = pipe(
   check((value) => Number.isFinite(Number(value)) && Number(value) > 0),
 );
 
+export const Offramp = object({
+  externalId: string(),
+  userAnyId: string(),
+  asset: literal("USDC"),
+  against: literal("ARS"),
+  assetAmount: string(),
+  disallowDebt: literal(true),
+  useOverflow: literal(false),
+  destination: object({ address: string(), network: literal("BANK_TRANSFER") }),
+});
+
+export class UnexpectedResponse extends Error {
+  constructor(issues: BaseIssue<unknown>[]) {
+    super("unexpected manteca response", {
+      cause: issues.map((issue) => ({ type: issue.type, path: getDotPath(issue) })),
+    });
+    this.name = "UnexpectedResponse";
+  }
+}
+
+function shapeless(error: unknown): never {
+  if (error instanceof ValiError) throw new UnexpectedResponse(error.issues);
+  if (error instanceof ServiceError)
+    throw Object.assign(new ServiceError(error.service, error.status), { name: error.name });
+  throw error;
+}
+
 export const OfframpSynthetic = object({
   externalId: optional(string()),
   userExternalId: optional(string()),
   status: SyntheticState,
   expireAt: optional(string()),
+  details: nullish(object({ depositAddress: optional(unknown()), price: optional(unknown()) }), {}),
   stages: optional(
     object({
       "1": optional(object({ stageType: string(), expireAt: optional(string()) })),
@@ -1199,11 +1300,44 @@ export const OfframpSynthetic = object({
           asset: optional(string()),
           against: optional(string()),
           assetAmount: optional(Amount),
+          price: optional(unknown()),
         }),
       ),
     }),
     {},
   ),
+});
+
+export function offrampExpiry(synthetic: InferOutput<typeof OfframpSynthetic>) {
+  return synthetic.expireAt ?? synthetic.stages["1"]?.expireAt;
+}
+
+export function offrampAmount(synthetic: InferOutput<typeof OfframpSynthetic>) {
+  const order = synthetic.stages["2"];
+  if (
+    order?.stageType !== "ORDER" ||
+    order.side !== "SELL" ||
+    order.asset !== "USDC" ||
+    order.against !== "ARS" ||
+    !order.assetAmount ||
+    order.assetAmount.split(".")[1]?.slice(6).replaceAll("0", "")
+  ) {
+    return;
+  }
+  return order.assetAmount;
+}
+
+export function withdrawable(amount: bigint) {
+  return amount - (amount % 10n ** 12n);
+}
+
+export const DestinationResponse = object({
+  exchange: string(),
+  asset: string(),
+  destination: string(),
+  recipientName: optional(string()),
+  recipientLegalId: optional(string()),
+  accountType: optional(string()),
 });
 
 export const RampSyntheticResponse = object({
