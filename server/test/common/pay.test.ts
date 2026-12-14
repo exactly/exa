@@ -8,6 +8,7 @@ describe("pay", () => {
       currency: "ARS",
       merchant: "Ricardo Fort",
       amount: "1500.50",
+      open: false,
     });
   });
 
@@ -17,14 +18,24 @@ describe("pay", () => {
     ["an amount in exponent notation", "000201530398654031e35802BR63045383"],
     ["a negative amount", "00020153039865402-55802BR6304D3AF"],
   ])("leaves out %s", (_, code) => {
-    expect(parsePay(code)).toStrictEqual({ currency: "BRL", merchant: undefined, amount: undefined });
+    expect(parsePay(code)).toStrictEqual({
+      currency: "BRL",
+      merchant: undefined,
+      amount: undefined,
+      open: false,
+    });
   });
 
   it.each([
     ["an unknown currency", "00020153039995802XX6304B8E9"],
     ["no currency", "0002015802AR63041F34"],
   ])("parses a qr with %s without currency", (_, code) => {
-    expect(parsePay(code)).toStrictEqual({ currency: undefined, merchant: undefined, amount: undefined });
+    expect(parsePay(code)).toStrictEqual({
+      currency: undefined,
+      merchant: undefined,
+      amount: undefined,
+      open: true,
+    });
   });
 
   it.each([

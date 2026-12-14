@@ -9,6 +9,7 @@ export default function parsePay(code: string) {
     currency: currencies.get(qr.getTagValue("53") ?? ""),
     merchant: qr.getTagValue("59"),
     amount: amount && /^\d+(?:\.\d+)?$/.test(amount) && Number(amount) > 0 ? amount : undefined,
+    open: amount === undefined,
   };
 }
 
