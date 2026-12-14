@@ -101,26 +101,6 @@ export default function Status() {
     return () => clearTimeout(timeout);
   }, [isPending]);
 
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
-  useQuery({
-    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
-    queryFn:
-      (poll === "true" || !!acceptedTermsId) && currency && timedOut
-        ? async ({ signal }) =>
-            (await completeOnboarding(
-              router,
-              currency,
-              typedProvider,
-              acceptedTermsId,
-              network,
-              offramp ? "offramp" : "onramp",
-              { poll: true, signal, trace: traceRef.current },
-            )) ?? null
-        : skipToken,
-    gcTime: 0,
-    meta: { events: ["kyc", "ramp"] },
-  });
-
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
   const redirectURL = `${origin}/${offramp ? "send-funds" : "add-funds"}`;
   const providersOptions = {
@@ -147,7 +127,8 @@ export default function Status() {
   }
   const { data: providers, isFetching } = useQuery({
     ...providersOptions,
-    enabled: (isPending ? timedOut : isOnboarding && typedProvider === "bridge") && !!countryCode,
+    enabled: (isPending ? timedOut : isOnboarding) && !!countryCode,
+    meta: { events: ["ramp"] },
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
@@ -161,6 +142,28 @@ export default function Status() {
     !inReview &&
     (providerStatus !== "ACTIVE" || !!blocking?.kyc);
   const needsSupport = status === "CONTACT_SUPPORT" || providerStatus === "CONTACT_SUPPORT";
+  const [opening, setOpening] = useState(false);
+  if (!opening && isOnboarding && typedProvider === "manteca" && providerStatus === "ONBOARDING") setOpening(true);
+
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
+  useQuery({
+    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
+    queryFn:
+      (poll === "true" || !!acceptedTermsId || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
+        ? async ({ signal }) =>
+            (await completeOnboarding(
+              router,
+              currency,
+              typedProvider,
+              acceptedTermsId,
+              network,
+              offramp ? "offramp" : "onramp",
+              { poll: true, signal, trace: traceRef.current },
+            )) ?? null
+        : skipToken,
+    gcTime: 0,
+    meta: { events: ["kyc", "ramp"] },
+  });
   const bridgeAvailable =
     !!currency &&
     !!bridge &&
