@@ -61,6 +61,7 @@ import {
   exchanges,
   extend,
   findOperation,
+  lastOfframp,
   networks,
   noFunds,
   offramp,
@@ -985,7 +986,7 @@ export default function hook({
                   userId: account,
                   headings: t("Deposited funds"),
                   contents: t("{{amount}} {{asset}} deposited", {
-                    amount: f(Number(payload.data.assetAmount) * Number(payload.data.effectivePrice)),
+                    amount: f((Number(payload.data.assetAmount) * Number(payload.data.effectivePrice)).toFixed(2)),
                     asset: payload.data.against,
                   }),
                   idempotencyKey: v5(`https://exact.ly/manteca-order/${payload.data.id}/recovered`, v5.URL),
@@ -1111,9 +1112,8 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
-          redis
-            .get(`deposit:${account}`)
-            .then((pending) => manteca.convertFiat(user.id, pending))
+          lastOfframp(database, credential.id)
+            .then(async (last) => manteca.convertFiat(user.id, last))
             .catch((error: unknown) => captureException(error, { level: "error" }));
           const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);
           segment.track({
@@ -1187,8 +1187,10 @@ async function handleDepositDetected(
         .convertBalanceToUsdc(data.userNumberId, data.asset, { skipEmpty: true })
         .catch((error: unknown) => {
           if (!noFunds(error)) throw error;
+          return false;
         })
-        .then(() => {
+        .then((ordered) => {
+          if (!ordered) return;
           onesignal
             .sendPushNotification({
               userId: account,
