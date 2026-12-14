@@ -8,6 +8,11 @@ env:
     env: { asset: USDC, to: "${output.account}", amount: "420" }
 - runFlow: ../subflows/verifyIdentity.yaml
 - runFlow: ../subflows/accounts.yaml
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- evalScript: ${output.before = output.balance}
+- assertTrue: '${http.post("http://localhost:3000/e2e/manteca/deposit?currency=ARS&amount=1450000", { body: output.cvu }).ok}'
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- assertTrue: ${output.balance - output.before === 1000}
 - tapOn: View accounts
 - tapOn: Euros via SEPA
 - assertVisible: DE89370400440532013000
