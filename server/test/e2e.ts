@@ -33,7 +33,7 @@ import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
-import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
+import { formatUnits, getAddress, keccak256, padHex, parseUnits, slice, toBytes, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
@@ -58,6 +58,7 @@ import {
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../utils/persona";
+import publicClient from "../utils/publicClient";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
@@ -153,6 +154,92 @@ describe("e2e", () => {
         const result = await response.text();
         if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
       }
+      const unwatch = publicClient.watchContractEvent({
+        address: marketUSDCAddress,
+        abi: marketAbi,
+        eventName: "Withdraw",
+        strict: true,
+        onLogs: (logs) => {
+          for (const { args, transactionHash } of logs) {
+            settle(args.receiver, args.assets, transactionHash).catch((error: unknown) => {
+              console.error(error); // eslint-disable-line no-console -- e2e stack output
+            });
+          }
+        },
+      });
+      async function settle(receiver: Address, assets: bigint, hash: string) {
+        const amount = formatUnits(assets, 6);
+        const synthetic = [...offramps.synthetics.values()].find(
+          ({ details, stages, status }) =>
+            status === "ACTIVE" &&
+            details.depositAddress === getAddress(receiver) &&
+            parseUnits(stages["2"].assetAmount, 6) === assets,
+        );
+        if (!synthetic) return;
+        const deposit = { stageType: "DEPOSIT", legalEntity: "CRYPTO_ARG", asset: "USDC", detectedAmount: amount };
+        if (synthetic.destination === offramps.rejected) {
+          Object.assign(synthetic, {
+            status: "CANCELLED",
+            stages: {
+              "1": { ...deposit, depositIds: [`deposit-${hash}`] },
+              "2": synthetic.stages["2"],
+              "4": {
+                stageType: "REFUND",
+                legalEntity: "CRYPTO_ARG",
+                assetToRefund: "USDC",
+                amountToRefund: amount,
+                internalRefund: true,
+              },
+            },
+          });
+        } else {
+          const orderId = `order-${hash}`;
+          offramps.orders.set(orderId, {
+            id: orderId,
+            userNumberId: synthetic.userNumberId,
+            legalEntity: "CRYPTO_ARG",
+            status: "COMPLETED",
+            side: "SELL",
+            asset: "USDC",
+            assetAmount: amount,
+            filledAmount: amount,
+          });
+          Object.assign(synthetic, {
+            status: "COMPLETED",
+            stages: {
+              "1": { ...deposit, depositIds: [`deposit-${hash}`] },
+              "2": { ...synthetic.stages["2"], orderId },
+              "3": {
+                stageType: "WITHDRAW",
+                legalEntity: "WALLET_ARG",
+                asset: "ARS",
+                amount: (Number(amount) * Number(synthetic.details.price)).toFixed(2),
+                destination: { address: synthetic.destination, network: "BANK_TRANSFER" },
+              },
+            },
+          });
+        }
+        const body = JSON.stringify({
+          event: "SYNTHETIC_STATUS_UPDATE",
+          data: {
+            id: synthetic.id,
+            externalId: synthetic.externalId,
+            status: synthetic.status,
+            type: "RAMP_OPERATION",
+            userExternalId: synthetic.userExternalId,
+            stages: synthetic.stages,
+          },
+        });
+        const response = await app.request("/hooks/manteca", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "md-webhook-signature": crypto.createHmac("sha256", "manteca").update(body).digest("hex"),
+          },
+          body,
+        });
+        if (!response.ok) throw new Error(await response.text());
+      }
       async function sandboxRequest<T>(
         endpoint: `/${string}`,
         method: "GET" | "PATCH" | "POST" = "GET",
@@ -243,6 +330,7 @@ describe("e2e", () => {
               Promise.allSettled(workers.map((worker) => worker.close())).then(() => bullmq.quit()),
               segment.close(),
               stop(),
+              Promise.resolve().then(unwatch),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
             ]).then(resolve, reject);
           };
@@ -924,6 +1012,19 @@ vi.mock("../utils/persona", async (importOriginal: () => Promise<typeof persona>
         addDocument: vi.fn().mockResolvedValue({ data: { id: "acc_mock" } }),
         getCardLimitStatus: vi.fn().mockResolvedValue({ status: "noTemplate" as const }),
         getAccount: vi.fn().mockImplementation(async (referenceId: string, scope: persona.AccountScope) => {
+          if (scope === "manteca") {
+            return {
+              id: `act_${referenceId}`,
+              type: "account" as const,
+              attributes: {
+                "country-code": "AR",
+                fields: {
+                  name: { value: { first: { value: "Test" }, last: { value: "User" } } },
+                  tin: { value: "20-12345678-9" },
+                },
+              },
+            };
+          }
           if (scope !== "business") return mockAccount(referenceId);
           if (sandbox) return client.getAccount(referenceId, scope);
           const inquiry = inquiries.get(`${referenceId}:${original.BUSINESS_TEMPLATE}`);
@@ -1155,13 +1256,142 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
   };
 });
 
+const offramps = vi.hoisted(() => ({
+  orders: new Map<string, unknown>(),
+  rejected: "rechazo.exa", // cspell:ignore rechazo
+  synthetics: new Map<
+    string,
+    {
+      destination: string;
+      details: { depositAddress: string; price: string };
+      expireAt: string;
+      externalId: string;
+      id: string;
+      stages: Record<string, unknown> & {
+        "2": { against: "ARS"; asset: "USDC"; assetAmount: string; price: string; side: "SELL"; stageType: "ORDER" };
+      };
+      status: "ACTIVE" | "CANCELLED" | "COMPLETED";
+      userExternalId: string;
+      userNumberId: string;
+    }
+  >(),
+}));
+
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
+  const withdraws = new Set<string>();
+  const { synthetics, orders } = offramps;
+  const read = (id: string) => [...synthetics.values()].find((synthetic) => synthetic.id === id);
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
+      balances: vi.fn().mockImplementation((numberId: string) =>
+        Promise.resolve({
+          userId: numberId,
+          userNumberId: numberId,
+          balance: {},
+          balances: { CRYPTO_ARG: { USDC: "0" } },
+          updatedAt: new Date().toISOString(),
+        }),
+      ),
+      createOfframp: vi.fn().mockImplementation((offramp: InferInput<typeof original.Offramp>) => {
+        const existing = synthetics.get(offramp.externalId);
+        if (existing) return Promise.resolve(existing);
+        const price = "1400";
+        const synthetic = {
+          id: `synthetic-${crypto.randomUUID()}`,
+          externalId: offramp.externalId,
+          userExternalId: offramp.userAnyId,
+          userNumberId: offramp.userAnyId,
+          status: "ACTIVE" as const,
+          expireAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          destination: offramp.destination.address,
+          details: {
+            depositAddress: getAddress(slice(keccak256(toBytes(`manteca:${offramp.userAnyId}`)), 12)),
+            price,
+          },
+          stages: {
+            "2": {
+              stageType: "ORDER" as const,
+              side: "SELL" as const,
+              asset: "USDC" as const,
+              against: "ARS" as const,
+              assetAmount: offramp.assetAmount,
+              price,
+            },
+          },
+        };
+        for (const previous of synthetics.values()) {
+          if (previous.userNumberId === offramp.userAnyId && previous.status === "ACTIVE") {
+            Object.assign(previous, { status: "CANCELLED" });
+          }
+        }
+        synthetics.set(offramp.externalId, synthetic);
+        return Promise.resolve(synthetic);
+      }),
+      getDeposit: vi.fn().mockResolvedValue({ network: "OPTIMISM" }),
+      getDestination: vi.fn().mockImplementation((destination: string) =>
+        Promise.resolve({
+          exchange: "ARGENTINA",
+          asset: "ARS",
+          destination,
+          recipientName: "USER TEST",
+          recipientLegalId: "20*******89",
+          accountType: destination.startsWith("000") ? "CVU" : "CBU",
+        }),
+      ),
+      getMinimum: vi.fn().mockResolvedValue("0.1"),
+      getOfframp: vi
+        .fn()
+        .mockImplementation((externalId: string) => Promise.resolve(synthetics.get(externalId) ?? null)),
+      getOfframps: vi
+        .fn()
+        .mockImplementation((userAnyId: string) =>
+          Promise.resolve(
+            [...synthetics.values()].filter(
+              ({ status, userExternalId }) => status === "ACTIVE" && userExternalId === userAnyId,
+            ),
+          ),
+        ),
+      getOrder: vi.fn().mockImplementation((id: string) => Promise.resolve(orders.get(id))),
+      getRampSynthetic: vi.fn().mockImplementation((id: string) => Promise.resolve(read(id))),
+      withdrawBalance: vi
+        .fn()
+        .mockImplementation(
+          async (
+            _numberId: string,
+            _asset: string,
+            account: Address,
+            { amount, externalId }: { amount: string; externalId: string },
+          ) => {
+            if (withdraws.has(externalId)) return true;
+            withdraws.add(externalId);
+            const { default: anvilClient } = await import("./anvilClient");
+            const { usdcAddress } = await import("@exactly/common/generated/chain");
+            const minter = privateKeyToAccount(padHex("0xe2e"));
+            await anvilClient.setBalance({ address: minter.address, value: 10n ** 18n });
+            await anvilClient.waitForTransactionReceipt({
+              hash: await anvilClient.writeContract({
+                account: minter,
+                address: usdcAddress,
+                abi: [
+                  {
+                    type: "function",
+                    name: "mint",
+                    inputs: [{ type: "address" }, { type: "uint256" }],
+                    outputs: [],
+                    stateMutability: "nonpayable",
+                  },
+                ],
+                functionName: "mint",
+                args: [account, parseUnits(amount, 6)],
+              }),
+            });
+            return true;
+          },
+        ),
       getProvider: vi.fn().mockImplementation((account: string) =>
         Promise.resolve(
           users.has(account)
@@ -1188,7 +1418,9 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getUser: vi
         .fn()
         .mockImplementation((account: string) =>
-          Promise.resolve(users.has(account) ? { exchange: "ARGENTINA", status: "ACTIVE" } : null),
+          Promise.resolve(
+            users.has(account) ? { exchange: "ARGENTINA", numberId: account.slice(2), status: "ACTIVE" } : null,
+          ),
         ),
       onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
