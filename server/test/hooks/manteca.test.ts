@@ -2144,6 +2144,34 @@ describe("manteca hook", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns the usdc left in the order entity when the deposit has none", async () => {
+        const { withdrawBalance } = spies({ stages: { ...stages, "1": { ...stages["1"], legalEntity: null } } });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue({ ...order, filledAmount: "1.5" });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        expect(withdrawBalance).toHaveBeenCalledExactlyOnceWith("100117212", "USDC", account, {
+          amount: "0.5",
+          externalId: "return-synthetic123-CRYPTO_ARG",
+          legalEntity: "CRYPTO_ARG",
+          network: "BASE",
+          retry: false,
+        });
+        expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
+          [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpLeftover",
+              level: "info",
+              tags: { leftover: "0.5" },
+              contexts: { details: completed, leftover: { deposited: "2", sold: "1.5" } },
+            },
+          ],
+        ]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it("returns nothing for orders in more than one legal entity", async () => {
         const { withdrawBalance } = spies({ stages: { ...stages, "4": { ...stages["2"], orderId: "order456" } } });
         const other = { ...order, id: "order456", legalEntity: "CRYPTO_GLOBAL", filledAmount: "0" };
