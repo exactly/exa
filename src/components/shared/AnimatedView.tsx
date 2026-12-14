@@ -1,13 +1,6 @@
 import React, { type ComponentProps, type ComponentPropsWithoutRef } from "react";
 import { Platform } from "react-native";
-import Animated, {
-  defineAnimation,
-  LinearTransition,
-  withSequence,
-  withTiming,
-  type AnimationObject,
-  type LayoutAnimationsValues,
-} from "react-native-reanimated";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 
 import { View } from "tamagui";
 
@@ -28,46 +21,13 @@ const ViewWithForwardedRef = ({
 };
 ViewWithForwardedRef.displayName = "ViewWithForwardedRef";
 const AnimatedView = Animated.createAnimatedComponent(ViewWithForwardedRef);
-export default function PlatformAnimatedView({ layout, ...properties }: ComponentProps<typeof AnimatedView>) {
+export default function PlatformAnimatedView({ entering, layout, ...properties }: ComponentProps<typeof AnimatedView>) {
+  const reduced = useReducedMotion();
   return (
     <AnimatedView
       {...properties}
-      layout={
-        Platform.OS === "web" ? undefined : Platform.OS === "android" && layout === LinearTransition ? settle : layout
-      }
+      entering={Platform.OS === "android" && reduced ? undefined : entering} // HACK reanimated can leave the view transparent
+      layout={Platform.OS === "web" ? undefined : layout}
     />
   );
-}
-
-// HACK hold layout target for frames on android (software-mansion/react-native-reanimated#10537)
-/* istanbul ignore next */
-function to(target: number) {
-  "worklet";
-  return withSequence(
-    withTiming(target),
-    defineAnimation<AnimationObject<number>>(target, () => {
-      "worklet";
-      let frames = 2;
-      return { current: target, reduceMotion: false, onStart: () => undefined, onFrame: () => --frames < 0 };
-    }) as unknown as number,
-  );
-}
-
-/* istanbul ignore next */
-function settle(values: LayoutAnimationsValues) {
-  "worklet";
-  return {
-    initialValues: {
-      originX: values.currentOriginX,
-      originY: values.currentOriginY,
-      width: values.currentWidth,
-      height: values.currentHeight,
-    },
-    animations: {
-      originX: to(values.targetOriginX),
-      originY: to(values.targetOriginY),
-      width: to(values.targetWidth),
-      height: to(values.targetHeight),
-    },
-  };
 }
