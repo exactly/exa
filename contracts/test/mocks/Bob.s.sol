@@ -4,13 +4,17 @@ pragma solidity ^0.8.0;
 import { Previewer } from "@exactly/protocol/periphery/Previewer.sol";
 import { FixedLib } from "@exactly/protocol/utils/FixedLib.sol";
 
+import { IEntryPoint } from "modular-account/src/interfaces/erc4337/IEntryPoint.sol";
+
 import { Call, IStandardExecutor } from "modular-account-libs/interfaces/IStandardExecutor.sol";
+import { UserOperation } from "modular-account-libs/interfaces/UserOperation.sol";
 
 import { LibString } from "solady/utils/LibString.sol";
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
 
 import { MockERC20 } from "solmate/src/test/utils/mocks/MockERC20.sol";
 
+import { PublicKey } from "webauthn-owner-plugin/IWebauthnOwnerPlugin.sol";
 import { OwnersLib } from "webauthn-owner-plugin/OwnersLib.sol";
 
 import { BaseScript } from "../../script/Base.s.sol";
@@ -45,6 +49,11 @@ contract BobScript is BaseScript {
   uint256 public bobKey = 0xb0b;
   IExaAccount public bobAccount;
   bytes32 internal domainSeparator;
+
+  uint256 internal constant RAMP_OWNER = 0xdef;
+  uint256 internal constant NO_LOCK = 0;
+  uint256 internal constant LOCK = uint256(uint64(bytes8("exa"))) << 128 | 0x8d0f05d6fb174adc8003de9a0ec9c77a;
+  mapping(address account => mapping(uint256 key => uint256 count)) internal nonces;
 
   function setUp() external {
     protocol("Auditor");
@@ -211,6 +220,52 @@ contract BobScript is BaseScript {
     releaseProposalManager.grantRole(keccak256("PROPOSER_ROLE"), address(release));
     release.allowPlugin(address(exaPlugin), true);
     vm.stopBroadcast();
+
+    UserOperation[] memory ops = new UserOperation[](5);
+    ops[0] = _operation(0xabc, NO_LOCK, new Call[](0));
+    ops[1] = _operation(RAMP_OWNER, LOCK, new Call[](0));
+    Call[] memory failing = new Call[](1);
+    failing[0] = Call(address(usdc), 0, abi.encodeWithSignature("transfer(address,uint256)", acct("deployer"), 1));
+    ops[2] = _operation(RAMP_OWNER, LOCK, failing);
+    ops[3] = _operation(RAMP_OWNER, NO_LOCK, new Call[](0));
+    ops[4] = _operation(0xa11, LOCK, new Call[](0));
+    IEntryPoint entryPoint = factory.ENTRYPOINT();
+    address payable beneficiary = payable(acct("deployer"));
+    vm.broadcast(beneficiary);
+    entryPoint.handleOps(ops, beneficiary);
+  }
+
+  function _operation(uint256 ownerKey, uint256 nonceKey, Call[] memory calls)
+    internal
+    returns (UserOperation memory op)
+  {
+    PublicKey[] memory owners = new PublicKey[](1);
+    owners[0] = PublicKey(uint256(uint160(vm.addr(ownerKey))), 0);
+    address account = factory.getAddress(0, owners);
+    if (account.code.length == 0) {
+      vm.startBroadcast(acct("deployer"));
+      factory.createAccount(0, owners);
+      account.safeTransferETH(1 ether);
+      vm.stopBroadcast();
+    }
+    op = UserOperation({
+      sender: account,
+      nonce: factory.ENTRYPOINT().getNonce(account, uint192(nonceKey)) + nonces[account][nonceKey],
+      initCode: "",
+      callData: abi.encodeCall(IStandardExecutor.executeBatch, (calls)),
+      callGasLimit: 1_000_000,
+      verificationGasLimit: 1_000_000,
+      preVerificationGas: 100_000,
+      maxFeePerGas: 1 gwei,
+      maxPriorityFeePerGas: 1_000_000,
+      paymasterAndData: "",
+      signature: ""
+    });
+    ++nonces[account][nonceKey];
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+      ownerKey, keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", factory.ENTRYPOINT().getUserOpHash(op)))
+    );
+    op.signature = abi.encodePacked(uint8(0), r, s, v);
   }
 
   function _deploy(string memory name, bytes memory arguments) internal returns (address) {
