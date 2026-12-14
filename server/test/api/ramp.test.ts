@@ -321,6 +321,62 @@ describe("ramp api", () => {
       });
     });
 
+    it.each([
+      [
+        { include: "manteca-on" },
+        "ONBOARDING",
+        {
+          manteca: {
+            provider: "manteca",
+            on: { currencies: ["USD"], pending: [{ currency: "ARS", status: "ONBOARDING" }] },
+            status: "ACTIVE",
+          },
+        },
+      ] as const,
+      ...(["ONBOARDING", "CONTACT_SUPPORT", "NOT_STARTED"] as const).map(
+        (pending) =>
+          [
+            {},
+            pending,
+            {
+              manteca: {
+                provider: "manteca",
+                onramp: { currencies: pending === "CONTACT_SUPPORT" ? ["USD"] : ["ARS", "USD"] },
+                status: pending === "NOT_STARTED" ? "NOT_STARTED" : "ACTIVE",
+              },
+              bridge: {
+                provider: "bridge",
+                onramp: { currencies: [] },
+                offramp: { currencies: [] },
+                status: "NOT_STARTED",
+                tosLink: "https://bridge.test/tos",
+              },
+            },
+          ] as const,
+      ),
+    ])(
+      "lists pending manteca accounts under on, or among the currencies without include, with %o and %s",
+      async (query, pending, expected) => {
+        vi.spyOn(manteca, "getProvider").mockResolvedValue({
+          onramp: { currencies: ["USD"] },
+          offramp: { currencies: ["ARS"] },
+          pending: [{ currency: "ARS", status: pending }],
+          status: "ACTIVE",
+        });
+        vi.spyOn(bridge, "getProvider").mockResolvedValue({
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_STARTED",
+          tosLink: "https://bridge.test/tos",
+        });
+
+        const response = await appClient.index.$get({ query }, { headers: { "test-credential-id": "ramp-test" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual(expected);
+      },
+    );
+
     it("limits the bridge currencies to include", async () => {
       const mantecaSpy = vi.spyOn(manteca, "getProvider");
       vi.spyOn(bridge, "getProvider").mockResolvedValue({
@@ -559,10 +615,16 @@ describe("ramp api", () => {
         [{}, { buyRate: "1000", sellRate: "1010" }],
         [{ direction: "onramp" as const }, { buyRate: "1000", sellRate: "1010" }],
         [{ direction: "on" as const }, { buy: "1000", sell: "1010" }],
-      ])("returns quote, deposit info and minimum for manteca ARS with %o", async (direction, quote) => {
+      ])("returns quote, the user's own cvu and minimum for manteca ARS with %o", async (direction, quote) => {
         vi.spyOn(manteca, "getUser").mockResolvedValue(mantecaUser);
         vi.spyOn(manteca, "getQuote").mockResolvedValue({ buy: "1000", sell: "1010" });
         const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          Response.json(
+            { address: "0000003100000000000001", status: "ACTIVE", externalId: `${account.slice(2)}-ARS` },
+            { status: 200 },
+          ),
+        );
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS", ...direction } },
@@ -574,9 +636,7 @@ describe("ramp api", () => {
           quote,
           depositInfo: [
             {
-              beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-              cbu: "0000234100000000000529",
-              depositAlias: "exa.ars",
+              cbu: "0000003100000000000001",
               displayName: "CVU",
               estimatedProcessingTime: "300",
               fee: "0.0",
@@ -594,6 +654,12 @@ describe("ramp api", () => {
         const error = new Error("not supported currency");
         vi.spyOn(manteca, "getQuote").mockRejectedValue(error);
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          Response.json(
+            { address: "0000003100000000000001", status: "ACTIVE", externalId: `${account.slice(2)}-ARS` },
+            { status: 200 },
+          ),
+        );
 
         const response = await appClient.quote.$get(
           { query: { provider: "manteca", currency: "ARS" } },
@@ -604,9 +670,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({
           depositInfo: [
             {
-              beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-              cbu: "0000234100000000000529",
-              depositAlias: "exa.ars",
+              cbu: "0000003100000000000001",
               displayName: "CVU",
               estimatedProcessingTime: "300",
               fee: "0.0",

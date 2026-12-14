@@ -542,18 +542,29 @@ export default function manteca(key: string, url: string) {
     const currencies = getSupported(countryCode);
     const mantecaUser = await getUser(account);
     const status = mantecaUser && classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
-    const accountCurrencies =
-      status === "INACTIVE"
-        ? []
-        : (mantecaUser ? currenciesByExchange[mantecaUser.exchange] : currencies).filter(isVirtual);
-    const accounts = await Promise.all(
-      accountCurrencies.map((currency) =>
-        getVirtualAccount(account, currency).catch((error: unknown) => {
-          captureException(error, { level: "error" });
-        }),
+    const listed = mantecaUser ? currenciesByExchange[mantecaUser.exchange] : currencies;
+    const accountCurrencies = listed
+      .filter(isVirtual)
+      .filter((currency) => status === "ACTIVE" || (status !== "INACTIVE" && currency === "BRL"));
+    const fiat = listed.some((currency) => !isVirtual(currency));
+    const readLimits = () =>
+      mantecaUser &&
+      getLimits(mantecaUser.numberId).catch((error: unknown) => {
+        captureException(error, { level: "error" });
+      });
+    const [accounts, early] = await Promise.all([
+      Promise.all(
+        accountCurrencies.map((currency) =>
+          getVirtualAccount(account, currency).catch((error: unknown) => {
+            captureException(error, { level: "error" });
+          }),
+        ),
       ),
+      status === "ACTIVE" && fiat ? readLimits() : undefined,
+    ]);
+    const hidden = new Set<string>(
+      accountCurrencies.filter((currency, index) => accounts[index] === false && currency === "BRL"),
     );
-    const hidden = new Set<string>(accountCurrencies.filter((_, index) => accounts[index] === false));
     if (!mantecaUser) {
       return {
         onramp: { currencies: currencies.filter((currency) => !hidden.has(currency)) },
@@ -566,44 +577,50 @@ export default function manteca(key: string, url: string) {
         status: "NOT_STARTED" as const,
       };
     }
-    const known = currenciesByExchange[mantecaUser.exchange].filter((currency) => !hidden.has(currency));
+    const known = listed.filter((currency) => !hidden.has(currency));
     const sells = { currencies: offrampCurrencies(mantecaUser.exchange) };
     if (status === "ACTIVE") {
-      if (accounts.some((virtual) => virtual !== false)) {
-        switch (walletStatus(mantecaUser)) {
-          case "ONBOARDING": {
-            const steps = walletSteps(mantecaUser);
-            return {
-              onramp: { currencies: known },
-              offramp: sells,
-              status: steps.data || steps.liveness ? ("NOT_STARTED" as const) : ("ONBOARDING" as const),
-            };
+      const wallet = walletStatus(mantecaUser);
+      const pending = accountCurrencies.flatMap(
+        (
+          currency,
+          index,
+        ): {
+          currency: (typeof virtualCurrencies)[number];
+          status: "CONTACT_SUPPORT" | "NOT_STARTED" | "ONBOARDING";
+        }[] => {
+          const found = accounts[index];
+          if (found === false) return [];
+          switch (wallet) {
+            case "ONBOARDING": {
+              const steps = walletSteps(mantecaUser);
+              return [{ currency, status: steps.data || steps.liveness ? "NOT_STARTED" : "ONBOARDING" }];
+            }
+            case "INACTIVE":
+            case "UNKNOWN":
+              return [{ currency, status: "CONTACT_SUPPORT" }];
           }
-          case "INACTIVE":
-          case "UNKNOWN":
-            return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
-        }
+          if (found === null) return [{ currency, status: "NOT_STARTED" }];
+          switch (found && classify("virtual account", virtualAccountStatuses, found.status ?? "", "UNKNOWN")) {
+            case "PENDING":
+            case "UNKNOWN":
+              return [{ currency, status: "ONBOARDING" }];
+            case "FAILED":
+            case "INACTIVE":
+              return [{ currency, status: "CONTACT_SUPPORT" }];
+          }
+          return [];
+        },
+      );
+      const ready = known.filter((currency) => !pending.some((item) => item.currency === currency));
+      if (pending[0] && ready.length === 0) {
+        return { onramp: { currencies: known }, offramp: sells, status: pending[0].status };
       }
-      for (const virtual of accounts) {
-        if (virtual === null) {
-          return { onramp: { currencies: known }, offramp: sells, status: "NOT_STARTED" as const };
-        }
-        switch (virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN")) {
-          case "PENDING":
-          case "UNKNOWN":
-            return { onramp: { currencies: known }, offramp: sells, status: "ONBOARDING" as const };
-          case "FAILED":
-          case "INACTIVE":
-            return { onramp: { currencies: known }, offramp: sells, status: "CONTACT_SUPPORT" as const };
-        }
-      }
-      const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
-        captureException(error, { level: "error" });
-      });
+      const limits = fiat ? early : await readLimits();
       const exchangeLimits = limits?.find((limit) => limit.type === "EXCHANGE");
       return {
         onramp: {
-          currencies: known,
+          currencies: ready,
           ...(exchangeLimits
             ? {
                 limits: {
@@ -622,6 +639,13 @@ export default function manteca(key: string, url: string) {
             : {}),
         },
         offramp: sells,
+        ...(pending.length > 0 && {
+          pending: pending.map(({ currency, status: value }) => ({
+            currency,
+            status:
+              value === "NOT_STARTED" && walletStatus(mantecaUser) === undefined ? ("ONBOARDING" as const) : value,
+          })),
+        }),
         status: "ACTIVE" as const,
       };
     }
@@ -1546,6 +1570,25 @@ export default function manteca(key: string, url: string) {
   async function withdrawOrder(withdraw: InferInput<typeof Withdraw>) {
     return await request(WithdrawResponse, "/crypto/v2/withdraws", {}, withdraw, "POST", 10_000);
   }
+  async function activeAccount<T>(
+    account: Address,
+    currency: (typeof virtualCurrencies)[number],
+    details: (virtual: InferOutput<typeof AccountResponse>) => null | T | undefined,
+  ) {
+    const virtual = await getVirtualAccount(account, currency);
+    if (virtual === false) return false;
+    const status = virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN");
+    const usable = virtual && status === "ACTIVE" ? details(virtual) : undefined;
+    if (usable) return usable;
+    if (status && status !== "PENDING") {
+      const field = ({ ARS: "address", BRL: "qrCode" } as const)[currency];
+      captureException(new Error("virtual account unavailable"), {
+        level: "error",
+        contexts: { details: { currency, status, [field]: !!virtual[field] } },
+      });
+    }
+    throw new Error("account pending");
+  }
   async function getDepositDetails(
     account: Address,
     currency: (typeof mantecaCurrencies)[number],
@@ -1553,18 +1596,31 @@ export default function manteca(key: string, url: string) {
   ) {
     const network = `${currency}-${exchange}` as const;
     switch (network) {
-      case "ARS-ARGENTINA":
+      case "ARS-ARGENTINA": {
+        const cvu = await activeAccount(account, "ARS", ({ address }) => address);
+        if (cvu === false) {
+          return [
+            {
+              beneficiaryName: "Sixalime Sas",
+              cbu: "0000234100000000000529",
+              depositAlias: "exa.ars",
+              displayName: "CVU",
+              estimatedProcessingTime: "300",
+              fee: "0.0",
+              network: "ARG_FIAT_TRANSFER",
+            } as const,
+          ];
+        }
         return [
           {
-            beneficiaryName: "Sixalime Sas", // cspell:ignore Sixalime
-            cbu: "0000234100000000000529",
-            depositAlias: "exa.ars",
+            cbu: cvu,
             displayName: "CVU",
             estimatedProcessingTime: "300",
             fee: "0.0",
             network: "ARG_FIAT_TRANSFER",
           } as const,
         ];
+      }
       case "USD-ARGENTINA":
         return [
           {
@@ -1578,29 +1634,21 @@ export default function manteca(key: string, url: string) {
           } as const,
         ];
       case "BRL-BRAZIL": {
-        const virtual = await getVirtualAccount(account, "BRL");
-        if (virtual === false) throw new Error("not supported currency");
-        const status = virtual && classify("virtual account", virtualAccountStatuses, virtual.status ?? "", "UNKNOWN");
-        const beneficiaryName = virtual?.qrCode && parsePay(virtual.qrCode)?.merchant;
-        if (status === "ACTIVE" && virtual?.qrCode && beneficiaryName) {
-          return [
-            {
-              network: "PIX-BR",
-              displayName: "PIX BR",
-              beneficiaryName,
-              brCode: virtual.qrCode,
-              fee: "0.0",
-              estimatedProcessingTime: "300",
-            } as const,
-          ];
-        }
-        if (status && status !== "PENDING") {
-          captureException(new Error("virtual account unavailable"), {
-            level: "error",
-            contexts: { details: { currency, status, qrCode: !!virtual.qrCode } },
-          });
-        }
-        throw new Error("account pending");
+        const pix = await activeAccount(account, "BRL", ({ qrCode }) => {
+          const holder = qrCode ? parsePay(qrCode)?.merchant : undefined;
+          return qrCode && holder ? { brCode: qrCode, beneficiaryName: holder } : undefined;
+        });
+        if (pix === false) throw new Error("not supported currency");
+        return [
+          {
+            network: "PIX-BR",
+            displayName: "PIX BR",
+            beneficiaryName: pix.beneficiaryName,
+            brCode: pix.brCode,
+            fee: "0.0",
+            estimatedProcessingTime: "300",
+          } as const,
+        ];
       }
       default:
         captureException(new Error("manteca not supported currency"), {
@@ -2325,7 +2373,7 @@ export const nationalities: Record<CountryCode, string> = {
 
 export const mantecaCurrencies = ["ARS", "USD", "BRL"] as const satisfies readonly (typeof currencies)[number][];
 
-export const virtualCurrencies = ["BRL"] as const satisfies readonly (typeof mantecaCurrencies)[number][];
+export const virtualCurrencies = ["ARS", "BRL"] as const satisfies readonly (typeof mantecaCurrencies)[number][];
 export const virtualAccountStatuses = ["PENDING", "ACTIVE", "FAILED", "INACTIVE"] as const;
 
 export const currenciesByExchange: Record<(typeof exchanges)[number], (typeof mantecaCurrencies)[number][]> = {
