@@ -101,6 +101,7 @@ import {
   payDocument,
   payerDocuments,
   payStep,
+  recoverFiat,
   taxCountries,
   userStatuses,
   withdrawable,
@@ -207,10 +208,9 @@ export default function route({
             ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca
                 .getProvider(account, countryCode, (userNumberId) => {
-                  redis
-                    .get(`deposit:${account}`)
-                    .then((pending) => manteca.convertFiat(userNumberId, pending))
-                    .catch((error: unknown) => captureException(error, { level: "error" }));
+                  recoverFiat(database, manteca, credentialId, userNumberId).catch((error: unknown) =>
+                    captureException(error, { level: "error" }),
+                  );
                 })
                 .catch((error: unknown) => {
                   captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });

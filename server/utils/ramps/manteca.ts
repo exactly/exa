@@ -1,6 +1,6 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   array,
@@ -60,13 +60,16 @@ import { isMissingOrNull, mantecaCountries } from "../persona";
 import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
+import type * as schema from "../../database/schema";
 import type createPersona from "../persona";
 import type { AccountOutput, IdentityDocument } from "../persona";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
 export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
 export const recover = "recover-" as const;
+export const reclaim = "reclaim-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -156,7 +159,7 @@ export default function manteca(key: string, url: string) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
     if (!assetBalance || Number(assetBalance) <= 0) {
-      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
+      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return false;
       throw new Error("asset balance not found");
     }
 
@@ -184,35 +187,59 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
+    return true;
   }
-  async function convertFiat(userAnyId: string, pending?: null | string) {
-    const deposit = safeParse(pipe(string(), parseJson(), object({ synthetic: string() })), pending);
-    if (deposit.success) {
-      const synthetic = await getOfframp(deposit.output.synthetic);
-      if (synthetic?.status !== "COMPLETED") return;
+  async function convertFiat(
+    userAnyId: string,
+    last?: null | { claimed: boolean; reclaim?: boolean; settled?: boolean; synthetic: string },
+  ) {
+    let cancelled = false;
+    if (last) {
+      const synthetic = await getOfframp(last.synthetic);
+      if (
+        synthetic?.status !== "COMPLETED" &&
+        synthetic?.status !== "CANCELLED" &&
+        (last.claimed || synthetic !== null)
+      ) {
+        return false;
+      }
+      if (last.claimed && last.settled === false) {
+        captureException(new Error("manteca offramp unsettled"), {
+          level: "warning",
+          contexts: { offramp: { id: last.synthetic, status: synthetic?.status } },
+        });
+        return false;
+      }
+      cancelled = !!last.reclaim && synthetic?.status === "CANCELLED";
     }
     const { balance } = await balances(userAnyId);
+    let reclaimed = false;
     for (const asset of currencies) {
       if (Number(balance[asset] ?? 0) <= 0) continue;
-      await convertBalanceToUsdc(userAnyId, asset, { externalId: `${recover}${randomUUID()}`, skipEmpty: true }).catch(
-        (error: unknown) => {
-          if (
-            error instanceof Error &&
-            (error.message === "blocked uif" ||
-              error.message === "user needs extra doc" ||
-              error.message === "invalid order size")
-          ) {
-            return;
-          }
-          if (noFunds(error)) return;
-          captureException(error, {
-            level: "error",
-            fingerprint: ["manteca-convert-fiat"],
-            contexts: { fiat: { asset } },
-          });
-        },
-      );
+      const reclaiming = cancelled && asset === Offramp.entries.against.literal;
+      const placed = await convertBalanceToUsdc(userAnyId, asset, {
+        externalId: `${reclaiming ? reclaim : recover}${randomUUID()}`,
+        skipEmpty: true,
+      }).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          (error.message === "blocked uif" ||
+            error.message === "user needs extra doc" ||
+            error.message === "invalid order size")
+        ) {
+          return false;
+        }
+        if (noFunds(error)) return false;
+        captureException(error, {
+          level: "error",
+          fingerprint: ["manteca-convert-fiat"],
+          contexts: { fiat: { asset } },
+        });
+        return false;
+      });
+      if (reclaiming && placed) reclaimed = true;
     }
+    return reclaimed;
   }
   async function createOfframp(ramp: InferInput<typeof Offramp>) {
     return await request(OfframpSynthetic, "/crypto/v2/synthetics/ramp-off", {}, ramp, "POST", 10_000).catch(
@@ -1153,6 +1180,35 @@ export default function manteca(key: string, url: string) {
   }
 }
 
+export async function lastOfframp(database: NodePgDatabase<typeof schema>, credentialId: string) {
+  const row = await database.query.transactions.findFirst({
+    where: and(
+      eq(transactions.credentialId, credentialId),
+      sql`${transactions.payload}->>'type' = 'offramp'`,
+      sql`${transactions.payload} ? 'expireAt'`,
+    ),
+    orderBy: sql`(${transactions.payload} ? 'claim' AND coalesce(${transactions.payload}->>'status', '') NOT IN ('COMPLETED', 'CANCELLED')) DESC, (${transactions.payload}->>'expireAt')::bigint DESC, ${transactions.id} COLLATE "C" DESC`,
+    columns: { id: true, payload: true },
+  });
+  if (!row) return null;
+  return {
+    claimed: is(object({ claim: string() }), row.payload),
+    settled: is(object({ status: picklist(["COMPLETED", "CANCELLED"]) }), row.payload),
+    reclaim:
+      is(object({ reclaim: literal(true) }), row.payload) && !is(object({ reclaimed: literal(true) }), row.payload),
+    synthetic: row.id,
+  };
+}
+
+export async function recoverFiat(
+  database: NodePgDatabase<typeof schema>,
+  provider: Pick<ReturnType<typeof manteca>, "convertFiat">,
+  credentialId: string,
+  userAnyId: string,
+) {
+  return provider.convertFiat(userAnyId, await lastOfframp(database, credentialId));
+}
+
 export function noFunds(error: unknown) {
   return (
     error instanceof ServiceError &&
@@ -1801,7 +1857,7 @@ export const UserResponse = object({
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
   exchange: picklist(exchanges),
   onboarding: UserOnboardingTasks,
-  platformStatus: optional(object({ CRIPTO: optional(string()) })), // cspell:ignore CRIPTO
+  platformStatus: nullish(object({ CRIPTO: nullish(string()) })), // cspell:ignore CRIPTO
   creationTime: string(),
   updatedAt: string(),
 });
