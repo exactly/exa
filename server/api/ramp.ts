@@ -46,8 +46,9 @@ import { Address, Hash, Hex } from "@exactly/common/validation";
 import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
 import clientIP from "../utils/clientIP";
+import { linked } from "../utils/flowTrace";
 import { BusinessApplicationError } from "../utils/panda";
-import { inPayTrace, linked } from "../utils/payTrace";
+import { inPayTrace } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
   getAllowedMantecaIds,

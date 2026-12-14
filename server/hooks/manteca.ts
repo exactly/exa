@@ -50,7 +50,8 @@ import { Address } from "@exactly/common/validation";
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
-import { inPayTrace, linked } from "../utils/payTrace";
+import { linked } from "../utils/flowTrace";
+import { inPayTrace } from "../utils/payTrace";
 import {
   classify,
   CompanyUser,
