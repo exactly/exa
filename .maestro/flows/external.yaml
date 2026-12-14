@@ -41,7 +41,7 @@ env:
       amount: "100"
       asset: USDT
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - evalScript: ${output.introSheet = true}
 - runFlow:
     file: ../subflows/send.yaml
@@ -52,8 +52,8 @@ env:
 - runFlow:
     file: ../subflows/borrow.yaml
     env: { amount: "100", installments: "1", receiver: "0x000000000000000000000000000000000000dEaD" }
-- tapOn: Payments
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Payments } }
 - runFlow: { file: ../subflows/repay.yaml, env: { external: USDT } }
-- tapOn: Home
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - scrollUntilVisible: { element: "Good (morning|afternoon|evening)!", direction: UP }
 - runFlow: ../subflows/storeCoverage.yaml

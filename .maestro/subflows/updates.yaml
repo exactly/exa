@@ -38,11 +38,11 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertTrue: '${!http.get("http://localhost:3000/e2e/updates/launched?timeout=5000&n=" + output.update.n).ok}'
 - launchApp: { stopApp: false }
 - tapOn: Close
-- tapOn: Card
+- runFlow: { file: tapAria.yaml, env: { aria: Card } }
 - assertVisible: Card details
 - runFlow: leaveApp.yaml
 - assertVisible: Card details
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow: storeCoverage.yaml
 - assertVisible: ${output.update.marker}
 - runFlow: publishUpdate.yaml
