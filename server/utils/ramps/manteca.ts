@@ -857,8 +857,8 @@ export default function manteca(key: string, url: string) {
           const level = value < 250_000_000n ? "error" : "warning";
           captureException(new Error("pay reserve low"), {
             level,
-            fingerprint: ["pay-reserve-low", entity, level],
-            tags: { entity },
+            fingerprint: ["pay-reserve-low", entity, user, level],
+            tags: { entity, principal: user },
             contexts: { reserve: { balance, userOpHash, withdraw: withdraw.id } },
           });
         }
@@ -1545,7 +1545,18 @@ function principal(country: string) {
   return [...Principals].find(([, code]) => code === country)?.[0];
 }
 export const CompanyUser = custom<`Exactly-${string}`>((value) => typeof value === "string" && Principals.has(value));
-export const refundCurrencies: string[] = ["ARS"];
+export const refundCurrencies: string[] = ["ARS", "BOB", "COP", "PEN", "PYG", "VES"];
+export function refundCurrency(
+  sent: readonly { receiver: Address }[],
+  settlements: Partial<Record<string, readonly Address[]>> | undefined,
+  paid?: string,
+) {
+  return refundCurrencies.find(
+    (currency) =>
+      (paid === undefined ? entityOf(currency) !== "CRYPTO_GLOBAL" : currency === paid) &&
+      sent.some(({ receiver }) => settlements?.[entityOf(currency)]?.includes(receiver)),
+  );
+}
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
