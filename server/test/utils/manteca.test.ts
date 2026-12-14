@@ -447,6 +447,21 @@ describe("manteca utils", () => {
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("invalid order size");
     });
 
+    it.each([
+      ["below the balance", "400", "400"],
+      ["above the balance", "5000", "1000.00"],
+    ])("converts up to an amount %s", async (_, upTo, converted) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockOrderResponse, status: "COMPLETED" }));
+
+      await manteca.convertBalanceToUsdc("456", "ARS", { upTo });
+
+      const body = JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string) as Record<string, unknown>;
+      expect(body).toMatchObject({ against: "ARS", againstAmount: converted });
+    });
+
     it("throws blocked uif when fund origin is needed", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
