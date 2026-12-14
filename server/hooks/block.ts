@@ -68,7 +68,7 @@ import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, entityOf, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
+import { decodeNonceKey, entityOf, extend, pay, refundCurrencies, refundCurrency } from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
@@ -388,11 +388,6 @@ export default function hook({
                     receiver: v.parse(Address, receiver),
                     assets: String(assets),
                   }));
-                  const currency = refundCurrencies.find((asset) =>
-                    sent.some(({ receiver }) => settlements?.[entityOf(asset)]?.includes(receiver)),
-                  );
-                  const refundable: readonly Address[] =
-                    (currency ? settlements?.[entityOf(currency)] : undefined) ?? [];
                   if (!(args.success && code) && !settlements) continue;
                   const active = getActiveSpan();
                   const request = active && getRootSpan(active);
@@ -407,7 +402,6 @@ export default function hook({
                           "pay.hash": hash,
                           "pay.block": Number(number),
                           "pay.latency": Date.now() - timestamp * 1000,
-                          "pay.currency": currency,
                           "pay.paid": String(
                             sent
                               .filter(
@@ -430,22 +424,37 @@ export default function hook({
                             manteca.getPaymentLock(code),
                             settlements && persona.getAccount(credential.id, "basic"),
                           ]);
+                        }
+                        const currency = refundCurrency(
+                          sent,
+                          settlements,
+                          lock?.status === "fulfilled" ? lock.value?.paymentAsset : undefined,
+                        );
+                        const refundable: readonly Address[] =
+                          (currency ? settlements?.[entityOf(currency)] : undefined) ?? [];
+                        const unresolved =
+                          lock?.status === "rejected" &&
+                          !currency &&
+                          refundCurrencies.some((paid) => refundCurrency(sent, settlements, paid));
+                        span.setAttribute("pay.currency", currency);
+                        if (args.success && code) {
                           queued = await checks
                             .enqueue(
                               {
                                 account: sender,
-                                ...(lock.status === "fulfilled" && {
+                                ...(lock?.status === "fulfilled" && {
                                   expireAt: lock.value?.expireAt ?? null,
                                   lockedAt: lock.value?.creationTime,
                                   ...(lock.value && { payment: summarize(lock.value) }),
                                 }),
-                                ...(refundCurrencies.some((asset) => settlements?.[entityOf(asset)]) && {
-                                  amount: String(
-                                    sent
-                                      .filter(({ receiver }) => refundable.includes(receiver))
-                                      .reduce((total, { assets }) => total + BigInt(assets), 0n),
-                                  ),
-                                }),
+                                ...(!unresolved &&
+                                  refundCurrencies.some((asset) => settlements?.[entityOf(asset)]) && {
+                                    amount: String(
+                                      sent
+                                        .filter(({ receiver }) => refundable.includes(receiver))
+                                        .reduce((total, { assets }) => total + BigInt(assets), 0n),
+                                    ),
+                                  }),
                                 ...(settlements && {
                                   withdraws: sent.filter(({ receiver }) =>
                                     Object.values(settlements).flat().includes(receiver),
@@ -474,7 +483,8 @@ export default function hook({
                           emit(redis, sender, "pay");
                           return;
                         }
-                        const refund = queued && sent.some(({ receiver }) => refundable.includes(receiver));
+                        const refund =
+                          queued && (unresolved || sent.some(({ receiver }) => refundable.includes(receiver)));
                         span.setAttribute("pay.refund", refund ? "automatic" : "manual");
                         function report(error: unknown) {
                           failures.push(error);

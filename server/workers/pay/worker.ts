@@ -19,7 +19,7 @@ import { Address, Hash } from "@exactly/common/validation";
 import { attempts, inWindow, name, summarize, type Job } from "./job";
 import { emit } from "../../utils/events";
 import { sendPayRoot } from "../../utils/payTrace";
-import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrencies } from "../../utils/ramps/manteca";
+import { decodeNonceKey, entityOf, findOperation, payCurrencies, refundCurrency } from "../../utils/ramps/manteca";
 import createWorker from "../worker";
 
 import type createManteca from "../../utils/ramps/manteca";
@@ -133,11 +133,24 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       if (settlement) return settlement;
       if (expireAt === undefined) {
         const lock = await manteca.getPaymentLock(code);
+        const payment = (lock ? summarize(lock) : undefined) ?? job.data.payment;
+        const sent = job.data.amount === undefined ? job.data.withdraws : undefined;
+        const listed = sent && (await manteca.getSettlements());
+        const owed = listed && refundCurrency(sent, listed, payment?.currency);
+        const owner = owed ? listed[entityOf(owed)] : undefined;
+        const amount =
+          sent &&
+          String(
+            sent
+              .filter(({ receiver }) => owner?.includes(receiver))
+              .reduce((total, { assets }) => total + BigInt(assets), 0n),
+          );
         await job.updateData({
           ...job.data,
           expireAt: lock?.expireAt ?? new Date().toISOString(),
           ...(lock && { lockedAt: lock.creationTime }),
-          ...(lock && { payment: summarize(lock) }),
+          ...(lock && { payment }),
+          ...(amount !== undefined && { amount }),
         });
         return later("pay lock valid");
       }
@@ -181,9 +194,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         )
         .map(({ args: { receiver, assets } }) => ({ receiver: v.parse(Address, receiver), assets }));
       const settlements = await manteca.getSettlements();
-      const currency = refundCurrencies.find((asset) =>
-        withdraws.some(({ receiver }) => settlements[entityOf(asset)]?.includes(receiver)),
-      );
+      const currency = refundCurrency(withdraws, settlements, job.data.payment?.currency);
       const refundable = currency ? settlements[entityOf(currency)] : undefined;
       const foreign = new Set(Object.values(settlements).flatMap((listed) => (listed === refundable ? [] : listed)));
       const amount = withdraws
