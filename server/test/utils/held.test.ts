@@ -162,6 +162,31 @@ describe("held manteca balances", () => {
     expect(convert).toHaveBeenCalledExactlyOnceWith("456", "ARS", { skipEmpty: true });
   });
 
+  it("goes on with the next asset when a restore fails", async () => {
+    await hold(redis, account, deposit);
+    await hold(redis, account, order);
+    const convert = vi
+      .spyOn(manteca, "convertBalanceToUsdc")
+      .mockRejectedValueOnce(new Error("blocked uif"))
+      .mockResolvedValueOnce();
+    const error = new Error("connection lost");
+    const multi = redis.multi.bind(redis);
+    vi.spyOn(redis, "multi").mockImplementationOnce(() => {
+      const pipeline = multi();
+      vi.spyOn(pipeline, "exec").mockRejectedValueOnce(error);
+      return pipeline;
+    });
+
+    await release(redis, manteca, account);
+
+    expect(convert).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      fingerprint: ["manteca-held-restore"],
+      contexts: { held: { account, asset: "ARS", ids: ["deposit-1"] } },
+    });
+  });
+
   it("drops an unreadable hold", async () => {
     await redis.hset(heldKey(account), "deposit-3", "{"); // cspell:ignore hset
     const convert = vi.spyOn(manteca, "convertBalanceToUsdc");
