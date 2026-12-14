@@ -62,6 +62,7 @@ import {
   extend,
   findOperation,
   networks,
+  noFunds,
   offramp,
   orderStatuses,
   payFailure,
@@ -1169,7 +1170,10 @@ async function handleDepositDetected(
       break;
     case "onramp":
       await manteca
-        .convertBalanceToUsdc(data.userNumberId, data.asset)
+        .convertBalanceToUsdc(data.userNumberId, data.asset, { skipEmpty: true })
+        .catch((error: unknown) => {
+          if (!noFunds(error)) throw error;
+        })
         .then(() => {
           onesignal
             .sendPushNotification({
