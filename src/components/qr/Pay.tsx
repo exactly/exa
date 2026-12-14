@@ -9,7 +9,7 @@ import { getTokens, XStack, YStack } from "tamagui";
 
 import { getEntryPoint } from "@aa-sdk/core";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { waitForCallsStatus } from "@wagmi/core/actions";
 import {
   BaseError,
@@ -249,8 +249,13 @@ export default function Pay() {
     refetch: refresh,
   } = useQuery({
     queryKey: ["ramp", "pay", "lock", code, submitted],
-    queryFn: () =>
-      traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, submitted, span)),
+    queryFn: async () => {
+      const result = await traced("lock", { parent: screen(code), tag: nonceTag }, (span) =>
+        lockPayment(code, submitted, span),
+      );
+      if (submitted === undefined) queryClient.setQueryData(["ramp", "pay", "destination", code], result);
+      return result;
+    },
     enabled: !!code,
     staleTime: Infinity,
     gcTime: 0,
@@ -264,8 +269,8 @@ export default function Pay() {
   });
 
   const { data: destination } = useQuery<Lock>({
-    queryKey: ["ramp", "pay", "lock", code, undefined],
-    enabled: false,
+    queryKey: ["ramp", "pay", "destination", code],
+    queryFn: skipToken,
     staleTime: Infinity,
     gcTime: 0,
   });
