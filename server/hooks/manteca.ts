@@ -61,6 +61,7 @@ import {
   networks,
   offramp,
   orderStatuses,
+  payFailure,
   sweep,
   SyntheticState,
   syntheticStatuses,
@@ -551,9 +552,14 @@ export default function hook({
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
         const { details: recipient, stages: phases, updatedAt, userExternalId, ...details } = payload.data;
         await identify(details.externalId);
+        const failure = details.status === "CANCELLED" ? payFailure(phases) : undefined;
+        if (failure) getActiveSpan()?.setAttributes({ "pay.failure": failure });
         if (
           details.status &&
-          !(await append(database, details.externalId, "status", { status: details.status })) &&
+          !(await append(database, details.externalId, "status", {
+            status: details.status,
+            ...(failure && { reason: failure }),
+          })) &&
           (await paying(c))
         ) {
           return c.json({ code: "no transaction" }, 503);
@@ -1041,7 +1047,7 @@ async function append(
   database: NodePgDatabase<typeof schema>,
   externalId: string | undefined,
   key: "refund" | "refundedAt" | "status",
-  body: { amount?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
+  body: { amount?: string; reason?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
 ) {
   const userOpHash = externalId?.toLowerCase();
   if (!userOpHash || !isHash(userOpHash)) return true;

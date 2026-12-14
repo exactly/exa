@@ -3928,6 +3928,29 @@ describe("manteca hook", () => {
       ]);
     });
 
+    it("records why manteca cancelled the payment", async () => {
+      const id = padHex("0xb7", { size: 32 });
+      await seed(id);
+
+      await post({
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: {
+          ...refundedSynthetic,
+          externalId: id,
+          status: "CANCELLED",
+          stages: {
+            ...refundedSynthetic.stages,
+            "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+          },
+        },
+      });
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: { type: "pay", bodies: appended([{ status: "CANCELLED", reason: "P4" }]) },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it.each(["CANCELLED", "EXECUTED"])("keeps a %s refund after a late pending update", async (status) => {
       const id = padHex(status === "CANCELLED" ? "0xa2" : "0xa3", { size: 32 });
       await seed(id);
