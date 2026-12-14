@@ -1130,6 +1130,9 @@
   "Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.": "Verifica un documento nacional de identidad o pasaporte que no sea de Brasil para pagar QR en Brasil.",
   "Verify your identity to pay this QR code.": "Verifica tu identidad para pagar este QR.",
   "Verify your identity": "Verifica tu identidad",
+  "Take a quick selfie so we can open an account in your name.": "Tómate una selfie rápida para que abramos una cuenta a tu nombre.",
+  "Your selfie check is almost ready. It opens in a few seconds.": "Tu verificación con selfie está casi lista. Se abre en unos segundos.",
+  "Complete your verification to add funds.": "Completa tu verificación para agregar fondos.",
   "Verifying your identity grants you access to our onchain Exa Card, enabling you to easily spend your digital assets. You must be 18 or older to get the card.": "Verificar tu identidad te da acceso a nuestra Exa Card onchain, permitiéndote gastar fácilmente tus activos digitales. Debes ser mayor de 18 años para obtener la tarjeta.",
   "Verifying...": "Verificando...",
   "Via {{method}}": "Vía {{method}}",
@@ -1159,6 +1162,8 @@
   "We’re reviewing the documents you submitted. This usually takes 2 to 3 business days.": "Estamos revisando los documentos que enviaste. Esto suele tardar de 2 a 3 días hábiles.",
   "We’re reviewing your documents. Your card will be ready once your identity is verified.": "Estamos revisando tus documentos. Tu tarjeta estará lista cuando verifiquemos tu identidad.",
   "We’re verifying your information. You’ll be able to add funds soon.": "Estamos verificando tu información. Pronto podrás agregar fondos.",
+  "We’re opening your account in your name. You’ll be able to add funds soon.": "Estamos abriendo una cuenta a tu nombre. Pronto podrás agregar fondos.",
+  "We’re opening your account in your name. Your deposit details will show here soon.": "Estamos abriendo una cuenta a tu nombre. Los datos para depositar aparecerán aquí pronto.",
   "webhook declined": "transacción rechazada",
   "Weekly spending limit": "Límite de gasto semanal",
   "Weekly": "Semanal",
@@ -1342,5 +1347,6 @@
   "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contacta a soporte para que revisemos qué pasó.",
   "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contacta a soporte para que revisemos qué pasó.",
   "Bank deposits aren’t available for your account.": "Los depósitos bancarios no están disponibles para tu cuenta.",
-  "Bank deposits aren’t available for my account.": "Los depósitos bancarios no están disponibles para mi cuenta."
+  "Bank deposits aren’t available for my account.": "Los depósitos bancarios no están disponibles para mi cuenta.",
+  "Allow pop-ups for this site, then tap again.": "Permite las ventanas emergentes para este sitio y toca de nuevo."
 }

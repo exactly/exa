@@ -106,7 +106,7 @@ export default function Ramp() {
         ? false
         : refresh,
     staleTime: 10_000,
-    meta: { dropError: blocked, events: ["ramp"] },
+    meta: { dropError: (error) => blocked(error) || opening(error), events: ["ramp"] },
   });
 
   const redirectURL = `${origin}/add-funds`;
@@ -447,11 +447,13 @@ export default function Ramp() {
               <InfoAlert
                 exiting={null}
                 title={
-                  quoteError instanceof APIError && quoteError.text === "route on hold"
-                    ? t("Bank deposits are unavailable for your account. Contact support.")
-                    : quoteError instanceof APIError && quoteError.text === "route in review"
-                      ? t("Your deposit details are under review. Try again later.")
-                      : t("Error loading account details. Please try again later.")
+                  opening(quoteError)
+                    ? t("We’re opening your account in your name. Your deposit details will show here soon.")
+                    : quoteError instanceof APIError && quoteError.text === "route on hold"
+                      ? t("Bank deposits are unavailable for your account. Contact support.")
+                      : quoteError instanceof APIError && quoteError.text === "route in review"
+                        ? t("Your deposit details are under review. Try again later.")
+                        : t("Error loading account details. Please try again later.")
                 }
               />
             )}
@@ -581,6 +583,10 @@ function depositRows(
 
 function blocked(error: unknown) {
   return error instanceof APIError && error.text === "not available";
+}
+
+function opening(error: unknown) {
+  return error instanceof APIError && error.text === "account pending";
 }
 
 const refresh = 30_000;

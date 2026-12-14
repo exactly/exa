@@ -1,7 +1,10 @@
+import { Platform } from "react-native";
+
 import type { ImperativeRouter } from "expo-router";
 
 import { setHttpStatus } from "@sentry/browser";
 
+import openBrowser from "./openBrowser";
 import queryClient, { APIError } from "./queryClient";
 import reportError from "./reportError";
 import { startRampOnboarding } from "./server";
@@ -22,7 +25,7 @@ export default async function completeOnboarding(
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
       provider === "bridge" ? { provider: "bridge", acceptedTermsId: acceptedTermsId ?? "" } : { provider: "manteca" };
-    const result = await startRampOnboarding(onboarding, trace);
+    const result = await startRampOnboarding(onboarding, trace, { signal });
     trace?.setAttribute("ramp.answer", result.code);
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
     if (signal?.aborted) {
@@ -48,7 +51,15 @@ export default async function completeOnboarding(
       });
       return;
     }
-    if (poll && result.code === "pending") return "pending";
+    if (poll && (result.code === "pending" || result.code === "liveness pending")) return "pending";
+    if (result.code === "liveness required") {
+      queryClient.setQueryData(["ramp", "liveness", provider], result.url);
+      if (Platform.OS !== "web") await openBrowser(result.url);
+    }
+    if (signal?.aborted) {
+      trace?.setStatus({ code: 2, message: "cancelled" });
+      return;
+    }
     trace?.setStatus({ code: 1 });
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
@@ -57,15 +68,16 @@ export default async function completeOnboarding(
         status: "ONBOARDING",
         currency,
         provider,
-        pending: "true",
+        pending: result.code === "liveness required" ? undefined : "true",
         network,
         direction,
         acceptedTermsId: result.code === "pending" ? acceptedTermsId : undefined,
-        poll: result.code === "pending" ? "true" : undefined,
+        poll: result.code === "pending" || result.code === "liveness pending" ? "true" : undefined,
+        liveness:
+          result.code === "liveness pending" ? "pending" : result.code === "liveness required" ? "required" : undefined,
       },
     });
   } catch (error) {
-    reportError(error);
     if (trace) {
       trace.setAttribute("ramp.answer", error instanceof APIError ? (error.text ?? String(error.code)) : "error");
       if (signal?.aborted) trace.setStatus({ code: 2, message: "cancelled" });
@@ -73,6 +85,7 @@ export default async function completeOnboarding(
       else trace.setStatus({ code: 2, message: "internal_error" });
     }
     if (signal?.aborted) return;
+    reportError(error);
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
       pathname: offramp ? "/send-funds/status" : "/add-funds/status",
