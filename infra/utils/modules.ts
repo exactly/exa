@@ -29,8 +29,8 @@ export default define({
       ],
     },
     activity: {
-      secrets: ["alchemy-webhooks-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
-      shared: ["redis-url", "sardine-api-url"],
+      secrets: ["alchemy-webhooks-key", "manteca-api-key", "onesignal-api-key", "postgres-url", "sardine-api-key"],
+      shared: ["manteca-api-url", "redis-url", "sardine-api-url"],
     },
     block: {
       secrets: [
