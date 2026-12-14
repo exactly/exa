@@ -7,7 +7,9 @@ env:
     file: ../subflows/mint.yaml
     env: { asset: USDC, to: "${output.account}", amount: "420" }
 - runScript: { file: ../dist/mint.js, env: { asset: USDC, to: "${output.account}", amount: "100", network: Anvil2 } }
+- assertTrue: '${http.post("http://localhost:3000/e2e/country?country=BR", { body: output.credential }).ok}'
 - runFlow: ../subflows/verifyIdentity.yaml
+- runFlow: ../subflows/virtual.yaml
 - runFlow: ../subflows/ach.yaml
 - tapOn: Send
 - tapOn: { text: Bank transfers, enabled: true }
