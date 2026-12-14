@@ -12,6 +12,7 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "noUncheckedIndexedAccess": true,
     "paths": {
       "expo-font/plugin/build/withFonts": ["./node_modules/expo-font/plugin/build/withFonts.d.ts"],

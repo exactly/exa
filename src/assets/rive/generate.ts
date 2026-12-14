@@ -1,0 +1,1070 @@
+import { readFileSync, writeFileSync } from "node:fs";
+
+import { argb, ease, RivFile } from "./riv.ts";
+import contours from "./svg.ts";
+
+import type { Artboard, Ease, Paint } from "./riv.ts";
+
+const TAU = Math.PI * 2;
+const C = 60;
+
+type Shape = ReturnType<Artboard["shape"]>;
+
+function scale(object: Shape, keys: readonly (readonly [number, number, Ease?])[]) {
+  return [
+    { object, property: "scaleX" as const, keys },
+    { object, property: "scaleY" as const, keys },
+  ];
+}
+
+function pop(object: Shape, start: number, end: number, curve: Ease = ease.back) {
+  return scale(object, [
+    [start, 0, curve],
+    [end, 1],
+  ]);
+}
+
+function badge(ab: Artboard, soft: Paint, parent?: Shape) {
+  const shape = ab.shape({ x: C, y: C, scale: 0 }, parent);
+  ab.rectangle(shape, 100, 100, 15);
+  ab.fill(shape, soft);
+  return shape;
+}
+
+function line(
+  ab: Artboard,
+  parent: Shape | undefined,
+  points: readonly (readonly [number, number, number?])[],
+  color: Paint,
+  thickness: number,
+  at: { rotation?: number; x?: number; y?: number } = {},
+  closed = false,
+) {
+  const shape = ab.shape({ x: at.x ?? C, y: at.y ?? C, rotation: at.rotation }, parent);
+  ab.path(shape, points, closed);
+  const { trim } = ab.stroke(shape, color, thickness, { end: 0 });
+  return { shape, trim: trim! };
+}
+
+function success() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#12A594"));
+  const soft = file.color("soft", argb("#12A594", 0.14));
+  const ab = file.artboard("Success", 120, 120);
+  const ripple = ab.shape({ x: C, y: C, opacity: 0 });
+  ab.rectangle(ripple, 100, 100, 15);
+  ab.stroke(ripple, accent, 2.5);
+  const background = badge(ab, soft);
+  const check = line(
+    ab,
+    undefined,
+    [
+      [-17, 1],
+      [-5, 13],
+      [18, -11],
+    ],
+    accent,
+    7,
+  );
+  const sparkles = Array.from({ length: 8 }, (_, index) => {
+    const angle = (index / 8) * TAU - TAU / 4;
+    const dot = ab.shape({ x: C + Math.cos(angle) * 40, y: C + Math.sin(angle) * 40, scale: 0 });
+    ab.ellipse(dot, index % 2 ? 4 : 6);
+    ab.fill(dot, accent);
+    return { dot, angle, delay: (index % 2) * 4 };
+  });
+  ab.play(
+    ab.animate("intro", 72, "oneShot", [
+      ...pop(background, 0, 24),
+      {
+        object: check.trim,
+        property: "trimEnd",
+        keys: [
+          [0, 0],
+          [12, 0, ease.out],
+          [34, 1],
+        ],
+      },
+      ...scale(ripple, [
+        [18, 1, ease.out],
+        [56, 1.14],
+      ]),
+      {
+        object: ripple,
+        property: "opacity",
+        keys: [
+          [0, 0, "hold"],
+          [18, 0.7, ease.out],
+          [56, 0],
+        ],
+      },
+      ...sparkles.flatMap(({ dot, angle, delay }) => [
+        {
+          object: dot,
+          property: "x" as const,
+          keys: [
+            [22 + delay, C + Math.cos(angle) * 40, ease.out],
+            [56 + delay, C + Math.cos(angle) * 56],
+          ] as const,
+        },
+        {
+          object: dot,
+          property: "y" as const,
+          keys: [
+            [22 + delay, C + Math.sin(angle) * 40, ease.out],
+            [56 + delay, C + Math.sin(angle) * 56],
+          ] as const,
+        },
+        ...scale(dot, [
+          [22 + delay, 0, ease.out],
+          [34 + delay, 1, ease.in],
+          [60 + delay, 0],
+        ] as const),
+      ]),
+    ]),
+  );
+  return file;
+}
+
+function failure() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#E5484D"));
+  const soft = file.color("soft", argb("#E5484D", 0.14));
+  const ab = file.artboard("Failure", 120, 120);
+  const background = badge(ab, soft);
+  const group = ab.node({ x: C, y: C });
+  const first = line(
+    ab,
+    group,
+    [
+      [-13, -13],
+      [13, 13],
+    ],
+    accent,
+    7,
+    { x: 0, y: 0 },
+  );
+  const second = line(
+    ab,
+    group,
+    [
+      [13, -13],
+      [-13, 13],
+    ],
+    accent,
+    7,
+    { x: 0, y: 0 },
+  );
+  ab.play(
+    ab.animate("intro", 66, "oneShot", [
+      ...pop(background, 0, 24),
+      {
+        object: first.trim,
+        property: "trimEnd",
+        keys: [
+          [0, 0],
+          [12, 0, ease.out],
+          [26, 1],
+        ],
+      },
+      {
+        object: second.trim,
+        property: "trimEnd",
+        keys: [
+          [0, 0],
+          [20, 0, ease.out],
+          [34, 1],
+        ],
+      },
+      {
+        object: group,
+        property: "x",
+        keys: [
+          [36, C, ease.inOut],
+          [42, C - 6, ease.inOut],
+          [48, C + 5, ease.inOut],
+          [54, C - 3, ease.inOut],
+          [60, C + 1, ease.inOut],
+          [66, C],
+        ],
+      },
+    ]),
+  );
+  return file;
+}
+
+function spinner() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#2E6BF2"));
+  const soft = file.color("soft", argb("#2E6BF2", 0.14));
+  const ab = file.artboard("Spinner", 120, 120);
+  const track = ab.shape({ x: C, y: C });
+  ab.ellipse(track, 76);
+  ab.stroke(track, soft, 9);
+  const arc = ab.shape({ x: C, y: C });
+  ab.ellipse(arc, 76);
+  const { trim } = ab.stroke(arc, accent, 9, { start: 0, end: 0.02 });
+  ab.play(
+    ab.animate("loop", 96, "loop", [
+      {
+        object: arc,
+        property: "rotation",
+        keys: [
+          [0, 0],
+          [96, TAU * 1.25],
+        ],
+      },
+      {
+        object: trim!,
+        property: "trimEnd",
+        keys: [
+          [0, 0.02, ease.inOut],
+          [48, 0.72],
+          [96, 0.77],
+        ],
+      },
+      {
+        object: trim!,
+        property: "trimStart",
+        keys: [
+          [0, 0],
+          [48, 0, ease.inOut],
+          [96, 0.75],
+        ],
+      },
+    ]),
+  );
+  return file;
+}
+
+function pending() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#2E6BF2"));
+  const soft = file.color("soft", argb("#2E6BF2", 0.14));
+  const ab = file.artboard("Pending", 120, 120);
+  const background = badge(ab, soft);
+  const face = ab.shape({ x: C, y: C, scale: 0 });
+  ab.ellipse(face, 50);
+  ab.stroke(face, accent, 6);
+  const minute = line(
+    ab,
+    undefined,
+    [
+      [0, 0],
+      [0, -15],
+    ],
+    accent,
+    6,
+  );
+  const hour = line(
+    ab,
+    undefined,
+    [
+      [0, 0],
+      [10, 0],
+    ],
+    accent,
+    6,
+  );
+  const intro = ab.animate("intro", 36, "oneShot", [
+    ...pop(background, 0, 24),
+    ...pop(face, 6, 28),
+    {
+      object: minute.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [18, 0, ease.out],
+        [32, 1],
+      ],
+    },
+    {
+      object: hour.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [22, 0, ease.out],
+        [36, 1],
+      ],
+    },
+  ]);
+  const loop = ab.animate("loop", 180, "loop", [
+    ...pop(background, 0, 0),
+    ...pop(face, 0, 0),
+    { object: minute.trim, property: "trimEnd", keys: [[0, 1]] },
+    { object: hour.trim, property: "trimEnd", keys: [[0, 1]] },
+    {
+      object: minute.shape,
+      property: "rotation",
+      keys: [
+        [0, 0],
+        [180, TAU],
+      ],
+    },
+    {
+      object: hour.shape,
+      property: "rotation",
+      keys: [
+        [0, 0],
+        [180, TAU / 12],
+      ],
+    },
+  ]);
+  ab.play(intro, loop);
+  ab.play(loop);
+  return file;
+}
+
+function arrow(ab: Artboard, parent: Shape, color: Paint, up: boolean) {
+  const sign = up ? -1 : 1;
+  const shaft = line(
+    ab,
+    parent,
+    [
+      [0, -12 * sign],
+      [0, 12 * sign],
+    ],
+    color,
+    6,
+    { x: 0, y: 0 },
+  );
+  const head = line(
+    ab,
+    parent,
+    [
+      [-10, 2 * sign],
+      [0, 12 * sign],
+      [10, 2 * sign],
+    ],
+    color,
+    6,
+    { x: 0, y: 0 },
+  );
+  return [shaft.trim, head.trim];
+}
+
+function transfer(up: boolean) {
+  const file = new RivFile();
+  const accent = file.color("accent", argb(up ? "#E5484D" : "#12A594"));
+  const soft = file.color("soft", argb(up ? "#E5484D" : "#12A594", 0.14));
+  const ab = file.artboard(up ? "Sent" : "Received", 120, 120);
+  const background = badge(ab, soft);
+  const tray = line(
+    ab,
+    undefined,
+    [
+      [-20, 8],
+      [-20, 20],
+      [20, 20],
+      [20, 8],
+    ],
+    accent,
+    6,
+    { y: C + 2 },
+  );
+  const mover = ab.node({ x: C, y: C - 8 });
+  const trims = arrow(ab, mover, accent, up);
+  const intro = ab.animate("intro", 34, "oneShot", [
+    ...pop(background, 0, 24),
+    {
+      object: tray.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [10, 0, ease.out],
+        [30, 1],
+      ],
+    },
+    ...trims.map((object, index) => ({
+      object,
+      property: "trimEnd" as const,
+      keys: [
+        [0, 0],
+        [14 + index * 6, 0, ease.out],
+        [30 + index * 4, 1],
+      ] as const,
+    })),
+  ]);
+  const from = up ? C - 8 : C - 30;
+  const to = up ? C - 34 : C - 8;
+  const loop = ab.animate("loop", 120, "loop", [
+    ...pop(background, 0, 0),
+    { object: tray.trim, property: "trimEnd", keys: [[0, 1]] },
+    ...trims.map((object) => ({ object, property: "trimEnd" as const, keys: [[0, 1]] as const })),
+    up
+      ? {
+          object: mover,
+          property: "y",
+          keys: [
+            [0, C - 8],
+            [40, C - 8, ease.in],
+            [70, to],
+            [71, C + 4, ease.out],
+            [100, C - 8],
+          ],
+        }
+      : {
+          object: mover,
+          property: "y",
+          keys: [
+            [0, C - 8],
+            [40, C - 8, ease.in],
+            [60, C + 6],
+            [61, from, ease.out],
+            [96, C - 8],
+          ],
+        },
+    {
+      object: mover,
+      property: "opacity",
+      keys: up
+        ? [
+            [0, 1],
+            [50, 1],
+            [70, 0],
+            [71, 0],
+            [100, 1],
+          ]
+        : [
+            [0, 1],
+            [44, 1],
+            [60, 0],
+            [61, 0],
+            [90, 1],
+          ],
+    },
+    {
+      object: tray.shape,
+      property: "scaleY",
+      keys: up
+        ? [[0, 1]]
+        : [
+            [0, 1],
+            [56, 1, ease.out],
+            [62, 0.82, ease.back],
+            [76, 1],
+          ],
+    },
+  ]);
+  ab.play(intro, loop);
+  ab.play(loop);
+  return file;
+}
+
+function warning() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#F5A524"));
+  const soft = file.color("soft", argb("#F5A524", 0.16));
+  const ab = file.artboard("Warning", 120, 120);
+  const background = badge(ab, soft);
+  const group = ab.node({ x: C, y: C + 2 });
+  const triangle = line(
+    ab,
+    group,
+    [
+      [0, -25, 5],
+      [27, 21, 5],
+      [-27, 21, 5],
+    ],
+    accent,
+    6,
+    { x: 0, y: 0 },
+    true,
+  );
+  const bar = line(
+    ab,
+    group,
+    [
+      [0, -9],
+      [0, 4],
+    ],
+    accent,
+    6,
+    { x: 0, y: 0 },
+  );
+  const dot = ab.shape({ x: 0, y: 13, scale: 0 }, group);
+  ab.ellipse(dot, 7);
+  ab.fill(dot, accent);
+  const intro = ab.animate("intro", 40, "oneShot", [
+    ...pop(background, 0, 24),
+    {
+      object: triangle.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [8, 0, ease.out],
+        [34, 1],
+      ],
+    },
+    {
+      object: bar.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [24, 0, ease.out],
+        [34, 1],
+      ],
+    },
+    ...pop(dot, 30, 40),
+  ]);
+  const loop = ab.animate("loop", 100, "loop", [
+    ...pop(background, 0, 0),
+    ...pop(dot, 0, 0),
+    { object: triangle.trim, property: "trimEnd", keys: [[0, 1]] },
+    { object: bar.trim, property: "trimEnd", keys: [[0, 1]] },
+    {
+      object: group,
+      property: "rotation",
+      keys: [
+        [0, 0],
+        [50, 0, ease.inOut],
+        [56, -0.12, ease.inOut],
+        [62, 0.1, ease.inOut],
+        [68, -0.06, ease.inOut],
+        [74, 0],
+      ],
+    },
+  ]);
+  ab.play(intro, loop);
+  ab.play(loop);
+  return file;
+}
+
+function freeze() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#FFFFFF"));
+  const ab = file.artboard("Freeze", 120, 120);
+  const flake = ab.node({ x: C, y: C });
+  const arms = Array.from({ length: 6 }, (_, index) => {
+    const arm = ab.shape({ x: 0, y: 0, rotation: (index / 6) * TAU }, flake);
+    ab.path(arm, [
+      [0, 0],
+      [0, -34],
+    ]);
+    const stem = ab.stroke(arm, accent, 5, { end: 0 });
+    const twig = ab.shape({ x: 0, y: 0 }, arm);
+    ab.path(twig, [
+      [-9, -30],
+      [0, -21],
+      [9, -30],
+    ]);
+    const branch = ab.stroke(twig, accent, 5, { end: 0 });
+    return [stem.trim!, branch.trim!] as const;
+  });
+  const intro = ab.animate("intro", 48, "oneShot", [
+    ...arms.flatMap(([stem, branch], index) => [
+      {
+        object: stem,
+        property: "trimEnd" as const,
+        keys: [
+          [0, 0],
+          [index * 3, 0, ease.out],
+          [index * 3 + 22, 1],
+        ] as const,
+      },
+      {
+        object: branch,
+        property: "trimEnd" as const,
+        keys: [
+          [0, 0],
+          [index * 3 + 14, 0, ease.out],
+          [index * 3 + 30, 1],
+        ] as const,
+      },
+    ]),
+    {
+      object: flake,
+      property: "rotation",
+      keys: [
+        [0, -0.6, ease.out],
+        [48, 0],
+      ],
+    },
+  ]);
+  const loop = ab.animate("loop", 720, "loop", [
+    ...arms.flatMap(([stem, branch]) => [
+      { object: stem, property: "trimEnd" as const, keys: [[0, 1]] as const },
+      { object: branch, property: "trimEnd" as const, keys: [[0, 1]] as const },
+    ]),
+    {
+      object: flake,
+      property: "rotation",
+      keys: [
+        [0, 0],
+        [720, TAU / 6],
+      ],
+    },
+  ]);
+  ab.play(intro, loop);
+  ab.play(loop);
+  return file;
+}
+
+function verify() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#2E6BF2"));
+  const soft = file.color("soft", argb("#2E6BF2", 0.14));
+  const ab = file.artboard("Verify", 120, 120);
+  const background = badge(ab, soft);
+  const card = line(
+    ab,
+    undefined,
+    [
+      [-30, -20, 6],
+      [30, -20, 6],
+      [30, 20, 6],
+      [-30, 20, 6],
+    ],
+    accent,
+    5,
+    {},
+    true,
+  );
+  const head = ab.shape({ x: C - 14, y: C - 4, scale: 0 });
+  ab.ellipse(head, 12);
+  ab.fill(head, accent);
+  const body = line(
+    ab,
+    undefined,
+    [
+      [-9, 0],
+      [9, 0],
+    ],
+    accent,
+    5,
+    { x: C - 14, y: C + 9 },
+  );
+  const rows = [-6, 4].map((y, index) =>
+    line(
+      ab,
+      undefined,
+      [
+        [0, 0],
+        [index ? 10 : 16, 0],
+      ],
+      accent,
+      5,
+      { x: C + 4, y: C + y },
+    ),
+  );
+  const scan = ab.shape({ x: C, y: C - 24, opacity: 0 });
+  ab.path(scan, [
+    [-34, 0],
+    [34, 0],
+  ]);
+  ab.stroke(scan, accent, 3);
+  const steady = [
+    ...pop(background, 0, 0),
+    ...pop(head, 0, 0),
+    { object: card.trim, property: "trimEnd" as const, keys: [[0, 1]] as const },
+    { object: body.trim, property: "trimEnd" as const, keys: [[0, 1]] as const },
+    ...rows.map(({ trim }) => ({ object: trim, property: "trimEnd" as const, keys: [[0, 1]] as const })),
+  ];
+  const intro = ab.animate("intro", 40, "oneShot", [
+    ...pop(background, 0, 24),
+    {
+      object: card.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [6, 0, ease.out],
+        [30, 1],
+      ],
+    },
+    ...pop(head, 20, 32),
+    {
+      object: body.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [24, 0, ease.out],
+        [36, 1],
+      ],
+    },
+    ...rows.map(({ trim }, index) => ({
+      object: trim,
+      property: "trimEnd" as const,
+      keys: [
+        [0, 0],
+        [26 + index * 4, 0, ease.out],
+        [38 + index * 4, 1],
+      ] as const,
+    })),
+  ]);
+  const loop = ab.animate("loop", 110, "loop", [
+    ...steady,
+    {
+      object: scan,
+      property: "y",
+      keys: [
+        [0, C - 22, ease.inOut],
+        [55, C + 22, ease.inOut],
+        [110, C - 22],
+      ],
+    },
+    {
+      object: scan,
+      property: "opacity",
+      keys: [
+        [0, 0.9],
+        [110, 0.9],
+      ],
+    },
+  ]);
+  ab.play(intro, loop);
+  ab.play(loop);
+  return file;
+}
+
+function status() {
+  const file = new RivFile();
+  const info = file.color("info", argb("#2E6BF2"));
+  const infoSoft = file.color("infoSoft", argb("#2E6BF2", 0.14));
+  const good = file.color("success", argb("#12A594"));
+  const goodSoft = file.color("successSoft", argb("#12A594", 0.14));
+  const bad = file.color("error", argb("#E5484D"));
+  const badSoft = file.color("errorSoft", argb("#E5484D", 0.14));
+  const toSuccess = file.trigger("succeed");
+  const toFailure = file.trigger("fail");
+  const toPending = file.trigger("wait");
+  const ab = file.artboard("Status", 120, 120);
+  const waiting = ab.node({});
+  const waitingBadge = badge(ab, infoSoft, waiting);
+  const arc = ab.shape({ x: C, y: C }, waiting);
+  ab.ellipse(arc, 46);
+  const { trim: arcTrim } = ab.stroke(arc, info, 6, { start: 0, end: 0.02 });
+  const done = ab.node({ opacity: 0 });
+  const doneBadge = badge(ab, goodSoft, done);
+  const check = line(
+    ab,
+    done,
+    [
+      [-17, 1],
+      [-5, 13],
+      [18, -11],
+    ],
+    good,
+    6,
+  );
+  const failed = ab.node({ opacity: 0 });
+  const failedBadge = badge(ab, badSoft, failed);
+  const cross = ab.node({ x: C, y: C }, failed);
+  const first = line(
+    ab,
+    cross,
+    [
+      [-13, -13],
+      [13, 13],
+    ],
+    bad,
+    6,
+    { x: 0, y: 0 },
+  );
+  const second = line(
+    ab,
+    cross,
+    [
+      [13, -13],
+      [-13, 13],
+    ],
+    bad,
+    6,
+    { x: 0, y: 0 },
+  );
+  const show = (visible: Shape, other: Shape, end: number) => [
+    {
+      object: visible,
+      property: "opacity" as const,
+      keys: [
+        [0, 0, ease.out],
+        [end, 1],
+      ] as const,
+    },
+    {
+      object: waiting,
+      property: "opacity" as const,
+      keys: [
+        [0, 1, ease.out],
+        [end, 0],
+      ] as const,
+    },
+    { object: other, property: "opacity" as const, keys: [[0, 0]] as const },
+  ];
+  const wait = ab.animate("wait", 96, "loop", [
+    { object: waiting, property: "opacity", keys: [[0, 1]] },
+    { object: done, property: "opacity", keys: [[0, 0]] },
+    { object: failed, property: "opacity", keys: [[0, 0]] },
+    ...pop(waitingBadge, 0, 0),
+    {
+      object: arc,
+      property: "rotation",
+      keys: [
+        [0, 0],
+        [96, TAU * 1.25],
+      ],
+    },
+    {
+      object: arcTrim!,
+      property: "trimEnd",
+      keys: [
+        [0, 0.02, ease.inOut],
+        [48, 0.72],
+        [96, 0.77],
+      ],
+    },
+    {
+      object: arcTrim!,
+      property: "trimStart",
+      keys: [
+        [0, 0],
+        [48, 0, ease.inOut],
+        [96, 0.75],
+      ],
+    },
+  ]);
+  const succeed = ab.animate("succeed", 40, "oneShot", [
+    ...show(done, failed, 10),
+    ...scale(doneBadge, [
+      [0, 0.82, ease.back],
+      [24, 1],
+    ]),
+    {
+      object: check.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [8, 0, ease.out],
+        [32, 1],
+      ],
+    },
+  ]);
+  const fail = ab.animate("fail", 60, "oneShot", [
+    ...show(failed, done, 10),
+    ...scale(failedBadge, [
+      [0, 0.82, ease.back],
+      [24, 1],
+    ]),
+    {
+      object: first.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [8, 0, ease.out],
+        [22, 1],
+      ],
+    },
+    {
+      object: second.trim,
+      property: "trimEnd",
+      keys: [
+        [0, 0],
+        [16, 0, ease.out],
+        [30, 1],
+      ],
+    },
+    {
+      object: cross,
+      property: "x",
+      keys: [
+        [30, C, ease.inOut],
+        [36, C - 6, ease.inOut],
+        [42, C + 5, ease.inOut],
+        [48, C - 3, ease.inOut],
+        [54, C + 1, ease.inOut],
+        [60, C],
+      ],
+    },
+  ]);
+  ab.play(wait);
+  ab.play(succeed);
+  ab.play(fail);
+  ab.on(toSuccess, succeed);
+  ab.on(toFailure, fail);
+  ab.on(toPending, wait);
+  return file;
+}
+
+function reveal() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#FFFFFF", 0.9));
+  const ab = file.artboard("Reveal", 343, 216);
+  const band = ab.shape({ x: -100, y: 108, rotation: 0.35 });
+  ab.rectangle(band, 90, 520);
+  ab.gradient(
+    band,
+    [-45, 0],
+    [45, 0],
+    [
+      [0, argb("#FFFFFF", 0)],
+      [0.5, argb("#FFFFFF", 0.4)],
+      [1, argb("#FFFFFF", 0)],
+    ],
+  );
+  const lock = ab.node({ x: 171.5, y: 108 });
+  const body = ab.shape({ y: 8 }, lock);
+  ab.rectangle(body, 34, 26, 6);
+  ab.fill(body, accent);
+  const shackle = line(
+    ab,
+    lock,
+    [
+      [-10, 0],
+      [-10, -10, 0],
+      [10, -10, 0],
+      [10, 0],
+    ],
+    accent,
+    5,
+    { x: 0, y: -4 },
+  );
+  ab.play(
+    ab.animate("loop", 90, "loop", [
+      {
+        object: shackle.trim,
+        property: "trimEnd",
+        keys: [[0, 1]],
+      },
+      {
+        object: band,
+        property: "x",
+        keys: [
+          [0, -100, ease.inOut],
+          [70, 450],
+          [90, 450],
+        ],
+      },
+      ...scale(lock, [
+        [0, 1, ease.inOut],
+        [45, 1.12, ease.inOut],
+        [90, 1],
+      ]),
+    ]),
+  );
+  return file;
+}
+
+function mode() {
+  const file = new RivFile();
+  const debit = file.color("debit", argb("#12A594"));
+  const credit = file.color("credit", argb("#2E6BF2"));
+  const ab = file.artboard("Mode", 160, 80);
+  const track = ab.shape({ x: 80, y: 40 });
+  ab.rectangle(track, 120, 52, 26);
+  ab.fill(track, argb("#7F7F7F", 0.18));
+  const left = ab.shape({ x: 54, y: 40 });
+  ab.ellipse(left, 40);
+  ab.fill(left, debit);
+  const right = ab.shape({ x: 54, y: 40, opacity: 0 });
+  ab.ellipse(right, 40);
+  ab.fill(right, credit);
+  const knob = (object: Shape) =>
+    ({
+      object,
+      property: "x" as const,
+      keys: [
+        [0, 54, "hold"],
+        [40, 54, ease.inOut],
+        [70, 106, "hold"],
+        [130, 106, ease.inOut],
+        [160, 54, "hold"],
+        [200, 54],
+      ],
+    }) as const;
+  ab.play(
+    ab.animate("loop", 200, "loop", [
+      knob(left),
+      knob(right),
+      {
+        object: right,
+        property: "opacity",
+        keys: [
+          [0, 0, "hold"],
+          [40, 0, ease.inOut],
+          [70, 1, "hold"],
+          [130, 1, ease.inOut],
+          [160, 0, "hold"],
+          [200, 0],
+        ],
+      },
+    ]),
+  );
+  return file;
+}
+
+function source(path: string) {
+  return readFileSync(new URL(path, import.meta.url).pathname, "utf8");
+}
+
+function icons() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#ECEEED"));
+  const soft = file.color("soft", argb("#ECEEED", 0.14));
+  const categories = [...source("../../components/activity/CategoryIcon.tsx").matchAll(/generated\/icons\/(\w+)"/g)];
+  for (const name of new Set(["CircleX", "ClockAlert", "Import", "QrCode", ...categories.map(([, icon]) => icon!)])) {
+    const ab = file.artboard(name, 120, 120);
+    const background = badge(ab, soft);
+    const trims = glyph(ab, name, accent, { x: C - 30, y: C - 30, scale: 2.5, thickness: 5 });
+    ab.play(
+      ab.animate("draw", 30 + trims.length * 4, "oneShot", [...pop(background, 0, 24), ...draw(trims, 6, 24, 4)]),
+    );
+  }
+  return file;
+}
+
+function glyph(
+  ab: Artboard,
+  name: string,
+  color: Paint,
+  at: { scale: number; thickness: number; x: number; y: number },
+  parent?: Shape,
+) {
+  const markup = source(`../../generated/icons/${name}.tsx`);
+  return contours(markup.slice(markup.indexOf(">", markup.indexOf("<Svg")) + 1, markup.indexOf("</Svg>"))).map(
+    (element) => {
+      const shape = ab.shape({ x: at.x, y: at.y }, parent);
+      for (const { closed, vertices } of element)
+        ab.curve(
+          shape,
+          vertices.map(({ x, y, in: from, out: to }) => ({
+            x: x * at.scale,
+            y: y * at.scale,
+            in: from && [from[0] * at.scale, from[1] * at.scale],
+            out: to && [to[0] * at.scale, to[1] * at.scale],
+          })),
+          closed,
+        );
+      return ab.stroke(shape, color, at.thickness, { end: 0 }).trim!;
+    },
+  );
+}
+
+function draw(trims: Shape[], start: number, length: number, step: number) {
+  return trims.map((object, index) => ({
+    object,
+    property: "trimEnd" as const,
+    keys: [
+      [0, 0],
+      [start + index * step, 0, ease.out],
+      [start + length + index * step, 1],
+    ] as const,
+  }));
+}
+
+const animations = {
+  status,
+  success,
+  failure,
+  spinner,
+  pending,
+  received: () => transfer(false),
+  sent: () => transfer(true),
+  warning,
+  freeze,
+  verify,
+  reveal,
+  mode,
+  icons,
+};
+
+for (const [name, build] of Object.entries(animations))
+  writeFileSync(new URL(`${name}.riv`, import.meta.url).pathname, build().export());
