@@ -8,16 +8,15 @@ import { QrCode } from "../../generated/icons/QrCode";
 import type payState from "./payState";
 
 export default function PayIcon({ state, size }: { size: number; state: ReturnType<typeof payState> }) {
-  switch (state) {
-    case "refunded":
-      return <Import size={size} color="uiSuccessSecondary" />;
-    case "failed":
-    case "refundFailed":
-      return <CircleX size={size} color="uiErrorSecondary" />;
-    case "processing":
-    case "refunding":
-      return <ClockAlert size={size} color="interactiveOnBaseWarningSoft" />;
-    case "completed":
-      return <QrCode size={size} color="uiNeutralPrimary" />;
-  }
+  const { icon: Icon, color } = payIcons[state];
+  return <Icon size={size} color={color} />;
 }
+
+export const payIcons = {
+  completed: { icon: QrCode, name: "QrCode", color: "uiNeutralPrimary" },
+  failed: { icon: CircleX, name: "CircleX", color: "uiErrorSecondary" },
+  processing: { icon: ClockAlert, name: "ClockAlert", color: "interactiveOnBaseWarningSoft" },
+  refundFailed: { icon: CircleX, name: "CircleX", color: "uiErrorSecondary" },
+  refunded: { icon: Import, name: "Import", color: "uiSuccessSecondary" },
+  refunding: { icon: ClockAlert, name: "ClockAlert", color: "interactiveOnBaseWarningSoft" },
+} as const;

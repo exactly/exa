@@ -1,20 +1,24 @@
 import React from "react";
+import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
+import type { TamaguiElement } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { X } from "../../generated/icons/X";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Text from "../shared/Text";
+import useCascade from "../shared/useCascade";
 import View from "../shared/View";
 
 import type { Token } from "@lifi/sdk";
@@ -27,15 +31,18 @@ export default function Failure({
   toAmount,
   toToken,
   onClose,
+  target,
 }: {
   fromAmount: bigint;
   fromToken: Token;
   fromUsdAmount: number;
   onClose: () => void;
+  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
 }) {
+  const cascade = useCascade();
   const theme = useTheme();
   const {
     t,
@@ -65,19 +72,28 @@ export default function Failure({
                 onClose();
               }}
             />
-            <XStack justifyContent="center" alignItems="center">
-              <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
-                <X size={48} color="uiErrorSecondary" strokeWidth={2} />
-              </Square>
+            <XStack {...cascade(0)} justifyContent="center" alignItems="center">
+              <Animation
+                ref={target}
+                name="failure"
+                width="s11"
+                height="s11"
+                margin={-8}
+                fallback={
+                  <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
+                    <X size={48} color="uiErrorSecondary" strokeWidth={2} />
+                  </Square>
+                }
+              />
             </XStack>
             <YStack gap="s4_5" justifyContent="center" alignItems="center">
-              <Text secondary body>
+              <Text {...cascade(1)} secondary body>
                 {t("Failed")}
               </Text>
-              <Text title primary color="uiNeutralPrimary">
+              <Text {...cascade(2)} title primary color="uiNeutralPrimary">
                 {`$${fromUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(3)} gap="s2" alignItems="center">
                 <Text emphasized secondary subHeadline>
                   {formatTokenAmount(fromAmount, fromToken.decimals, language)}
                 </Text>
@@ -92,11 +108,13 @@ export default function Failure({
                   height={16}
                 />
               </XStack>
-              <ArrowDown size={24} color="uiNeutralPrimary" />
-              <Text title primary color="uiNeutralPrimary">
+              <View {...cascade(4)}>
+                <ArrowDown size={24} color="uiNeutralPrimary" />
+              </View>
+              <Text {...cascade(5)} title primary color="uiNeutralPrimary">
                 {`$${toUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(6)} gap="s2" alignItems="center">
                 <Text emphasized secondary subHeadline>
                   {formatTokenAmount(toAmount, toToken.decimals, language)}
                 </Text>
