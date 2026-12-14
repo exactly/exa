@@ -155,7 +155,7 @@ appId: ${APP_ID ?? "app.exactly"}
           env: { account: "${output.account}", destination: "${destination}", to: "${to}", amount: "${amount}" }
       - assertVisible: Funds delivered on ${destination}
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow:
     when: { true: "${!!destination && to === output.account && output.dismissed !== asset + ' on ' + destination}" }
     commands:

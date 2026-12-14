@@ -20,7 +20,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - repeat: { times: 2, commands: [{ runFlow: sign.yaml }] }
 - extendedWaitUntil: { visible: Add funds request sent, timeout: 120000 }
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - runFlow: { file: tapAria.yaml, env: { aria: Pending operations } }
 - runFlow:
     when: { true: "${maestro.platform != 'web'}" }
@@ -67,4 +67,4 @@ appId: ${APP_ID ?? "app.exactly"}
       atLeast: "10"
 - assertTrue: ${output.transferred === 10}
 - runFlow: { file: tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }

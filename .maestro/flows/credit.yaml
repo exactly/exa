@@ -10,7 +10,7 @@ env:
     file: ../subflows/mint.yaml
     env: { asset: ETH, to: "${output.account}", amount: "0.1" }
 - runFlow: ../subflows/verifyIdentity.yaml
-- tapOn: Card
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Card } }
 - tapOn: Card details
 - assertVisible: Activate your new Exa Card
 - waitForAnimationToEnd
@@ -18,7 +18,7 @@ env:
 - tapOn: Accept and enable card
 - assertVisible: Manually add your card to Apple Pay & Google Pay to make contactless payments.
 - tapOn: Close
-- tapOn: Home
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Later in 1, center: true } }
 - tapOn: Later in 1
 - tapOn: { text: Close, below: How installment repayment works }

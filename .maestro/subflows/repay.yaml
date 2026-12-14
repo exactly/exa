@@ -65,7 +65,7 @@ appId: ${APP_ID ?? "app.exactly"}
       - runFlow:
           file: ../subflows/tapWhileAria.yaml
           env: { aria: Pending operations, tap: Home }
-- tapOn: Payments
+- runFlow: { file: tapAria.yaml, env: { aria: Payments } }
 - runFlow:
     when: { true: "${!amount}" }
     commands: [{ assertNotVisible: "${output.maturity}" }]
