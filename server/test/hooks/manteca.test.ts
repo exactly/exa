@@ -3546,6 +3546,35 @@ describe("manteca hook", () => {
       expect(manteca.convertBalanceToUsdc).toHaveBeenCalledWith("456", "ARS", { skipEmpty: true });
     });
 
+    it("keeps a cancelled recovery order's retry a recovery", async () => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue(true);
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          externalId: "recover-1",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "CANCELLED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      expect(manteca.convertBalanceToUsdc).toHaveBeenCalledExactlyOnceWith("456", "ARS", {
+        skipEmpty: true,
+        externalId: expect.stringMatching(/^recover-[\da-f-]{36}$/) as unknown,
+      });
+    });
+
     it("handles completed order and withdraws balance", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
       vi.spyOn(segment, "track").mockReturnValue();
@@ -5077,6 +5106,20 @@ describe("manteca hook", () => {
       await expect(deliver(payload)).resolves.toStrictEqual({ code: "ok" });
 
       await vi.waitFor(() => expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("user123", null));
+    });
+
+    it("reports a failed conversion and still answers when the crypto platform becomes active", async () => {
+      vi.spyOn(segment, "track").mockReturnValue();
+      vi.spyOn(manteca, "convertFiat").mockRejectedValue(new Error("convert"));
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      await vi.waitFor(() =>
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("convert"), { level: "error" }),
+      );
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {
