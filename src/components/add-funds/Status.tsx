@@ -23,6 +23,7 @@ import completeOnboarding from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import { newMessage } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
+import { endRampFlow } from "../../utils/rampFlow";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, origin, type RampProviders } from "../../utils/server";
 import IconButton from "../shared/IconButton";
@@ -136,6 +137,24 @@ export default function Status() {
       (item) => (typeof item === "string" ? item : item.currency) === currency,
     );
 
+  const outcome = inReview
+    ? "review"
+    : blocking?.kyc
+      ? undefined
+      : (isOnboarding || isPending) && providerStatus === "ACTIVE"
+        ? "active"
+        : status === "error"
+          ? "error"
+          : needsSupport
+            ? "support"
+            : undefined;
+  useEffect(() => {
+    if (!outcome) return;
+    endRampFlow(ramp, typedProvider, outcome === "active" || outcome === "review" ? "done" : "failed", {
+      "ramp.result": outcome,
+    });
+  }, [outcome, ramp, typedProvider]);
+
   useEffect(() => {
     if ((isOnboarding || isPending) && providerStatus === "ACTIVE" && currency) {
       if (offramp) {
@@ -177,6 +196,7 @@ export default function Status() {
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
 
   function handleClose() {
+    endRampFlow(ramp, typedProvider, "cancelled");
     router.dismissTo("/(main)/(home)");
   }
 

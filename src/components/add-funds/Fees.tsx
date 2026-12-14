@@ -14,6 +14,7 @@ import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
 import { bridgeMethods, isValidCurrency, fees as rampFees, type Currency } from "../../utils/currencies";
 import openBrowser from "../../utils/openBrowser";
+import { endRampFlow } from "../../utils/rampFlow";
 import reportError from "../../utils/reportError";
 import useRampOnboarding from "../../utils/useRampOnboarding";
 import IconButton from "../shared/IconButton";
@@ -61,7 +62,14 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onPress={() => setTOSLink(undefined)} />
+          <IconButton
+            icon={ArrowLeft}
+            aria-label={t("Back")}
+            onPress={() => {
+              endRampFlow(direction, "bridge", "cancelled", { "flow.reason": "left" });
+              setTOSLink(undefined);
+            }}
+          />
         </View>
         <RampWebView
           uri={tosLink}
@@ -88,6 +96,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
               icon={ArrowLeft}
               aria-label={t("Back")}
               onPress={() => {
+                endRampFlow(direction, isBridge ? "bridge" : "manteca", "cancelled", { "flow.reason": "left" });
                 if (router.canGoBack()) {
                   router.back();
                 } else {

@@ -14,8 +14,10 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import completeOnboarding from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
+import { flowStep } from "../../utils/flow";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
+import { endRampFlow, rampFlow } from "../../utils/rampFlow";
 import reportError from "../../utils/reportError";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -56,6 +58,7 @@ export default function KYC() {
     async mutationFn() {
       if (typeof currency !== "string") return;
 
+      const ramp = isBridge ? "bridge" : "manteca";
       function fail() {
         queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
         router.replace({
@@ -69,7 +72,7 @@ export default function KYC() {
         return completeOnboarding(
           router,
           currency,
-          isBridge ? "bridge" : "manteca",
+          ramp,
           typeof acceptedTermsId === "string" ? acceptedTermsId : undefined,
           typeof network === "string" ? network : undefined,
           directionKey,
@@ -84,12 +87,14 @@ export default function KYC() {
         if (typeof resumed !== "object") return;
         ({ code: reason, ...tokens } = resumed);
       }
-      const result = await (reason === "invalid address" ? startAddressKYC : startMantecaKYC)(tokens).catch(
-        (error: unknown) => {
+      const flow = rampFlow(directionKey, ramp);
+      const result = await flowStep(flow, "kyc.persona", () =>
+        (reason === "invalid address" ? startAddressKYC : startMantecaKYC)(tokens).catch((error: unknown) => {
           if (error instanceof APIError && error.text === "already approved") return { status: "complete" as const };
           throw error;
-        },
+        }),
       );
+      flow?.root.setAttribute("kyc.status", result.status);
       if (result.status === "cancel") return;
       if (result.status !== "complete") {
         fail();
@@ -116,6 +121,7 @@ export default function KYC() {
               aria-label={t("Back")}
               onPress={() => {
                 queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
+                endRampFlow(directionKey, isBridge ? "bridge" : "manteca", "cancelled", { "flow.reason": "left" });
                 if (router.canGoBack()) {
                   router.back();
                 } else {

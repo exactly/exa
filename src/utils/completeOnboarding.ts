@@ -1,6 +1,8 @@
 import type { Router } from "expo-router";
 
+import { flowStep } from "./flow";
 import queryClient from "./queryClient";
+import { rampFlow } from "./rampFlow";
 import reportError from "./reportError";
 import { startRampOnboarding } from "./server";
 
@@ -18,7 +20,9 @@ export default async function completeOnboarding(
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
       provider === "bridge" ? { provider: "bridge", acceptedTermsId: acceptedTermsId ?? "" } : { provider: "manteca" };
-    const result = await startRampOnboarding(onboarding);
+    const flow = rampFlow(direction, provider);
+    const result = await flowStep(flow, "ramp.onboarding", () => startRampOnboarding(onboarding));
+    flow?.root.setAttribute("ramp.code", result.code);
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
     if (signal?.aborted) return;
     if ("inquiryId" in result) {

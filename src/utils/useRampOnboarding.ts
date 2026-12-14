@@ -8,7 +8,9 @@ import { toast } from "@tamagui/toast";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import completeOnboarding from "./completeOnboarding";
+import { flowStep } from "./flow";
 import { APIError } from "./queryClient";
+import { endRampFlow, rampFlow, startRampFlow } from "./rampFlow";
 import reportError from "./reportError";
 import { getKYCStatus, getRampProviders, origin } from "./server";
 
@@ -52,10 +54,12 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
     mutationKey: ["ramp", "onboarding", "manteca"],
     async mutationFn() {
       if (typeof currency !== "string" || !currency) return;
-      const status = await getKYCStatus("manteca").catch((error: unknown) => {
-        if (error instanceof APIError) return { code: error.text };
-        throw error;
-      });
+      const status = await flowStep(rampFlow(direction, "manteca"), "kyc.status", () =>
+        getKYCStatus("manteca").catch((error: unknown) => {
+          if (error instanceof APIError) return { code: error.text };
+          throw error;
+        }),
+      );
       const kycCode = "code" in status ? status.code : "not started";
 
       if (kycCode === "not started") {
@@ -87,22 +91,26 @@ export default function useRampOnboarding(direction: "offramp" | "onramp" = "onr
         signedAgreementId = new URL(url).searchParams.get("signed_agreement_id") ?? undefined;
       } catch {} // eslint-disable-line no-empty
       if (!signedAgreementId) {
+        endRampFlow(direction, "bridge", "failed", { "flow.reason": "terms" });
         toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
         return;
       }
       handleBridgeOnboarding(signedAgreementId).catch(reportError);
     },
-    [handleBridgeOnboarding, t],
+    [direction, handleBridgeOnboarding, t],
   );
 
   const handleContinue = useCallback(async () => {
     if (isBridge) {
       if (!providerTOSLink) return;
+      startRampFlow(direction, "bridge");
       setTOSLink(providerTOSLink);
       return;
     }
-    if (isManteca) await handleMantecaOnboarding();
-  }, [handleMantecaOnboarding, isBridge, isManteca, providerTOSLink]);
+    if (!isManteca) return;
+    startRampFlow(direction, "manteca");
+    await handleMantecaOnboarding();
+  }, [direction, handleMantecaOnboarding, isBridge, isManteca, providerTOSLink]);
 
   return { handleContinue, handleTOSRedirect, isPending, providerTOSLink, redirectURL, setTOSLink, tosLink };
 }
