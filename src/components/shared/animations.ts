@@ -19,6 +19,7 @@ import sent from "../../assets/rive/sent.riv";
 import spinner from "../../assets/rive/spinner.riv";
 import status from "../../assets/rive/status.riv";
 import success from "../../assets/rive/success.riv";
+import tabs from "../../assets/rive/tabs.riv";
 import verify from "../../assets/rive/verify.riv";
 import warning from "../../assets/rive/warning.riv";
 
@@ -49,6 +50,7 @@ const animations = {
     errorSoft: "interactiveBaseErrorSoftDefault",
   }),
   success: entry(success, { accent: "uiSuccessSecondary", soft: "interactiveBaseSuccessSoftDefault" }),
+  tabs: entry(tabs, { accent: "uiNeutralPrimary" }),
   verify: entry(verify, { accent: "uiBrandSecondary", soft: "interactiveBaseBrandSoftDefault" }),
   warning: entry(warning, { accent: "interactiveOnBaseWarningSoft", soft: "interactiveBaseWarningSoftDefault" }),
 };
