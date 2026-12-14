@@ -1257,19 +1257,26 @@ const Principals = new Map(
 );
 export function payDocument(
   documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
-  ...countries: string[]
+  countries: readonly string[] | string,
+  live: readonly string[] = [],
 ) {
-  const accepted = documents
-    .map(({ value }) => value)
-    .filter((value) =>
-      value.id_issuing_country.value === "AR"
-        ? payClass(value) === "id" || payClass(value) === "tin" || !countries.includes("AR")
-        : value.id_issuing_country.value !== "BR" || !countries.includes("BR"),
-    );
-  const document = ["id", "pp", "cpf", "tin"]
+  const fits = (value: InferOutput<typeof IdentityDocument>, group: readonly string[]) =>
+    value.id_issuing_country.value === "AR"
+      ? payClass(value) === "id" || payClass(value) === "tin" || !group.includes("AR")
+      : value.id_issuing_country.value !== "BR" || !group.includes("BR");
+  const required = typeof countries === "string" ? [countries] : countries;
+  const accepted = documents.map(({ value }) => value).filter((value) => fits(value, required));
+  const document = ["id", "cpf", ...(required.includes("AR") ? ["tin", "pp"] : ["pp", "tin"])]
     .map((idClass) => {
       const ofClass = accepted.filter((value) => payClass(value) === idClass);
-      return ofClass.findLast(({ id_issuing_country: { value } }) => countries.includes(value)) ?? ofClass.at(-1);
+      const shared = ofClass.filter((value) => fits(value, live));
+      return (
+        shared.findLast(({ id_issuing_country: { value } }) => required.includes(value)) ??
+        shared.findLast(({ id_issuing_country: { value } }) => live.includes(value)) ??
+        shared.at(-1) ??
+        ofClass.findLast(({ id_issuing_country: { value } }) => required.includes(value)) ??
+        ofClass.at(-1)
+      );
     })
     .find((found) => found !== undefined);
   return document && { legalId: document.id_number.value, legalIdNationality: document.id_issuing_country.value };
@@ -1344,18 +1351,20 @@ export async function withLicenses(
   documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
   ...groups: (readonly string[])[]
 ) {
-  const licenses = documents.filter(
-    ({ value }) => value.id_class.value === "dl" && value.id_issuing_country.value === "BR",
-  );
-  const probes = licenses.map(({ value }) => ({ value: { ...value, id_class: { value: "id" } } }));
+  if (!licenseWins(documents, ...groups)) return documents;
+  return [...documents, ...(await licenseDocuments(persona, documents))];
+}
+
+export function licenseWins(
+  documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
+  ...groups: (readonly string[])[]
+) {
+  if (documents.some(({ value }) => value.id_class.value === "cpf")) return false;
+  const probes = documents
+    .filter(({ value }) => value.id_class.value === "dl" && value.id_issuing_country.value === "BR")
+    .map(({ value }) => ({ value: { ...value, id_class: { value: "cpf" }, id_number: { value: "11144477735" } } }));
   const verified = documents.filter(({ value }) => value.id_class.value !== "tin");
-  if (
-    documents.some(({ value }) => value.id_class.value === "cpf") ||
-    !groups.some((countries) => !payDocument(verified, ...countries) && payDocument(probes, ...countries))
-  ) {
-    return documents;
-  }
-  return [...documents, ...(await licenseDocuments(persona, licenses))];
+  return groups.some((countries) => payDocument([...verified, ...probes], countries)?.legalId === "11144477735");
 }
 
 export async function licenseDocuments(

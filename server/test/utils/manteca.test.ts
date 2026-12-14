@@ -3977,9 +3977,19 @@ describe("manteca utils", () => {
       ["a foreign passport for argentina and brazil", [document("pp", "PT")], ["AR", "BR"], ["pp-PT", "PT"]],
       ["no brazilian id for brazil", [document("id", "BR"), document("pp", "PT")], ["VE", "BR"], ["pp-PT", "PT"]],
     ] as const)("picks across countries %s", (_, documents, countries, expected) => {
-      expect(payDocument(documents, ...countries)).toStrictEqual(
+      expect(payDocument(documents, countries)).toStrictEqual(
         expected && { legalId: expected[0], legalIdNationality: expected[1] },
       );
+    });
+
+    it.each([
+      ["a national id before a passport", [document("id", "BR"), document("pp", "US")], "AR", "BR"],
+      ["an id that fits every live country", [document("id", "AR"), document("id", "PT")], "BR", "AR"],
+      ["an id issued in a live country", [document("id", "AR"), document("id", "UY")], "VE", "AR"],
+      ["the device country's id before a newer live one", [document("id", "AR"), document("id", "PE")], "AR", "AR"],
+      ["the class order over every live country", [document("id", "BR"), document("pp", "PT")], "AR", "BR"],
+    ] as const)("prefers %s", (_, documents, country, issuer) => {
+      expect(payDocument(documents, country, ["AR", "BR", "PE"])?.legalIdNationality).toBe(issuer);
     });
   });
 
@@ -4024,6 +4034,14 @@ describe("manteca utils", () => {
       );
 
       expect(payDocument(documents, "BR")).toStrictEqual({ legalId: "pp-AR", legalIdNationality: "AR" });
+    });
+
+    it("picks a tax id before a passport in argentina", () => {
+      const documents = payerDocuments(
+        withDocuments([document("pp", "US"), document("dl", "AR", "12345678")], "20-12345678-6"),
+      );
+
+      expect(payDocument(documents, "AR")).toStrictEqual({ legalId: "20123456786", legalIdNationality: "AR" });
     });
 
     it("picks an id before a tax id in argentina", () => {
@@ -4078,11 +4096,12 @@ describe("manteca utils", () => {
     it.each([
       ["the cpf of a brazilian license in argentina", [document("dl", "BR", "r1")], "AR", ["52998224725", "BR"]],
       [
-        "a passport before a brazilian license",
-        [document("dl", "BR", "r1"), document("pp", "BR")],
+        "the cpf of a brazilian license before a passport",
+        [document("dl", "BR", "r1"), document("pp", "US")],
         "AR",
-        ["pp-BR", "BR"],
+        ["52998224725", "BR"],
       ],
+      ["a passport in brazil", [document("dl", "BR", "r1"), document("pp", "US")], "BR", ["pp-US", "US"]],
       ["an id before a brazilian license", [document("id", "UY"), document("dl", "BR", "r1")], "AR", ["id-UY", "UY"]],
       ["no brazilian license in brazil", [document("dl", "BR", "r1")], "BR", undefined],
       ["no brazilian license with a wrong check digit", [document("dl", "BR", "r2")], "AR", undefined],
@@ -4102,7 +4121,8 @@ describe("manteca utils", () => {
     });
 
     it.each([
-      ["a document pays", [document("pp", "PT"), document("dl", "BR", "r1")], [["AR"]]],
+      ["an id pays", [document("id", "PT"), document("dl", "BR", "r1")], [["AR"]]],
+      ["a passport pays in brazil", [document("pp", "PT"), document("dl", "BR", "r1")], [["BR"]]],
       ["only brazil is asked", [document("dl", "BR", "r1")], [["BR"]]],
       ["no brazilian license", [document("dl", "US", "r1")], [["AR"]]],
       ["the cpf is already read", [document("cpf", "BR", "52998224725"), document("dl", "BR", "r1")], [["AR"]]],
