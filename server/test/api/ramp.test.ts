@@ -5028,14 +5028,14 @@ describe("ramp api", () => {
       describe("with a pay record", () => {
         afterEach(() => database.delete(transactions).where(eq(transactions.id, userOpHash)));
 
-        it("returns a completed payment without manteca calls", async () => {
+        it("returns a completed payment without receipt or manteca calls", async () => {
           await save(
             [{ synthetic: "synthetic" }, { status: "ACTIVE" }, { status: "COMPLETED" }],
             new Date(),
             "ramp-test",
             userOpHash,
           );
-          const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+          const request = vi.spyOn(publicClient, "request").mockRejectedValue(new Error("unexpected rpc"));
           const calls = (Object.keys(manteca) as (keyof typeof manteca)[]).map((key) => vi.spyOn(manteca, key));
 
           const response = await appClient.pay[":userOpHash"].$get(
@@ -5045,10 +5045,7 @@ describe("ramp api", () => {
 
           expect(response.status).toBe(200);
           await expect(response.json()).resolves.toStrictEqual({ id: "synthetic", status: "COMPLETED" });
-          expect(request).toHaveBeenCalledExactlyOnceWith(
-            { method: "eth_getUserOperationReceipt", params: [userOpHash] },
-            { dedupe: true },
-          );
+          expect(request).not.toHaveBeenCalled();
           for (const spy of calls) expect(spy).not.toHaveBeenCalled();
           expect(captureException).not.toHaveBeenCalled();
         });

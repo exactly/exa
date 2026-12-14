@@ -1382,6 +1382,14 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
+        const recorded = await database.query.transactions.findFirst({
+          where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, credentialId)),
+          columns: { payload: true },
+        });
+        const completed = safeParse(PayCompleted, recorded?.payload);
+        if (completed.success && completed.output) {
+          return c.json({ id: completed.output, status: "COMPLETED" } satisfies InferOutput<typeof Payment>, 200);
+        }
         const operation = await findOperation(userOpHash);
         if (!operation || !isAddressEqual(operation.sender, account)) {
           return c.json({ code: "payment not found" }, 404);
@@ -1389,14 +1397,6 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         const code = decodeNonceKey(BigInt(operation.nonce)); // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
         if (!code) return c.json({ code: "payment not found" }, 404);
         if (!operation.success) return c.json({ status: "FAILED" } satisfies InferOutput<typeof Payment>, 200);
-        const recorded = await database.query.transactions.findFirst({
-          where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, credentialId)),
-          columns: { payload: true },
-        });
-        const completed = recorded && safeParse(PayCompleted, recorded.payload);
-        if (completed?.success && completed.output) {
-          return c.json({ id: completed.output, status: "COMPLETED" } satisfies InferOutput<typeof Payment>, 200);
-        }
         const executed = await manteca.getSynthetic(userOpHash);
         const rejected = is(PayRejected, recorded?.payload);
         const lock = executed || rejected ? undefined : await manteca.getPaymentLock(code);
