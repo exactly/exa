@@ -62,11 +62,11 @@ async function start(dump = false) {
       chainId: id,
       ...(state && { loadState: snapshot(index) }),
       ...(dump && { dumpState: snapshot(index), preserveHistoricalStates: true }),
-      port: Number(new URL(rpcUrls.default.http[0]).port) + (env.NODE_ENV === "e2e" ? 1 : 0),
+      port: Number(new URL(rpcUrls.default.http[0]).port) + (dump ? 0 : 1),
     }),
   );
   await Promise.all(instances.map((instance) => instance.start()));
-  const rpcs = env.NODE_ENV === "e2e" ? chains.map((chain) => alchemy(chain)) : [];
+  const rpcs = dump ? [] : await Promise.all(chains.map((chain) => alchemy(chain)));
   const docker = env.NODE_ENV === "e2e" && !env.CI && (await $`docker info`.then(() => true).catch(() => false));
   if (docker) {
     await $({ cwd: "test" })`docker compose down`;
@@ -135,7 +135,6 @@ async function start(dump = false) {
   }
 
   const bob = privateKeyToAddress(padHex("0xb0b"));
-  let started: Promise<unknown> | undefined;
   if (state) {
     await Promise.all(
       chains.map(async (chain) => {
@@ -195,19 +194,20 @@ async function start(dump = false) {
     await forge("test/mocks/Mocks.s.sol");
 
     await forge("test/mocks/Account.s.sol");
-    const [plugin, , paymaster] = parse(
-      object({
-        transactions: tuple([
-          object({ contractName: literal("WebauthnOwnerPlugin"), contractAddress: Address }),
-          object({ contractName: literal("UpgradeableModularAccount") }),
-          object({ contractName: literal("VerifyingPaymaster"), contractAddress: Address }),
-        ]),
-      }),
-      JSON.parse(await readFile("node_modules/@exactly/plugin/broadcast/Account.s.sol/31337/run-latest.json", "utf8")),
-    ).transactions;
-    shell.env.BROADCAST_WEBAUTHNOWNERPLUGIN_ADDRESS = plugin.contractAddress;
-    started = Promise.all(rpcs.map((rpc) => rpc.start(paymaster.contractAddress)));
-
+  }
+  const [plugin, , paymaster] = parse(
+    object({
+      transactions: tuple([
+        object({ contractName: literal("WebauthnOwnerPlugin"), contractAddress: Address }),
+        object({ contractName: literal("UpgradeableModularAccount") }),
+        object({ contractName: literal("VerifyingPaymaster"), contractAddress: Address }),
+      ]),
+    }),
+    JSON.parse(await readFile("node_modules/@exactly/plugin/broadcast/Account.s.sol/31337/run-latest.json", "utf8")),
+  ).transactions;
+  shell.env.BROADCAST_WEBAUTHNOWNERPLUGIN_ADDRESS = plugin.contractAddress;
+  const started = Promise.all(rpcs.map((rpc) => rpc.start(paymaster.contractAddress)));
+  if (!state) {
     await forge("test/mocks/ExaBusinessTenant.s.sol");
     await forge("script/IssuerChecker.s.sol");
     await forge("script/ProposalManager.s.sol");
@@ -515,7 +515,7 @@ const Protocol = object({
   ]),
 });
 
-function alchemy(chain: (typeof chains)[number]) {
+async function alchemy(chain: (typeof chains)[number]) {
   const port = Number(new URL(chain.rpcUrls.default.http[0]).port);
   const bundler = Instance.alto({
     entrypoints: [entryPoint06Address],
@@ -523,6 +523,7 @@ function alchemy(chain: (typeof chains)[number]) {
     utilityPrivateKey: padHex("0x4337"),
     rpcUrl: `http://localhost:${port + 1}`,
     safeMode: true,
+    maxBlockRange: 10_000,
     port: port + 2,
   });
   const agent = new Agent({ keepAlive: true });
@@ -660,8 +661,14 @@ function alchemy(chain: (typeof chains)[number]) {
               : body,
           );
       })
-      .catch((error: unknown) => outgoing.writeHead(500).end(String(error)));
-  }).listen(port);
+      .catch((error: unknown) => {
+        if (!outgoing.headersSent) outgoing.writeHead(500);
+        outgoing.end(String(error));
+      });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject).listen(port, env.NODE_ENV === "e2e" ? undefined : "127.0.0.1", resolve);
+  });
   return {
     async start(address: Hex) {
       paymaster = address;
