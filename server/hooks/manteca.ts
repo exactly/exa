@@ -53,12 +53,10 @@ import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
-import { forget, hold as holdBalance, release } from "../utils/ramps/held";
 import {
   Amount,
   classify,
   CompanyUser,
-  ConversionRefused,
   currenciesByExchange,
   exchanges,
   extend,
@@ -962,7 +960,7 @@ export default function hook({
 
       switch (payload.event) {
         case "DEPOSIT_DETECTED":
-          await handleDepositDetected(payload.data, account, manteca, onesignal, redis);
+          await handleDepositDetected(payload.data, account, manteca, onesignal);
           return c.json({ code: "ok" }, 200);
         case "ORDER_STATUS_UPDATE":
           if (payload.data.side === "SELL" || payload.data.externalId?.startsWith(offramp)) {
@@ -972,18 +970,8 @@ export default function hook({
             captureException(new Error("order cancelled"), { level: "error", contexts: { details: { account } } });
             await manteca
               .convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true })
-              .then(() => {
-                forget(redis, account, payload.data.against).catch((error: unknown) =>
-                  captureException(error, { level: "error" }),
-                );
-              })
               .catch(async (error: unknown) =>
-                hold(error, account, onesignal, redis, "order", {
-                  id: payload.data.id,
-                  asset: payload.data.against,
-                  userNumberId: payload.data.userNumberId,
-                  held: orderFiat(payload.data.assetAmount, payload.data.effectivePrice),
-                }),
+                hold(error, account, onesignal, "order", { id: payload.data.id, asset: payload.data.against }),
               );
             return c.json({ code: "ok" }, 200);
           }
@@ -1106,8 +1094,8 @@ export default function hook({
           ) {
             return c.json({ code: "ok" }, 200);
           }
-          release(redis, manteca, account).catch((error: unknown) => captureException(error, { level: "error" }));
           const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
+          manteca.convertFiat(user.id).catch((error: unknown) => captureException(error, { level: "error" }));
           const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);
           segment.track({
             messageId: id,
@@ -1171,7 +1159,6 @@ async function handleDepositDetected(
   account: Address,
   manteca: ReturnType<typeof createManteca>,
   onesignal: ReturnType<typeof createOnesignal>,
-  redis: Redis,
 ) {
   switch (rampDirection(data.asset)) {
     case "offramp":
@@ -1180,7 +1167,6 @@ async function handleDepositDetected(
       await manteca
         .convertBalanceToUsdc(data.userNumberId, data.asset)
         .then(() => {
-          forget(redis, account, data.asset).catch((error: unknown) => captureException(error, { level: "error" }));
           onesignal
             .sendPushNotification({
               userId: account,
@@ -1191,13 +1177,7 @@ async function handleDepositDetected(
             .catch((error: unknown) => captureException(error, { level: "error" }));
         })
         .catch(async (error: unknown) =>
-          hold(error, account, onesignal, redis, "deposit", {
-            id: data.id,
-            amount: data.amount,
-            asset: data.asset,
-            userNumberId: data.userNumberId,
-            held: data.amount,
-          }),
+          hold(error, account, onesignal, "deposit", { id: data.id, amount: data.amount, asset: data.asset }),
         );
   }
 }
@@ -1206,13 +1186,8 @@ async function hold(
   error: unknown,
   account: Address,
   onesignal: ReturnType<typeof createOnesignal>,
-  redis: Redis,
   kind: "deposit" | "order",
-  {
-    held,
-    userNumberId,
-    ...details
-  }: { amount?: string; asset: string; held?: string; id: string; userNumberId: string },
+  details: { amount?: string; asset: string; id: string },
 ) {
   if (!(error instanceof Error) || error instanceof ServiceError) throw error;
   if (error.message === "invalid order size") {
@@ -1221,12 +1196,6 @@ async function hold(
     return;
   }
   if (error.message !== "blocked uif" && error.message !== "user needs extra doc") throw error;
-  await holdBalance(redis, account, {
-    amount: held ?? (error instanceof ConversionRefused ? error.amount : undefined),
-    asset: details.asset,
-    id: `${kind}-${details.id}`,
-    userNumberId,
-  });
   captureEvent({
     message: "MantecaDepositHeld",
     level: "error",
@@ -1244,15 +1213,6 @@ async function hold(
     ),
     idempotencyKey: v5(`https://exact.ly/manteca-${kind}/${details.id}/blocked`, v5.URL),
   });
-}
-
-function orderFiat(assetAmount: string, effectivePrice: string) {
-  try {
-    const fiat = (parseUnits(assetAmount, 18) * parseUnits(effectivePrice, 18)) / 10n ** 34n;
-    if (fiat > 0n) return formatUnits(fiat, 2);
-  } catch (error: unknown) {
-    captureException(error, { level: "error", contexts: { order: { assetAmount, effectivePrice } } });
-  }
 }
 
 function rampDirection(asset: string): "offramp" | "onramp" {

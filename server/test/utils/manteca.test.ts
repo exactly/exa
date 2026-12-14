@@ -447,21 +447,6 @@ describe("manteca utils", () => {
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("invalid order size");
     });
 
-    it.each([
-      ["below the balance", "400", "400"],
-      ["above the balance", "5000", "1000.00"],
-    ])("converts up to an amount %s", async (_, upTo, converted) => {
-      const fetchSpy = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockOrderResponse, status: "COMPLETED" }));
-
-      await manteca.convertBalanceToUsdc("456", "ARS", { upTo });
-
-      const body = JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string) as Record<string, unknown>;
-      expect(body).toMatchObject({ against: "ARS", againstAmount: converted });
-    });
-
     it("throws blocked uif when fund origin is needed", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
@@ -470,17 +455,6 @@ describe("manteca utils", () => {
         );
 
       await expect(manteca.convertBalanceToUsdc("456", "ARS")).rejects.toThrow("blocked uif");
-    });
-
-    it("tells how much the refused order tried to convert", async () => {
-      vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ARS: "1000.00" } }))
-        .mockResolvedValueOnce(mockFetchError(400, JSON.stringify({ internalStatus: "BLOCKED_UIF" })));
-
-      await expect(manteca.convertBalanceToUsdc("456", "ARS", { upTo: "250" })).rejects.toMatchObject({
-        message: "blocked uif",
-        amount: "250",
-      });
     });
 
     it("throws user needs extra doc when an extra document is needed", async () => {
@@ -539,6 +513,72 @@ describe("manteca utils", () => {
         message: "boom",
         status: 500,
         cause: "boom",
+      });
+    });
+  });
+
+  describe("convertFiat", () => {
+    const balance = { ARS: "1000.00", BRL: "0.00", USDC: "5" };
+
+    it("converts every fiat balance left in the account", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
+
+      await manteca.convertFiat("456");
+
+      expect(orders(fetchSpy)).toMatchObject([
+        { userAnyId: "456", side: "BUY", against: "ARS", againstAmount: "1000.00" },
+        { userAnyId: "456", side: "BUY", against: "USD", againstAmount: "20" },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("does nothing without fiat", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "5" } }));
+
+      await manteca.convertFiat("456");
+
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["blocked uif", { internalStatus: "BLOCKED_UIF" }],
+      ["user needs extra doc", { internalStatus: "USER_NEEDS_EXTRA_DOC" }],
+      ["no funds", { internalStatus: "NO_FUNDS" }],
+      ["a minimum size", { internalStatus: "BAD_REQUEST", message: "MIN_SIZE" }],
+    ])("leaves the balance quietly on %s", async (_, refusal) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchError(400, JSON.stringify(refusal)));
+
+      await expect(manteca.convertFiat("456")).resolves.toBeUndefined();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports an unexpected failure and goes on with the next currency", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchError(500, "boom"))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { ...balance, USD: "20" } }))
+        .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
+
+      await manteca.convertFiat("456");
+
+      expect(orders(fetchSpy)).toMatchObject([{ against: "ARS" }, { against: "USD" }]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "error",
+        fingerprint: ["manteca-convert-fiat"],
+        contexts: { fiat: { asset: "ARS" } },
       });
     });
   });
@@ -4688,6 +4728,12 @@ const owed = {
   TYC_ACCEPTANCE: { required: true, status: "PENDING" },
 };
 const mockNewUserResponse = { user: mockOnboardingUser };
+
+function orders(fetchSpy: { mock: { calls: unknown[][] } }) {
+  return fetchSpy.mock.calls
+    .filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")
+    .map(([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>);
+}
 
 const mockBalanceBase = {
   userId: "123",
