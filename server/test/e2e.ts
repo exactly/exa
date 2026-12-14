@@ -556,6 +556,45 @@ describe("e2e", () => {
               ? c.json({ code: "ok" })
               : c.json({ code: "not refunded", returns }, 409);
           });
+          app.post("/e2e/country", async (c) => {
+            countries.set(await c.req.text(), c.req.query("country") ?? "AR");
+            return c.json({ code: "ok" });
+          });
+          app.get("/e2e/manteca/wallet/v1/accounts/:id", (c) => {
+            const virtual = virtualAccounts.get(c.req.param("id"));
+            return virtual ? c.json(virtual) : c.json({ internalStatus: "ACCOUNT_NF" }, 404);
+          });
+          app.post("/e2e/manteca/wallet/v1/user-actions/assign-virtual-account", async (c) => {
+            const { externalId } = await c.req.json<{ externalId: string }>();
+            if (virtualAccounts.has(externalId)) return c.json({ internalStatus: "BANK_ACCOUNT_EXISTS" }, 409);
+            const virtual = { externalId, status: "PENDING" } as const;
+            virtualAccounts.set(externalId, virtual);
+            setTimeout(2000)
+              .then(() => {
+                virtualAccounts.set(externalId, { ...virtual, qrCode: BR_CODE, status: "ACTIVE" });
+                return mantecaHook({ event: "VIRTUAL_ACCOUNT_STATUS_UPDATE", data: { externalId, status: "ACTIVE" } });
+              })
+              .catch((error: unknown) => captureException(error, { level: "error" }));
+            return c.json(virtual);
+          });
+          app.post("/e2e/manteca/deposit", async (c) => {
+            const account = await c.req.text();
+            const externalId = `${account.slice(2)}-BRL`;
+            if (virtualAccounts.get(externalId)?.status !== "ACTIVE") return c.json({ code: "no account" }, 400);
+            await mantecaHook({
+              event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS",
+              data: {
+                id: crypto.randomUUID(),
+                type: "DEPOSIT",
+                to: externalId,
+                toLegalId: "52998224725",
+                currency: "BRL",
+                amount: c.req.query("amount") ?? "0",
+                status: "COMPLETED",
+              },
+            });
+            return c.json({ code: "ok" });
+          });
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
           app.route("/e2e/lifi", lifi(chains));
           app.route("/e2e/updates", updates(root));
@@ -831,6 +870,12 @@ type Inquiry = {
 };
 
 const inquiries = vi.hoisted(() => new Map<string, Inquiry>());
+
+const countries = vi.hoisted(() => new Map<string, string>());
+
+const virtualAccounts = vi.hoisted(
+  () => new Map<string, { externalId: string; qrCode?: string; status: "ACTIVE" | "PENDING" }>(),
+);
 
 type Company = NonNullable<Awaited<ReturnType<ReturnType<typeof panda.default>["createCompanyApplication"]>>>;
 
@@ -1474,15 +1519,23 @@ const offramps = vi.hoisted(() => ({
 
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
-  const users = new Set<string>();
   const topUps = new Map<string, InferOutput<typeof manteca.WithdrawResponse>>();
   const { delivered, locks, refunds, settlement, synthetics: payments } = pays;
   const rate = "1450";
+  type Account = Parameters<typeof original.virtualAccountId>[0];
+  type Exchange = (typeof original.exchanges)[number];
+  const users = new Map<string, Exchange>();
   const withdraws = new Set<string>();
   const { synthetics, orders } = offramps;
   const conversions = new Map<string, Promise<Hash>>();
   const ramps = new Map<string, InferOutput<typeof original.RampSyntheticResponse>>();
   const completions = new Map<string, Promise<void>>();
+  const rates: Record<string, { buy: string; sell: string }> = {
+    BRL: { buy: "5.4", sell: "5.3" },
+    USD: { buy: "1.08", sell: "1.0" },
+  };
+  const quote = (currency: string) => rates[currency] ?? { buy: rate, sell: "1400" };
+  const exchange = (countryCode?: string): Exchange => (countryCode === "BR" ? "BRAZIL" : "ARGENTINA");
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
@@ -1605,6 +1658,16 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         });
         return Promise.resolve();
       }),
+      assignVirtualAccount: vi
+        .fn()
+        .mockImplementation((...virtual: Parameters<ReturnType<typeof original.default>["assignVirtualAccount"]>) =>
+          original.default(parameters[0], "http://localhost:3000/e2e/manteca").assignVirtualAccount(...virtual),
+        ),
+      getDepositDetails: vi
+        .fn()
+        .mockImplementation((...details: Parameters<ReturnType<typeof original.default>["getDepositDetails"]>) =>
+          original.default(parameters[0], "http://localhost:3000/e2e/manteca").getDepositDetails(...details),
+        ),
       balances: vi.fn().mockImplementation((numberId: string) =>
         Promise.resolve({
           userId: numberId,
@@ -1712,46 +1775,53 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getOwner: vi
         .fn()
         .mockImplementation((address: string) => Promise.resolve(getAddress(`0x${address.slice(0, 40)}`))),
-      getProvider: vi.fn().mockImplementation((account: string) =>
-        Promise.resolve(
-          users.has(account)
-            ? {
-                onramp: {
-                  currencies: original.currenciesByExchange.ARGENTINA,
-                  limits: {
-                    monthly: { available: "10000000", limit: "10000000", symbol: "ARS" },
-                    yearly: { available: "120000000", limit: "120000000", symbol: "ARS" },
-                  },
-                },
-                offramp: { currencies: ["ARS"] },
-                status: "ACTIVE",
-              }
-            : {
-                onramp: { currencies: original.currenciesByExchange.ARGENTINA },
-                offramp: { currencies: ["ARS"] },
-                status: "NOT_STARTED",
-              },
-        ),
-      ),
-      getQuote: vi
+      getProvider: vi.fn().mockImplementation((account: Account, countryCode?: string) => {
+        const user = users.get(account);
+        if (!user) {
+          return Promise.resolve({
+            onramp: { currencies: original.currenciesByExchange[exchange(countryCode)] },
+            offramp: { currencies: original.offrampCurrencies(exchange(countryCode)) },
+            status: "NOT_STARTED",
+          });
+        }
+        const currencies = original.currenciesByExchange[user];
+        const offramp = { currencies: original.offrampCurrencies(user) };
+        for (const currency of currencies.filter((item) => original.isVirtual(item))) {
+          const virtual = virtualAccounts.get(original.virtualAccountId(account, currency));
+          if (!virtual) return Promise.resolve({ onramp: { currencies }, offramp, status: "NOT_STARTED" });
+          if (virtual.status !== "ACTIVE")
+            return Promise.resolve({ onramp: { currencies }, offramp, status: "ONBOARDING" });
+        }
+        const symbol = user === "BRAZIL" ? "BRL" : "ARS";
+        return Promise.resolve({
+          onramp: {
+            currencies,
+            limits: {
+              monthly: { available: "10000000", limit: "10000000", symbol },
+              yearly: { available: "120000000", limit: "120000000", symbol },
+            },
+          },
+          offramp,
+          status: "ACTIVE",
+        });
+      }),
+      getQuote: vi.fn().mockImplementation((coinPair: string) => Promise.resolve(quote(coinPair.replace("USDC_", "")))),
+      getUser: vi.fn().mockImplementation((account: Account) => {
+        const user = users.get(account);
+        return Promise.resolve(user ? { exchange: user, numberId: account.slice(2), status: "ACTIVE" } : null);
+      }),
+      getVirtualAccount: vi
         .fn()
-        .mockImplementation((coinPair: string) =>
-          Promise.resolve(coinPair === "USDC_USD" ? { buy: "1.08", sell: "1.0" } : { buy: "1450", sell: "1400" }),
-        ),
-      getUser: vi
-        .fn()
-        .mockImplementation((account: string) =>
-          Promise.resolve(
-            users.has(account) ? { exchange: "ARGENTINA", numberId: account.slice(2), status: "ACTIVE" } : null,
-          ),
+        .mockImplementation((...account: Parameters<ReturnType<typeof original.default>["getVirtualAccount"]>) =>
+          original.default(parameters[0], "http://localhost:3000/e2e/manteca").getVirtualAccount(...account),
         ),
       rampOn: vi
         .fn()
-        .mockImplementation(async (account: Address, _: string, id: string, currency: string, amount: string) => {
+        .mockImplementation(async (account: Account, _: string, id: string, currency: string, amount: string) => {
           const client = createTestClient({ chain, mode: "anvil", transport: http() })
             .extend(publicActions)
             .extend(walletActions);
-          const usdc = (Number(amount) / 1450).toFixed(6);
+          const usdc = (Number(amount) / Number(quote(currency).buy)).toFixed(6);
           const hash =
             conversions.get(id) ??
             client
@@ -1790,40 +1860,20 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             });
           }
           if (!completions.has(synthetic.id)) {
-            const body = JSON.stringify({
+            const completion = mantecaHook({
               event: "SYNTHETIC_STATUS_UPDATE",
               data: { ...synthetic, userExternalId },
+            }).catch((error: unknown) => {
+              completions.delete(synthetic.id);
+              captureException(error, { level: "error" });
             });
-            const completion = import("../index")
-              .then(({ default: app }) =>
-                app.request("/hooks/manteca", {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "md-webhook-signature": crypto
-                      .createHmac("sha256", env.MANTECA_WEBHOOKS_KEY ?? "manteca")
-                      .update(body)
-                      .digest("hex"),
-                  },
-                  body,
-                }),
-              )
-              .then(async (response) => {
-                const result = await response.text();
-                if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") {
-                  throw new Error(result);
-                }
-              })
-              .catch((error: unknown) => {
-                completions.delete(synthetic.id);
-                captureException(error, { level: "error" });
-              });
             completions.set(synthetic.id, completion);
           }
           return synthetic;
         }),
-      onboarding: vi.fn().mockImplementation((account: string, credentialId: string) => {
+      onboarding: vi.fn().mockImplementation(async (account: Account, credentialId: string) => {
         const key = `${credentialId}:${MANTECA_TEMPLATE_WITH_ID_CLASS}`;
+        const country = countries.get(credentialId) ?? "AR";
         if (!sandbox && !inquiries.has(key)) {
           inquiries.set(key, {
             decisionedAt: new Date().toISOString(),
@@ -1833,14 +1883,54 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
             status: "approved",
             templateId: MANTECA_TEMPLATE_WITH_ID_CLASS,
           });
-          return Promise.reject(new Error("no document", { cause: { country: "AR", idClasses: [] } }));
+          throw new Error("no document", { cause: { country, idClasses: [] } });
         }
-        users.add(account);
-        return Promise.resolve();
+        const user = exchange(country);
+        users.set(account, user);
+        const currencies = original.currenciesByExchange[user].filter((currency) => original.isVirtual(currency));
+        if (currencies.length === 0) return;
+        await mantecaHook({
+          event: "USER_WALLET_STATUS_UPDATE",
+          data: {
+            id: crypto.randomUUID(),
+            externalId: account.replace("0x", ""),
+            exchange: user,
+            status: "ACTIVE",
+            platformStatus: { WALLET: "ACTIVE" },
+          },
+        });
+        if (
+          currencies.some(
+            (currency) => virtualAccounts.get(original.virtualAccountId(account, currency))?.status !== "ACTIVE",
+          )
+        ) {
+          return "pending";
+        }
       }),
     }),
   };
 });
+
+const BR_CODE =
+  "00020126580014br.gov.bcb.pix01362c3b5f0e-6f7a-4d8b-9c1e-0a2b3c4d5e6f5204000053039865802BR5909Test User6009SAO PAULO61080131010062070503***6304B61A"; // cspell:ignore bcb
+
+async function mantecaHook(payload: object) {
+  const body = JSON.stringify(payload);
+  const { default: app } = await import("../index");
+  const response = await app.request("/hooks/manteca", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "md-webhook-signature": crypto
+        .createHmac("sha256", env.MANTECA_WEBHOOKS_KEY ?? "manteca")
+        .update(body)
+        .digest("hex"),
+    },
+    body,
+  });
+  const result = await response.text();
+  if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
+}
 
 async function mockAccount(referenceId: string) {
   return (await approved(referenceId))
@@ -1848,7 +1938,7 @@ async function mockAccount(referenceId: string) {
         id: `act_${referenceId}`,
         type: "account" as const,
         attributes: {
-          "country-code": "AR",
+          "country-code": countries.get(referenceId) ?? "AR",
           fields: {
             name: { value: { first: { value: "Test" }, middle: { value: null }, last: { value: "User" } } },
             documents: {
