@@ -1,0 +1,35 @@
+appId: ${APP_ID ?? "app.exactly"}
+env:
+  method: ${method ?? "webauthn"}
+  settlement: "0x00000000000000000000000000000000000005e7"
+---
+- runFlow: ../subflows/launch.yaml
+- runFlow:
+    file: ../subflows/mint.yaml
+    env: { asset: USDC, to: "${output.account}", amount: "420" }
+- runFlow: ../subflows/verifyIdentity.yaml
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}" } }
+- evalScript: ${output.settled = output.balance}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Pay with QR } }
+- assertVisible: Pay Exa Coffee
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Amount } }
+- inputText: "14000"
+- tapOn: { text: Pay, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- assertVisible: Paid to.*
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}" } }
+- assertTrue: ${Math.round((output.balance - output.settled) * 100) === 966}
+- tapOn: Close
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- evalScript: ${output.held = output.balance}
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Pay with QR } }
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Amount } }
+- inputText: "6660"
+- tapOn: { text: Pay, enabled: true }
+- runFlow: ../subflows/sign.yaml
+- assertVisible: "The merchant didn't receive the payment\\. We returned your USDC to your account\\."
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- assertTrue: ${Math.round((output.balance - output.held) * 100) === 459}
+- tapOn: Close
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
+- runFlow: ../subflows/storeCoverage.yaml
