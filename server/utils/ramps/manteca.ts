@@ -162,15 +162,18 @@ export default function manteca(key: string, url: string) {
       if (skipEmpty && against in BalancesResponse.entries.balance.entries) return false;
       throw new Error("asset balance not found");
     }
-
+    await buyUsdc(userNumberId, against, assetBalance, externalId);
+    return true;
+  }
+  async function buyUsdc(userAnyId: string, against: string, againstAmount: string, externalId?: string) {
     await createOrder({
       ...(externalId && { externalId }),
-      userAnyId: userNumberId,
+      userAnyId,
       side: "BUY",
       disallowDebt: true,
       asset: "USDC",
       against,
-      againstAmount: assetBalance,
+      againstAmount,
     }).catch((error: unknown) => {
       if (!(error instanceof ServiceError)) throw error;
       if (error.status < 500) {
@@ -187,7 +190,6 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
-    return true;
   }
   async function convertFiat(userAnyId: string, last?: Awaited<ReturnType<typeof lastOfframp>>) {
     if (last && !last.settled) {
@@ -210,13 +212,11 @@ export default function manteca(key: string, url: string) {
     const { balance } = await balances(userAnyId);
     let reclaimed = !!last?.reclaimable;
     for (const asset of currencies) {
-      if (Number(balance[asset] ?? 0) <= 0) continue;
+      const amount = balance[asset];
+      if (!amount || Number(amount) <= 0) continue;
       const reclaiming = !!last?.reclaimable && asset === Offramp.entries.against.literal;
       if (
-        !(await convertBalanceToUsdc(userAnyId, asset, {
-          externalId: `${reclaiming ? reclaim : recover}${randomUUID()}`,
-          skipEmpty: true,
-        }).then(
+        !(await buyUsdc(userAnyId, asset, amount, `${reclaiming ? reclaim : recover}${randomUUID()}`).then(
           () => true,
           (error: unknown) => {
             if (
