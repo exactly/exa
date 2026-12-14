@@ -69,27 +69,6 @@ export default function Status() {
     return () => clearTimeout(timeout);
   }, [isPending]);
 
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
-  useQuery({
-    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
-    queryFn:
-      (poll === "true" || !!acceptedTermsId) && currency && timedOut
-        ? async ({ signal }) =>
-            (await completeOnboarding(
-              router,
-              currency,
-              typedProvider,
-              acceptedTermsId,
-              network,
-              offramp ? "offramp" : "onramp",
-              { poll: true, signal },
-            )) ?? null
-        : skipToken,
-    refetchInterval: ({ state }) =>
-      state.data === "pending" ? Math.min(5000 * 2 ** state.dataUpdateCount, 60_000) : false,
-    gcTime: 0,
-  });
-
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
   const redirectURL = `${origin}/${offramp ? "send-funds" : "add-funds"}`;
   const providersOptions = {
@@ -117,10 +96,15 @@ export default function Status() {
   }
   const { data: providers, isFetching } = useQuery({
     ...providersOptions,
-    enabled: (isPending ? timedOut : isOnboarding && typedProvider === "bridge") && !!countryCode,
+    enabled: (isPending ? timedOut : isOnboarding) && !!countryCode,
     refetchInterval: ({ state }) => {
       const blocking = blocked(state.data);
-      if (!blocking?.review && !(repair && blocking?.kyc)) {
+      const manteca = state.data?.manteca.status;
+      const activating =
+        isOnboarding &&
+        typedProvider === "manteca" &&
+        (manteca === "ONBOARDING" || (isPending && manteca === "NOT_STARTED"));
+      if (!activating && !blocking?.review && !(repair && blocking?.kyc)) {
         reviewStartRef.current = undefined;
         return false;
       }
@@ -140,6 +124,29 @@ export default function Status() {
     !inReview &&
     (providerStatus !== "ACTIVE" || !!blocking?.kyc);
   const needsSupport = status === "CONTACT_SUPPORT" || providerStatus === "CONTACT_SUPPORT";
+  const [opening, setOpening] = useState(false);
+  if (!opening && isOnboarding && typedProvider === "manteca" && providerStatus === "ONBOARDING") setOpening(true);
+
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
+  useQuery({
+    queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
+    queryFn:
+      (poll === "true" || !!acceptedTermsId || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
+        ? async ({ signal }) =>
+            (await completeOnboarding(
+              router,
+              currency,
+              typedProvider,
+              acceptedTermsId,
+              network,
+              offramp ? "offramp" : "onramp",
+              { poll: true, signal },
+            )) ?? null
+        : skipToken,
+    refetchInterval: ({ state }) =>
+      state.data === "pending" ? Math.min(5000 * 2 ** state.dataUpdateCount, 60_000) : false,
+    gcTime: 0,
+  });
   const bridgeAvailable =
     !!currency &&
     !!bridge &&
