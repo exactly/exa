@@ -1089,14 +1089,12 @@ describe("proposal", () => {
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
 
       const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(removed).toStrictEqual([1]);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
-      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ userId: bobAccount, headings: t("Withdraw completed") }),
-      );
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
@@ -1115,7 +1113,7 @@ describe("proposal", () => {
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
 
       const [, receipts, removed] = await Promise.all([postOfframp(proposal), executions, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(removed).toStrictEqual([1]);
@@ -1129,7 +1127,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
     });
@@ -1278,7 +1276,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
@@ -1293,7 +1291,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-789");
@@ -1319,7 +1317,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
@@ -1332,7 +1330,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -1349,7 +1347,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -1399,7 +1397,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
@@ -1416,11 +1414,11 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal, later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
         t("Withdraw canceled"),
       ]);
       expect(
@@ -1507,7 +1505,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
     });
@@ -1734,7 +1732,7 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledTimes(2);
@@ -1758,7 +1756,8 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(
         hasExpectedTransfers(receipts, [
@@ -1790,7 +1789,8 @@ describe("proposal", () => {
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(later), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(
         hasExpectedTransfers(receipts, [
@@ -1832,13 +1832,11 @@ describe("proposal", () => {
           })) > later.args.nonce,
         { timeout: 40_000, interval: 500 },
       );
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
+      await drained(bobAccount, later.args.nonce);
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
-        t("Withdraw completed"),
-      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
@@ -1900,12 +1898,8 @@ describe("proposal", () => {
           })) > later.args.nonce,
         { timeout: 60_000, interval: 500 },
       );
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
 
-      expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual([
-        t("Withdraw completed"),
-        t("Withdraw completed"),
-      ]);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(
         sends.mock.calls
           .filter(([, call]) => call.functionName === "executeProposal" && isAddressEqual(call.address, bobAccount))
@@ -1976,7 +1970,7 @@ describe("proposal", () => {
       ]);
 
       const { 1: removed } = await Promise.all([postOfframp(proposal, withdraw), removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(removed).toStrictEqual([1, 1]);
       expect(
@@ -1998,14 +1992,14 @@ describe("proposal", () => {
         { account: bobAccount, nonce },
       ]);
       await postOfframp(proposal);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
       const [skipped] = await getLogs([await proposeWithdraw(69n, deposit, market, type)]);
       if (!skipped) throw new Error("missing proposal");
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(skipped.args.unlock + 10n) * 1000));
 
       const { 2: removed } = await Promise.all([postOfframp(skipped), nonceSkip, removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(skipped.args.nonce).toBe(nonce);
       expect(removed).toStrictEqual([1, 1]);
@@ -2063,7 +2057,7 @@ describe("proposal", () => {
       ]);
 
       const { 1: removed } = await Promise.all([postOfframp(proposal, repay), removals]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await drained(bobAccount, proposal.args.nonce);
 
       expect(removed).toStrictEqual([1, 1]);
       expect(select).toHaveBeenCalledOnce();
@@ -10810,6 +10804,17 @@ const wrappedErrorAbi = [
 function processing(account: Address) {
   const id = getCurrentScope().getUser()?.id;
   return typeof id === "string" && isAddressEqual(id as Address, account);
+}
+
+function drained(account: Address, nonce: bigint) {
+  const match = matchProposal(account, nonce);
+  return vi.waitUntil(
+    () =>
+      redis
+        .zrange("proposals", 0, -1)
+        .then((messages) => messages.every((message) => !match.zrem(["proposals", message]))),
+    26_666,
+  );
 }
 
 function matchProposal(account: Address, nonce: bigint) {

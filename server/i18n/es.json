@@ -57,7 +57,10 @@
   "{{amount}} refunded from a payment": "{{amount}} reembolsados de un pago",
   "{{amount}} refunded from your payment to {{merchant}}": "{{amount}} reembolsados de tu pago a {{merchant}}",
   "{{amount}} {{asset}} deposited": "{{amount}} {{asset}} depositados",
+  "{{amount}} USDC withdraw canceled": "Retiro de {{amount}} USDC cancelado",
+  "{{amount}} USDC is on its way back to your account.": "{{amount}} USDC están volviendo a tu cuenta.",
   "{{amount}} {{asset}} withdrawn": "{{amount}} {{asset}} retirados",
+  "{{amount}} {{asset}} withdrawn. {{rest}} USDC is on its way back to your account.": "{{amount}} {{asset}} retirados. {{rest}} USDC están volviendo a tu cuenta.",
   "{{amount}} {{symbol}} sent to {{recipient}}": "{{amount}} {{symbol}} enviados a {{recipient}}",
   "{{symbol}} sent to {{recipient}}": "{{symbol}} enviados a {{recipient}}",
   "{{refundAmount}} USDC from {{merchantName}} have been refunded to your account": "{{refundAmount}} USDC de {{merchantName}} fueron reembolsados a tu cuenta"
