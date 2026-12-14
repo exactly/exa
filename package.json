@@ -15,6 +15,7 @@
     "prepare:generated": "nx prepare:generated mobile",
     "generate:expo": "expo customize tsconfig.json",
     "generate:icons": "rm -rf src/generated/icons && tamagui icons add $(grep -rhoE --include='*.ts' --include='*.tsx' --exclude-dir=generated 'generated/icons/[A-Za-z0-9]+' src | cut -d/ -f3) --from node_modules/lucide-static/icons --out src/generated/icons",
+    "generate:rive": "node src/assets/rive/generate.ts && rive-gen-types --all src/assets/rive",
     "generate:release": "echo \"module.exports = /** @type {const} */ ('$(git describe --tags --abbrev=7 --match '@exactly/mobile@*' | sed 's/@exactly\\///')')\" > src/generated/release.js",
     "generate:version": "echo \"module.exports = /** @type {const} */ ($(git rev-list --count HEAD))\" > src/generated/versionCode.js",
     "e2e:iphone": "maestro start-device --platform=ios --os-version=26 --device-locale=es-419",

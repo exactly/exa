@@ -6,7 +6,7 @@ import baseConfig from "@exactly/common/eslint/base.mjs";
 import reactConfig from "@exactly/common/eslint/react.mjs";
 
 export default defineConfig([
-  globalIgnores(["*/", "!src/", "expo-env.d.ts"]),
+  globalIgnores(["*/", "!src/", "expo-env.d.ts", "src/assets/rive/*.riv.d.ts"]),
   universe,
   baseConfig,
   reactConfig,
