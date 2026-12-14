@@ -2740,6 +2740,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         created: true,
@@ -2788,6 +2789,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         created: true,
@@ -2825,6 +2827,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         created: true,
@@ -2867,6 +2870,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         created: true,
@@ -2888,6 +2892,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: "2.318389",
         created: true,
@@ -2924,6 +2929,7 @@ describe("manteca utils", () => {
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: refund.networkId,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         created: false,
@@ -3360,15 +3366,17 @@ describe("manteca utils", () => {
 
   describe("getRefund", () => {
     const userOpHash = padHex("0x4337", { size: 32 });
+    const transfer = padHex("0x7e", { size: 32 });
 
     it("returns the refund of the user operation", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ ...refund, status: "EXECUTED" }));
+        .mockResolvedValueOnce(mockFetchResponse({ ...refund, status: "EXECUTED", networkId: transfer }));
 
       await expect(manteca.getRefund(userOpHash)).resolves.toStrictEqual({
         id: refund.id,
         numberId: refund.numberId,
+        networkId: transfer,
         userExternalId: "Exactly-argentina",
         amount: refund.amount,
         status: "EXECUTED",
@@ -3416,6 +3424,7 @@ describe("manteca utils", () => {
       await expect(manteca.getTopUp(userOpHash)).resolves.toStrictEqual({
         id: "6b11ac455a21fdb97b156746",
         numberId: "100073431",
+        networkId: "100029562",
         amount: "2.449218",
         status: "CANCELLED",
       });

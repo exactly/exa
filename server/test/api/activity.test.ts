@@ -2976,7 +2976,7 @@ describe.concurrent("authenticated", () => {
 
   describe("pay", { concurrent: false }, () => {
     type Item = { id: string; timestamp: string; transactionHash: string; type: string; usdAmount: number };
-    async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
+    async function list(credentialId: string, include: ("pay" | "received" | "sent")[] = ["pay", "sent"]) {
       const response = await appClient.index.$get(
         { query: { include } },
         { headers: { "test-credential-id": credentialId } },
@@ -3002,6 +3002,11 @@ describe.concurrent("authenticated", () => {
     }
     function scoped(items: Item[], sends: Item[]) {
       return items.filter(({ id, type }) => type === "pay" || sends.some((send) => send.id === id));
+    }
+    function received(items: Item[]) {
+      return items.filter(
+        (item) => item.type === "received" && (item as Item & { currency: string }).currency === "USDC",
+      ) as (Item & { amount: number; currency: string })[];
     }
     const createdAt = "2026-11-01T12:00:00.000Z";
     const accepted = {
@@ -3387,6 +3392,253 @@ describe.concurrent("authenticated", () => {
 
         expect(items).toStrictEqual([expect.objectContaining({ id, merchant: { name: "Ricardo Fort" } })]);
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      async function refund(returned: unknown, receipt = receipts[0], index = 0) {
+        const id = receipt?.operations[index]?.userOpHash;
+        const send = await list(owner.account.address, ["sent"]).then(
+          (items) =>
+            items
+              .filter(
+                (item) =>
+                  item.transactionHash === receipt?.transactionHash &&
+                  (item as Item & { receiver: string }).receiver === settlement,
+              )
+              .toReversed()[index],
+        );
+        if (!id || !send) throw new Error("missing payment");
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, id));
+        });
+        await database.insert(transactions).values({
+          id,
+          credentialId: owner.account.address,
+          hashes: [send.transactionHash, zeroHash, zeroHash],
+          payload: {
+            type: "pay",
+            bodies: [
+              { withdraws: [{ id: send.id, assets: "1000000" }], createdAt },
+              accepted,
+              { status: "CANCELLED", createdAt },
+              { refund: "PENDING", withdraw: "refund", amount: "1", createdAt },
+              { refund: "EXECUTED", withdraw: "refund", amount: "1", transfer: returned, createdAt },
+              { refundedAt: createdAt, createdAt },
+            ],
+          },
+        });
+        return { id, send };
+      }
+      async function transfer(value: bigint) {
+        const receipt = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: usdcAddress,
+            abi: parseAbi(["function mint(address, uint256)"]),
+            functionName: "mint",
+            args: [spender, value],
+          }),
+        });
+        expect(receipt.status).toBe("success");
+        const [log] = receipt.logs;
+        if (!log) throw new Error("missing transfer");
+        return anvilClient.getBlock({ blockNumber: receipt.blockNumber }).then(({ timestamp }) => ({
+          id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${log.logIndex}`,
+          stored: {
+            hash: receipt.transactionHash,
+            block: String(receipt.blockNumber),
+            index: receipt.transactionIndex,
+            log: log.logIndex,
+            value: String(value),
+            timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+          },
+        }));
+      }
+      async function sweep(value: bigint) {
+        const { status, transactionHash } = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: spender,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 1_000_000n,
+            args: [
+              [
+                {
+                  target: usdcAddress,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [marketUSDCAddress, value],
+                  }),
+                },
+                {
+                  target: marketUSDCAddress,
+                  value: 0n,
+                  data: encodeFunctionData({ abi: marketAbi, functionName: "deposit", args: [value, spender] }),
+                },
+              ],
+            ],
+          }),
+        });
+        expect(status).toBe("success");
+        const deposit = received(await list(owner.account.address, ["received"])).find(
+          (item) => item.transactionHash === transactionHash,
+        );
+        if (!deposit) throw new Error("missing deposit");
+        return deposit;
+      }
+
+      describe("with a refund", () => {
+        it("returns the refund transfer inside its pay row instead of its deposit", async () => {
+          const returned = await transfer(1_000_000n);
+          const deposit = await sweep(1_000_000n);
+          const before = received(await list(owner.account.address, ["received"]));
+          const { id, send } = await refund(returned.stored);
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.filter(({ type }) => type === "pay")).toStrictEqual([
+            {
+              type: "pay",
+              id,
+              timestamp: send.timestamp,
+              transactionHash: send.transactionHash,
+              merchant: { name: "Ricardo Fort" },
+              amount: 1706.37,
+              currency: "ARS",
+              rate: 696.7,
+              status: "CANCELLED",
+              refund: "EXECUTED",
+              usdAmount: send.usdAmount,
+              operations: [
+                funding(send),
+                {
+                  id: returned.id,
+                  currency: "USDC",
+                  amount: -1,
+                  usdAmount: -deposit.usdAmount,
+                  transactionHash: returned.stored.hash,
+                  timestamp: returned.stored.timestamp,
+                  mode: 0,
+                },
+              ],
+            },
+          ]);
+          expect(received(items)).toStrictEqual(before.filter((item) => item.id !== deposit.id));
+          expect(received(await list(owner.account.address, ["received"]))).toStrictEqual(before);
+          await expect(list(owner.account.address, ["pay"])).resolves.toStrictEqual(
+            items.filter(({ type }) => type === "pay"),
+          );
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("keeps the rest of a deposit that also carried other funds as received", async () => {
+          const returned = await transfer(400_000n);
+          await transfer(600_000n);
+          const deposit = await sweep(1_000_000n);
+          const before = received(await list(owner.account.address, ["received"]));
+          const { id } = await refund(returned.stored);
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.find((item) => item.id === id)).toMatchObject({
+            refund: "EXECUTED",
+            operations: [expect.anything(), expect.objectContaining({ id: returned.id, amount: -0.4 })],
+          });
+          expect(received(items)).toStrictEqual(
+            before.map((item) =>
+              item.id === deposit.id
+                ? { ...item, amount: 0.6, usdAmount: (deposit.usdAmount * 600_000) / 1_000_000 }
+                : item,
+            ),
+          );
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("takes a refund from every deposit after it until its amount is covered", async () => {
+          await transfer(500_000n);
+          const earlier = await sweep(500_000n);
+          const returned = await transfer(1_000_000n);
+          const first = await sweep(400_000n);
+          const second = await sweep(400_000n);
+          const third = await sweep(200_000n);
+          await transfer(1_000_000n);
+          const after = await sweep(1_000_000n);
+          const before = received(await list(owner.account.address, ["received"]));
+          const { id } = await refund(returned.stored);
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.find((item) => item.id === id)).toMatchObject({
+            operations: [expect.anything(), expect.objectContaining({ id: returned.id, amount: -1 })],
+          });
+          expect(received(items)).toStrictEqual(
+            before.filter((item) => item.id !== first.id && item.id !== second.id && item.id !== third.id),
+          );
+          expect(received(items)).toContainEqual(earlier);
+          expect(received(items)).toContainEqual(after);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("matches each refund to the first deposit after it that isn't fully refunded", async () => {
+          const first = await transfer(1_000_000n);
+          const second = await transfer(1_000_000n);
+          const earlier = await sweep(1_000_000n);
+          const later = await sweep(1_000_000n);
+          const before = received(await list(owner.account.address, ["received"]));
+          const one = await refund(first.stored, receipts[0], 0);
+          const two = await refund(second.stored, receipts[4], 0);
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.find((item) => item.id === one.id)).toMatchObject({
+            operations: [funding(one.send), expect.objectContaining({ id: first.id, amount: -1 })],
+          });
+          expect(items.find((item) => item.id === two.id)).toMatchObject({
+            operations: [funding(two.send), expect.objectContaining({ id: second.id, amount: -1 })],
+          });
+          expect(received(items)).toStrictEqual(before.filter(({ id }) => id !== earlier.id && id !== later.id));
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it("returns a refund transfer that wasn't deposited yet without touching received", async () => {
+          const returned = await transfer(1_000_000n);
+          const before = received(await list(owner.account.address, ["received"]));
+          const { id } = await refund(returned.stored);
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.find((item) => item.id === id)).toMatchObject({
+            refund: "EXECUTED",
+            operations: [expect.anything(), expect.objectContaining({ id: returned.id, amount: -1 })],
+          });
+          expect(received(items)).toStrictEqual(before);
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ["a hash", () => padHex("0x7e", { size: 32 })],
+          [
+            "missing its log",
+            () => ({
+              hash: padHex("0x7e", { size: 32 }),
+              block: "1",
+              index: 0,
+              value: "1000000",
+              timestamp: createdAt,
+            }),
+          ],
+        ])("keeps a pay row whose stored refund transfer is %s without a refund operation", async (_, stored) => {
+          const before = received(await list(owner.account.address, ["received"]));
+          const { id, send } = await refund(stored());
+
+          const items = await list(owner.account.address, ["pay", "received"]);
+
+          expect(items.filter(({ type }) => type === "pay")).toStrictEqual([
+            expect.objectContaining({ id, refund: "EXECUTED", operations: [funding(send)] }),
+          ]);
+          expect(received(items)).toStrictEqual(before);
+          expect(captureException).not.toHaveBeenCalled();
+        });
       });
     });
   });

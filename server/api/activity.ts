@@ -556,6 +556,8 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           funding,
         });
       }
+      const usdc = market(marketUSDCAddress);
+      const swept = new Map<string, number>();
       const purchases =
         !ignore("card") && borrows && maturity !== undefined
           ? await (() => {
@@ -739,8 +741,8 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
             });
           }),
         ),
-        ...pays.map(({ createdAt, funding, hash, id, ...pay }) => {
-          const operations = funding.map(({ blockNumber, receiver: _, type: __, ...send }) => {
+        ...pays.map(({ createdAt, funding, hash, id, refunded, ...pay }) => {
+          const operations = funding.map(({ blockNumber, receiver: __, type: ___, ...send }) => {
             const timestamp = timestamps.get(blockNumber);
             return {
               ...send,
@@ -748,6 +750,18 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
               timestamp: timestamp === undefined ? undefined : new Date(Number(timestamp) * 1000).toISOString(),
             };
           });
+          if (refunded) {
+            let left = Number(refunded.value);
+            for (const deposit of deposits) {
+              if (left === 0) break;
+              if (deposit.currency !== usdc.symbol || deposit.blockNumber <= BigInt(refunded.block)) continue;
+              const taken = swept.get(deposit.id) ?? 0;
+              const take = Math.min(units(deposit.amount, usdc.decimals) - taken, left);
+              if (take <= 0) continue;
+              swept.set(deposit.id, taken + take);
+              left -= take;
+            }
+          }
           const timestamp = operations.find((operation) => operation.timestamp !== undefined)?.timestamp ?? createdAt;
           if (timestamp === undefined) {
             captureException(new Error("pay without timestamp"), { level: "error", contexts: { pay: { id } } });
@@ -760,10 +774,39 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
             timestamp,
             transactionHash: hash,
             usdAmount: operations.reduce((sum, { usdAmount }) => sum + usdAmount, 0),
-            operations,
+            operations: refunded
+              ? [
+                  ...operations,
+                  {
+                    id: `${chain.id}:${refunded.block}:${refunded.index}:${refunded.log}`,
+                    currency: usdc.symbol,
+                    amount: -Number(refunded.value) / 10 ** usdc.decimals,
+                    usdAmount: -Number((BigInt(refunded.value) * usdc.usdPrice) / WAD) / 10 ** usdc.decimals,
+                    transactionHash: refunded.hash,
+                    mode: 0 as const,
+                    timestamp: refunded.timestamp,
+                  },
+                ]
+              : operations,
           };
         }),
-        ...[...deposits, ...repays, ...(ignore("sent") ? [] : sends.values())].map(({ blockNumber, ...event }) => {
+        ...[
+          ...deposits.flatMap((deposit) => {
+            const refunded = swept.get(deposit.id);
+            if (refunded === undefined) return [deposit];
+            const total = units(deposit.amount, usdc.decimals);
+            if (refunded >= total) return [];
+            return [
+              {
+                ...deposit,
+                amount: (total - refunded) / 10 ** usdc.decimals,
+                usdAmount: (deposit.usdAmount * (total - refunded)) / total,
+              },
+            ];
+          }),
+          ...repays,
+          ...(ignore("sent") ? [] : sends.values()),
+        ].map(({ blockNumber, ...event }) => {
           const timestamp = timestamps.get(blockNumber);
           if (timestamp) return { ...event, timestamp: new Date(Number(timestamp) * 1000).toISOString() };
           captureException(new Error("block not found"), {
@@ -1374,6 +1417,21 @@ const PayActivity = pipe(
         paymentAssetAmount: optional(pipe(string(), decimal())),
         paymentPrice: optional(pipe(string(), decimal())),
         paymentRecipientName: optional(string()),
+        transfer: optional(
+          fallback(
+            nullable(
+              object({
+                hash: Hash,
+                block: pipe(string(), digits()),
+                index: number(),
+                log: number(),
+                value: pipe(string(), digits()),
+                timestamp: pipe(string(), isoTimestamp()),
+              }),
+            ),
+            null,
+          ),
+        ),
         refund: optional(picklist(withdrawStatuses)),
         status: optional(picklist(syntheticStatuses)),
         withdraws: optional(array(object({ id: string() }))),
@@ -1391,9 +1449,14 @@ const PayActivity = pipe(
       rate: latest.paymentPrice === undefined ? undefined : Number(latest.paymentPrice),
       status: latest.status,
       refund: latest.refund,
+      refunded: latest.transfer,
     };
   }),
 );
+
+function units(amount: number, decimals: number) {
+  return Math.round(amount * 10 ** decimals);
+}
 
 function forbid<T extends object>(value: T) {
   return new Proxy(value, {
