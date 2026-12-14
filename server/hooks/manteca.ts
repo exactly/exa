@@ -7,6 +7,7 @@ import {
   getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
+  getIsolationScope,
   getRootSpan,
   getSpanStatusFromHttpCode,
   logger,
@@ -339,6 +340,14 @@ export default function hook({
                     payload.data.status?.toLowerCase() ?? "unknown",
                   ]
                 : [];
+      if (
+        external?.startsWith(offramp) ||
+        (payload.event === "WITHDRAW_STATUS_UPDATE" &&
+          "network" in payload.data &&
+          payload.data.network === "BANK_TRANSFER")
+      ) {
+        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
+      }
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
       const hash = keccak256(toBytes(id));

@@ -1,6 +1,7 @@
 import {
   captureException,
   getActiveSpan,
+  getIsolationScope,
   getRootSpan,
   logger,
   setUser,
@@ -8,14 +9,17 @@ import {
   startInactiveSpan,
 } from "@sentry/core";
 import { getCountryCode } from "@vvo/tzdb";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { describeRoute, resolver } from "hono-openapi";
+import { v5 } from "uuid";
 import {
   array,
   boolean,
   check,
   decimal,
+  getDotPath,
   is,
   literal,
   maxLength,
@@ -31,8 +35,10 @@ import {
   string,
   toLowerCase,
   transform,
+  trim,
   union,
   url,
+  uuid,
   ValiError,
   variant,
   type BaseIssue,
@@ -41,8 +47,16 @@ import {
 } from "valibot";
 import { isAddressEqual, parseUnits } from "viem";
 
+import chain, {
+  exaPreviewerAbi,
+  exaPreviewerAddress,
+  marketAbi,
+  marketUSDCAddress,
+} from "@exactly/common/generated/chain";
+import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
+import { proposalManager } from "@exactly/plugin/deploy.json";
 
 import { canRetry } from "./kyc";
 import { credentials, transactions } from "../database/schema";
@@ -78,6 +92,9 @@ import {
   encodeNonceKey,
   findOperation,
   isSender,
+  offrampAmount,
+  offrampExpiry,
+  offramp as offrampPrefix,
   payCountry,
   payCurrencies,
   payDocument,
@@ -101,6 +118,7 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
+import type { OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -1047,6 +1065,347 @@ Start or resume the persona inquiry where the authenticated user adds a national
       },
     )
     .post(
+      "/off",
+      async (c, next) => {
+        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
+        await next();
+        if (c.res.status === 200) return;
+        const body = safeParse(
+          object({ code: string() }),
+          await c.res
+            .clone()
+            .json()
+            .catch(() => null),
+        );
+        const span = getActiveSpan();
+        if (body.success && span) getRootSpan(span).setAttribute("offramp.code", body.output.code);
+      },
+      auth,
+      describeRoute({
+        summary: "Start offramp",
+        description: `
+Start an offramp of \`amount\` USDC to ARS, paid out to \`destination\`, a CBU, CVU or alias of a bank account of the authenticated user. Only users with an active manteca account in Argentina can offramp, and only to an account whose holder tax id matches the user's.
+
+The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in ARS per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
+
+\`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`destination\` it sends. A retry with the \`id\` of an offramp that can no longer execute, because it ended or expires before a withdraw signed in the next ~3 minutes could reach it, returns \`409\` with \`offramp expired\`: start a new attempt with a new \`id\`. A request with a new \`id\` returns \`409\` with \`offramp active\` while another offramp of the user could still take a withdraw signed in the next ~3 minutes, that is, until ~3 minutes before its \`expireAt\`, or \`409\` with \`offramp pending\` while funds are on their way to one, including a withdraw that already executed to an offramp manteca still lists. A request with a new \`id\` also returns \`409\` with \`offramp pending\` when funds were withdrawn to the deposit address of a live offramp in the last ~2 minutes. When USDC of a previous offramp is still in the user's manteca balance, it returns \`409\` with \`balance pending\` and that \`amount\`. This request does not move it.
+        `,
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Offramp",
+            content: { "application/json": { schema: resolver(OfframpResponse, { errorMode: "ignore" }) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad offramp",
+                      "invalid destination",
+                      "invalid order size",
+                      "no credential",
+                      "no persona account",
+                      "not active",
+                      "not owner",
+                      "not supported",
+                    ]),
+                  }),
+                  { errorMode: "ignore" },
+                ),
+              },
+            },
+          },
+          409: {
+            description: "Offramp or balance pending",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  union([
+                    object({
+                      code: picklist(["offramp active", "offramp expired", "offramp pending"]),
+                    }),
+                    object({ code: literal("balance pending"), amount: string() }),
+                  ]),
+                  { errorMode: "ignore" },
+                ),
+              },
+            },
+          },
+        },
+      }),
+      bodyLimit({ maxSize: 1024, onError: (c) => c.json({ code: "bad offramp" }, 400) }),
+      vValidator(
+        "json",
+        object({
+          id: pipe(string(), uuid(), toLowerCase()),
+          currency: literal("ARS"),
+          amount: pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/)),
+          destination: pipe(
+            string(),
+            trim(),
+            regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i), // cspell:ignore
+          ),
+        }),
+        (result, c) => {
+          if (result.success) return;
+          captureException(new Error("bad offramp"), {
+            fingerprint: ["{{ default }}", "bad offramp"],
+            contexts: {
+              validation: { issues: result.issues.map((issue) => ({ type: issue.type, path: getDotPath(issue) })) },
+            },
+          });
+          return c.json({ code: "bad offramp" }, 400);
+        },
+      ),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const offramp = c.req.valid("json");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+
+        const user = await manteca.getUser(account);
+        if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
+        if (user.exchange !== "ARGENTINA") return c.json({ code: "not supported" }, 400);
+        const userAnyId = account.replace("0x", "");
+
+        const externalId = `${offrampPrefix}${v5(`${account}/${offramp.id}`, v5.URL)}`;
+        const root = getActiveSpan();
+        if (root) getRootSpan(root).setAttribute("ramp.id", externalId);
+        const ownRead = manteca.getOfframp(externalId);
+        const listed = Promise.allSettled([manteca.getOfframps(userAnyId)]);
+        const attempt = Promise.allSettled([
+          manteca.getMinimum(),
+          manteca.getDestination(offramp.destination),
+          persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
+            if (!(error instanceof ValiError)) throw error;
+            if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
+            throw new Error("unexpected persona account", {
+              cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
+            });
+          }),
+        ]);
+        const own = await ownRead;
+        if (own) return await respond(own);
+        const [liveRead] = await listed;
+        const mine =
+          liveRead.status === "fulfilled"
+            ? liveRead.value.find((synthetic) => synthetic.externalId === externalId)
+            : undefined;
+        if (mine) return await respond(mine);
+        const live = unwrap(liveRead);
+        if (live.some(({ status }) => status === "WAITING" || status === "PAUSED")) {
+          return c.json({ code: "offramp pending" }, 409);
+        }
+        const ids = live.flatMap(({ externalId: id }) => (id ? [id] : []));
+        if (
+          ids.length > 0 &&
+          (await database.query.transactions.findFirst({
+            where: and(inArray(transactions.id, ids), sql`${transactions.payload}->>'claim' IS NOT NULL`),
+            columns: { id: true },
+          }))
+        ) {
+          return c.json({ code: "offramp pending" }, 409);
+        }
+        if (
+          live.some((synthetic) => {
+            const expireAt = offrampExpiry(synthetic);
+            return !!expireAt && Date.now() + reach < new Date(expireAt).getTime();
+          })
+        ) {
+          return c.json({ code: "offramp active" }, 409);
+        }
+        const funds = Promise.allSettled([manteca.balances(user.numberId)]);
+        const safety = Promise.allSettled([
+          publicClient.readContract({
+            address: exaPreviewerAddress,
+            functionName: "pendingProposals",
+            abi: exaPreviewerAbi,
+            args: [account],
+          }),
+          publicClient.getBlock({ blockTag: "latest" }),
+        ]);
+        const [minRead, destinationRead, personaRead] = await attempt;
+        const min = unwrap(minRead);
+        const destination = unwrap(destinationRead);
+        const personaAccount = unwrap(personaRead);
+        if (min && parseUnits(offramp.amount, 8) < parseUnits(min, 8)) {
+          return c.json({ code: "invalid order size" }, 400);
+        }
+        if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
+        const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
+        const tin = personaAccount.attributes.fields.tin.value.replaceAll(/\D/g, "");
+        const recipient = new Set(words(destination.recipientName ?? ""));
+        const { first, last } = personaAccount.attributes.fields.name.value;
+        const reason =
+          !holder?.[1] ||
+          !holder[2] ||
+          (holder.input.length !== tin.length && holder.input.length !== tin.length + 1) ||
+          !tin.startsWith(holder[1]) ||
+          !tin.endsWith(holder[2])
+            ? "tin"
+            : !named(last.value, recipient) || !named(first.value, recipient)
+              ? "name"
+              : undefined;
+        if (reason) {
+          captureException(new Error("offramp destination not owned"), {
+            level: "warning",
+            tags: { reason },
+            contexts: { offramp: { accountType: destination.accountType, reason } },
+          });
+          return c.json({ code: "not owner" }, 400);
+        }
+        const [balanceRead] = await funds;
+        const { balances } = unwrap(balanceRead);
+        const free = balances.CRYPTO_ARG?.USDC ?? "0";
+        if (parseUnits(free, 18) > 0n) return c.json({ code: "balance pending", amount: free }, 409);
+        const [pendingRead, blockRead] = await safety;
+        const pending = unwrap(pendingRead);
+        const addresses = live.flatMap(({ details }) => {
+          const address = safeParse(Address, details.depositAddress);
+          return address.success ? [address.output] : [];
+        });
+        if (
+          pending.some(({ proposal: { market, proposalType, data } }) => {
+            if (
+              !isAddressEqual(market, marketUSDCAddress) ||
+              (proposalType !== (ProposalType.Withdraw as number) && proposalType !== (ProposalType.Redeem as number))
+            ) {
+              return false;
+            }
+            const receiver = safeParse(
+              Address,
+              (() => {
+                try {
+                  return decodeWithdraw(data);
+                } catch {
+                  return null;
+                }
+              })(),
+            );
+            return receiver.success && addresses.some((address) => isAddressEqual(address, receiver.output));
+          })
+        ) {
+          return c.json({ code: "offramp pending" }, 409);
+        }
+        const head = unwrap(blockRead);
+        if (addresses.length > 0) {
+          const withdraws = await publicClient.getContractEvents({
+            abi: marketAbi,
+            eventName: "Withdraw",
+            address: marketUSDCAddress,
+            args: { owner: account, receiver: addresses },
+            fromBlock: head.number - 60n,
+            toBlock: "latest",
+          });
+          if (withdraws.length > 0) return c.json({ code: "offramp pending" }, 409);
+        }
+
+        try {
+          return await respond(
+            await manteca.createOfframp({
+              externalId,
+              userAnyId,
+              asset: "USDC",
+              against: "ARS",
+              assetAmount: offramp.amount,
+              disallowDebt: true,
+              useOverflow: false,
+              destination: { address: offramp.destination, network: "BANK_TRANSFER" },
+            }),
+            offramp.amount,
+          );
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.message === "invalid destination" || error.message === "invalid order size")
+          ) {
+            return c.json({ code: error.message }, 400);
+          }
+          throw error;
+        }
+
+        async function respond(synthetic: InferOutput<typeof OfframpSynthetic>, amount?: string) {
+          if (synthetic.status === "WAITING" || synthetic.status === "PAUSED") {
+            return c.json({ code: "offramp pending" }, 409);
+          }
+          if (synthetic.status !== "ACTIVE" && synthetic.status !== "STARTING") {
+            return c.json({ code: "offramp expired" }, 409);
+          }
+          const deposit = safeParse(Address, synthetic.details.depositAddress);
+          const sold = offrampAmount(synthetic);
+          const expireAt = offrampExpiry(synthetic);
+          const price = [synthetic.stages["2"]?.price, synthetic.details.price].find(
+            (quoted): quoted is string => typeof quoted === "string",
+          );
+          if (synthetic.status === "STARTING" && (!deposit.success || sold === undefined || !price || !expireAt)) {
+            return c.json({ code: "offramp pending" }, 409);
+          }
+          const address = parse(Address, synthetic.details.depositAddress);
+          if (
+            synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase() ||
+            synthetic.externalId !== externalId ||
+            sold === undefined ||
+            (amount !== undefined && parseUnits(sold, 6) !== parseUnits(amount, 6)) ||
+            !price ||
+            !expireAt
+          ) {
+            throw new Error("unexpected offramp", {
+              cause: {
+                status: synthetic.status,
+                fields: Object.entries({
+                  user: synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase(),
+                  externalId: synthetic.externalId !== externalId,
+                  amount: sold === undefined || (amount !== undefined && parseUnits(sold, 6) !== parseUnits(amount, 6)),
+                  price: !price,
+                  expireAt: !expireAt,
+                }).flatMap(([field, failed]) => (failed ? [field] : [])),
+              },
+            });
+          }
+
+          if (!(Date.now() + reach < new Date(expireAt).getTime())) return c.json({ code: "offramp expired" }, 409);
+          const quoted = await database.query.transactions.findFirst({
+            where: eq(transactions.id, externalId),
+            columns: { id: true },
+          });
+          if (!quoted) {
+            const { timestamp } = await publicClient.getBlock({ blockTag: "latest" });
+            await database
+              .insert(transactions)
+              .values({
+                id: externalId,
+                credentialId,
+                hashes: [],
+                payload: { type: "offramp", address, at: Number(timestamp) },
+              })
+              .onConflictDoNothing();
+          }
+          logger.info("offramp start", { "ramp.id": externalId, amount: sold, price, expireAt });
+          return c.json(
+            {
+              address,
+              amount: sold,
+              currency: "ARS" as const,
+              price,
+              expireAt,
+            } satisfies InferOutput<typeof OfframpResponse>,
+            200,
+          );
+        }
+      },
+    )
+    .post(
       "/pay",
       auth,
       describeRoute({
@@ -1754,6 +2113,38 @@ function availability(
       : undefined;
   return { available: false, currencies: payable, ...(step && { step }) };
 }
+
+const delays: Record<number, number> = { [chain.id]: proposalManager.delay.default, ...proposalManager.delay };
+const reach = (delays[chain.id]! + 10 + 30 + 180) * 1000; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+
+function unwrap<T>(result: PromiseSettledResult<T>) {
+  if (result.status === "rejected") throw result.reason;
+  return result.value;
+}
+
+function named(name: string, recipient: Set<string>) {
+  const parts = words(name).filter(
+    (word) => !["DA", "DAS", "DE", "DEL", "DI", "DO", "DOS", "LA", "LAS", "LOS", "Y"].includes(word),
+  );
+  return [...parts, parts.join("")].some((word) => recipient.has(word));
+}
+
+function words(name: string) {
+  return name
+    .normalize("NFD")
+    .replaceAll(/\p{M}/gu, "")
+    .toUpperCase()
+    .split(/[^A-Z]+/)
+    .filter(Boolean);
+}
+
+const OfframpResponse = object({
+  address: Address,
+  amount: string(),
+  currency: literal("ARS"),
+  price: string(),
+  expireAt: string(),
+});
 
 const PayLock = object({
   code: string(),
