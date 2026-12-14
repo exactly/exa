@@ -3456,6 +3456,34 @@ describe("manteca hook", () => {
       });
     });
 
+    it("takes a deposit another conversion already placed as converted", async () => {
+      vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(
+        new ServiceError("Manteca", 400, JSON.stringify({ internalStatus: "NO_FUNDS" })),
+      );
+      const payload = {
+        event: "DEPOSIT_DETECTED",
+        data: {
+          id: "deposit123",
+          asset: "ARS",
+          amount: "1000",
+          userExternalId,
+          userNumberId: "456",
+          userLegalId: "12345678",
+          network: "ARG_FIAT_TRANSFER",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ idempotencyKey: v5("https://exact.ly/manteca-deposit/deposit123", v5.URL) }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("returns ok if credential does not exist", async () => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       const payload = {
