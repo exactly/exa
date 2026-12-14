@@ -68,9 +68,9 @@ catalog:
   i18next: ^26.7.2
   ioredis: ^5.11.1
   ox: ^0.14.67
-  react: &react "19.2.0"
+  react: &react "19.3.0"
   react-dom: *react
-  typescript: ^5.9.3
+  typescript: ^6.0.3
   valibot: ^1.6.0
   viem: ^2.58.8
   wagmi: ^3.7.8
@@ -130,7 +130,7 @@ overrides:
   postcss-selector-parser@7.1.1: ^7.1.3
   postcss@8: ^8.5.10
   qs@6.15.2: ^6.16.0
-  react-native-web: 0.21.2
+  react-native-web: ~0.22.0-rc.1
   semver@>=6 <6.3.2: ^6.3.2
   semver@>=7 <7.8.6: ^7.8.6
   sharp@<0.35.5: ^0.35.5
@@ -219,17 +219,24 @@ update:
     - account-abstraction
     - babel-preset-expo
     - eslint
+    - expo
+    - expo-application
     - expo-asset
     - expo-build-properties
     - expo-camera
     - expo-clipboard
+    - expo-constants
     - expo-dev-client
     - expo-font
+    - expo-haptics
     - expo-image
     - expo-insights
     - expo-linear-gradient
     - expo-linking
+    - expo-local-authentication
+    - expo-localization
     - expo-router
+    - expo-splash-screen
     - expo-status-bar
     - expo-system-ui
     - expo-updates
@@ -245,5 +252,6 @@ update:
     - react-native-safe-area-context
     - react-native-screens
     - react-native-svg
+    - react-native-webview
     - react-native-worklets
     - typescript

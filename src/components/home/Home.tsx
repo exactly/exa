@@ -1,6 +1,6 @@
 import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { View as RNView } from "react-native";
+import type { ViewInstance } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
 import { useFocusEffect, useRouter } from "expo-router";
@@ -108,7 +108,7 @@ export default function Home() {
       };
     }, []),
   );
-  const spotlightRef = useRef<RNView>(null);
+  const spotlightRef = useRef<ViewInstance>(null);
 
   const { address: account } = useAccount();
   const { data: bytecode, refetch: refetchBytecode } = useBytecode({

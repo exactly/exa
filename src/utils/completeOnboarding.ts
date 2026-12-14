@@ -1,4 +1,4 @@
-import type { Router } from "expo-router";
+import type { ImperativeRouter } from "expo-router";
 
 import { setHttpStatus } from "@sentry/browser";
 
@@ -9,7 +9,7 @@ import { startRampOnboarding } from "./server";
 import type { Span } from "@sentry/react-native";
 
 export default async function completeOnboarding(
-  router: Router,
+  router: ImperativeRouter,
   currency: string,
   provider: "bridge" | "manteca" = "manteca",
   acceptedTermsId?: string,

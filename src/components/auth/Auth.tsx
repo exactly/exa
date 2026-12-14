@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
-import type { SharedValue } from "react-native-reanimated";
 import { cancelAnimation, Easing, useSharedValue, withTiming } from "react-native-reanimated";
-import Carousel from "react-native-reanimated-carousel";
+import { Carousel } from "react-native-reanimated-carousel";
 
 import { useRouter } from "expo-router";
 
@@ -39,10 +38,6 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 import type { EmbeddingContext } from "../../utils/queryClient";
-
-function renderItem({ item, animationValue }: { animationValue: SharedValue<number>; item: Page }) {
-  return <ListItem item={item} animationValue={animationValue} />;
-}
 
 export default function Auth() {
   const router = useRouter();
@@ -86,15 +81,17 @@ export default function Auth() {
     if (playingRef.current) progress.value = withTiming(1, { duration: 5000, easing: Easing.linear });
   }, [progress]);
 
-  const handleSnapToItem = useCallback((index: number) => setActiveIndex(index), []);
-
-  const handleScrollEnd = useCallback(() => {
-    isScrolling.value = false;
-    startProgressAnimation();
-  }, [isScrolling, startProgressAnimation]);
+  const handleSnapToItem = useCallback(
+    (index: number) => {
+      setActiveIndex(index);
+      isScrolling.value = false;
+      startProgressAnimation();
+    },
+    [isScrolling, startProgressAnimation],
+  );
 
   const handleProgressChange = useCallback(
-    (_: number, absoluteProgress: number) => {
+    (absoluteProgress: number) => {
       const previousOffset = scrollOffset.value;
       const delta = Math.abs(absoluteProgress - previousOffset);
       scrollOffset.value = absoluteProgress;
@@ -145,15 +142,15 @@ export default function Auth() {
         {stage !== undefined && (
           <Carousel
             data={pages}
-            width={itemWidth}
-            height={stage}
-            autoPlay={playing}
-            autoPlayInterval={5000}
-            withAnimation={{ type: "timing", config: { duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) } }}
+            itemSize={itemWidth}
+            style={{ width: itemWidth, height: stage }}
+            loop
+            autoplay={playing}
+            autoplayInterval={5000}
+            animation={{ type: "timing", duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) }}
             onSnapToItem={handleSnapToItem}
-            onScrollEnd={handleScrollEnd}
             onProgressChange={handleProgressChange}
-            renderItem={renderItem}
+            renderItem={({ item, relativeProgress }) => <ListItem item={item} animationValue={relativeProgress} />}
           />
         )}
       </View>
