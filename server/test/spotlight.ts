@@ -23,7 +23,11 @@ export default async function setup() {
       () => false,
     ))
   ) {
-    if (subprocess.exitCode !== null || subprocess.signalCode !== null || Date.now() >= deadline) {
+    if (
+      subprocess.nodeChildProcess.exitCode !== null ||
+      subprocess.nodeChildProcess.signalCode !== null ||
+      Date.now() >= deadline
+    ) {
       subprocess.kill();
       const result = await subprocess.catch((error: unknown) => {
         if (error instanceof ExecaError) return error;

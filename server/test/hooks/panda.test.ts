@@ -72,7 +72,7 @@ import chain, {
   wethAddress,
 } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
-import { Address, type Hash } from "@exactly/common/validation";
+import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
 
@@ -2609,7 +2609,7 @@ describe("card operations", () => {
         const sendPushNotification = sendPushNotificationMock;
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const localAmount = 123_456;
         const cardId = "locale-notify";
@@ -2722,7 +2722,7 @@ describe("card operations", () => {
         sendPushNotificationMock.mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const cardId = "locale-notify-error";
         await database
@@ -2756,7 +2756,7 @@ describe("card operations", () => {
         vi.spyOn(sardine, "feedback").mockRejectedValueOnce(error);
         // @ts-expect-error mock implementation
         vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
-          await args[2]?.onHash?.(zeroHash as Hash);
+          await args[2]?.onHash?.(zeroHash);
         });
         const cardId = "locale-feedback-error";
         await database
@@ -2919,7 +2919,7 @@ describe("card operations", () => {
         const track = vi.spyOn(segment, "track").mockReturnValue();
         const exaSend = vi.spyOn(keeper, "exaSend").mockImplementation(async (...args) => {
           const options = args[2];
-          await options?.onHash?.(zeroHash as Hash);
+          await options?.onHash?.(zeroHash);
           throw error;
         });
 
@@ -5322,9 +5322,12 @@ describe("concurrency", () => {
       const track = vi.spyOn(segment, "track");
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.cards.findFirst.bind(database.query.cards);
-      const finder = vi
-        .spyOn(database.query.cards, "findFirst")
-        .mockImplementationOnce(((...parameters) => lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      const finder = vi.spyOn(database.query.cards, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const spend = appClient.index.$post({
         ...authorization,
         json: {
@@ -5968,9 +5971,12 @@ describe("concurrency", () => {
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
-      const finder = vi
-        .spyOn(database.query.transactions, "findFirst")
-        .mockImplementationOnce(((...parameters) => lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      const finder = vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const { authorizedAmount, ...completed } = authorization.json.body.spend;
       const capture = appClient.index.$post({
         ...authorization,
@@ -6038,9 +6044,12 @@ describe("concurrency", () => {
         },
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
-      const finder = vi
-        .spyOn(database.query.transactions, "findFirst")
-        .mockImplementationOnce((() => lookup.then(() => undefined)) as typeof database.query.transactions.findFirst);
+      const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
+      const finder = vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        query.execute = () => lookup.then(() => undefined);
+        return query;
+      });
       const { authorizedAmount, ...completed } = authorization.json.body.spend;
       const capture = appClient.index.$post({
         ...authorization,
@@ -6126,8 +6135,12 @@ describe("concurrency", () => {
       });
       const { promise: lookup, resolve: look } = Promise.withResolvers<boolean>();
       const findFirst = database.query.transactions.findFirst.bind(database.query.transactions);
-      vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(((...parameters) =>
-        lookup.then(() => findFirst(...parameters))) as typeof findFirst);
+      vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce((...parameters) => {
+        const query = findFirst(...parameters);
+        const run = query.execute.bind(query);
+        query.execute = () => lookup.then(() => run());
+        return query;
+      });
       const increment = await appClient.index.$post({
         ...authorization,
         json: {
@@ -8713,7 +8726,7 @@ describe("webhooks", () => {
         blockNumber: 69n,
         logs: [],
         transactionHash: zeroHash,
-      } as TransactionReceipt);
+      });
     });
     const cardId = "receipt-enqueue-failure";
     await database

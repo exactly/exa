@@ -88,7 +88,7 @@ configI18n(initReactI18next)
     keySeparator: false,
     nsSeparator: false,
     interpolation: { escapeValue: false },
-    react: { transDefaultProps: { tOptions: { interpolation: { escapeValue: true } }, shouldUnescape: true } },
+    react: { transDefaultProps: { tOptions: { interpolation: { escapeValue: true } } } },
     saveMissing: __DEV__ || e2e,
     missingKeyHandler: (languages, namespace, key) => {
       if (languages[0] !== "en") console.error("missing translation", languages.join(","), key); // eslint-disable-line no-console -- keys are the english copy
@@ -431,7 +431,7 @@ function Navigator() {
                 getAddress: () => getConnection(exaConfig).address,
                 hasCard: () =>
                   queryClient
-                    .fetchQuery({ queryKey: ["card", "details"], staleTime: 3000, retry: false })
+                    .query({ queryKey: ["card", "details"], staleTime: 3000, retry: false })
                     .then((card) => !!card)
                     .catch((error: unknown) => (isOffboarded(error) ? false : undefined)),
               }),

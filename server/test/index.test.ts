@@ -36,10 +36,9 @@ beforeEach(() => {
   mocks.api.mockReset().mockReturnValue({ app: new Hono(), ready: Promise.resolve() });
   mocks.supervise.mockReset();
   for (const [name, create] of Object.entries(hooks)) {
-    create.mockReset().mockReturnValue({
-      app: new Hono().post("/", (c) => c.json({ hook: name })),
-      ready: Promise.resolve(),
-    });
+    const app = new Hono();
+    app.post("/", (c) => c.json({ hook: name }));
+    create.mockReset().mockReturnValue({ app, ready: Promise.resolve() });
     vi.doMock(`../hooks/${name}`, () => ({ default: create }));
   }
   for (const name of ["hook", "maturity", "pay"] as const) {

@@ -12,13 +12,13 @@
     "dev": "nx dev e2e"
   },
   "engines": {
-    "node": "^24.14.1"
+    "node": "^24.24.0"
   },
   "devDependencies": {
     "@exactly/common": "workspace:^0.1.0",
-    "@noble/curves": "^2.0.1",
-    "@noble/hashes": "^2.0.1",
-    "esbuild": "^0.28.1",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "esbuild": "^0.28.2",
     "eslint": "catalog:",
     "fast-text-encoding": "^1.0.6",
     "qrcode": "^1.5.4",

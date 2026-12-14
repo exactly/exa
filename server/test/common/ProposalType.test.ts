@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { decodeCrossRepayAtMaturity } from "@exactly/common/ProposalType";
 
+const emptyRoute: Hex = "0x";
+
 describe("cross repay at maturity proposal", () => {
   it.each([
     { name: "a long route", maxRepay: 420n, route: padHex("0x5a1ec7", { size: 300, dir: "right" }) },
     { name: "a max repay equal to the old route offset", maxRepay: 128n, route: padHex("0x5a1ec7", { size: 100 }) },
-    { name: "an empty route", maxRepay: 420n, route: "0x" as Hex },
+    { name: "an empty route", maxRepay: 420n, route: emptyRoute },
   ])("decodes the layout with market out and $name", ({ maxRepay, route }) => {
     const proposal = {
       maturity: 1_234_567n,
@@ -45,7 +47,7 @@ describe("cross repay at maturity proposal", () => {
       name: "a route as long as the new route offset that starts with a small word",
       route: padHex(padHex("0x40", { size: 32 }), { size: 160, dir: "right" }),
     },
-    { name: "an empty route", route: "0x" as Hex },
+    { name: "an empty route", route: emptyRoute },
   ])("decodes the layout without market out and $name", ({ route }) => {
     const proposal = { maturity: 1_234_567n, positionAssets: 69n, maxRepay: 420n, route };
 

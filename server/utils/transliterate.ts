@@ -243,7 +243,7 @@ function tamil(word: string) {
         },
       )
       .replaceAll("ṟṟ", "tr")
-      .replaceAll("ḻ", "zh"),
+      .replaceAll("l\u0324", "zh"),
   );
 }
 

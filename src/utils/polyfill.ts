@@ -11,9 +11,9 @@ if (process.env.EXPO_OS !== "web") global.crypto ??= new (require("@peculiar/web
 if (global.window) {
   // @ts-expect-error -- enough for mipd
   global.CustomEvent ??= class {}; // eslint-disable-line @typescript-eslint/no-extraneous-class
-  global.window.addEventListener ??= () => undefined;
-  global.window.removeEventListener ??= () => undefined;
-  global.window.dispatchEvent ??= () => false;
+  if (typeof global.window.addEventListener !== "function") global.window.addEventListener = () => undefined;
+  if (typeof global.window.removeEventListener !== "function") global.window.removeEventListener = () => undefined;
+  if (typeof global.window.dispatchEvent !== "function") global.window.dispatchEvent = () => false;
 }
 
 /* eslint-enable @typescript-eslint/no-unnecessary-condition */

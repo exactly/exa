@@ -1,4 +1,5 @@
-import React, { useMemo } from "react";
+import type React from "react";
+import { useMemo } from "react";
 import SVG, { Rect } from "react-native-svg";
 
 export default function Blocky({

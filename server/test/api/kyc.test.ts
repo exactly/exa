@@ -718,7 +718,7 @@ describe("authenticated", () => {
           Array.from({ length: attempts }, () =>
             appClient.index
               .$post({ json: { scope: "basic" } }, { headers: { "test-credential-id": "bob" } })
-              .then(async (response) => ({ status: response.status, body: (await response.json()) as unknown }))
+              .then(async (response) => ({ status: response.status, body: await response.json() }))
               .finally(() => {
                 if (++settled === attempts - 1) created();
               }),
@@ -901,7 +901,7 @@ describe("authenticated", () => {
           Array.from({ length: attempts }, () =>
             appClient.index
               .$post({ json: { scope: "basic" } }, { headers: { "test-credential-id": "bob" } })
-              .then(async (response) => ({ status: response.status, body: (await response.json()) as unknown }))
+              .then(async (response) => ({ status: response.status, body: await response.json() }))
               .finally(() => {
                 if (++settled === attempts - 1) created();
               }),
@@ -3661,19 +3661,9 @@ describe("authenticated", () => {
           };
 
           await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () =>
-              Promise.resolve(
-                new TextEncoder().encode(
-                  JSON.stringify({
-                    id: "pandaId",
-                    applicationStatus: "approved",
-                  }),
-                ).buffer,
-              ),
-          } as Response);
+          const mockFetch = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
           const response = await appClient.application.$post(
             { json: { ...applicationPayload, verify } },
@@ -3722,14 +3712,9 @@ describe("authenticated", () => {
           const verify = { message, signature, walletAddress: owner.address, chainId: chain.id };
 
           await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () =>
-              Promise.resolve(
-                new TextEncoder().encode(JSON.stringify({ id: "pandaId", applicationStatus: "approved" })).buffer,
-              ),
-          } as Response);
+          const mockFetch = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
           const response = await appClient.application.$post(
             { json: { ...payload, verify } },
@@ -4016,19 +4001,9 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             };
 
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-            const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-              ok: true,
-              status: 200,
-              arrayBuffer: () =>
-                Promise.resolve(
-                  new TextEncoder().encode(
-                    JSON.stringify({
-                      id: "pandaId",
-                      applicationStatus: "approved",
-                    }),
-                  ).buffer,
-                ),
-            } as Response);
+            const mockFetch = vi
+              .spyOn(globalThis, "fetch")
+              .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
             const response = await appClient.application.$post(
               {
@@ -4288,11 +4263,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       describe("update", () => {
         it("returns ok when kyc is started", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () => Promise.resolve(new TextEncoder().encode("{}").buffer),
-          } as Response);
+          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("{}"));
 
           const response = await appClient.application.$patch(
             { json: { firstName: "john-updated" } },
@@ -4315,11 +4286,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
         it("accepts postal code updates with hyphens and spaces", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () => Promise.resolve(new TextEncoder().encode("{}").buffer),
-          } as Response);
+          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("{}"));
 
           const json = {
             address: {

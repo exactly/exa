@@ -68,7 +68,7 @@ export default function usePendingOperations() {
   >({
     filters: { mutationKey: ["bridge", "execute"], exact: true, status: "pending" },
     select: ({ state, mutationId }) => {
-      return { ...state, id: mutationId, variables: state.variables as { at: number; route: RouteFrom } };
+      return { ...state, id: mutationId, variables: state.variables };
     },
   });
 

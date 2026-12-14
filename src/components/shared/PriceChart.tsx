@@ -1,4 +1,5 @@
-import React, { memo, useMemo, useState } from "react";
+import type React from "react";
+import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { Stop } from "react-native-svg";
@@ -327,61 +328,64 @@ export function Trend({ chainId, address, symbol }: { address: string; chainId: 
   );
 }
 
-const Plot = memo(function Plot({
-  points,
-  width,
-  color,
-  onSelect,
-}: {
-  color: string;
-  onSelect: (index: number) => void;
-  points: { timestamp: number; value: number }[];
-  width: number;
-}) {
-  const theme = useTheme();
-  return (
-    <LineChart.Provider
-      data={points}
-      xDomain={[points[0]?.timestamp ?? 0, points.at(-1)?.timestamp ?? 0]}
-      onCurrentIndexChange={(index) => {
-        onSelect(index);
-        if (index !== -1) selectionAsync().catch(reportError);
-      }}
-    >
-      <LineChart width={width} height={height} yGutter={24} xAxisLabelHeight={0} shape={curveStep}>
-        <LineChart.Path color={color} width={2}>
-          <LineChart.Gradient>
-            <Stop offset="0%" stopColor={color} stopOpacity={0.3} />
-            <Stop offset="50%" stopColor={color} stopOpacity={0.1} />
-            <Stop offset="100%" stopColor={color} stopOpacity={0} />
-          </LineChart.Gradient>
-          <LineChart.HorizontalLine
-            at={{ value: points[0]?.value ?? 0 }}
-            color={theme.uiNeutralSecondary.val}
-            lineProps={{ strokeWidth: 0.5, strokeDasharray: "6 4" }}
+const Plot = memo(
+  ({
+    points,
+    width,
+    color,
+    onSelect,
+  }: {
+    color: string;
+    onSelect: (index: number) => void;
+    points: { timestamp: number; value: number }[];
+    width: number;
+  }) => {
+    const theme = useTheme();
+    return (
+      <LineChart.Provider
+        data={points}
+        xDomain={[points[0]?.timestamp ?? 0, points.at(-1)?.timestamp ?? 0]}
+        onCurrentIndexChange={(index) => {
+          onSelect(index);
+          if (index !== -1) selectionAsync().catch(reportError);
+        }}
+      >
+        <LineChart width={width} height={height} yGutter={24} xAxisLabelHeight={0} shape={curveStep}>
+          <LineChart.Path color={color} width={2}>
+            <LineChart.Gradient>
+              <Stop offset="0%" stopColor={color} stopOpacity={0.3} />
+              <Stop offset="50%" stopColor={color} stopOpacity={0.1} />
+              <Stop offset="100%" stopColor={color} stopOpacity={0} />
+            </LineChart.Gradient>
+            <LineChart.HorizontalLine
+              at={{ value: points[0]?.value ?? 0 }}
+              color={theme.uiNeutralSecondary.val}
+              lineProps={{ strokeWidth: 0.5, strokeDasharray: "6 4" }}
+            />
+          </LineChart.Path>
+          <LineChart.CursorLine
+            color={theme.uiNeutralPlaceholder.val}
+            showLabel={false}
+            lineProps={{ strokeWidth: 1, strokeDasharray: undefined }}
           />
-        </LineChart.Path>
-        <LineChart.CursorLine
-          color={theme.uiNeutralPlaceholder.val}
-          showLabel={false}
-          lineProps={{ strokeWidth: 1, strokeDasharray: undefined }}
-        />
-        <LineChart.CursorCrosshair
-          snapToPoint
-          color={color}
-          size={12}
-          outerSize={40}
-          onActivated={() => {
-            impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
-          }}
-          onEnded={() => {
-            impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
-          }}
-        />
-      </LineChart>
-    </LineChart.Provider>
-  );
-});
+          <LineChart.CursorCrosshair
+            snapToPoint
+            color={color}
+            size={12}
+            outerSize={40}
+            onActivated={() => {
+              impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
+            }}
+            onEnded={() => {
+              impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
+            }}
+          />
+        </LineChart>
+      </LineChart.Provider>
+    );
+  },
+);
+Plot.displayName = "Plot";
 
 function Change({ from, to, label }: { from: number; label: string; to: number }) {
   const {

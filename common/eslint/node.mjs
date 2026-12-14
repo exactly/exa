@@ -5,7 +5,6 @@ import security from "eslint-plugin-security";
 
 export default defineConfig([
   node.configs["flat/recommended"],
-  // @ts-expect-error -- bad types
   security.configs.recommended,
   { rules: { "security/detect-object-injection": "off" } },
   {

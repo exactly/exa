@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView } from "react-native";
 
@@ -7,6 +7,7 @@ import { useRouter } from "expo-router";
 import { getTokens, XStack, YStack } from "tamagui";
 
 import { useQuery, type MutationState } from "@tanstack/react-query";
+import { enum_, fallback, parse } from "valibot";
 import { extractChain, type Chain } from "viem";
 import * as chains from "viem/chains";
 
@@ -48,6 +49,8 @@ import View from "../shared/View";
 import type { RouteFrom } from "../../utils/lifi";
 import type { Tracked } from "../../utils/useBridges";
 import type { TFunction } from "i18next";
+
+const KnownProposalType = fallback(enum_(ProposalType), ProposalType.None);
 
 type Proposal = {
   amount: bigint;
@@ -219,8 +222,14 @@ export default function PendingProposals() {
                 {t("Requests")}
               </Text>
             )}
-            {pendingProposals.map(({ chainId, nonce, proposal }) => {
-              return <ProposalItem key={`${chainId}:${nonce}`} chainId={chainId} proposal={proposal} />;
+            {pendingProposals.map(({ chainId, nonce, proposal: { proposalType, ...proposal } }) => {
+              return (
+                <ProposalItem
+                  key={`${chainId}:${nonce}`}
+                  chainId={chainId}
+                  proposal={{ ...proposal, proposalType: parse(KnownProposalType, proposalType) }}
+                />
+              );
             })}
             {mutations.map((mutation) => {
               return <MutationItem key={mutation.id} mutation={mutation} />;

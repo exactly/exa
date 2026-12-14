@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -184,7 +185,7 @@ export default function AssetSelection() {
     (id: number) => {
       if (typeof chainType !== "string") return true;
       const known = chains?.find((item) => item.id === id);
-      return known ? known.chainType === (chainType as ChainType) : chainType === (ChainType.EVM as string);
+      return known ? (known.chainType as string) === chainType : chainType === (ChainType.EVM as string);
     },
     [chainType, chains],
   );
@@ -289,8 +290,7 @@ export default function AssetSelection() {
       .sort(
         (a, b) =>
           a.rank - b.rank ||
-          Number(b.token.chainId === (chain.id as typeof b.token.chainId)) -
-            Number(a.token.chainId === (chain.id as typeof a.token.chainId)) ||
+          Number((b.token.chainId as number) === chain.id) - Number((a.token.chainId as number) === chain.id) ||
           (names.get(a.token.chainId) ?? "").localeCompare(names.get(b.token.chainId) ?? ""),
       )
       .slice(0, 20)

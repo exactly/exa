@@ -1,9 +1,5 @@
 import { captureException, setContext, setUser } from "@sentry/node";
-import {
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse,
-  type AuthenticatorTransportFuture,
-} from "@simplewebauthn/server";
+import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { and, DrizzleQueryError, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { setCookie, setSignedCookie } from "hono/cookie";
@@ -12,6 +8,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   any,
   array,
+  assert,
   description,
   digits,
   fallback,
@@ -280,17 +277,9 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
           userVerification: "required",
         });
         await redis.set(`session:${sessionId}`, options.challenge, "PX", timeout);
-        return c.json(
-          {
-            method: "webauthn" as const,
-            ...options,
-            extensions: options.extensions as Extract<
-              InferOutput<typeof AuthenticationOptions>,
-              { method: "webauthn" }
-            >["extensions"],
-          } satisfies InferOutput<typeof AuthenticationOptions>,
-          200,
-        );
+        const response = { method: "webauthn" as const, ...options };
+        assert(AuthenticationOptions, response);
+        return c.json(response, 200);
       },
     )
     .post(
@@ -574,7 +563,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 credential: {
                   id: assertion.id,
                   publicKey: credential.publicKey,
-                  transports: (credential.transports as AuthenticatorTransportFuture[] | undefined) ?? undefined,
+                  transports: credential.transports ?? undefined,
                   counter: 0,
                 },
               });

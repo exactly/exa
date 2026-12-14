@@ -233,7 +233,7 @@ describe("hook worker", () => {
       cause: { message: "::ffff:7f00:1 is not public" },
     });
     vi.spyOn(tls, "connect").mockImplementation(((parameters: tls.ConnectionOptions) => {
-      const socket = new Socket();
+      const socket = new tls.TLSSocket(new Socket());
       parameters.lookup?.(String(parameters.host), { all: true }, (error, addresses) =>
         socket.destroy(error ?? Object.assign(new Error("dialed"), { addresses })),
       );

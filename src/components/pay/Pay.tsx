@@ -47,6 +47,8 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
+import type { TFunction } from "i18next";
+
 export default function Pay() {
   const {
     t,
@@ -300,7 +302,7 @@ function TotalOutstandingCard({
   amount: number;
   count: number;
   onInfoPress: () => void;
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: TFunction;
 }) {
   return (
     <View backgroundColor="backgroundSoft" paddingHorizontal="s6" paddingTop="s4" paddingBottom="s5" gap="s4">
@@ -353,7 +355,7 @@ function FirstMaturityCard({
   onViewStatement: () => void;
   processing: boolean;
   summary: ReturnType<typeof useDebts>["debts"][number];
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: TFunction;
 }) {
   const { previewValue, position: positionAmount, overdue: isOverdue } = summary;
   const maturityDate = useMemo(() => new Date(Number(maturity) * 1000), [maturity]);

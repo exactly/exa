@@ -177,7 +177,7 @@ function captured(...jobs: { data: Poke }[]) {
 async function spySpanSetAttribute(id: string) {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const setAttribute = vi.fn();
-  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+  vi.mocked(startSpan).mockImplementation((options, callback) =>
     realStartSpan(options, (span) => {
       if (options.attributes?.["messaging.message.id"] !== id) return callback(span);
       const originalSetAttribute = span.setAttribute.bind(span);
@@ -186,7 +186,8 @@ async function spySpanSetAttribute(id: string) {
         return originalSetAttribute(...args);
       };
       return callback(span);
-    })) as typeof startSpan);
+    }),
+  );
   return setAttribute;
 }
 
@@ -808,7 +809,7 @@ describe("poke worker", () => {
       ) {
         hidden = false;
         await mint(token2, account, usdcDeposit);
-        return 0n as never;
+        return 0n;
       }
       return readContract(parameters as never);
     });
@@ -848,7 +849,7 @@ describe("poke worker", () => {
       ) {
         hidden = false;
         await mint(token2, account, 2_000_000n);
-        return 0n as never;
+        return 0n;
       }
       return readContract(parameters as never);
     });
@@ -1024,7 +1025,7 @@ describe("poke worker", () => {
     const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
     const spans: { attributes: Record<string, unknown>; name: string; op?: string; status: unknown[] }[] = [];
     let parent: (typeof spans)[number] | undefined;
-    vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    vi.mocked(startSpan).mockImplementation((options, callback) =>
       realStartSpan(options, (span) => {
         const record = {
           attributes: {} as Record<string, unknown>,
@@ -1045,7 +1046,8 @@ describe("poke worker", () => {
           return setStatus(status);
         };
         return callback(span);
-      })) as typeof startSpan);
+      }),
+    );
     Object.assign(chain, { id: 1 });
 
     function delayed() {

@@ -12,7 +12,7 @@ describe("nonce manager", () => {
   it("skips a first nonce of zero still pending", async () => {
     const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
     const attributes: unknown[] = [];
-    vi.mocked(startSpan).mockImplementation(((options, callback) =>
+    vi.mocked(startSpan).mockImplementation((options, callback) =>
       realStartSpan(options, (span) => {
         const setAttribute = span.setAttribute.bind(span);
         span.setAttribute = (key, value) => {
@@ -20,7 +20,8 @@ describe("nonce manager", () => {
           return setAttribute(key, value);
         };
         return callback(span);
-      })) as typeof startSpan);
+      }),
+    );
     const source = { get: vi.fn(() => 0), set: vi.fn() };
     const manager = createNonceManager({ source });
     const parameters = { address: zeroAddress, chainId: 1, client: {} as Client };

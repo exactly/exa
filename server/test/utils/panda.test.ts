@@ -16,7 +16,7 @@ import ServiceError from "../../utils/ServiceError";
 
 import type * as viem from "viem";
 
-const chainMock = vi.hoisted(() => ({ id: 0, testnet: true as boolean | undefined }));
+const chainMock = vi.hoisted(() => ({ id: 0, testnet: true }));
 
 vi.mock("@exactly/common/generated/chain", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -99,11 +99,9 @@ describe("panda request", () => {
   afterEach(() => vi.clearAllMocks());
 
   it("extracts entity from url on not found", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: false,
-      status: 404,
-      text: () => Promise.resolve('{"message":"Not Found","error":"NotFoundError","statusCode":404}'),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response('{"message":"Not Found","error":"NotFoundError","statusCode":404}', { status: 404 }),
+    );
 
     const rejection = panda.getUser("some-id");
     await expect(rejection).rejects.toBeInstanceOf(ServiceError);
@@ -111,11 +109,9 @@ describe("panda request", () => {
   });
 
   it("classifies generic not found as not found", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: false,
-      status: 404,
-      text: () => Promise.resolve('{"statusCode":404,"error":"Not Found","message":"Not Found"}'),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response('{"statusCode":404,"error":"Not Found","message":"Not Found"}', { status: 404 }),
+    );
 
     const rejection = panda.getUser("some-id");
     await expect(rejection).rejects.toBeInstanceOf(ServiceError);
@@ -123,11 +119,9 @@ describe("panda request", () => {
   });
 
   it("keeps typed non-404 classification", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: false,
-      status: 400,
-      text: () => Promise.resolve('{"statusCode":400,"error":"Not Found","message":"invalid"}'),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response('{"statusCode":400,"error":"Not Found","message":"invalid"}', { status: 400 }),
+    );
 
     await expect(panda.getUser("some-id")).rejects.toMatchObject({
       name: "PandaNotFound",
@@ -156,11 +150,9 @@ describe("panda request", () => {
   });
 
   it("extracts card entity from url on not found", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: false,
-      status: 404,
-      text: () => Promise.resolve('{"message":"Not Found","error":"NotFoundError","statusCode":404}'),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response('{"message":"Not Found","error":"NotFoundError","statusCode":404}', { status: 404 }),
+    );
 
     const rejection = panda.getCard("some-id");
     await expect(rejection).rejects.toBeInstanceOf(ServiceError);
@@ -177,10 +169,7 @@ describe("panda request", () => {
         expirationYear: "2029",
       },
     ];
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(cards)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(cards));
 
     await expect(panda.getCards("e5cd86bb-a19e-4a66-9728-9e6c5d97e616")).resolves.toStrictEqual(cards);
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -641,10 +630,7 @@ describe("create card", () => {
 
   it("sends sandbox card art on base sepolia", async () => {
     chainMock.id = baseSepolia.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", PLATINUM_PRODUCT_ID)).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -663,10 +649,7 @@ describe("create card", () => {
 
   it("sends sandbox card art on optimism sepolia", async () => {
     chainMock.id = optimismSepolia.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", SIGNATURE_PRODUCT_ID)).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -685,10 +668,7 @@ describe("create card", () => {
 
   it("sends platinum card art on optimism", async () => {
     chainMock.id = optimism.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", PLATINUM_PRODUCT_ID)).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -707,10 +687,7 @@ describe("create card", () => {
 
   it("sends signature card art on base", async () => {
     chainMock.id = base.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", SIGNATURE_PRODUCT_ID)).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -730,10 +707,7 @@ describe("create card", () => {
 
   it("sends classic card art on base", async () => {
     chainMock.id = base.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", CLASSIC_PRODUCT_ID)).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -752,10 +726,7 @@ describe("create card", () => {
 
   it("sends the idempotency key", async () => {
     chainMock.id = base.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(panda.createCard("user-id", SIGNATURE_PRODUCT_ID, 200_000, "evt_123")).resolves.toStrictEqual(card);
     expect(fetchSpy).toHaveBeenLastCalledWith(
@@ -776,10 +747,7 @@ describe("create card", () => {
   it("sends the display name", async () => {
     // cspell:ignore Zhang
     chainMock.id = optimism.id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(
       panda.createCard("user-id", SIGNATURE_PRODUCT_ID, 1_000_000, undefined, null, "John Zhang"),
@@ -807,10 +775,7 @@ describe("create card", () => {
     [optimism.id, "398c4919514b4ec4927e6a9114a4c816"],
   ] as const)("sends partner card art only on base (chain %i)", async (id, art) => {
     chainMock.id = id;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(card)).buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(card));
 
     await expect(
       panda.createCard("user-id", SIGNATURE_PRODUCT_ID, 1_000_000, undefined, Panda.partner),
@@ -833,10 +798,7 @@ describe("create card", () => {
 
 describe("siwe", () => {
   it("returns the generated nonce", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('{"nonce":"Db2ItfTPLuZ2dV0ZQ"}').buffer),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response('{"nonce":"Db2ItfTPLuZ2dV0ZQ"}'));
 
     await expect(panda.getNonce("e5cd86bb-a19e-4a66-9728-9e6c5d97e616")).resolves.toStrictEqual({
       nonce: "Db2ItfTPLuZ2dV0ZQ",
@@ -853,10 +815,7 @@ describe("siwe", () => {
       message: "I authorize the account 0xabc to be linked with the card ending in 1234 for my user (e5cd86bb).",
       signature: "0x57d2c1f0c01b9173e080bd3cdd40600924cc0c4c31dfe45353d9d967c35d16944a",
     };
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-    } as Response);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response());
 
     await expect(panda.verify("e5cd86bb-a19e-4a66-9728-9e6c5d97e616", payload)).resolves.toStrictEqual({});
     expect(fetchSpy).toHaveBeenCalledWith(

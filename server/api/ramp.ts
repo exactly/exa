@@ -582,12 +582,10 @@ Returns \`pending\` while a verification is in review. When the provider needs m
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
               }
-              if (
-                !(
-                  error instanceof Error &&
-                  is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
-                )
-              ) {
+              if (!(
+                error instanceof Error &&
+                is(picklist(["missing fields", "no document", "not supported chain id"]), error.message)
+              )) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof Error) {
@@ -717,14 +715,12 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                       })
                   : undefined;
               if (syncing(inquiry)) return c.json({ code: "pending" }, 200);
-              if (
-                !(
-                  error instanceof Error &&
-                  (error.message === "missing fields" ||
-                    error.message === "no document" ||
-                    error.message === "not available")
-                )
-              ) {
+              if (!(
+                error instanceof Error &&
+                (error.message === "missing fields" ||
+                  error.message === "no document" ||
+                  error.message === "not available")
+              )) {
                 captureException(error, { level: "error", contexts: { credential } });
               }
               if (error instanceof ServiceError && error.status === 422) return c.json({ code: "not supported" }, 400);

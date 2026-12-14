@@ -3934,8 +3934,9 @@ describe("legacy withdraw", () => {
       { abi: auditorAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+    if (!(terminalError instanceof ContractFunctionExecutionError)) throw new Error("unexpected contract error");
     const exaSend = keeper.exaSend.bind(keeper);
-    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(terminalError as Error);
+    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(terminalError);
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -3962,8 +3963,9 @@ describe("legacy withdraw", () => {
       { abi: upgradeableModularAccountAbi, address: withdrawAccount, functionName: "withdraw", args: [] },
     );
     if (vi.isMockFunction(keeper.exaSend)) throw new Error("unexpected keeper exaSend mock");
+    if (!(noProposalError instanceof ContractFunctionExecutionError)) throw new Error("unexpected contract error");
     const exaSend = keeper.exaSend.bind(keeper);
-    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(noProposalError as Error);
+    const withdrawSend: () => ReturnType<typeof keeper.exaSend> = () => Promise.reject(noProposalError);
     vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
       call.functionName === "withdraw" ? withdrawSend() : exaSend(span, call, options),
     );
@@ -4502,7 +4504,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -4548,7 +4550,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -4590,7 +4592,7 @@ describe("pay", () => {
       const response = await appClient.index.$post(
         withLogs([
           {
-            topics: withdraw.topics as [Hex, ...Hex[]],
+            topics: withdraw.topics,
             data: withdraw.data,
             account: { address: withdraw.address },
             transaction: { hash: receipt.transactionHash },
@@ -4660,7 +4662,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -5351,7 +5353,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -5522,7 +5524,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6238,7 +6240,7 @@ describe("pay", () => {
     const request = appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6267,7 +6269,7 @@ describe("pay", () => {
     const response = await appClient.index.$post(
       withLogs([
         {
-          topics: withdraw.topics as [Hex, ...Hex[]],
+          topics: withdraw.topics,
           data: withdraw.data,
           account: { address: withdraw.address },
           transaction: { hash: receipt.transactionHash },
@@ -6439,7 +6441,7 @@ describe("pay", () => {
       mockOperation({
         success: true,
         sender: account,
-        logs: [{ address: log.address, topics: log.topics as [Hex, ...Hex[]], data: log.data }],
+        logs: [{ address: log.address, topics: log.topics, data: log.data }],
       });
       vi.mocked(publicClient.getTransactionReceipt).mockRestore();
       vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, code: recorded });
@@ -6474,7 +6476,7 @@ describe("pay", () => {
       const executed = await appClient.index.$post(
         withLogs([
           {
-            topics: log.topics as [Hex, ...Hex[]],
+            topics: log.topics,
             data: log.data,
             account: { address: log.address },
             transaction: { hash: receipt.transactionHash },
@@ -9380,11 +9382,15 @@ describe("pay", () => {
     it("reports a check only once its attempts run out", async () => {
       const setScopeUser = await spyScopeSetUser();
       const error = new Error("pay lock valid");
-      const job = { attemptsMade: attempts - 1, data: { account: payer }, id: opHash, name: "pay", opts: { attempts } };
+      const check = { account: payer, code: "check", timestamp: 0 };
+      const job = new Job<Check>(worker.queue, "pay", check, { attempts }, opHash);
+      const exhausted = new Job<Check>(worker.queue, "pay", check, { attempts }, opHash);
+      job.attemptsMade = attempts - 1;
+      exhausted.attemptsMade = attempts;
       const publish = vi.spyOn(bullmq, "publish");
 
-      worker.queue.emit("failed", job as Job<Check>, error, "active");
-      worker.queue.emit("failed", { ...job, attemptsMade: attempts } as Job<Check>, error, "active");
+      worker.queue.emit("failed", job, error, "active");
+      worker.queue.emit("failed", exhausted, error, "active");
 
       expect(publish).toHaveBeenCalledExactlyOnceWith("pay", payer);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
@@ -9425,7 +9431,7 @@ describe("pay", () => {
       mockOperation({
         success: true,
         sender: account,
-        logs: [{ address: log.address, topics: log.topics as [Hex, ...Hex[]], data: log.data }],
+        logs: [{ address: log.address, topics: log.topics, data: log.data }],
       });
       vi.mocked(publicClient.getTransactionReceipt).mockRestore();
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock).mockResolvedValue(null);
@@ -9436,7 +9442,7 @@ describe("pay", () => {
       const response = await appClient.index.$post(
         withLogs([
           {
-            topics: log.topics as [Hex, ...Hex[]],
+            topics: log.topics,
             data: log.data,
             account: { address: log.address },
             transaction: { hash: receipt.transactionHash },
@@ -9797,9 +9803,7 @@ describe("pay", () => {
 
     function mockOperation(
       operation:
-        | Error
-        | null
-        | { logs?: ReturnType<typeof receiptLog>[]; nonce?: Hex; sender?: Address; success: boolean },
+        Error | null | { logs?: ReturnType<typeof receiptLog>[]; nonce?: Hex; sender?: Address; success: boolean },
     ) {
       return vi.spyOn(publicClient, "request").mockImplementation((parameters, options) => {
         if ((parameters as { method: string }).method !== "eth_getUserOperationReceipt") {

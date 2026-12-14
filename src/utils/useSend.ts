@@ -32,7 +32,7 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
       queryClient.setQueryData(queryKey, id);
       onSent?.(id);
     }
-    const result = await queryClient.fetchQuery(statusOptions(id));
+    const result = await queryClient.query(statusOptions(id));
     if (result.status !== "success") {
       onFailure?.(id);
       throw new Error("failed to send");

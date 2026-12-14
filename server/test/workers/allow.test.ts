@@ -3,7 +3,7 @@ import "../mocks/wallet";
 
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
-import { Queue, QueueEvents, type Job, type JobsOptions } from "bullmq";
+import { Job, Queue, QueueEvents, type JobsOptions } from "bullmq";
 import { eq, inArray } from "drizzle-orm";
 import { parse } from "valibot";
 import {
@@ -1119,13 +1119,11 @@ describe("allow worker", () => {
   it("skips intermediate failed events with default attempts", () => {
     const error = new Error("failed event error");
     const before = recorded.length;
+    const job = new Job<Allow>(worker.queue, "allow", request);
+    job.opts = {};
+    job.attemptsMade = 9;
 
-    worker.queue.emit(
-      "failed",
-      { attemptsMade: 9, data: { account }, name: "allow", opts: {} } as Job,
-      error,
-      "active",
-    );
+    worker.queue.emit("failed", job, error, "active");
 
     expect(recorded.slice(before)).toStrictEqual([]);
   });

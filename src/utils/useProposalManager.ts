@@ -26,7 +26,7 @@ export function useProposalManagerQuery(chainId: number) {
     refetch: async () => {
       const found = plugin ?? (await refetchPlugin());
       if (found === undefined) return;
-      return queryClient.fetchQuery(installedProposalManagerOptions(found, chainId)).catch(() => undefined);
+      return queryClient.query(installedProposalManagerOptions(found, chainId)).catch(() => undefined);
     },
   };
 }

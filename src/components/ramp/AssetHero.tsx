@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 
 import ARS from "../../assets/images/ars.svg";
 import background from "../../assets/images/background.svg";

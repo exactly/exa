@@ -1,4 +1,5 @@
-import React, { useState, type ComponentProps } from "react";
+import type React from "react";
+import { useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ScrollView, XStack, YStack } from "tamagui";

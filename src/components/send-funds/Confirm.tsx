@@ -1,4 +1,5 @@
-import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   AccessibilityInfo,
@@ -71,6 +72,7 @@ import {
   balancesOptions,
   classify,
   getRouteFrom,
+  isChainType,
   lifiChainsOptions,
   lifiTokensOptions,
   quoteValidity,
@@ -191,9 +193,7 @@ export default function Confirm() {
       };
     }
     const token = tokens?.find(
-      (item) =>
-        item.chainId === (destinationChain as typeof item.chainId) &&
-        item.address.toLowerCase() === toToken.toLowerCase(),
+      (item) => (item.chainId as number) === destinationChain && item.address.toLowerCase() === toToken.toLowerCase(),
     );
     if (token) {
       return {
@@ -366,7 +366,7 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
+      const networks = await queryClient.query({ ...lifiChainsOptions, staleTime: "static" });
       const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
       if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
       const diamond = getAddress(diamondAddress);
@@ -820,7 +820,7 @@ export default function Confirm() {
         [
           {
             address: receiver,
-            chainType: typeof chainType === "string" ? (chainType as ChainType) : ChainType.EVM,
+            chainType: typeof chainType === "string" && isChainType(chainType) ? chainType : ChainType.EVM,
             ens,
             date: Date.now(),
           },

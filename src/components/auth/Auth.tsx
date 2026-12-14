@@ -63,7 +63,11 @@ export default function Auth() {
   );
   const currentItem = pages[activeIndex] ?? pages[0];
   const layout = `${width}:${fontScale}:${i18n.language}:${pages[0].title}`;
-  const [title, setTitle] = useState({ heights: {} as Record<string, number>, layout, size: 30 });
+  const [title, setTitle] = useState<{ heights: Record<string, number>; layout: string; size: number }>({
+    heights: {},
+    layout,
+    size: 30,
+  });
   if (title.layout !== layout) setTitle({ heights: {}, layout, size: 30 });
   const [subtitles, setSubtitles] = useState<Record<string, number>>({});
   const [stage, setStage] = useState<number>();
@@ -327,7 +331,7 @@ export default function Auth() {
           />
         </>
       ) : null}
-      <TimeToFullDisplay record={stage !== undefined && measured} />
+      <TimeToFullDisplay ready={stage !== undefined && measured} />
     </SafeView>
   );
 }
