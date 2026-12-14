@@ -35,6 +35,7 @@ export default memo(function BenefitCard({ benefit, onPress }: BenefitCardProper
         overflow="hidden"
         role="button"
         tabIndex={0}
+        accessible={false}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
