@@ -196,14 +196,7 @@ export default function manteca(key: string, url: string) {
         ) {
           return;
         }
-        if (
-          error instanceof ServiceError &&
-          error.status < 500 &&
-          typeof error.cause === "string" &&
-          error.cause.includes("NO_FUNDS")
-        ) {
-          return;
-        }
+        if (noFunds(error)) return;
         captureException(error, {
           level: "error",
           fingerprint: ["manteca-convert-fiat"],
@@ -1143,6 +1136,15 @@ export default function manteca(key: string, url: string) {
         throw new Error("not supported currency");
     }
   }
+}
+
+export function noFunds(error: unknown) {
+  return (
+    error instanceof ServiceError &&
+    error.status < 500 &&
+    typeof error.cause === "string" &&
+    error.cause.includes("NO_FUNDS")
+  );
 }
 
 export const currencies = ["ARS", "BRL", "USD"] as const;

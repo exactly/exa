@@ -2,4 +2,4 @@
 "@exactly/server": minor
 ---
 
-✨ convert held manteca deposits when the user is back
+✨ convert fiat left in manteca when the user is back
