@@ -746,6 +746,7 @@ describe("sponsor hook", () => {
   });
 
   it("fails when the bundler of another chain lacks its fee method", async () => {
+    rundler();
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const response = await sponsor({ chainId: moonbeamDev.id, sender: account, maxFeePerGas: 1n });
 
@@ -957,7 +958,7 @@ function bundler(
   }) as typeof publicClient.request);
 }
 
-function rundler(priorityFee: bigint) {
+function rundler(priorityFee?: bigint) {
   const { fetch } = globalThis;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const calls = [
@@ -972,7 +973,11 @@ function rundler(priorityFee: bigint) {
         : [await fetch(input, { ...init, body: JSON.stringify(rest) }).then((response) => response.json())].flat();
     return Response.json([
       ...results,
-      ...fees.map(({ id }) => ({ jsonrpc: "2.0", id, result: numberToHex(priorityFee) })),
+      ...fees.map(({ id }) =>
+        priorityFee === undefined
+          ? { jsonrpc: "2.0", id, error: { code: -32_601, message: "method not found" } }
+          : { jsonrpc: "2.0", id, result: numberToHex(priorityFee) },
+      ),
     ]);
   });
 }

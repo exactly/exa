@@ -34,7 +34,7 @@ import {
   hexToBytes,
   http,
   InvalidParamsRpcError,
-  numberToHex,
+  isAddressEqual,
   padHex,
   parseAbi,
   zeroAddress,
@@ -42,7 +42,7 @@ import {
   type HttpTransport,
   type PrivateKeyAccount,
 } from "viem";
-import { entryPoint06Address } from "viem/account-abstraction";
+import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { anvil } from "viem/chains";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -78,7 +78,7 @@ import createPersona, {
 } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge, * as Bridge from "../../utils/ramps/bridge";
-import createManteca, { BalancesResponse, encodeNonceKey, type OfframpSynthetic } from "../../utils/ramps/manteca";
+import createManteca, { BalancesResponse, type OfframpSynthetic } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
@@ -5249,7 +5249,15 @@ describe("ramp api", () => {
   describe("pay", () => {
     const settlement = parse(Address, padHex("0x5e7", { size: 20 }));
     const code = "8d0f05d6-fb17-4adc-8003-de9a0ec9c77a";
-    const userOpHash = padHex("0x7a3", { size: 32 });
+    const [paid, reverted, unlocked] = fixture.filter(({ args }) => isAddressEqual(args.sender, account));
+    const other = fixture.find(({ args }) =>
+      isAddressEqual(
+        args.sender,
+        deriveAddress(exaAccountFactoryAddress, { x: padHex(privateKeyToAddress(padHex("0xa11"))), y: zeroHash }),
+      ),
+    );
+    if (!paid || !reverted || !unlocked || !other) throw new Error("missing fixture operations");
+    const { userOpHash } = paid.args;
     const lock = {
       code,
       type: "QR3",
@@ -7899,8 +7907,6 @@ describe("ramp api", () => {
     });
 
     describe("status", () => {
-      const nonce = BigInt(encodeNonceKey(code)) << 64n;
-
       describe("with a pay record", () => {
         afterEach(() => database.delete(transactions).where(eq(transactions.id, userOpHash)));
 
@@ -7950,7 +7956,6 @@ describe("ramp api", () => {
               3_600_000,
             );
             vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
-            vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
             const getBlock = vi.spyOn(publicClient, "getBlock");
             const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
             const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
@@ -7972,7 +7977,6 @@ describe("ramp api", () => {
 
         it("returns the synthetic of a payment manteca refused after executing it", async () => {
           await save([{ rejected: "DEBT_BLOCKED" }], new Date(), "ramp-test", userOpHash);
-          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
           const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
           vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "COMPLETED" });
           const getRefund = vi.spyOn(manteca, "getRefund");
@@ -7990,13 +7994,7 @@ describe("ramp api", () => {
 
         it("returns 404 for a payment manteca refused before its refund check is queued", async () => {
           await save([{ rejected: "DEBT_BLOCKED" }], new Date(), "ramp-test", userOpHash);
-          vi.spyOn(publicClient, "request").mockResolvedValueOnce({
-            ...operation(account, nonce),
-            receipt: { blockNumber: "0x2a" },
-          });
-          vi.spyOn(publicClient, "getBlock").mockResolvedValueOnce({
-            timestamp: BigInt(Math.floor(Date.now() / 1000) - 60),
-          } as Awaited<ReturnType<typeof publicClient.getBlock>>);
+          await mockAge(paid.blockNumber, 60);
           const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
           vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
           vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -8027,7 +8025,6 @@ describe("ramp api", () => {
           ],
         ])("reads manteca for %s", async (_, bodies, credentialId) => {
           await save(bodies, new Date(), credentialId, userOpHash);
-          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
           vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
           const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
 
@@ -8043,7 +8040,7 @@ describe("ramp api", () => {
       });
 
       it("returns the synthetic of a payment of the account", async () => {
-        const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        const request = vi.spyOn(publicClient, "request");
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
 
@@ -8064,7 +8061,6 @@ describe("ramp api", () => {
       });
 
       it("returns the synthetic of a payment executed after its lock expired", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi
           .spyOn(manteca, "getSynthetic")
@@ -8088,15 +8084,8 @@ describe("ramp api", () => {
       });
 
       it("returns 404 for an expired payment the server has not processed yet", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce({
-          ...operation(account, nonce),
-          receipt: { blockNumber: "0x2a" },
-        });
-        const getBlock = vi
-          .spyOn(publicClient, "getBlock")
-          .mockResolvedValueOnce({ timestamp: BigInt(Math.floor(Date.now() / 1000) - 60) } as Awaited<
-            ReturnType<typeof publicClient.getBlock>
-          >);
+        await mockAge(paid.blockNumber, 60);
+        const getBlock = vi.spyOn(publicClient, "getBlock");
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -8108,7 +8097,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(404);
         await expect(response.json()).resolves.toStrictEqual({ code: "payment not executed" });
-        expect(getBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: 42n });
+        expect(getBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: paid.blockNumber });
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
         expect(getSynthetic.mock.calls).toStrictEqual([[userOpHash], [userOpHash]]);
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
@@ -8117,13 +8106,7 @@ describe("ramp api", () => {
       });
 
       it("returns expired for an old payment without a refund check", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce({
-          ...operation(account, nonce),
-          receipt: { blockNumber: "0x2a" },
-        });
-        vi.spyOn(publicClient, "getBlock").mockResolvedValueOnce({
-          timestamp: BigInt(Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60),
-        } as Awaited<ReturnType<typeof publicClient.getBlock>>);
+        await mockAge(paid.blockNumber, 8 * 24 * 60 * 60);
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -8139,12 +8122,11 @@ describe("ramp api", () => {
       });
 
       it("returns failed for a reverted user operation", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce({ ...operation(account, nonce), success: false });
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
 
         const response = await appClient.pay[":userOpHash"].$get(
-          { param: { userOpHash } },
+          { param: { userOpHash: reverted.args.userOpHash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -8159,7 +8141,6 @@ describe("ramp api", () => {
         ["PENDING", "REFUNDING"],
         ["EXECUTED", "REFUNDED"],
       ] as const)("returns the refund of an expired payment with a %s withdraw", async (withdraw, status) => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi
@@ -8189,7 +8170,6 @@ describe("ramp api", () => {
           vi.mocked(getActiveSpan).mockReset();
         });
         const sendCommand = vi.spyOn(Redis.prototype, "sendCommand");
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "CANCELLED" });
         const getRefund = vi
@@ -8224,7 +8204,6 @@ describe("ramp api", () => {
         onTestFinished(() => {
           vi.mocked(getActiveSpan).mockReset();
         });
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
           ...synthetic,
@@ -8256,7 +8235,6 @@ describe("ramp api", () => {
         "returns %s with why manteca cancelled the payment while its refund check is pending",
         async (_, amount, payment) => {
           await pay.enqueue({ account, amount, code, timestamp: Math.floor(Date.now() / 1000) }, userOpHash, 3_600_000);
-          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
           vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
             ...synthetic,
             status: "CANCELLED",
@@ -8275,7 +8253,6 @@ describe("ramp api", () => {
       );
 
       it("returns expired for a cancelled refund", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({
@@ -8340,7 +8317,6 @@ describe("ramp api", () => {
         await pay.enqueue({ account, amount, code, timestamp }, userOpHash, 3_600_000);
         const getMinimum = vi.spyOn(manteca, "getMinimum");
         const getSettlements = vi.spyOn(manteca, "getSettlements");
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(current);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -8366,7 +8342,7 @@ describe("ramp api", () => {
           userOpHash,
           3_600_000,
         );
-        const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        const request = vi.spyOn(publicClient, "request");
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
@@ -8390,7 +8366,6 @@ describe("ramp api", () => {
       });
 
       it("returns the refund of a payment whose lock is not found", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unknown lock
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi
@@ -8412,7 +8387,6 @@ describe("ramp api", () => {
       });
 
       it("fails when the synthetic lookup fails", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getSynthetic = vi
           .spyOn(manteca, "getSynthetic")
           .mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
@@ -8434,7 +8408,6 @@ describe("ramp api", () => {
       });
 
       it("fails when the synthetic lookup after a missing lock fails", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getSynthetic = vi
           .spyOn(manteca, "getSynthetic")
           .mockResolvedValueOnce(null)
@@ -8457,7 +8430,6 @@ describe("ramp api", () => {
       });
 
       it("fails when the lock lookup fails", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi
           .spyOn(manteca, "getPaymentLock")
           .mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
@@ -8479,7 +8451,6 @@ describe("ramp api", () => {
       });
 
       it("fails when the refund lookup fails", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(null);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(new ServiceError("Manteca", 500, "internal"));
@@ -8493,7 +8464,6 @@ describe("ramp api", () => {
       });
 
       it("returns 404 for a payment not executed", async () => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
         const getRefund = vi.spyOn(manteca, "getRefund");
@@ -8512,16 +8482,15 @@ describe("ramp api", () => {
       });
 
       it.each([
-        ["another account", operation(deposit, nonce)],
-        ["an unknown user operation", null],
-        ["a user operation without lock", operation(account, 0n)],
-      ])("returns 404 for %s", async (_, receipt) => {
-        vi.spyOn(publicClient, "request").mockResolvedValueOnce(receipt);
+        ["another account", other.args.userOpHash],
+        ["an unknown user operation", padHex("0x7a3", { size: 32 })],
+        ["a user operation without lock", unlocked.args.userOpHash],
+      ])("returns 404 for %s", async (_, hash) => {
         const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
         const getSynthetic = vi.spyOn(manteca, "getSynthetic");
 
         const response = await appClient.pay[":userOpHash"].$get(
-          { param: { userOpHash } },
+          { param: { userOpHash: hash } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
@@ -13465,19 +13434,20 @@ function setBridgeCredential(values?: { bridgeId?: null | string; pandaId?: null
     .where(eq(credentials.id, "ramp-bridge"));
 }
 
-function operation(sender: Address, nonce: bigint) {
-  return {
-    userOpHash: padHex("0x4337", { size: 32 }),
-    entryPoint: entryPoint06Address,
-    sender,
-    nonce: numberToHex(nonce),
-    paymaster: zeroAddress,
-    actualGasCost: "0x0",
-    actualGasUsed: "0x0",
-    success: true,
-    reason: "",
-    logs: [],
-  };
+const fixture = await publicClient.getContractEvents({
+  address: entryPoint06Address,
+  abi: entryPoint06Abi,
+  eventName: "UserOperationEvent",
+  strict: true,
+  fromBlock: 0n,
+});
+
+async function mockAge(blockNumber: bigint, seconds: number) {
+  const { timestamp } = await publicClient.getBlock({ blockNumber });
+  vi.setSystemTime(Number(timestamp + BigInt(seconds)) * 1000);
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
 }
 
 const passport = {
