@@ -141,5 +141,5 @@ appId: ${APP_ID ?? "app.exactly"}
       - runScript:
           file: ../dist/approveKYC.js
           env: { credentialId: "${output.credential}" }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - assertNotVisible: Getting Started

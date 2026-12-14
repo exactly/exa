@@ -1,6 +1,6 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
-- tapOn: Payments
+- runFlow: { file: tapAria.yaml, env: { aria: Payments } }
 - runFlow: { file: scrollTo.yaml, env: { element: See all, center: true } }
 - tapOn: See all
 - assertVisible: Payment history
@@ -10,4 +10,4 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Installment \d of 3
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }

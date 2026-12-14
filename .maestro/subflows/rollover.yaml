@@ -13,7 +13,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Review refinance details
 - tapOn: { text: Confirm rollover, enabled: true }
 - runFlow: sign.yaml
-- tapOn: Payments
+- runFlow: { file: tapAria.yaml, env: { aria: Payments } }
 - assertVisible: Processing
 - runFlow: getAccount.yaml
 - runScript:
@@ -25,4 +25,4 @@ appId: ${APP_ID ?? "app.exactly"}
 - waitForAnimationToEnd
 - runFlow: { file: scrollTo.yaml, env: { element: "Upcoming payments", center: true } }
 - assertNotVisible: "${output.maturity}"
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }

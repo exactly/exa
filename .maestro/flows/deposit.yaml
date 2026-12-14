@@ -29,7 +29,7 @@ env:
 - runScript: { file: ../dist/getBalance.js, env: { asset: USDT, account: "${output.deposit}" } }
 - assertTrue: ${output.balance - output.usdtBefore === 1}
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
-- tapOn: Home
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - assertVisible: USDT on Anvil
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - tapOn: Deposit

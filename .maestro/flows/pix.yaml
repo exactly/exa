@@ -82,6 +82,6 @@ env:
         "account": { "pixKey": "52998224725", "documentNumber": "52998224725" }, "bankName": "Test Bank",
         "reference": "exa" }
 - tapOn: Close
-- tapOn: Home
+- runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - runFlow: ../subflows/assertBenefits.yaml
 - runFlow: ../subflows/storeCoverage.yaml

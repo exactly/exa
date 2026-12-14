@@ -4,7 +4,7 @@ appId: ${APP_ID ?? "app.exactly"}
 - repeat:
     while: { true: "${!output.polled && Date.now() < output.deadline}" }
     commands:
-      - tapOn: Home
+      - runFlow: { file: tapAria.yaml, env: { aria: Home } }
       - runFlow: readPortfolio.yaml
       - runScript: { when: { true: "${!!deposit}" }, file: ../dist/deposited.js, env: { account: "${deposit}" } }
       - evalScript: ${output.polled = !!eval(until)}

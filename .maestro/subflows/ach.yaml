@@ -1,6 +1,6 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - tapOn: { text: Send, enabled: true }
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Dollars via ACH or WIRE
