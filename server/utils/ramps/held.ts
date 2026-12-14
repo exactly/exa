@@ -36,27 +36,32 @@ export async function forget(redis: Redis, account: Address, asset: string) {
 
 export async function release(redis: Redis, manteca: ReturnType<typeof createManteca>, account: Address) {
   const key = heldKey(account);
-  const groups = new Map<
-    string,
-    { asset: string; entries: Record<string, string>; total: bigint | null; userNumberId: string }
-  >();
+  const groups = new Map<string, { asset: string; userNumberId: string; values: Record<string, string> }>();
   for (const [id, value] of Object.entries(await redis.hgetall(key))) {
-    if ((await redis.hdel(key, id)) === 0) continue;
     const entry = read(value);
-    if (!entry) continue;
+    if (!entry) {
+      await redis.hdel(key, id);
+      continue;
+    }
     const group = groups.get(`${entry.userNumberId}:${entry.asset}`) ?? {
       asset: entry.asset,
-      entries: {},
-      total: 0n,
       userNumberId: entry.userNumberId,
+      values: {},
     };
-    group.entries[id] = value;
-    const amount = units(entry.amount);
-    group.total = group.total === null || amount === null ? null : group.total + amount;
+    group.values[id] = value;
     groups.set(`${entry.userNumberId}:${entry.asset}`, group);
   }
-  for (const { asset, entries, total, userNumberId } of groups.values()) {
+  for (const { asset, userNumberId, values } of groups.values()) {
+    const entries: Record<string, string> = {};
+    let total: bigint | null = 0n;
+    for (const [id, value] of Object.entries(values)) {
+      if ((await redis.hdel(key, id)) === 0) continue;
+      entries[id] = value;
+      const amount = units(read(value)?.amount);
+      total = total === null || amount === null ? null : total + amount;
+    }
     const ids = Object.keys(entries);
+    if (ids.length === 0) continue;
     try {
       await manteca.convertBalanceToUsdc(userNumberId, asset, {
         skipEmpty: true,
@@ -84,7 +89,18 @@ export async function release(redis: Redis, manteca: ReturnType<typeof createMan
           contexts: { held: { account, asset, ids } },
         });
       }
-      await redis.multi().hset(key, entries).expire(key, ttl).exec();
+      await redis
+        .multi()
+        .hset(key, entries)
+        .expire(key, ttl)
+        .exec()
+        .catch((restoreError: unknown) =>
+          captureException(restoreError, {
+            level: "error",
+            fingerprint: ["manteca-held-restore"],
+            contexts: { held: { account, asset, ids } },
+          }),
+        );
     }
   }
 }
