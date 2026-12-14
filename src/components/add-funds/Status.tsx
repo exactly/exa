@@ -29,15 +29,18 @@ import openBrowser from "../../utils/openBrowser";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, origin, startRampOnboarding, type RampProviders } from "../../utils/server";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import ThemedSvg from "../shared/ThemedSvg";
+import useCascade from "../shared/useCascade";
 import View from "../shared/View";
 
 export default function Status() {
+  const cascade = useCascade();
   const { t } = useTranslation();
   const router = useRouter();
 
@@ -377,17 +380,27 @@ export default function Status() {
           <View flex={1} gap="s4_5">
             <YStack flex={1} padding="s4" gap="s6">
               <YStack flex={1} justifyContent="center">
-                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
+                <View {...cascade(0)} width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
                   {needsMoreInfo ? (
                     <Image source={documents} contentFit="contain" width="100%" height="100%" paddingHorizontal="s7" />
                   ) : isOnboarding || needsSupport ? (
-                    <ThemedSvg xml={faceId} width="100%" height="100%" />
+                    <Animation
+                      name="verify"
+                      width="100%"
+                      height="100%"
+                      fallback={<ThemedSvg xml={faceId} width="100%" height="100%" />}
+                    />
                   ) : (
-                    <ThemedSvg xml={denied} width="100%" height="100%" />
+                    <Animation
+                      name="failure"
+                      width="100%"
+                      height="100%"
+                      fallback={<ThemedSvg xml={denied} width="100%" height="100%" />}
+                    />
                   )}
                 </View>
                 <YStack gap="s4" alignSelf="center">
-                  <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
+                  <Text {...cascade(1)} title emphasized textAlign="center" color="interactiveTextBrandDefault">
                     {needsMoreInfo
                       ? t("Bridge needs more information")
                       : needsLiveness
@@ -401,6 +414,7 @@ export default function Status() {
                               : t("Verification failed")}
                   </Text>
                   <Text
+                    {...cascade(2)}
                     color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
                     footnote
                     textAlign="center"

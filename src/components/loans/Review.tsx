@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FadeOut } from "react-native-reanimated";
 
 import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
@@ -38,6 +39,8 @@ import useProposalManager from "../../utils/useProposalManager";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
 import waitForCalls from "../../utils/waitForCalls";
+import AnimatedView from "../shared/AnimatedView";
+import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import GradientScrollView from "../shared/GradientScrollView";
 import IconButton from "../shared/IconButton";
@@ -46,9 +49,12 @@ import SafeView from "../shared/SafeView";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import useCascade from "../shared/useCascade";
+import useTakeover from "../shared/useTakeover";
 import View from "../shared/View";
 
 export default function Review() {
+  const cascade = useCascade();
   const router = useRouter();
   const insets = useInsets();
   const {
@@ -198,6 +204,10 @@ export default function Review() {
       : t("Funding request processing");
 
   const proposalManager = useProposalManager(chain.id);
+  const takeover = useTakeover(
+    error ? "error" : success ? "success" : "processing",
+    error ? "error" : success && !proposalManager ? "success" : undefined,
+  );
 
   const focused = useIsFocused();
   useCover(focused && (processing || success || error));
@@ -215,294 +225,316 @@ export default function Review() {
     if (markets && amount > borrowAvailable)
       return <Redirect href={{ pathname: "/loan/amount", params: { market, amount: String(amount) } }} />;
     return (
-      <SafeView fullScreen paddingBottom="s0">
-        <View
-          padded
-          flexDirection="row"
-          gap="s3_5"
-          paddingBottom="s4"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-                return;
-              }
-              router.replace({
-                pathname: "/loan/receiver",
-                params: {
-                  market,
-                  amount: String(amount),
-                  installments: String(count),
-                  maturity: String(maturity),
-                  receiver,
-                },
-              });
-            }}
-          />
-          <IconButton
-            icon={CircleHelp}
-            aria-label={t("Help")}
-            onPress={() => {
-              presentArticle("11541409").catch(reportError);
-            }}
-          />
-        </View>
-        <ScrollView
-          backgroundColor="backgroundMild"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }}
-        >
-          <YStack padding="s4" gap="s4" flex={1} justifyContent="space-between">
-            <YStack gap="s4">
-              <Text primary emphasized body>
-                {t("Review terms")}
-              </Text>
-              <XStack gap="s4" alignItems="center" justifyContent="space-between">
-                <Text footnote color="uiNeutralSecondary">
-                  {receiver === address ? t("You receive") : t("You send")}
+      <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+        <SafeView fullScreen paddingBottom="s0">
+          <View
+            padded
+            flexDirection="row"
+            gap="s3_5"
+            paddingBottom="s4"
+            justifyContent="space-between"
+            alignItems="center"
+          >
+            <IconButton
+              icon={ArrowLeft}
+              aria-label={t("Back")}
+              onBack={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                  return;
+                }
+                router.replace({
+                  pathname: "/loan/receiver",
+                  params: {
+                    market,
+                    amount: String(amount),
+                    installments: String(count),
+                    maturity: String(maturity),
+                    receiver,
+                  },
+                });
+              }}
+            />
+            <IconButton
+              icon={CircleHelp}
+              aria-label={t("Help")}
+              onPress={() => {
+                presentArticle("11541409").catch(reportError);
+              }}
+            />
+          </View>
+          <ScrollView
+            backgroundColor="backgroundMild"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }}
+          >
+            <YStack padding="s4" gap="s4" flex={1} justifyContent="space-between">
+              <YStack gap="s4">
+                <Text primary emphasized body>
+                  {t("Review terms")}
                 </Text>
-                <XStack alignItems="center" gap="s2">
-                  <AssetLogo height={16} symbol={symbol} width={16} />
-                  <Text title3 color="uiNeutralPrimary">
-                    {(Number(amount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
-                  </Text>
-                </XStack>
-              </XStack>
-              <XStack gap="s4" alignItems="center" justifyContent="space-between">
-                <Text footnote color="uiNeutralSecondary">
-                  {t("Fixed {{rate}} APR", {
-                    rate: rate.toLocaleString(language, {
-                      style: "percent",
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    }),
-                  })}
-                </Text>
-                <XStack alignItems="center" gap="s2">
-                  <AssetLogo height={16} symbol={symbol} width={16} />
-                  <Text title3 color="uiNeutralPrimary">
-                    {(Number(feeAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
-                  </Text>
-                </XStack>
-              </XStack>
-              <Separator height={1} borderColor="borderNeutralSoft" />
-              <YStack>
                 <XStack gap="s4" alignItems="center" justifyContent="space-between">
                   <Text footnote color="uiNeutralSecondary">
-                    {t("You repay {{count}} installments of", { count })}
-                  </Text>
-                  <XStack alignItems="center" gap="s2">
-                    <XStack alignItems="center" gap="s2">
-                      <AssetLogo height={16} symbol={symbol} width={16} />
-                      <Text title3 color="uiNeutralPrimary">
-                        {(Number(installmentsAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </Text>
-                    </XStack>
-                  </XStack>
-                </XStack>
-                {singleInstallment ? null : (
-                  <XStack gap="s4" alignItems="center" justifyContent="flex-end">
-                    <Text footnote color="uiNeutralSecondary">
-                      {t("each")}
-                    </Text>
-                  </XStack>
-                )}
-              </YStack>
-              {singleInstallment ? null : (
-                <XStack gap="s4" alignItems="center" justifyContent="space-between">
-                  <Text footnote color="uiNeutralSecondary">
-                    {t("Total")}
+                    {receiver === address ? t("You receive") : t("You send")}
                   </Text>
                   <XStack alignItems="center" gap="s2">
                     <AssetLogo height={16} symbol={symbol} width={16} />
                     <Text title3 color="uiNeutralPrimary">
-                      {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
+                      {(Number(amount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
                     </Text>
                   </XStack>
                 </XStack>
-              )}
-              <Separator height={1} borderColor="borderNeutralSoft" />
-              <XStack gap="s4" alignItems="center" justifyContent="space-between">
-                <Text footnote color="uiNeutralSecondary">
-                  {singleInstallment ? t("Installment due") : t("First installment due")}
-                </Text>
-                <Text headline color="uiNeutralPrimary">
-                  {maturityLabel}
-                </Text>
-              </XStack>
-              {!singleInstallment && (
+                <XStack gap="s4" alignItems="center" justifyContent="space-between">
+                  <Text footnote color="uiNeutralSecondary">
+                    {t("Fixed {{rate}} APR", {
+                      rate: rate.toLocaleString(language, {
+                        style: "percent",
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      }),
+                    })}
+                  </Text>
+                  <XStack alignItems="center" gap="s2">
+                    <AssetLogo height={16} symbol={symbol} width={16} />
+                    <Text title3 color="uiNeutralPrimary">
+                      {(Number(feeAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </Text>
+                  </XStack>
+                </XStack>
+                <Separator height={1} borderColor="borderNeutralSoft" />
                 <YStack>
-                  <XStack gap="s4" justifyContent="space-between">
+                  <XStack gap="s4" alignItems="center" justifyContent="space-between">
                     <Text footnote color="uiNeutralSecondary">
-                      {t("Following installments due")}
+                      {t("You repay {{count}} installments of", { count })}
                     </Text>
-                    <YStack alignItems="flex-end">
-                      <Text headline color="uiNeutralPrimary">
-                        {t("Every 28 days")}
+                    <XStack alignItems="center" gap="s2">
+                      <XStack alignItems="center" gap="s2">
+                        <AssetLogo height={16} symbol={symbol} width={16} />
+                        <Text title3 color="uiNeutralPrimary">
+                          {(Number(installmentsAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </Text>
+                      </XStack>
+                    </XStack>
+                  </XStack>
+                  {singleInstallment ? null : (
+                    <XStack gap="s4" alignItems="center" justifyContent="flex-end">
+                      <Text footnote color="uiNeutralSecondary">
+                        {t("each")}
                       </Text>
-                    </YStack>
-                  </XStack>
-                  <XStack alignItems="center" justifyContent="flex-end">
-                    <Text
-                      cursor="pointer"
-                      subHeadline
-                      color="interactiveBaseBrandDefault"
-                      onPress={() => {
-                        setPaymentScheduleShown(true);
-                      }}
-                    >
-                      {t("payment schedule")}
-                    </Text>
-                    <ChevronRight size={12} color="interactiveBaseBrandDefault" strokeWidth={2} />
-                  </XStack>
+                    </XStack>
+                  )}
                 </YStack>
-              )}
-              <Separator height={1} borderColor="borderNeutralSoft" />
-              <XStack gap="s4" alignItems="center" justifyContent="space-between">
-                <Text footnote color="uiNeutralSecondary">
-                  {t("Receiving address")}
-                </Text>
-                <Text headline color="uiNeutralPrimary">
-                  {receiver === address ? t("Your Exa account") : shortenHex(receiver, 6, 8)}
-                </Text>
-              </XStack>
+                {singleInstallment ? null : (
+                  <XStack gap="s4" alignItems="center" justifyContent="space-between">
+                    <Text footnote color="uiNeutralSecondary">
+                      {t("Total")}
+                    </Text>
+                    <XStack alignItems="center" gap="s2">
+                      <AssetLogo height={16} symbol={symbol} width={16} />
+                      <Text title3 color="uiNeutralPrimary">
+                        {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </Text>
+                    </XStack>
+                  </XStack>
+                )}
+                <Separator height={1} borderColor="borderNeutralSoft" />
+                <XStack gap="s4" alignItems="center" justifyContent="space-between">
+                  <Text footnote color="uiNeutralSecondary">
+                    {singleInstallment ? t("Installment due") : t("First installment due")}
+                  </Text>
+                  <Text headline color="uiNeutralPrimary">
+                    {maturityLabel}
+                  </Text>
+                </XStack>
+                {!singleInstallment && (
+                  <YStack>
+                    <XStack gap="s4" justifyContent="space-between">
+                      <Text footnote color="uiNeutralSecondary">
+                        {t("Following installments due")}
+                      </Text>
+                      <YStack alignItems="flex-end">
+                        <Text headline color="uiNeutralPrimary">
+                          {t("Every 28 days")}
+                        </Text>
+                      </YStack>
+                    </XStack>
+                    <XStack alignItems="center" justifyContent="flex-end">
+                      <Text
+                        cursor="pointer"
+                        subHeadline
+                        color="interactiveBaseBrandDefault"
+                        onPress={() => {
+                          setPaymentScheduleShown(true);
+                        }}
+                      >
+                        {t("payment schedule")}
+                      </Text>
+                      <ChevronRight size={12} color="interactiveBaseBrandDefault" strokeWidth={2} />
+                    </XStack>
+                  </YStack>
+                )}
+                <Separator height={1} borderColor="borderNeutralSoft" />
+                <XStack gap="s4" alignItems="center" justifyContent="space-between">
+                  <Text footnote color="uiNeutralSecondary">
+                    {t("Receiving address")}
+                  </Text>
+                  <Text headline color="uiNeutralPrimary">
+                    {receiver === address ? t("Your Exa account") : shortenHex(receiver, 6, 8)}
+                  </Text>
+                </XStack>
+              </YStack>
+              <YStack>
+                <Button
+                  primary
+                  onPress={() => {
+                    propose(undefined, {}).catch(reportError);
+                  }}
+                  loading={pending}
+                  disabled={disabled}
+                >
+                  <Button.Text>
+                    {receiver === address
+                      ? t("Confirm and receive {{symbol}}", { symbol })
+                      : t("Confirm and borrow {{symbol}}", { symbol })}
+                  </Button.Text>
+                  <Button.Icon>
+                    <ArrowRight />
+                  </Button.Icon>
+                </Button>
+              </YStack>
             </YStack>
-            <YStack>
-              <Button
-                primary
-                onPress={() => {
-                  propose(undefined, {}).catch(reportError);
-                }}
-                loading={pending}
-                disabled={disabled}
-              >
-                <Button.Text>
-                  {receiver === address
-                    ? t("Confirm and receive {{symbol}}", { symbol })
-                    : t("Confirm and borrow {{symbol}}", { symbol })}
-                </Button.Text>
-                <Button.Icon>
-                  <ArrowRight />
-                </Button.Icon>
-              </Button>
-            </YStack>
-          </YStack>
-        </ScrollView>
-        {singleInstallment ? null : (
-          <PaymentScheduleSheet
-            installmentsAmount={installmentsAmount}
-            open={paymentScheduleShown}
-            onClose={() => {
-              setPaymentScheduleShown(false);
-            }}
-          />
-        )}
-      </SafeView>
+          </ScrollView>
+          {singleInstallment ? null : (
+            <PaymentScheduleSheet
+              installmentsAmount={installmentsAmount}
+              open={paymentScheduleShown}
+              onClose={() => {
+                setPaymentScheduleShown(false);
+              }}
+            />
+          )}
+        </SafeView>
+      </AnimatedView>
     );
   }
   return (
-    <GradientScrollView variant={error ? "error" : success ? (proposalManager ? "info" : "success") : "neutral"}>
-      <View flex={1}>
-        <YStack gap="s7" paddingBottom="s9">
-          <IconButton
-            alignSelf="flex-start"
-            icon={X}
-            aria-label={t("Close")}
-            onPress={() => {
-              if (error && router.canGoBack()) {
-                router.back();
-                return;
-              }
-              router.dismissTo("/activity");
-            }}
-          />
-          <XStack justifyContent="center" alignItems="center">
-            <Square
-              size="s10"
-              borderRadius="r4"
-              backgroundColor={
-                error
-                  ? "interactiveBaseErrorSoftDefault"
-                  : success
-                    ? proposalManager
-                      ? "interactiveBaseInformationSoftDefault"
-                      : "interactiveBaseSuccessSoftDefault"
-                    : "backgroundStrong"
-              }
-            >
-              {processing && <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />}
-              {success && !!proposalManager && <Check size={48} color="uiInfoSecondary" strokeWidth={2} />}
-              {success && !proposalManager && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
-              {error && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
-            </Square>
-          </XStack>
-          <YStack gap="s4_5" justifyContent="center" alignItems="center">
-            <Text emphasized primary body>
-              {statusMessage}
-            </Text>
-            <XStack gap="s2" alignItems="center" justifyContent="center">
-              <AssetLogo height={32} symbol={symbol} width={32} />
-              <Text primary fontSize={34}>
-                {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+    <View flex={1}>
+      {takeover.hold(
+        <GradientScrollView variant={error ? "error" : success ? (proposalManager ? "info" : "success") : "neutral"}>
+          <View flex={1}>
+            <YStack gap="s7" paddingBottom="s9">
+              <IconButton
+                alignSelf="flex-start"
+                icon={X}
+                aria-label={t("Close")}
+                onPress={() => {
+                  if (error && router.canGoBack()) {
+                    router.back();
+                    return;
+                  }
+                  router.dismissTo("/activity");
+                }}
+              />
+              <XStack {...cascade(0)} justifyContent="center" alignItems="center">
+                <Animation
+                  ref={takeover.to}
+                  name="status"
+                  trigger={error ? "fail" : success ? "succeed" : "wait"}
+                  colors={
+                    success && proposalManager
+                      ? { success: "uiInfoSecondary", successSoft: "interactiveBaseInformationSoftDefault" }
+                      : undefined
+                  }
+                  width="s11"
+                  height="s11"
+                  margin={-8}
+                  fallback={
+                    <Square
+                      size="s10"
+                      borderRadius="r4"
+                      backgroundColor={
+                        error
+                          ? "interactiveBaseErrorSoftDefault"
+                          : success
+                            ? proposalManager
+                              ? "interactiveBaseInformationSoftDefault"
+                              : "interactiveBaseSuccessSoftDefault"
+                            : "backgroundStrong"
+                      }
+                    >
+                      {processing && <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />}
+                      {success && !!proposalManager && <Check size={48} color="uiInfoSecondary" strokeWidth={2} />}
+                      {success && !proposalManager && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
+                      {error && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
+                    </Square>
+                  }
+                />
+              </XStack>
+              <YStack gap="s4_5" justifyContent="center" alignItems="center">
+                <Text {...cascade(1)} emphasized primary body>
+                  {statusMessage}
+                </Text>
+                <XStack {...cascade(2)} gap="s2" alignItems="center" justifyContent="center">
+                  <AssetLogo height={32} symbol={symbol} width={32} />
+                  <Text primary fontSize={34}>
+                    {(Number(totalAmount) / 10 ** (assetMarket?.decimals ?? 6)).toLocaleString(language, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </Text>
+                </XStack>
+              </YStack>
+            </YStack>
+          </View>
+          {!processing && (
+            <YStack flex={2} justifyContent="flex-end" gap="s5">
+              {success && (
+                <Button
+                  primary
+                  onPress={() => {
+                    router.navigate("/pending-proposals");
+                  }}
+                >
+                  <Button.Text>{t("Go to Requests")}</Button.Text>
+                  <Button.Icon>
+                    <ArrowRight />
+                  </Button.Icon>
+                </Button>
+              )}
+              <Text
+                hitSlop={20}
+                cursor="pointer"
+                alignSelf="center"
+                emphasized
+                footnote
+                color="uiBrandSecondary"
+                onPress={() => {
+                  if (error && router.canGoBack()) {
+                    router.back();
+                    return;
+                  }
+                  router.dismissTo("/activity");
+                }}
+              >
+                {error ? t("Go back") : t("Close")}
               </Text>
-            </XStack>
-          </YStack>
-        </YStack>
-      </View>
-      {!processing && (
-        <YStack flex={2} justifyContent="flex-end" gap="s5">
-          {success && (
-            <Button
-              primary
-              onPress={() => {
-                router.navigate("/pending-proposals");
-              }}
-            >
-              <Button.Text>{t("Go to Requests")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
+            </YStack>
           )}
-          <Text
-            hitSlop={20}
-            cursor="pointer"
-            alignSelf="center"
-            emphasized
-            footnote
-            color="uiBrandSecondary"
-            onPress={() => {
-              if (error && router.canGoBack()) {
-                router.back();
-                return;
-              }
-              router.dismissTo("/activity");
-            }}
-          >
-            {error ? t("Go back") : t("Close")}
-          </Text>
-        </YStack>
+        </GradientScrollView>,
       )}
-    </GradientScrollView>
+      {takeover.overlay}
+    </View>
   );
 }
