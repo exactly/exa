@@ -24,12 +24,15 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import { startFlow } from "../../utils/flow";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import useFlowEnd from "../../utils/useFlowEnd";
+import useFlowSpan from "../../utils/useFlowSpan";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -61,6 +64,7 @@ export default function Review() {
   const amount = parseAmount(typeof amountParameter === "string" ? amountParameter : "0");
   const ready = !!fiatCurrency && !!contactString && amount > 0n && providerString === "bridge";
   const symbol = getSymbol(currencyString);
+  const [flow] = useState(() => (ready ? startFlow("offramp") : undefined));
 
   const { data: recipients } = useQuery({
     queryKey: ["ramp", "external-accounts"],
@@ -103,9 +107,12 @@ export default function Review() {
   });
 
   const { sendCalls, submitted, status, queryKey } = useSend(chain.id, {
+    flow,
     key: ["withdraw", userAddress, currencyString, contactString, String(amount)],
   });
   const transfer = useSingleMutation({
+    mutationKey: ["offramp"],
+    meta: { flow },
     mutationFn: async () => {
       if (!submitted && !proposeSimulation) throw new Error("propose not ready");
       const receipt = await sendCalls(
@@ -125,15 +132,29 @@ export default function Review() {
     },
   });
 
-  if (!ready) return <Redirect href="/send-funds" />;
-
-  const recipientName = recipient?.ownerName ?? t("beneficiary");
   const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
   const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
 
   const sending = transfer.isPending || status.isFetching;
   const sent = transfer.isSuccess || status.data?.status === "success";
+  const sendable = !!proposeSimulation && recipientValid && meetsMinimum && !missingTransfer;
+  const [armed, setArmed] = useState(false);
+  if (sendable && !armed) setArmed(true);
+  useFlowSpan(flow, armed ? "offramp.review" : "offramp.prepare", !sending && !sent && !submitted);
   const failed = !!status.data && !sent && !submitted && !transfer.isError;
+  useFlowEnd(flow, {
+    outcome: sent ? "done" : undefined,
+    exit: submitted ? "done" : transfer.isError || failed ? "failed" : "cancelled",
+    attributes: {
+      "chain.id": chain.id,
+      "flow.stage": submitted || status.isFetching ? "receipt" : sending ? "wallet" : undefined,
+      "offramp.currency": currencyString,
+    },
+  });
+
+  if (!ready) return <Redirect href="/send-funds" />;
+
+  const recipientName = recipient?.ownerName ?? t("beneficiary");
   if (sending || sent || submitted) {
     const unconfirmed = !sending && !sent;
     return (
@@ -393,7 +414,7 @@ export default function Review() {
             transfer.mutate();
           }}
           primary
-          disabled={!proposeSimulation || !recipientValid || !meetsMinimum || missingTransfer}
+          disabled={!sendable}
         >
           <Button.Text>{t("Confirm and send")}</Button.Text>
           <Button.Icon>
