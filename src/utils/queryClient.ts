@@ -4,6 +4,8 @@ import { Platform } from "react-native";
 import type { toast } from "@tamagui/toast";
 
 import { sdk } from "@farcaster/miniapp-sdk";
+import { SPAN_STATUS_ERROR } from "@sentry/core";
+import { startInactiveSpan } from "@sentry/react-native";
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { persistQueryClientRestore, persistQueryClientSubscribe } from "@tanstack/query-persist-client-core";
 import {
@@ -13,6 +15,7 @@ import {
   QueryCache,
   QueryClient,
   skipToken,
+  type Mutation,
   type Query,
 } from "@tanstack/react-query";
 import { deserialize, serialize } from "wagmi";
@@ -22,10 +25,12 @@ import chain from "@exactly/common/generated/chain";
 
 import { ping } from "./connectivity";
 import errorToast from "./errorToast";
+import { openRoot } from "./flow";
 import reportError, { classifyError, requestSpans } from "./reportError";
 import { isAvailable as isOwnerAvailable } from "./wagmi/owner";
 import release from "../generated/release";
 
+import type { Flow } from "./flow";
 import type { Activity } from "./server";
 import type { EventKind, ErrorCode as ServerErrorCode } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
 import type { Span } from "@sentry/react-native";
@@ -86,6 +91,7 @@ export const persister = createAsyncStoragePersister({
   throttleTime: 0,
 });
 const failing = new WeakSet<Query<unknown, unknown>>();
+const mutationSpans = new WeakMap<Mutation<unknown, unknown>, Span>();
 const queryClient = new (class extends QueryClient {
   override fetchQuery: QueryClient["fetchQuery"] = (options) =>
     super.fetchQuery({ retry: this.getQueryDefaults(options.queryKey).retry ?? false, ...options });
@@ -113,9 +119,26 @@ const queryClient = new (class extends QueryClient {
     },
   }),
   mutationCache: new MutationCache({
+    onMutate: (_variables, mutation) => {
+      const parentSpan = openRoot(mutation.meta?.flow);
+      if (!parentSpan) return;
+      const [name] = mutation.options.mutationKey ?? [];
+      mutationSpans.get(mutation)?.end();
+      mutationSpans.set(
+        mutation,
+        startInactiveSpan({ name: typeof name === "string" ? name : "mutation", op: "mutation", parentSpan }),
+      );
+    },
     onError: (error, _variables, _context, mutation) => {
       const notice = mutation.meta?.toast?.(error);
       if (notice) errorToast(error, ...notice);
+    },
+    onSettled: (_data, error, _variables, _context, mutation) => {
+      const span = mutationSpans.get(mutation);
+      if (!span) return;
+      mutationSpans.delete(mutation);
+      if (error) span.setStatus({ code: SPAN_STATUS_ERROR, message: "internal_error" });
+      span.end();
     },
   }),
   defaultOptions: {
@@ -484,6 +507,7 @@ declare module "@tanstack/react-query" {
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- module augmentation requires interface merging
   interface Register {
     mutationMeta: {
+      flow?: Flow;
       toast?: (error: Error) => [title: string, options?: Parameters<typeof toast.error>[1]] | undefined;
     };
     queryMeta: {
