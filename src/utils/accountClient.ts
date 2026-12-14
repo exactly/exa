@@ -38,6 +38,7 @@ import {
   bufferToBase64URLString,
   type AuthenticatorAssertionResponseJSON,
 } from "@simplewebauthn/browser";
+import { queryOptions } from "@tanstack/react-query";
 import {
   getCallsStatus,
   getConnection,
@@ -608,17 +609,8 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               )
                 ? prebuilt
                 : undefined;
-            const expiry = reused && sponsorshipExpiry(reused);
-            const { baseFeePerGas } = reused
-              ? await publicClient.getBlock().catch(() => ({ baseFeePerGas: null }))
-              : { baseFeePerGas: null };
             const { signed, hash } =
-              reused &&
-              (expiry === undefined || expiry * 1000 >= Date.now() + 30_000) &&
-              reused.maxFeePerGas !== undefined &&
-              reused.maxPriorityFeePerGas !== undefined &&
-              (baseFeePerGas === null ||
-                BigInt(reused.maxFeePerGas) >= (baseFeePerGas * 6n) / 5n + BigInt(reused.maxPriorityFeePerGas))
+              reused && isUsable(reused, await queryClient.fetchQuery(baseFeeOptions).catch(() => null))
                 ? await submit(reused, deadline).catch(async (error: unknown) => {
                     if (!rejected(error) || Date.now() >= deadline) throw error;
                     reportError(error, { level: "warning" });
@@ -866,12 +858,35 @@ export async function prepareCalls(config: Config, chainId: number, calls: reado
     .then(({ data }) => data);
 }
 
-export function sponsorshipExpiry(operation: UserOperationStruct) {
+export function isUsable(operation: UserOperationStruct, baseFeePerGas: bigint | null, at = Date.now()) {
   const sponsorship =
     "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
-  if (size(sponsorship) < 32) return;
-  return Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))) || undefined;
+  const expiry =
+    size(sponsorship) < 32
+      ? undefined
+      : Math.max(hexToNumber(sliceHex(sponsorship, 20, 26)), hexToNumber(sliceHex(sponsorship, 26, 32))) || undefined;
+  return (
+    (expiry === undefined || expiry * 1000 >= at + 30_000) &&
+    operation.maxFeePerGas !== undefined &&
+    operation.maxPriorityFeePerGas !== undefined &&
+    (baseFeePerGas === null ||
+      BigInt(operation.maxFeePerGas) >= (baseFeePerGas * 6n) / 5n + BigInt(operation.maxPriorityFeePerGas))
+  );
 }
+
+export const baseFeeOptions = queryOptions({
+  queryKey: ["fee", "base", chain.id],
+  queryFn: async () => {
+    const { baseFeePerGas } = await publicClient.getFeeHistory({
+      blockCount: 1,
+      blockTag: "latest",
+      rewardPercentiles: [],
+    });
+    return baseFeePerGas.at(-1) ?? null;
+  },
+  staleTime: 10_000,
+  meta: { reportOnce: true },
+});
 
 function isPrepared(value: unknown, sender: Address, nonce: bigint, callData: Hex): value is UserOperationStruct {
   if (typeof value !== "object" || value === null) return false;
