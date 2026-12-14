@@ -422,6 +422,9 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: ~2.2.1
         version: 2.2.1(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))
+      '@rive-app/react-native':
+        specifier: 0.5.20
+        version: 0.5.20(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@scure/base':
         specifier: ^2.4.0
         version: 2.4.0
@@ -5968,6 +5971,18 @@ packages:
   '@readme/openapi-schemas@3.1.0':
     resolution: {integrity: sha512-9FC/6ho8uFa8fV50+FPy/ngWN53jaUu4GRXlAjcxIRrzhltJnpKkBG2Tp0IDraFJeWrOpk84RJ9EMEEYzaI1Bw==}
     engines: {node: '>=18'}
+
+  '@rive-app/react-native@0.5.20':
+    resolution: {integrity: sha512-5Jkjzt5NrM+o9vxzeQ3+4oZCsNart6DbIeKy9tcuJbNbkLh0dGFurwt3UMroH38GEXB7g8336fqtoAtOwLMkIQ==}
+    hasBin: true
+    peerDependencies:
+      '@rive-app/canvas': ^2.39.0
+      react: '*'
+      react-native: '*'
+      react-native-nitro-modules: '>=0.35.10 <0.38'
+    peerDependenciesMeta:
+      '@rive-app/canvas':
+        optional: true
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -21762,6 +21777,12 @@ snapshots:
       openapi-types: 12.1.3
 
   '@readme/openapi-schemas@3.1.0': {}
+
+  '@rive-app/react-native@0.5.20(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
+      react-native-nitro-modules: 0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true

@@ -52,6 +52,7 @@
     "@peculiar/webcrypto": "^1.5.0",
     "@pix.js/qrcode": "^1.1.0",
     "@react-native-async-storage/async-storage": "~2.2.1",
+    "@rive-app/react-native": "0.5.20",
     "@scure/base": "^2.4.0",
     "@segment/analytics-next": "^1.84.1",
     "@segment/analytics-react-native": "^2.24.2",
