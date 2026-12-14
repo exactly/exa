@@ -7,6 +7,7 @@ import {
   getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
+  getIsolationScope,
   getRootSpan,
   getSpanStatusFromHttpCode,
   logger,
@@ -25,6 +26,7 @@ import {
   array,
   boolean,
   fallback,
+  getDotPath,
   is,
   literal,
   nullish,
@@ -67,6 +69,7 @@ import {
   syntheticStatuses,
   UserOnboardingTasks,
   userStatuses,
+  withdrawable,
   withdrawStatuses,
 } from "../utils/ramps/manteca";
 import { eventTime, ramp } from "../utils/sardine";
@@ -327,7 +330,27 @@ export default function hook({
   const app = new Hono().post(
     "/",
     headerValidator(mantecaWebhookKey),
-    vValidator("json", Payload, validatorHook({ code: "bad manteca", status: 200, debug })),
+    vValidator("json", Payload, async (result, c) => {
+      if (result.success) return;
+      const raw = safeParse(
+        object({ data: object({ externalId: optional(string()), network: optional(string()) }) }),
+        await c.req.json().catch(() => null),
+      );
+      if (
+        !raw.success ||
+        (!raw.output.data.externalId?.startsWith(offramp) && raw.output.data.network !== "BANK_TRANSFER")
+      ) {
+        return validatorHook({ code: "bad manteca", status: 200, debug })(result, c);
+      }
+      getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
+      captureException(new Error("bad manteca"), {
+        fingerprint: ["{{ default }}", "bad manteca"],
+        contexts: {
+          validation: { issues: result.issues.map((issue) => ({ type: issue.type, path: getDotPath(issue) })) },
+        },
+      });
+      return c.json({ code: "bad manteca", legacy: "bad manteca" }, 200);
+    }),
     (c, next) => {
       const payload = c.req.valid("json");
       const client = getClient();
@@ -346,6 +369,14 @@ export default function hook({
                     payload.data.status?.toLowerCase() ?? "unknown",
                   ]
                 : [];
+      if (
+        external?.startsWith(offramp) ||
+        (payload.event === "WITHDRAW_STATUS_UPDATE" &&
+          "network" in payload.data &&
+          payload.data.network === "BANK_TRANSFER")
+      ) {
+        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
+      }
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
       const hash = keccak256(toBytes(id));
@@ -735,7 +766,7 @@ export default function hook({
             });
             return c.json({ code: "ok" }, 200);
           }
-          const leftover = ((deposited - sold) / 10n ** 12n) * 10n ** 12n;
+          const leftover = withdrawable(deposited - sold);
           if (leftover === 0n) return c.json({ code: "ok" }, 200);
           captureEvent({
             message: "MantecaOfframpLeftover",
