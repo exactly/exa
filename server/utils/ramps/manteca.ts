@@ -79,6 +79,7 @@ export default function manteca(key: string, url: string) {
     balances,
     checkCredit,
     convertBalanceToUsdc,
+    convertFiat,
     createOfframp,
     createOrder,
     executePayment,
@@ -145,18 +146,13 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(
-    userNumberId: string,
-    against: string,
-    { skipEmpty = false, upTo }: { skipEmpty?: boolean; upTo?: string } = {},
-  ) {
+  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
     const userBalances = await balances(userNumberId);
-    const balance = userBalances.balance[against as keyof typeof userBalances.balance];
-    if (!balance || Number(balance) <= 0) {
+    const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
+    if (!assetBalance || Number(assetBalance) <= 0) {
       if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
       throw new Error("asset balance not found");
     }
-    const assetBalance = upTo !== undefined && parseUnits(upTo, 18) < parseUnits(balance, 18) ? upTo : balance;
 
     await createOrder({
       userAnyId: userNumberId,
@@ -170,10 +166,10 @@ export default function manteca(key: string, url: string) {
       if (error.status < 500) {
         const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
         if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") {
-          throw new ConversionRefused("blocked uif", assetBalance, { cause: error });
+          throw new Error("blocked uif", { cause: error });
         }
         if (refusal.success && refusal.output.internalStatus === "USER_NEEDS_EXTRA_DOC") {
-          throw new ConversionRefused("user needs extra doc", assetBalance, { cause: error });
+          throw new Error("user needs extra doc", { cause: error });
         }
       }
       if (typeof error.cause === "string" && error.cause.includes("MIN_SIZE")) {
@@ -181,6 +177,35 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
+  }
+  async function convertFiat(userAnyId: string) {
+    const { balance } = await balances(userAnyId);
+    for (const asset of currencies) {
+      if (Number(balance[asset] ?? 0) <= 0) continue;
+      await convertBalanceToUsdc(userAnyId, asset, { skipEmpty: true }).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          (error.message === "blocked uif" ||
+            error.message === "user needs extra doc" ||
+            error.message === "invalid order size")
+        ) {
+          return;
+        }
+        if (
+          error instanceof ServiceError &&
+          error.status < 500 &&
+          typeof error.cause === "string" &&
+          error.cause.includes("NO_FUNDS")
+        ) {
+          return;
+        }
+        captureException(error, {
+          level: "error",
+          fingerprint: ["manteca-convert-fiat"],
+          contexts: { fiat: { asset } },
+        });
+      });
+    }
   }
   async function createOfframp(ramp: InferInput<typeof Offramp>) {
     return await request(OfframpSynthetic, "/crypto/v2/synthetics/ramp-off", {}, ramp, "POST", 10_000).catch(
@@ -1112,16 +1137,6 @@ export default function manteca(key: string, url: string) {
         });
         throw new Error("not supported currency");
     }
-  }
-}
-
-export class ConversionRefused extends Error {
-  constructor(
-    message: "blocked uif" | "user needs extra doc",
-    readonly amount: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
   }
 }
 
