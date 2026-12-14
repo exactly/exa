@@ -5,6 +5,7 @@ import { YStack } from "tamagui";
 
 import { AlertTriangle } from "../../generated/icons/AlertTriangle";
 import { X } from "../../generated/icons/X";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -26,7 +27,13 @@ export default function LocalCurrencySheet({ open, onClose }: { onClose: () => v
             onPress={onClose}
           />
           <YStack alignItems="center" gap="s5">
-            <AlertTriangle size={48} color="interactiveOnBaseWarningSoft" strokeWidth={2} />
+            <Animation
+              name="warning"
+              width="s9"
+              height="s9"
+              margin={-8}
+              fallback={<AlertTriangle size={48} color="interactiveOnBaseWarningSoft" strokeWidth={2} />}
+            />
             <Text emphasized title centered>
               {t("Always pay in local currency")}
             </Text>

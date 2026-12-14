@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
+import { FadeOut } from "react-native-reanimated";
 
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
@@ -84,7 +85,10 @@ import useReserve from "../../utils/useReserve";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exaConfig from "../../utils/wagmi/exa";
 import ownerConfig from "../../utils/wagmi/owner";
+import AnimatedView from "../shared/AnimatedView";
+import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
+import cascade from "../shared/cascade";
 import ChainLogo from "../shared/ChainLogo";
 import GradientScrollView from "../shared/GradientScrollView";
 import IconButton from "../shared/IconButton";
@@ -94,6 +98,7 @@ import Skeleton from "../shared/Skeleton";
 import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
+import useTakeover from "../shared/useTakeover";
 import View from "../shared/View";
 import TokenInput from "../swaps/TokenInput";
 
@@ -1116,495 +1121,502 @@ export default function Bridge() {
   }
 
   return (
-    <SafeView fullScreen>
-      <View fullScreen>
-        <View
-          padded
-          flexDirection="row"
-          gap="s3_5"
-          paddingBottom="s4"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <IconButton
-            icon={ArrowLeft}
-            aria-label={t("Back")}
-            onBack={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.dismissTo("/(main)/(home)");
-              }
-            }}
-          />
-          <Text primary emphasized subHeadline>
-            {t("Deposit")}
-          </Text>
-          <IconButton
-            icon={CircleHelp}
-            aria-label={t("Help")}
-            onPress={() => {
-              openBrowser("https://li.fi/").catch(reportError); // TODO replace with article
-            }}
-          />
-        </View>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          flex={1}
-          refreshControl={<RefreshControl onRefresh={refresh} />}
-        >
-          <View padded>
-            <YStack gap="s5">
-              {isLoadingAssets && (
-                <View
-                  borderWidth={1}
-                  borderColor="borderNeutralSoft"
-                  backgroundColor="backgroundSoft"
-                  borderRadius="r3"
-                  padding="s4"
-                  gap="s3"
-                >
-                  <Skeleton height={20} width="60%" />
-                  <Skeleton height={16} width="80%" />
-                  <Skeleton height={48} width="100%" radius={12} />
-                </View>
-              )}
-              {!isLoadingAssets && assetGroups.length === 0 && (
-                <View
-                  borderWidth={1}
-                  borderColor="borderWarningStrong"
-                  backgroundColor="interactiveBaseWarningSoftDefault"
-                  borderRadius="r3"
-                  padding="s4"
-                  gap="s3"
-                >
-                  <Text emphasized callout color="interactiveOnBaseWarningSoft">
-                    {t("No external assets detected")}
-                  </Text>
-                  <Text footnote color="interactiveOnBaseWarningSoft">
-                    {t("Top up an external wallet supported by LI.FI to unlock bridging into {{chain}}.", {
-                      chain: chain.name,
-                    })}
-                  </Text>
-                </View>
-              )}
-              {assetGroups.length > 0 && (
-                <TokenInput
-                  label={t("Send from")}
-                  subLabel={
-                    senderEnsName
-                      ? `${senderEnsName} | ${shortenHex(senderAddress ?? zeroAddress, 4, 6)}`
-                      : shortenHex(senderAddress ?? zeroAddress, 4, 6)
-                  }
-                  token={sourceToken}
-                  amount={sourceAmount}
-                  balance={sourceBalance}
-                  isLoading={isSourcesPending}
-                  disabled={!sourceToken}
-                  isActive
-                  max={entry.whole}
-                  onTokenSelect={() => {
-                    if (assetGroups.length > 0) setAssetSheetOpen(true);
-                  }}
-                  onChange={changeAmount}
-                  onUseMax={maximize}
-                />
-              )}
-              {!isTransfer && !isSourcesPending && assetGroups.length > 0 && destinationTokens.length === 0 && (
-                <View
-                  borderWidth={1}
-                  borderColor="borderWarningStrong"
-                  backgroundColor="interactiveBaseWarningSoftDefault"
-                  borderRadius="r3"
-                  padding="s4"
-                  gap="s3"
-                >
-                  <Text emphasized callout color="interactiveOnBaseWarningSoft">
-                    {t("Something went wrong. Please try again.")}
-                  </Text>
-                </View>
-              )}
-              {receiveToken && (
-                <YStack
-                  borderWidth={1}
-                  borderColor={destinationModalOpen ? "borderBrandStrong" : "borderNeutralSoft"}
-                  backgroundColor="backgroundSoft"
-                  borderRadius="r3"
-                  padding="s4_5"
-                  gap="s3"
-                >
-                  <XStack alignItems="center" justifyContent="space-between">
-                    <YStack gap="s1">
-                      <Text emphasized subHeadline color="uiNeutralPrimary">
-                        {t("Receive on")}
-                      </Text>
-                      <Text footnote color="uiNeutralSecondary">
-                        {t("Exa Account on {{network}}", { network: destinationNetwork })} |{" "}
-                        {shortenHex(account ?? zeroAddress, 4, 6)}
-                      </Text>
-                    </YStack>
-                  </XStack>
-                  <YStack gap="s3_5">
-                    <Pressable
-                      role="button"
-                      aria-label={t("Select asset to receive")}
-                      onPress={() => {
-                        if (destinationTokens.length > 0) setDestinationModalOpen(true);
-                      }}
-                      hitSlop={10}
-                      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, width: "100%" })}
-                    >
-                      <XStack gap="s3_5" alignItems="center" justifyContent="space-between" flex={1}>
-                        <XStack gap="s3_5" alignItems="center" flex={1}>
-                          <View width="s7" height="s7" position="relative">
-                            <AssetLogo symbol={receiveToken.symbol} uri={receiveToken.logoURI} width={40} height={40} />
-                            <View
-                              position="absolute"
-                              bottom="s0"
-                              right="s0"
-                              borderWidth={1}
-                              borderColor="white"
-                              borderRadius="r_0"
-                              overflow="hidden"
-                            >
-                              <ChainLogo chainId={destinationChainId} size={20} />
-                            </View>
-                          </View>
-                          <YStack flex={1}>
-                            {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
-                              <Skeleton height={28} width="60%" />
-                            ) : (
-                              <Text
-                                primary
-                                emphasized
-                                title
-                                textAlign="left"
-                                flex={1}
-                                width="100%"
-                                color="uiNeutralSecondary"
+    <AnimatedView flex={1} exiting={FadeOut.duration(250)}>
+      <SafeView fullScreen>
+        <View fullScreen>
+          <View
+            padded
+            flexDirection="row"
+            gap="s3_5"
+            paddingBottom="s4"
+            justifyContent="space-between"
+            alignItems="center"
+          >
+            <IconButton
+              icon={ArrowLeft}
+              aria-label={t("Back")}
+              onBack={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.dismissTo("/(main)/(home)");
+                }
+              }}
+            />
+            <Text primary emphasized subHeadline>
+              {t("Deposit")}
+            </Text>
+            <IconButton
+              icon={CircleHelp}
+              aria-label={t("Help")}
+              onPress={() => {
+                openBrowser("https://li.fi/").catch(reportError); // TODO replace with article
+              }}
+            />
+          </View>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            flex={1}
+            refreshControl={<RefreshControl onRefresh={refresh} />}
+          >
+            <View padded>
+              <YStack gap="s5">
+                {isLoadingAssets && (
+                  <View
+                    borderWidth={1}
+                    borderColor="borderNeutralSoft"
+                    backgroundColor="backgroundSoft"
+                    borderRadius="r3"
+                    padding="s4"
+                    gap="s3"
+                  >
+                    <Skeleton height={20} width="60%" />
+                    <Skeleton height={16} width="80%" />
+                    <Skeleton height={48} width="100%" radius={12} />
+                  </View>
+                )}
+                {!isLoadingAssets && assetGroups.length === 0 && (
+                  <View
+                    borderWidth={1}
+                    borderColor="borderWarningStrong"
+                    backgroundColor="interactiveBaseWarningSoftDefault"
+                    borderRadius="r3"
+                    padding="s4"
+                    gap="s3"
+                  >
+                    <Text emphasized callout color="interactiveOnBaseWarningSoft">
+                      {t("No external assets detected")}
+                    </Text>
+                    <Text footnote color="interactiveOnBaseWarningSoft">
+                      {t("Top up an external wallet supported by LI.FI to unlock bridging into {{chain}}.", {
+                        chain: chain.name,
+                      })}
+                    </Text>
+                  </View>
+                )}
+                {assetGroups.length > 0 && (
+                  <TokenInput
+                    label={t("Send from")}
+                    subLabel={
+                      senderEnsName
+                        ? `${senderEnsName} | ${shortenHex(senderAddress ?? zeroAddress, 4, 6)}`
+                        : shortenHex(senderAddress ?? zeroAddress, 4, 6)
+                    }
+                    token={sourceToken}
+                    amount={sourceAmount}
+                    balance={sourceBalance}
+                    isLoading={isSourcesPending}
+                    disabled={!sourceToken}
+                    isActive
+                    max={entry.whole}
+                    onTokenSelect={() => {
+                      if (assetGroups.length > 0) setAssetSheetOpen(true);
+                    }}
+                    onChange={changeAmount}
+                    onUseMax={maximize}
+                  />
+                )}
+                {!isTransfer && !isSourcesPending && assetGroups.length > 0 && destinationTokens.length === 0 && (
+                  <View
+                    borderWidth={1}
+                    borderColor="borderWarningStrong"
+                    backgroundColor="interactiveBaseWarningSoftDefault"
+                    borderRadius="r3"
+                    padding="s4"
+                    gap="s3"
+                  >
+                    <Text emphasized callout color="interactiveOnBaseWarningSoft">
+                      {t("Something went wrong. Please try again.")}
+                    </Text>
+                  </View>
+                )}
+                {receiveToken && (
+                  <YStack
+                    borderWidth={1}
+                    borderColor={destinationModalOpen ? "borderBrandStrong" : "borderNeutralSoft"}
+                    backgroundColor="backgroundSoft"
+                    borderRadius="r3"
+                    padding="s4_5"
+                    gap="s3"
+                  >
+                    <XStack alignItems="center" justifyContent="space-between">
+                      <YStack gap="s1">
+                        <Text emphasized subHeadline color="uiNeutralPrimary">
+                          {t("Receive on")}
+                        </Text>
+                        <Text footnote color="uiNeutralSecondary">
+                          {t("Exa Account on {{network}}", { network: destinationNetwork })} |{" "}
+                          {shortenHex(account ?? zeroAddress, 4, 6)}
+                        </Text>
+                      </YStack>
+                    </XStack>
+                    <YStack gap="s3_5">
+                      <Pressable
+                        role="button"
+                        aria-label={t("Select asset to receive")}
+                        onPress={() => {
+                          if (destinationTokens.length > 0) setDestinationModalOpen(true);
+                        }}
+                        hitSlop={10}
+                        style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, width: "100%" })}
+                      >
+                        <XStack gap="s3_5" alignItems="center" justifyContent="space-between" flex={1}>
+                          <XStack gap="s3_5" alignItems="center" flex={1}>
+                            <View width="s7" height="s7" position="relative">
+                              <AssetLogo
+                                symbol={receiveToken.symbol}
+                                uri={receiveToken.logoURI}
+                                width={40}
+                                height={40}
+                              />
+                              <View
+                                position="absolute"
+                                bottom="s0"
+                                right="s0"
+                                borderWidth={1}
+                                borderColor="white"
+                                borderRadius="r_0"
+                                overflow="hidden"
                               >
-                                {toAmount === undefined
-                                  ? "—"
-                                  : Number(formatUnits(toAmount, receiveToken.decimals)).toLocaleString(language, {
-                                      minimumFractionDigits: 0,
-                                      maximumFractionDigits: receiveToken.decimals,
-                                      useGrouping: false,
-                                    })}
-                              </Text>
-                            )}
-                            <XStack justifyContent="space-between" alignItems="center" flex={1}>
+                                <ChainLogo chainId={destinationChainId} size={20} />
+                              </View>
+                            </View>
+                            <YStack flex={1}>
                               {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
-                                <Skeleton height={16} width={100} />
+                                <Skeleton height={28} width="60%" />
                               ) : (
-                                <Text callout color="uiNeutralPlaceholder">
+                                <Text
+                                  primary
+                                  emphasized
+                                  title
+                                  textAlign="left"
+                                  flex={1}
+                                  width="100%"
+                                  color="uiNeutralSecondary"
+                                >
                                   {toAmount === undefined
                                     ? "—"
-                                    : `≈$${Number(
-                                        formatUnits(
-                                          (toAmount * parseAmount(receiveToken.priceUSD, 18)) / WAD,
-                                          receiveToken.decimals,
-                                        ),
-                                      ).toLocaleString(language, {
-                                        style: "decimal",
-                                        minimumFractionDigits: 2,
-                                        maximumFractionDigits: 2,
-                                      })}`}
+                                    : Number(formatUnits(toAmount, receiveToken.decimals)).toLocaleString(language, {
+                                        minimumFractionDigits: 0,
+                                        maximumFractionDigits: receiveToken.decimals,
+                                        useGrouping: false,
+                                      })}
                                 </Text>
                               )}
-                              <Text footnote color="uiNeutralSecondary" textAlign="right">
-                                {t("Balance: {{value}}", {
-                                  value: `$${Number(
-                                    formatUnits(
-                                      (destinationBalance * parseAmount(receiveToken.priceUSD, 18)) / WAD,
-                                      receiveToken.decimals,
-                                    ),
-                                  ).toLocaleString(language, {
-                                    style: "decimal",
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}`,
-                                })}
-                              </Text>
-                            </XStack>
-                          </YStack>
+                              <XStack justifyContent="space-between" alignItems="center" flex={1}>
+                                {!!account && sourceAmount > 0n && !insufficientBalance && isBridgeQuoteLoading ? (
+                                  <Skeleton height={16} width={100} />
+                                ) : (
+                                  <Text callout color="uiNeutralPlaceholder">
+                                    {toAmount === undefined
+                                      ? "—"
+                                      : `≈$${Number(
+                                          formatUnits(
+                                            (toAmount * parseAmount(receiveToken.priceUSD, 18)) / WAD,
+                                            receiveToken.decimals,
+                                          ),
+                                        ).toLocaleString(language, {
+                                          style: "decimal",
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}`}
+                                  </Text>
+                                )}
+                                <Text footnote color="uiNeutralSecondary" textAlign="right">
+                                  {t("Balance: {{value}}", {
+                                    value: `$${Number(
+                                      formatUnits(
+                                        (destinationBalance * parseAmount(receiveToken.priceUSD, 18)) / WAD,
+                                        receiveToken.decimals,
+                                      ),
+                                    ).toLocaleString(language, {
+                                      style: "decimal",
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}`,
+                                  })}
+                                </Text>
+                              </XStack>
+                            </YStack>
+                          </XStack>
                         </XStack>
-                      </XStack>
-                    </Pressable>
-                    {isRemoteDestination && isKYCApproved && (
-                      <Text footnote color="uiNeutralSecondary">
-                        {t("Deposits on {{network}} earn yield. They are not used for your Exa Card.", {
-                          network: destinationNetwork,
-                        })}
-                      </Text>
-                    )}
+                      </Pressable>
+                      {isRemoteDestination && isKYCApproved && (
+                        <Text footnote color="uiNeutralSecondary">
+                          {t("Deposits on {{network}} earn yield. They are not used for your Exa Card.", {
+                            network: destinationNetwork,
+                          })}
+                        </Text>
+                      )}
+                    </YStack>
                   </YStack>
+                )}
+                {senderAddress &&
+                  account &&
+                  sourceToken &&
+                  destinationToken &&
+                  !isBridgeQuoteLoading &&
+                  canShowBridgeQuote &&
+                  sourceAmount > 0n &&
+                  !insufficientBalance && (
+                    <YStack gap="s3_5">
+                      {quote.estimate.toAmountMin && (
+                        <QuoteRow
+                          label={t("Minimum received")}
+                          value={`${Number(
+                            formatUnits(BigInt(quote.estimate.toAmountMin), destinationToken.decimals),
+                          ).toLocaleString(language, { maximumSignificantDigits: 6 })} ${destinationToken.symbol}`}
+                        />
+                      )}
+                      <QuoteRow
+                        label={t("LI.FI fee")}
+                        value={`US$ ${lifiFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      />
+                      <QuoteRow
+                        label={t("Transaction fee")}
+                        value={`US$ ${transactionFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      />
+                      <QuoteRow label={t("Bridge and swap via")} value={quote.tool ?? quote.estimate.tool} />
+                      <QuoteRow label={t("Max slippage")} value={`${bridgeSlippage * 100}%`} />
+                    </YStack>
+                  )}
+                {statusMessage && (
+                  <XStack gap="s3" alignItems="center">
+                    <Spinner color="uiBrandSecondary" size="small" />
+                    <Text footnote color="uiNeutralSecondary">
+                      {statusMessage}
+                    </Text>
+                  </XStack>
+                )}
+                {refreshed === quoteInputs && !isBridging && (
+                  <Text caption2 color="interactiveOnBaseWarningSoft">
+                    {t("The quote expired. Review the new amount and confirm again.")}
+                  </Text>
+                )}
+                {bridgeQuoteError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
+                  <Text caption2 color="interactiveOnBaseWarningSoft">
+                    {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
+                  </Text>
+                )}
+                {isEstimateError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
+                  <Text caption2 color="interactiveOnBaseWarningSoft">
+                    {t("We couldn’t estimate the network fee. Please adjust the amount or try again later.")}
+                  </Text>
+                )}
+                {transferSimulationError &&
+                  isTransfer &&
+                  !isNativeSource &&
+                  sourceAmount > 0n &&
+                  !insufficientBalance && (
+                    <Text caption2 color="interactiveOnBaseWarningSoft">
+                      {t("Unable to simulate a transfer right now. Please adjust the amount or try again later.")}
+                    </Text>
+                  )}
+              </YStack>
+            </View>
+          </ScrollView>
+          <View padded>
+            <YStack
+              gap="s4"
+              borderTopWidth={quote?.estimate.approvalAddress ? 1 : 0}
+              borderColor="borderNeutralSoft"
+              paddingTop="s3"
+            >
+              {quote?.estimate.approvalAddress && (
+                <YStack>
+                  <XStack gap="s4" alignItems="flex-start" paddingTop="s3">
+                    <View>
+                      <Clock size={16} width={16} height={16} color="uiInfoSecondary" />
+                    </View>
+                    <XStack flex={1}>
+                      <Text caption2 color="uiNeutralPlaceholder">
+                        {t("Bridging assets may take up to 10 minutes.")}
+                      </Text>
+                    </XStack>
+                  </XStack>
                 </YStack>
               )}
-              {senderAddress &&
-                account &&
-                sourceToken &&
-                destinationToken &&
-                !isBridgeQuoteLoading &&
-                canShowBridgeQuote &&
-                sourceAmount > 0n &&
-                !insufficientBalance && (
-                  <YStack gap="s3_5">
-                    {quote.estimate.toAmountMin && (
-                      <QuoteRow
-                        label={t("Minimum received")}
-                        value={`${Number(
-                          formatUnits(BigInt(quote.estimate.toAmountMin), destinationToken.decimals),
-                        ).toLocaleString(language, { maximumSignificantDigits: 6 })} ${destinationToken.symbol}`}
-                      />
-                    )}
-                    <QuoteRow
-                      label={t("LI.FI fee")}
-                      value={`US$ ${lifiFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                    />
-                    <QuoteRow
-                      label={t("Transaction fee")}
-                      value={`US$ ${transactionFeeUSD.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                    />
-                    <QuoteRow label={t("Bridge and swap via")} value={quote.tool ?? quote.estimate.tool} />
-                    <QuoteRow label={t("Max slippage")} value={`${bridgeSlippage * 100}%`} />
-                  </YStack>
-                )}
-              {statusMessage && (
-                <XStack gap="s3" alignItems="center">
-                  <Spinner color="uiBrandSecondary" size="small" />
-                  <Text footnote color="uiNeutralSecondary">
-                    {statusMessage}
-                  </Text>
-                </XStack>
-              )}
-              {refreshed === quoteInputs && !isBridging && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {t("The quote expired. Review the new amount and confirm again.")}
-                </Text>
-              )}
-              {bridgeQuoteError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {t("Unable to fetch a bridge quote right now. Please adjust the amount or try again later.")}
-                </Text>
-              )}
-              {isEstimateError && senderAddress && account && sourceAmount > 0n && !insufficientBalance && (
-                <Text caption2 color="interactiveOnBaseWarningSoft">
-                  {t("We couldn’t estimate the network fee. Please adjust the amount or try again later.")}
-                </Text>
-              )}
-              {transferSimulationError &&
-                isTransfer &&
-                !isNativeSource &&
-                sourceAmount > 0n &&
-                !insufficientBalance && (
-                  <Text caption2 color="interactiveOnBaseWarningSoft">
-                    {t("Unable to simulate a transfer right now. Please adjust the amount or try again later.")}
-                  </Text>
-                )}
-            </YStack>
-          </View>
-        </ScrollView>
-        <View padded>
-          <YStack
-            gap="s4"
-            borderTopWidth={quote?.estimate.approvalAddress ? 1 : 0}
-            borderColor="borderNeutralSoft"
-            paddingTop="s3"
-          >
-            {quote?.estimate.approvalAddress && (
-              <YStack>
-                <XStack gap="s4" alignItems="flex-start" paddingTop="s3">
+              {!isExaSender && (isTransfer || !!quote) && (
+                <XStack gap="s4" alignItems="flex-start">
                   <View>
-                    <Clock size={16} width={16} height={16} color="uiInfoSecondary" />
+                    <Wallet size={16} width={16} height={16} color="uiInfoSecondary" />
                   </View>
                   <XStack flex={1}>
                     <Text caption2 color="uiNeutralPlaceholder">
-                      {t("Bridging assets may take up to 10 minutes.")}
+                      {t("You must confirm the transactions on your external wallet.")}
                     </Text>
                   </XStack>
                 </XStack>
-              </YStack>
-            )}
-            {!isExaSender && (isTransfer || !!quote) && (
-              <XStack gap="s4" alignItems="flex-start">
-                <View>
-                  <Wallet size={16} width={16} height={16} color="uiInfoSecondary" />
-                </View>
-                <XStack flex={1}>
-                  <Text caption2 color="uiNeutralPlaceholder">
-                    {t("You must confirm the transactions on your external wallet.")}
+              )}
+              {isRemoteDestination && isKYCFetched && !isKYCApproved && (
+                <View
+                  borderWidth={1}
+                  borderColor="borderWarningStrong"
+                  backgroundColor="interactiveBaseWarningSoftDefault"
+                  borderRadius="r3"
+                  padding="s4"
+                  gap="s3"
+                >
+                  <Text emphasized callout color="interactiveOnBaseWarningSoft">
+                    {t("Verify your identity to use these funds")}
                   </Text>
-                </XStack>
-              </XStack>
-            )}
-            {isRemoteDestination && isKYCFetched && !isKYCApproved && (
-              <View
-                borderWidth={1}
-                borderColor="borderWarningStrong"
-                backgroundColor="interactiveBaseWarningSoftDefault"
-                borderRadius="r3"
-                padding="s4"
-                gap="s3"
-              >
-                <Text emphasized callout color="interactiveOnBaseWarningSoft">
-                  {t("Verify your identity to use these funds")}
-                </Text>
-                <Text footnote color="interactiveOnBaseWarningSoft">
-                  {t(
-                    "Funds you send to {{network}} stay in your Exa Account on {{network}}. They do not earn yield until you verify your identity.",
-                    { network: destinationNetwork },
-                  )}
-                </Text>
-              </View>
-            )}
-            {insufficientBalance && !isCapabilitiesLoading ? (
-              <XStack
-                gap="s4"
-                alignItems="center"
-                backgroundColor="interactiveBaseErrorSoftDefault"
-                borderRadius="r3"
-                paddingHorizontal="s4"
-                paddingVertical="s3"
-              >
-                <OctagonX size={16} color="uiErrorSecondary" />
-                <Text caption2 color="uiErrorSecondary" flex={1}>
-                  {feeMessage}
-                </Text>
-                {reducible && !gasReserve && (
-                  <View
-                    role="button"
-                    cursor="pointer"
-                    hitSlop={16}
-                    onPress={() => {
-                      maximize(sourceBalance);
-                    }}
-                  >
-                    <Text caption2 emphasized color="uiErrorSecondary">
-                      {t("Use max")}
-                    </Text>
-                  </View>
-                )}
-              </XStack>
-            ) : (
-              gasReserve > 0n &&
-              sourceToken && (
+                  <Text footnote color="interactiveOnBaseWarningSoft">
+                    {t(
+                      "Funds you send to {{network}} stay in your Exa Account on {{network}}. They do not earn yield until you verify your identity.",
+                      { network: destinationNetwork },
+                    )}
+                  </Text>
+                </View>
+              )}
+              {insufficientBalance && !isCapabilitiesLoading ? (
                 <XStack
                   gap="s4"
                   alignItems="center"
-                  backgroundColor="interactiveBaseInformationSoftDefault"
+                  backgroundColor="interactiveBaseErrorSoftDefault"
                   borderRadius="r3"
                   paddingHorizontal="s4"
                   paddingVertical="s3"
                 >
-                  <Info size={16} color="uiInfoSecondary" />
-                  <Text caption2 color="uiInfoSecondary" flex={1}>
-                    {t("MAX keeps ~{{amount}} {{symbol}} for network fees.", {
-                      amount: display(gasReserve, sourceToken.decimals, language),
-                      symbol: sourceToken.symbol,
-                    })}
+                  <OctagonX size={16} color="uiErrorSecondary" />
+                  <Text caption2 color="uiErrorSecondary" flex={1}>
+                    {feeMessage}
                   </Text>
+                  {reducible && !gasReserve && (
+                    <View
+                      role="button"
+                      cursor="pointer"
+                      hitSlop={16}
+                      onPress={() => {
+                        maximize(sourceBalance);
+                      }}
+                    >
+                      <Text caption2 emphasized color="uiErrorSecondary">
+                        {t("Use max")}
+                      </Text>
+                    </View>
+                  )}
                 </XStack>
-              )
-            )}
-            <Button
-              primary
-              width="100%"
-              alignItems="center"
-              onPress={() => {
-                if (isTransfer) {
-                  executeTransfer().catch(reportError);
-                  return;
-                }
-                if (!quote) return;
-                setRefreshed(undefined);
-                executeBridge({ at: quoteUpdatedAt, route: quote }).catch(reportError);
-              }}
-              disabled={isActionDisabled}
-              loading={isBridging || isTransferring}
-            >
-              <Button.Text>
-                {sourceToken
-                  ? isTransfer
-                    ? t("Transfer {{symbol}}", { symbol: sourceToken.symbol })
-                    : isSwap
-                      ? t("Swap {{symbol}}", { symbol: sourceToken.symbol })
-                      : t("Bridge {{symbol}}", { symbol: sourceToken.symbol })
-                  : t("Select token")}
-              </Button.Text>
-              <Button.Icon>
-                <Repeat />
-              </Button.Icon>
-            </Button>
-          </YStack>
+              ) : (
+                gasReserve > 0n &&
+                sourceToken && (
+                  <XStack
+                    gap="s4"
+                    alignItems="center"
+                    backgroundColor="interactiveBaseInformationSoftDefault"
+                    borderRadius="r3"
+                    paddingHorizontal="s4"
+                    paddingVertical="s3"
+                  >
+                    <Info size={16} color="uiInfoSecondary" />
+                    <Text caption2 color="uiInfoSecondary" flex={1}>
+                      {t("MAX keeps ~{{amount}} {{symbol}} for network fees.", {
+                        amount: display(gasReserve, sourceToken.decimals, language),
+                        symbol: sourceToken.symbol,
+                      })}
+                    </Text>
+                  </XStack>
+                )
+              )}
+              <Button
+                primary
+                width="100%"
+                alignItems="center"
+                onPress={() => {
+                  if (isTransfer) {
+                    executeTransfer().catch(reportError);
+                    return;
+                  }
+                  if (!quote) return;
+                  setRefreshed(undefined);
+                  executeBridge({ at: quoteUpdatedAt, route: quote }).catch(reportError);
+                }}
+                disabled={isActionDisabled}
+                loading={isBridging || isTransferring}
+              >
+                <Button.Text>
+                  {sourceToken
+                    ? isTransfer
+                      ? t("Transfer {{symbol}}", { symbol: sourceToken.symbol })
+                      : isSwap
+                        ? t("Swap {{symbol}}", { symbol: sourceToken.symbol })
+                        : t("Bridge {{symbol}}", { symbol: sourceToken.symbol })
+                    : t("Select token")}
+                </Button.Text>
+                <Button.Icon>
+                  <Repeat />
+                </Button.Icon>
+              </Button>
+            </YStack>
+          </View>
+          <AssetSelectSheet
+            label={t("Select asset to send")}
+            open={assetSheetOpen}
+            onClose={() => {
+              setAssetSheetOpen(false);
+            }}
+            groups={assetGroups}
+            selected={source}
+            onSelect={(chainId, token) => {
+              const correlatedSymbol =
+                token.symbol in tokenCorrelation
+                  ? tokenCorrelation[token.symbol as keyof typeof tokenCorrelation]
+                  : undefined;
+              const destination = destinationFor(chainId, token);
+              if (
+                destination &&
+                destination.symbol === correlatedSymbol &&
+                destination.symbol !== token.symbol &&
+                (isExaSender || chainId !== destination.chain)
+              ) {
+                setAssetMatch({ chainId, destination, token });
+                return;
+              }
+              if (keyOf(chainId, token.address) !== sourceKey) setRequested({ amount: 0n, whole: false });
+              setSelectedSource({ chain: chainId, address: token.address.toLowerCase() });
+            }}
+          />
+          <AssetMatchSheet
+            open={assetMatch !== undefined}
+            sourceSymbol={assetMatch?.token.symbol ?? ""}
+            sourceChainId={assetMatch?.chainId}
+            destinationChainId={assetMatch?.destination.chain}
+            destinationSymbol={assetMatch?.destination.symbol ?? ""}
+            onClose={() => setAssetMatch(undefined)}
+            onConfirm={() => {
+              if (!assetMatch) return;
+              if (keyOf(assetMatch.chainId, assetMatch.token.address) !== sourceKey) {
+                setRequested({ amount: 0n, whole: false });
+              }
+              setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
+              setSelectedDestination({
+                address: assetMatch.destination.address,
+                chain: assetMatch.destination.chain,
+                source: keyOf(assetMatch.chainId, assetMatch.token.address),
+              });
+              setAssetMatch(undefined);
+            }}
+            onSelectAnother={() => {
+              setAssetMatch(undefined);
+              setAssetSheetOpen(true);
+            }}
+          />
+          <AssetSelectSheet
+            hideBalances
+            label={t("Select asset to receive")}
+            open={destinationModalOpen}
+            onClose={() => {
+              setDestinationModalOpen(false);
+            }}
+            groups={destinationAssetGroups}
+            selected={receiveToken ? { chain: destinationChainId, address: receiveToken.address } : undefined}
+            onSelect={(chainId, token) => {
+              if (sourceKey) setSelectedDestination({ chain: chainId, address: token.address, source: sourceKey });
+              setDestinationModalOpen(false);
+            }}
+          />
         </View>
-        <AssetSelectSheet
-          label={t("Select asset to send")}
-          open={assetSheetOpen}
-          onClose={() => {
-            setAssetSheetOpen(false);
-          }}
-          groups={assetGroups}
-          selected={source}
-          onSelect={(chainId, token) => {
-            const correlatedSymbol =
-              token.symbol in tokenCorrelation
-                ? tokenCorrelation[token.symbol as keyof typeof tokenCorrelation]
-                : undefined;
-            const destination = destinationFor(chainId, token);
-            if (
-              destination &&
-              destination.symbol === correlatedSymbol &&
-              destination.symbol !== token.symbol &&
-              (isExaSender || chainId !== destination.chain)
-            ) {
-              setAssetMatch({ chainId, destination, token });
-              return;
-            }
-            if (keyOf(chainId, token.address) !== sourceKey) setRequested({ amount: 0n, whole: false });
-            setSelectedSource({ chain: chainId, address: token.address.toLowerCase() });
-          }}
-        />
-        <AssetMatchSheet
-          open={assetMatch !== undefined}
-          sourceSymbol={assetMatch?.token.symbol ?? ""}
-          sourceChainId={assetMatch?.chainId}
-          destinationChainId={assetMatch?.destination.chain}
-          destinationSymbol={assetMatch?.destination.symbol ?? ""}
-          onClose={() => setAssetMatch(undefined)}
-          onConfirm={() => {
-            if (!assetMatch) return;
-            if (keyOf(assetMatch.chainId, assetMatch.token.address) !== sourceKey) {
-              setRequested({ amount: 0n, whole: false });
-            }
-            setSelectedSource({ chain: assetMatch.chainId, address: assetMatch.token.address.toLowerCase() });
-            setSelectedDestination({
-              address: assetMatch.destination.address,
-              chain: assetMatch.destination.chain,
-              source: keyOf(assetMatch.chainId, assetMatch.token.address),
-            });
-            setAssetMatch(undefined);
-          }}
-          onSelectAnother={() => {
-            setAssetMatch(undefined);
-            setAssetSheetOpen(true);
-          }}
-        />
-        <AssetSelectSheet
-          hideBalances
-          label={t("Select asset to receive")}
-          open={destinationModalOpen}
-          onClose={() => {
-            setDestinationModalOpen(false);
-          }}
-          groups={destinationAssetGroups}
-          selected={receiveToken ? { chain: destinationChainId, address: receiveToken.address } : undefined}
-          onSelect={(chainId, token) => {
-            if (sourceKey) setSelectedDestination({ chain: chainId, address: token.address, source: sourceKey });
-            setDestinationModalOpen(false);
-          }}
-        />
-      </View>
-    </SafeView>
+      </SafeView>
+    </AnimatedView>
   );
 }
 
@@ -1639,63 +1651,80 @@ function ProcessingScreen({
   usdValue: string;
 }) {
   const { t } = useTranslation();
+  const takeover = useTakeover(status, status === "pending" ? undefined : status);
   const pending = status === "pending";
   return (
-    <GradientScrollView variant={status === "error" ? "error" : status === "success" ? "success" : "neutral"}>
-      <View flex={1}>
-        <YStack gap="s7" paddingBottom="s9">
-          <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
-          <YStack gap="s4_5" justifyContent="center" alignItems="center">
-            <Square
-              size="s10"
-              borderRadius="r4"
-              backgroundColor={
-                status === "error"
-                  ? "interactiveBaseErrorSoftDefault"
-                  : status === "success"
-                    ? "interactiveBaseSuccessSoftDefault"
-                    : "backgroundStrong"
-              }
-            >
-              {pending && <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />}
-              {status === "success" && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
-              {status === "error" && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
-            </Square>
-            <YStack gap="s3" justifyContent="center" alignItems="center">
-              <Text secondary body>
-                {title}
-              </Text>
+    <View flex={1}>
+      {takeover.hold(
+        <GradientScrollView variant={status === "error" ? "error" : status === "success" ? "success" : "neutral"}>
+          <View flex={1}>
+            <YStack gap="s7" paddingBottom="s9">
+              <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
+              <YStack gap="s4_5" justifyContent="center" alignItems="center">
+                <Animation
+                  {...cascade(0)}
+                  ref={takeover.to}
+                  name="status"
+                  trigger={status === "error" ? "fail" : status === "success" ? "succeed" : "wait"}
+                  width="s11"
+                  height="s11"
+                  margin={-8}
+                  fallback={
+                    <Square
+                      size="s10"
+                      borderRadius="r4"
+                      backgroundColor={
+                        status === "error"
+                          ? "interactiveBaseErrorSoftDefault"
+                          : status === "success"
+                            ? "interactiveBaseSuccessSoftDefault"
+                            : "backgroundStrong"
+                      }
+                    >
+                      {pending && <ExaSpinner backgroundColor="transparent" color="uiNeutralPrimary" />}
+                      {status === "success" && <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />}
+                      {status === "error" && <X size={48} color="uiErrorSecondary" strokeWidth={2} />}
+                    </Square>
+                  }
+                />
+                <YStack {...cascade(1)} gap="s3" justifyContent="center" alignItems="center">
+                  <Text secondary body>
+                    {title}
+                  </Text>
+                </YStack>
+                <XStack {...cascade(2)} gap="s3" alignItems="center">
+                  <AssetLogo symbol={symbol} uri={logoURI} width={32} height={32} />
+                  <Text title primary color="uiNeutralPrimary">
+                    {amount}
+                  </Text>
+                </XStack>
+                <Text {...cascade(3)} emphasized secondary body textAlign="center">
+                  {usdValue}
+                </Text>
+              </YStack>
             </YStack>
-            <XStack gap="s3" alignItems="center">
-              <AssetLogo symbol={symbol} uri={logoURI} width={32} height={32} />
-              <Text title primary color="uiNeutralPrimary">
-                {amount}
-              </Text>
-            </XStack>
-            <Text emphasized secondary body textAlign="center">
-              {usdValue}
-            </Text>
-          </YStack>
-        </YStack>
-      </View>
-      {!pending && (
-        <YStack flex={2} justifyContent="flex-end" gap="s5" alignItems="center" paddingBottom="s6">
-          {status === "success" && (
-            <Button primary width="100%" onPress={onClose}>
-              <Button.Text>{t("View requests")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
+          </View>
+          {!pending && (
+            <YStack flex={2} justifyContent="flex-end" gap="s5" alignItems="center" paddingBottom="s6">
+              {status === "success" && (
+                <Button primary width="100%" onPress={onClose}>
+                  <Button.Text>{t("View requests")}</Button.Text>
+                  <Button.Icon>
+                    <ArrowRight />
+                  </Button.Icon>
+                </Button>
+              )}
+              <Pressable onPress={onClose}>
+                <Text emphasized footnote color="uiBrandSecondary" textAlign="center">
+                  {t("Close")}
+                </Text>
+              </Pressable>
+            </YStack>
           )}
-          <Pressable onPress={onClose}>
-            <Text emphasized footnote color="uiBrandSecondary" textAlign="center">
-              {t("Close")}
-            </Text>
-          </Pressable>
-        </YStack>
+        </GradientScrollView>,
       )}
-    </GradientScrollView>
+      {takeover.overlay}
+    </View>
   );
 }
 

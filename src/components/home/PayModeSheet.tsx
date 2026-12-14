@@ -11,6 +11,7 @@ import { Zap } from "../../generated/icons/Zap";
 import { presentArticle } from "../../utils/intercom";
 import reportError from "../../utils/reportError";
 import useCardInstallments from "../../utils/useCardInstallments";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { Scroll } from "../shared/ModalSheet";
 import Button from "../shared/StyledButton";
@@ -34,6 +35,7 @@ export default function PayModeSheet({ onClose, open }: { onClose: () => void; o
               <Text subHeadline secondary>
                 {t("Change the pay mode before each purchase and pay how you want.")}
               </Text>
+              <Animation name="mode" alignSelf="center" width="s12" height="s10" />
             </YStack>
             <YStack gap="s3_5">
               <YStack

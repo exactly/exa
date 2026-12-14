@@ -4,6 +4,7 @@ import { Pressable } from "react-native";
 import { XStack, YStack } from "tamagui";
 
 import { Check } from "../../generated/icons/Check";
+import Animation from "../shared/Animation";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
@@ -35,18 +36,25 @@ export default function Step({
         borderColor="borderSuccessSoft"
         gap="s3_5"
       >
-        <View
-          width="s4_5"
-          height="s4_5"
-          borderRadius="r_0"
-          backgroundColor="uiSuccessSecondary"
-          borderWidth={1}
-          borderColor="uiSuccessTertiary"
-          alignItems="center"
-          justifyContent="center"
-        >
-          <Check size={12} strokeWidth={4} color="interactiveOnBaseSuccessDefault" />
-        </View>
+        <Animation
+          name="success"
+          width="s5"
+          height="s5"
+          fallback={
+            <View
+              width="s4_5"
+              height="s4_5"
+              borderRadius="r_0"
+              backgroundColor="uiSuccessSecondary"
+              borderWidth={1}
+              borderColor="uiSuccessTertiary"
+              alignItems="center"
+              justifyContent="center"
+            >
+              <Check size={12} strokeWidth={4} color="interactiveOnBaseSuccessDefault" />
+            </View>
+          }
+        />
         <Text emphasized subHeadline color="interactiveOnBaseSuccessSoft">
           {title}
         </Text>
