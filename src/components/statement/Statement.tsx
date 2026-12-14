@@ -20,6 +20,7 @@ import reportError from "../../utils/reportError";
 import statement from "../../utils/statement";
 import useInsets from "../../utils/useInsets";
 import useStatement from "../../utils/useStatement";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import InfoAlert from "../shared/InfoAlert";
 import SafeView from "../shared/SafeView";
@@ -145,6 +146,7 @@ export default function Statement() {
           </YStack>
         ) : empty ? (
           <YStack flex={1} alignItems="center" justifyContent="center" gap="s4" paddingVertical="s7">
+            <Animation name="empty" width="s12" height="s12" />
             <Text emphasized headline color="uiNeutralSecondary">
               {t("No statement for this period")}
             </Text>

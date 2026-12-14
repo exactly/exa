@@ -23,6 +23,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { isOffboarded } from "../../utils/server";
 import useConceal from "../../utils/useConceal";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import ModalSheet, { ScrollView } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -65,132 +66,135 @@ export default function CardDetails({
           <View fullScreen flex={1} alignItems="center" width="100%">
             <View gap="s5" flex={1} padded paddingBottom="s0" width="100%">
               {card ? (
-                <Skeleton show={isPending} width="100%" disableExitAnimation>
-                  <YStack
-                    aria-hidden={isPending}
-                    borderRadius="r3"
-                    borderWidth={1}
-                    borderColor="borderNeutralSoft"
-                    backgroundColor={
-                      card.productId === BASE_PRODUCT_ID
-                        ? "baseBlue"
-                        : corporate
-                          ? "cardBusinessBackground"
-                          : card.productId === SIGNATURE_PRODUCT_ID
-                            ? "cardBackground"
-                            : "uiNeutralPrimary"
-                    }
-                    paddingHorizontal="s5"
-                    paddingTop="s9"
-                    paddingBottom="s9"
-                    justifyContent="space-between"
-                    width="100%"
-                    gap="s4"
-                  >
-                    {banner ? (
-                      <>
-                        <View position="absolute" top="s4" left="s5">
-                          <ExaLogoSignature height={20} width={63} />
-                        </View>
-                        <View position="absolute" top="s4" right="s5">
-                          {corporate ? (
-                            <VisaLogoCorporate height={38} width={72} />
-                          ) : (
-                            <VisaLogoSignature height={40} width={72} />
-                          )}
-                        </View>
-                      </>
-                    ) : (
-                      <>
-                        <View position="absolute" top="s4" left="s5">
-                          {theme === "dark" ? (
-                            <ExaLogoDark height={20} width={63} />
-                          ) : (
-                            <ExaLogoLight height={20} width={63} />
-                          )}
-                        </View>
-                        <View position="absolute" bottom="s4" right="s5">
-                          {theme === "dark" ? (
-                            <VisaLogoDark height={40} width={72} />
-                          ) : (
-                            <VisaLogoLight height={40} width={72} />
-                          )}
-                        </View>
-                      </>
-                    )}
-                    <XStack gap="s4" alignItems="center" flexWrap="wrap">
-                      <Text
-                        headline
-                        letterSpacing={2}
-                        mono
-                        color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
-                      >
-                        {card.pan?.match(/.{1,4}/g)?.join(" ") ?? ""}
-                      </Text>
-                      <IconButton
-                        icon={Copy}
-                        disabled={isPending}
-                        size={16}
-                        color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
-                        onPress={() => {
-                          copy(card.pan ?? "")
-                            .then(() => {
-                              toast.success(t("Card number copied!"), { duration: 1000 });
-                            })
-                            .catch(reportError);
-                        }}
-                      />
-                    </XStack>
-                    <XStack gap="s5" alignItems="center" flexWrap="wrap">
-                      <XStack alignItems="center" gap="s3">
-                        <Text
-                          caption
-                          color={
-                            card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInverseSecondary" : "grayscaleLight3"
-                          }
-                        >
-                          {t("Expires")}
-                        </Text>
+                <View width="100%">
+                  <Skeleton show={isPending} width="100%" disableExitAnimation>
+                    <YStack
+                      aria-hidden={isPending}
+                      borderRadius="r3"
+                      borderWidth={1}
+                      borderColor="borderNeutralSoft"
+                      backgroundColor={
+                        card.productId === BASE_PRODUCT_ID
+                          ? "baseBlue"
+                          : corporate
+                            ? "cardBusinessBackground"
+                            : card.productId === SIGNATURE_PRODUCT_ID
+                              ? "cardBackground"
+                              : "uiNeutralPrimary"
+                      }
+                      paddingHorizontal="s5"
+                      paddingTop="s9"
+                      paddingBottom="s9"
+                      justifyContent="space-between"
+                      width="100%"
+                      gap="s4"
+                    >
+                      {banner ? (
+                        <>
+                          <View position="absolute" top="s4" left="s5">
+                            <ExaLogoSignature height={20} width={63} />
+                          </View>
+                          <View position="absolute" top="s4" right="s5">
+                            {corporate ? (
+                              <VisaLogoCorporate height={38} width={72} />
+                            ) : (
+                              <VisaLogoSignature height={40} width={72} />
+                            )}
+                          </View>
+                        </>
+                      ) : (
+                        <>
+                          <View position="absolute" top="s4" left="s5">
+                            {theme === "dark" ? (
+                              <ExaLogoDark height={20} width={63} />
+                            ) : (
+                              <ExaLogoLight height={20} width={63} />
+                            )}
+                          </View>
+                          <View position="absolute" bottom="s4" right="s5">
+                            {theme === "dark" ? (
+                              <VisaLogoDark height={40} width={72} />
+                            ) : (
+                              <VisaLogoLight height={40} width={72} />
+                            )}
+                          </View>
+                        </>
+                      )}
+                      <XStack gap="s4" alignItems="center" flexWrap="wrap">
                         <Text
                           headline
                           letterSpacing={2}
                           mono
                           color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
                         >
-                          {`${card.expirationMonth}/${card.expirationYear.length === 4 ? card.expirationYear.slice(-2) : card.expirationYear}`}
+                          {card.pan?.match(/.{1,4}/g)?.join(" ") ?? ""}
                         </Text>
+                        <IconButton
+                          icon={Copy}
+                          disabled={isPending}
+                          size={16}
+                          color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
+                          onPress={() => {
+                            copy(card.pan ?? "")
+                              .then(() => {
+                                toast.success(t("Card number copied!"), { duration: 1000 });
+                              })
+                              .catch(reportError);
+                          }}
+                        />
                       </XStack>
-                      <XStack alignItems="center" gap="s3">
+                      <XStack gap="s5" alignItems="center" flexWrap="wrap">
+                        <XStack alignItems="center" gap="s3">
+                          <Text
+                            caption
+                            color={
+                              card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInverseSecondary" : "grayscaleLight3"
+                            }
+                          >
+                            {t("Expires")}
+                          </Text>
+                          <Text
+                            headline
+                            letterSpacing={2}
+                            mono
+                            color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
+                          >
+                            {`${card.expirationMonth}/${card.expirationYear.length === 4 ? card.expirationYear.slice(-2) : card.expirationYear}`}
+                          </Text>
+                        </XStack>
+                        <XStack alignItems="center" gap="s3">
+                          <Text
+                            caption
+                            color={
+                              card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInverseSecondary" : "grayscaleLight3"
+                            }
+                          >
+                            {t("CVV")}
+                          </Text>
+                          <Text
+                            headline
+                            letterSpacing={2}
+                            mono
+                            color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
+                          >
+                            {card.cvc}
+                          </Text>
+                        </XStack>
+                      </XStack>
+                      <YStack>
                         <Text
-                          caption
-                          color={
-                            card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInverseSecondary" : "grayscaleLight3"
-                          }
-                        >
-                          {t("CVV")}
-                        </Text>
-                        <Text
+                          emphasized
                           headline
                           letterSpacing={2}
-                          mono
                           color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
                         >
-                          {card.cvc}
+                          {card.displayName}
                         </Text>
-                      </XStack>
-                    </XStack>
-                    <YStack>
-                      <Text
-                        emphasized
-                        headline
-                        letterSpacing={2}
-                        color={card.productId === PLATINUM_PRODUCT_ID ? "uiNeutralInversePrimary" : "white"}
-                      >
-                        {card.displayName}
-                      </Text>
+                      </YStack>
                     </YStack>
-                  </YStack>
-                </Skeleton>
+                  </Skeleton>
+                  {isPending && <Animation name="reveal" position="absolute" inset={0} />}
+                </View>
               ) : null}
               {card && alertShown ? (
                 <DismissableAlert
