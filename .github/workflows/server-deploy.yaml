@@ -50,7 +50,7 @@ jobs:
         name: stack
       - run: pulumi up --stack "$STACK" --cwd infra --refresh --yes --config "exa:rollout=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --config "exa:serverImage=sha-$GITHUB_SHA"
         name: up
-      - run: pulumi stack output --json --cwd infra | jq -r '"## egress\n\n`\(.egressIp)`\n\n## services\n", (.services | to_entries[] | "- \(.key) <\(.value)>")' >> "$GITHUB_STEP_SUMMARY"
+      - run: pulumi stack output --json --cwd infra | jq -r '"## egress\n\n`\(.egressIp)`\n\n## services\n", (.services | to_entries[] | "- \(.key) <\(.value)>"), (.balancer // empty | "\n## balancer\n", (.addresses | to_entries[] | "- \(.key) `\(.value)`"), (.records[][] | "- `\(.name)` \(.type) `\(.data)`"))' >> "$GITHUB_STEP_SUMMARY"
         name: summary
   digitalocean:
     needs: sentry

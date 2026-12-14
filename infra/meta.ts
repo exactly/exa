@@ -213,6 +213,15 @@ const selected = await automation.LocalWorkspace.selectStack(
           },
           { dependsOn: service, provider },
         );
+        const endpointGroups = new projects.IAMCustomRole(
+          `${project}-endpoint-groups`,
+          {
+            permissions: ["create", "delete"].map((permission) => `compute.regionNetworkEndpointGroups.${permission}`),
+            roleId: "pulumiEndpointGroups",
+            title: "pulumi endpoint groups",
+          },
+          { dependsOn: service, provider },
+        );
         const parameters = new projects.IAMCustomRole(
           `${project}-parameters`,
           {
@@ -340,6 +349,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           }
           for (const [name, role] of [
             ["artifact-registry", "roles/artifactregistry.editor"],
+            ["certificate-manager", "roles/certificatemanager.editor"],
             ["compute-network", "roles/compute.networkAdmin"],
             ["run", "roles/run.developer"],
             ["service-usage", "roles/serviceusage.serviceUsageAdmin"],
@@ -383,6 +393,11 @@ const selected = await automation.LocalWorkspace.selectStack(
               project,
               role: deployment.name,
             },
+            { provider },
+          );
+          new projects.IAMMember(
+            `${stack.name}-endpoint-groups`,
+            { member, project, role: endpointGroups.name },
             { provider },
           );
           new projects.IAMMember(`${stack.name}-parameters`, { member, project, role: parameters.name }, { provider });
