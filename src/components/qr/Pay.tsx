@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Platform } from "react-native";
+import { InputAccessoryView, Keyboard, Platform } from "react-native";
 
 import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
-import { getTokens, XStack, YStack } from "tamagui";
+import { getTokens, XStack, YStack, type TamaguiElement } from "tamagui";
 
 import { getEntryPoint } from "@aa-sdk/core";
 import { startInactiveSpan, type Span } from "@sentry/react-native";
@@ -72,6 +72,7 @@ export default function Pay() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
+  const accessoryId = useId();
   const { qr } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
   const scanned = useMemo(() => parsePay(code), [code]);
@@ -91,6 +92,10 @@ export default function Pay() {
   const { data: quotes } = useQuery(quotesOptions(pay?.currencies));
   const beginKYC = useBeginKYC();
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<null | TamaguiElement>(null);
+  const [room, setRoom] = useState(0);
+  const [digits, setDigits] = useState(0);
+  const [unit, setUnit] = useState(0);
   const focusedRef = useRef(false);
   const depositingRef = useRef(false);
   useFocusEffect(
@@ -397,6 +402,21 @@ export default function Pay() {
   }, [settled, sentKey]);
 
   const active = tracked ? synthetic : undefined;
+  const reason = active && "reason" in active ? active.reason : undefined;
+  const why =
+    reason === "P2"
+      ? t("The merchant's bank rejected the payment.")
+      : reason === "P3"
+        ? t("The QR code expired before the payment went through.")
+        : reason === "P4"
+          ? t("The merchant's account can't receive this payment.")
+          : reason === "P5"
+            ? t("This QR code isn't valid.")
+            : reason === "P6"
+              ? t("The merchant's PIX key isn't valid.")
+              : reason
+                ? t("The payment network had a temporary problem.")
+                : undefined;
   const completed = active?.status === "COMPLETED";
   const refunding = active?.status === "REFUNDING";
   const refunded = active?.status === "REFUNDED";
@@ -447,7 +467,7 @@ export default function Pay() {
   }
 
   const rejection = submitted !== undefined && lockError instanceof APIError ? lockError.text : undefined;
-  const invalid = rejection === "invalid amount" || rejection === "invalid order size";
+  const invalid = rejection === "invalid amount" || rejection === "invalid order size" || rejection === "max amount";
   const minimum =
     lockError instanceof APIError && lockError.text === "invalid order size" && quotes?.min && price
       ? money(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100)
@@ -483,24 +503,30 @@ export default function Pay() {
               : t("QR payments are available for verified accounts with an Argentine ID.")
             : lockError instanceof APIError && lockError.text === "payer rejected"
               ? t("The ID on your account can't pay this QR code.")
-              : lockError instanceof APIError &&
-                  (lockError.text === "not supported currency" || lockError.text === "not available")
-                ? t("Paying QR codes from this country isn't available yet.")
-                : lockError instanceof APIError && lockError.text === "invalid order size"
-                  ? minimum
-                    ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
-                    : t("This QR code is for less than the minimum payment.")
-                  : lockError instanceof APIError && lockError.text === "missing amount"
-                    ? t("The cashier hasn't entered the amount yet.")
-                    : lockError instanceof APIError && lockError.text === "expired pay"
-                      ? t("This QR code expired. Ask the merchant for a new one.")
-                      : lockError instanceof APIError && lockError.text === "invalid pay"
-                        ? t("If the merchant is still entering the amount, wait a few seconds and scan again.")
-                        : lockError instanceof APIError && lockError.text === "bad pay"
-                          ? t("This QR code isn't supported yet. Try another one.")
-                          : transient
-                            ? t("Try again in a moment")
-                            : t("Try scanning it again. If the problem persists, contact support.")
+              : lockError instanceof APIError && lockError.text === "merchant blocked"
+                ? t("This merchant can't receive payments. Pay another way.")
+                : lockError instanceof APIError && lockError.text === "max amount"
+                  ? t("This QR code is for more than the maximum payment.")
+                  : lockError instanceof APIError && lockError.text === "pay unavailable"
+                    ? t("Payments are paused for a moment. Try again in a few minutes.")
+                    : lockError instanceof APIError &&
+                        (lockError.text === "not supported currency" || lockError.text === "not available")
+                      ? t("Paying QR codes from this country isn't available yet.")
+                      : lockError instanceof APIError && lockError.text === "invalid order size"
+                        ? minimum
+                          ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
+                          : t("This QR code is for less than the minimum payment.")
+                        : lockError instanceof APIError && lockError.text === "missing amount"
+                          ? t("The cashier hasn't entered the amount yet.")
+                          : lockError instanceof APIError && lockError.text === "expired pay"
+                            ? t("This QR code expired. Ask the merchant for a new one.")
+                            : lockError instanceof APIError && lockError.text === "invalid pay"
+                              ? t("If the merchant is still entering the amount, wait a few seconds and scan again.")
+                              : lockError instanceof APIError && lockError.text === "bad pay"
+                                ? t("This QR code isn't supported yet. Try another one.")
+                                : transient
+                                  ? t("Try again in a moment")
+                                  : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
@@ -584,11 +610,13 @@ export default function Pay() {
         }
         amount={shown.amount}
         description={
-          refunded
-            ? t("The merchant didn't receive the payment. We returned your USDC to your account.")
-            : t(
-                "The merchant didn't receive the payment. We're returning your USDC to your account. You can close this screen.",
-              )
+          why
+            ? `${why} ${refunded ? t("We returned your USDC to your account.") : t("We're returning your USDC to your account. You can close this screen.")}`
+            : refunded
+              ? t("The merchant didn't receive the payment. We returned your USDC to your account.")
+              : t(
+                  "The merchant didn't receive the payment. We're returning your USDC to your account. You can close this screen.",
+                )
         }
         onClose={close}
       >
@@ -634,7 +662,9 @@ export default function Pay() {
           failed
             ? t("No funds were moved. Try scanning the QR code again.")
             : stuck
-              ? t("The merchant didn't receive the payment. Contact support to get your USDC back.")
+              ? why
+                ? `${why} ${t("Contact support to get your USDC back.")}`
+                : t("The merchant didn't receive the payment. Contact support to get your USDC back.")
               : t("Contact support so we can check what happened.")
         }
         onClose={close}
@@ -723,242 +753,313 @@ export default function Pay() {
   }
 
   const entered = parseAmount(amount) > 0n;
+  const color = insufficient ? "uiErrorSecondary" : entered ? "uiNeutralPrimary" : "uiNeutralPlaceholder";
+  const size = room && digits ? Math.min(56, Math.max(20, Math.floor((probe * room * 0.9) / (digits + unit)))) : 56;
 
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <View gap="s5" fullScreen padded>
-          <XStack justifyContent="space-between" alignItems="center">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onPress={() => {
-                if (router.canGoBack()) router.back();
-                else router.replace("/qr");
-              }}
-            />
-            <IconButton icon={CircleHelp} aria-label={t("QR payments exchange rate")} onPress={showRates} />
-          </XStack>
+      <View gap="s5" fullScreen padded>
+        <XStack justifyContent="space-between" alignItems="center">
+          <IconButton
+            icon={ArrowLeft}
+            aria-label={t("Back")}
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace("/qr");
+            }}
+          />
+          <IconButton icon={CircleHelp} aria-label={t("QR payments exchange rate")} onPress={showRates} />
+        </XStack>
 
-          <YStack flex={1} gap="s7" paddingTop="s7" alignItems="center">
-            {recipient ? (
-              <Text emphasized subHeadline primary textAlign="center">
-                {t("Pay {{recipient}}", { recipient })}
+        <YStack flex={1} gap="s7" paddingTop="s7" alignItems="center">
+          {recipient ? (
+            <Text emphasized subHeadline primary textAlign="center">
+              {t("Pay {{recipient}}", { recipient })}
+            </Text>
+          ) : lock || lockError ? null : (
+            <Skeleton width={getTokens().space.s12.val} height={getTokens().space.s4.val} />
+          )}
+          <YStack
+            gap="s5"
+            alignItems="center"
+            alignSelf="stretch"
+            onLayout={({ nativeEvent }) => {
+              setRoom(nativeEvent.layout.width);
+            }}
+          >
+            {open ? (
+              <XStack
+                gap="s2"
+                alignItems="center"
+                justifyContent="center"
+                maxWidth="100%"
+                hitSlop={12}
+                onPress={() => {
+                  inputRef.current?.focus();
+                }}
+              >
+                <Text
+                  aria-hidden
+                  position="absolute"
+                  opacity={0}
+                  fontSize={probe}
+                  numberOfLines={1}
+                  onLayout={({ nativeEvent }) => {
+                    setDigits(nativeEvent.layout.width);
+                  }}
+                >
+                  {amount || "0"}
+                </Text>
+                <Text
+                  aria-hidden
+                  position="absolute"
+                  opacity={0}
+                  fontSize={probe}
+                  numberOfLines={1}
+                  onLayout={({ nativeEvent }) => {
+                    setUnit(nativeEvent.layout.width);
+                  }}
+                >
+                  {symbol}
+                </Text>
+                <Text fontSize={size} lineHeight="64px" color={color}>
+                  {symbol}
+                </Text>
+                <AmountInput
+                  ref={inputRef}
+                  aria-label={t("Amount")}
+                  placeholder="0"
+                  value={amount}
+                  decimals={2}
+                  onChangeText={setAmount}
+                  readOnly={sending}
+                  enterKeyHint="done"
+                  inputAccessoryViewID={accessoryId}
+                  fontSize={size}
+                  width={Platform.OS === "web" || !amount ? (digits * size) / probe : undefined}
+                  height="s9"
+                  paddingVertical="s0"
+                  paddingHorizontal={Platform.OS === "web" || !amount ? "s0" : "s2"}
+                  borderWidth={0}
+                  backgroundColor="transparent"
+                  textAlign="center"
+                  maxWidth="100%"
+                  color={color}
+                  placeholderTextColor="uiNeutralPlaceholder"
+                />
+                {Platform.OS === "ios" && !sending && (
+                  <InputAccessoryView nativeID={accessoryId}>
+                    <XStack
+                      justifyContent="flex-end"
+                      paddingHorizontal="s4"
+                      paddingVertical="s3"
+                      backgroundColor="backgroundSoft"
+                      borderTopWidth={1}
+                      borderColor="borderNeutralSoft"
+                    >
+                      <Text
+                        emphasized
+                        callout
+                        color="interactiveOnBaseBrandSoft"
+                        role="button"
+                        hitSlop={8}
+                        onPress={() => Keyboard.dismiss()}
+                      >
+                        {t("Done")}
+                      </Text>
+                    </XStack>
+                  </InputAccessoryView>
+                )}
+              </XStack>
+            ) : display.amount ? (
+              <Text largeTitle color="uiNeutralPrimary">
+                {display.amount}
               </Text>
-            ) : lock || lockError ? null : (
-              <Skeleton width={getTokens().space.s12.val} height={getTokens().space.s4.val} />
+            ) : (
+              <Skeleton width={getTokens().space.s14.val} height={getTokens().space.s8.val} />
             )}
-            <YStack gap="s5" alignItems="center" alignSelf="stretch">
-              {open ? (
-                <XStack alignItems="baseline" justifyContent="center" gap="s2" width="80%">
-                  <Text title color={insufficient ? "interactiveBaseErrorDefault" : "uiNeutralPlaceholder"}>
-                    {symbol}
-                  </Text>
-                  <AmountInput
-                    aria-label={t("Amount")}
-                    placeholder="0.00"
-                    value={amount}
-                    decimals={2}
-                    onChangeText={setAmount}
-                    readOnly={sending}
-                    fontSize="9"
-                    fontWeight="400"
-                    letterSpacing="9"
-                    borderWidth={0}
-                    backgroundColor="transparent"
-                    textAlign="center"
-                    color={insufficient ? "interactiveBaseErrorDefault" : "uiNeutralPrimary"}
-                    flex={1}
-                  />
-                </XStack>
-              ) : display.amount ? (
-                <Text largeTitle color="uiNeutralPrimary">
-                  {display.amount}
+            <XStack gap="s2" alignItems="center">
+              <AssetLogo symbol="USDC" width={getTokens().iconSize.lg.val} height={getTokens().iconSize.lg.val} />
+              {open || valid || lockError ? (
+                <Text subHeadline color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}>
+                  {`${valid ? "" : "≈ "}${display.usdc ?? `${(0).toFixed(2)} USDC`}`}
                 </Text>
               ) : (
-                <Skeleton width={getTokens().space.s14.val} height={getTokens().space.s8.val} />
+                <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s4.val} />
               )}
-              <XStack gap="s2" alignItems="center">
-                <AssetLogo symbol="USDC" width={getTokens().iconSize.lg.val} height={getTokens().iconSize.lg.val} />
-                {open || valid || lockError ? (
-                  <Text subHeadline color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}>
-                    {`${valid ? "" : "≈ "}${display.usdc ?? `${(0).toFixed(2)} USDC`}`}
-                  </Text>
-                ) : (
-                  <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s4.val} />
-                )}
-              </XStack>
-            </YStack>
-            <YStack
-              alignSelf="stretch"
-              gap="s3_5"
-              padding="s4"
-              borderRadius="r3"
-              backgroundColor="backgroundStrong"
-              shadowColor="backgroundStrong"
-              shadowOpacity={0.6}
-              shadowRadius="s4"
-              shadowOffset={{ width: 0, height: 6 }}
-            >
-              <XStack gap="s2" alignItems="center">
-                <Text emphasized subHeadline primary flex={1}>
-                  {t("Paying with")}
-                </Text>
-                <AssetLogo symbol="USDC" width={getTokens().space.s4.val} height={getTokens().space.s4.val} />
-                <Text emphasized subHeadline primary>
-                  USDC
-                </Text>
-              </XStack>
-              <XStack gap="s3_5" alignItems="center">
-                <Text caption primary flex={1}>
-                  {t("Available")}
-                </Text>
-                {markets ? (
-                  <Text caption primary>
-                    {`${Number(formatUnits(available, 6)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`}
-                  </Text>
-                ) : (
-                  <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s3.val} />
-                )}
-              </XStack>
-            </YStack>
+            </XStack>
           </YStack>
+          <YStack
+            alignSelf="stretch"
+            gap="s3_5"
+            padding="s4"
+            borderRadius="r3"
+            backgroundColor="backgroundStrong"
+            shadowColor="backgroundStrong"
+            shadowOpacity={0.6}
+            shadowRadius="s4"
+            shadowOffset={{ width: 0, height: 6 }}
+          >
+            <XStack gap="s2" alignItems="center">
+              <Text emphasized subHeadline primary flex={1}>
+                {t("Paying with")}
+              </Text>
+              <AssetLogo symbol="USDC" width={getTokens().space.s4.val} height={getTokens().space.s4.val} />
+              <Text emphasized subHeadline primary>
+                USDC
+              </Text>
+            </XStack>
+            <XStack gap="s3_5" alignItems="center">
+              <Text caption primary flex={1}>
+                {t("Available")}
+              </Text>
+              {markets ? (
+                <Text caption primary>
+                  {`${Number(formatUnits(available, 6)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`}
+                </Text>
+              ) : (
+                <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s3.val} />
+              )}
+            </XStack>
+          </YStack>
+        </YStack>
 
-          <YStack gap="s3">
-            {insufficient && (
+        <YStack gap="s3">
+          {insufficient && (
+            <XStack gap="s2" alignItems="center">
+              <TriangleAlert size={16} color="uiErrorSecondary" />
+              <Text caption secondary flex={1}>
+                {t("You don't have enough USDC for this payment.")}
+              </Text>
+            </XStack>
+          )}
+          {submitted !== undefined &&
+            submitted === amount &&
+            !locking &&
+            (invalid || (!!lock && !lock.code)) &&
+            !insufficient && (
               <XStack gap="s2" alignItems="center">
                 <TriangleAlert size={16} color="uiErrorSecondary" />
                 <Text caption secondary flex={1}>
-                  {t("You don't have enough USDC for this payment.")}
-                </Text>
-              </XStack>
-            )}
-            {submitted !== undefined &&
-              submitted === amount &&
-              !locking &&
-              (invalid || (!!lock && !lock.code)) &&
-              !insufficient && (
-                <XStack gap="s2" alignItems="center">
-                  <TriangleAlert size={16} color="uiErrorSecondary" />
-                  <Text caption secondary flex={1}>
-                    {minimum
-                      ? t("The minimum payment is {{amount}}. Try a higher amount.", { amount: minimum })
-                      : rejection === "invalid order size"
-                        ? t("This amount is below the minimum. Try a higher amount.")
+                  {minimum
+                    ? t("The minimum payment is {{amount}}. Try a higher amount.", { amount: minimum })
+                    : rejection === "invalid order size"
+                      ? t("This amount is below the minimum. Try a higher amount.")
+                      : rejection === "max amount"
+                        ? t("This amount is above the maximum. Try a lower amount.")
                         : t("This amount can't be paid. Try a different one.")}
-                  </Text>
-                </XStack>
-              )}
-            {remaining !== undefined && !insufficient && (
-              <XStack gap="s2" alignItems="center">
-                <Clock size={16} color={expired ? "uiErrorSecondary" : "uiNeutralSecondary"} />
-                <Text caption secondary flex={1}>
-                  {expired
-                    ? t("The price expired. Update it to continue.")
-                    : t("Price valid for {{time}}", {
-                        time: `${Math.floor(remaining / 60_000)}:${String(Math.floor(remaining / 1000) % 60).padStart(2, "0")}`,
-                      })}
                 </Text>
               </XStack>
             )}
-            <XStack justifyContent="space-between" alignItems="center" gap="s3" cursor="pointer" onPress={showRates}>
-              <XStack gap="s2" alignItems="center">
-                {currency && <Text caption>{flag(currency)}</Text>}
-                <Text caption secondary>
-                  {t("Exchange rate")}
-                </Text>
-              </XStack>
-              <Text caption secondary>
-                {price && currency ? format(price, currency, language) : "—"}
+          {remaining !== undefined && !insufficient && (
+            <XStack gap="s2" alignItems="center">
+              <Clock size={16} color={expired ? "uiErrorSecondary" : "uiNeutralSecondary"} />
+              <Text caption secondary flex={1}>
+                {expired
+                  ? t("The price expired. Update it to continue.")
+                  : t("Price valid for {{time}}", {
+                      time: `${Math.floor(remaining / 60_000)}:${String(Math.floor(remaining / 1000) % 60).padStart(2, "0")}`,
+                    })}
               </Text>
             </XStack>
-          </YStack>
-
-          {valid && insufficient ? (
-            <Button
-              primary
-              onPress={() => {
-                depositingRef.current = true;
-                returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
-                router.push("/add-funds");
-              }}
-            >
-              <Button.Text>{t("Add funds")}</Button.Text>
-              <Button.Icon>
-                <ArrowDownToLine />
-              </Button.Icon>
-            </Button>
-          ) : valid && expired ? (
-            <Button
-              primary
-              loading={locking}
-              disabled={locking}
-              onPress={() => {
-                refresh().catch(reportError);
-              }}
-            >
-              <Button.Text>{t("Update price")}</Button.Text>
-              <Button.Icon>
-                <RefreshCw />
-              </Button.Icon>
-            </Button>
-          ) : valid ? (
-            <Button
-              primary
-              loading={!markets}
-              disabled={expired || insufficient || !markets || !account}
-              onPress={() => {
-                if (expireAt !== undefined && expireAt - 30_000 <= Date.now()) {
-                  setNow(Date.now());
-                  return;
-                }
-                payment.mutate(locked);
-              }}
-            >
-              <Button.Text>{t("Pay")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
-          ) : (
-            <Button
-              primary
-              loading={sending || (entered && !markets) || (locking && (!open || submitted !== undefined))}
-              disabled={sending || locking || !open || !entered || !markets || !account}
-              onPress={() => {
-                const value = amount;
-                const quoted = estimate;
-                setSending(true);
-                queryClient
-                  .fetchQuery({
-                    queryKey: ["ramp", "pay", "lock", code, value],
-                    queryFn: () =>
-                      traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, value, span)),
-                    retry: false,
-                    meta: { warnError: rejected },
-                  })
-                  .then(
-                    (target) => {
-                      setSending(false);
-                      if (!focusedRef.current || !target.code || !markets || owed(target) > available) return;
-                      if (quoted === undefined || owed(target) * 100n > quoted * 101n) return;
-                      payment.mutate(target);
-                    },
-                    () => {
-                      setSending(false);
-                    },
-                  );
-                setSubmitted(value);
-              }}
-            >
-              <Button.Text>{open && !entered ? t("Enter amount") : t("Pay")}</Button.Text>
-              <Button.Icon>
-                <ArrowRight />
-              </Button.Icon>
-            </Button>
           )}
-        </View>
-      </KeyboardAvoidingView>
+          <XStack justifyContent="space-between" alignItems="center" gap="s3" cursor="pointer" onPress={showRates}>
+            <XStack gap="s2" alignItems="center">
+              {currency && <Text caption>{flag(currency)}</Text>}
+              <Text caption secondary>
+                {t("Exchange rate")}
+              </Text>
+            </XStack>
+            <Text caption secondary>
+              {price && currency ? format(price, currency, language) : "—"}
+            </Text>
+          </XStack>
+        </YStack>
+
+        {valid && insufficient ? (
+          <Button
+            primary
+            onPress={() => {
+              depositingRef.current = true;
+              returnAfterFunding({ pathname: "/qr/pay", params: { qr: code } });
+              router.push("/add-funds");
+            }}
+          >
+            <Button.Text>{t("Add funds")}</Button.Text>
+            <Button.Icon>
+              <ArrowDownToLine />
+            </Button.Icon>
+          </Button>
+        ) : valid && expired ? (
+          <Button
+            primary
+            loading={locking}
+            disabled={locking}
+            onPress={() => {
+              refresh().catch(reportError);
+            }}
+          >
+            <Button.Text>{t("Update price")}</Button.Text>
+            <Button.Icon>
+              <RefreshCw />
+            </Button.Icon>
+          </Button>
+        ) : valid ? (
+          <Button
+            primary
+            loading={!markets}
+            disabled={expired || insufficient || !markets || !account}
+            onPress={() => {
+              if (expireAt !== undefined && expireAt - 30_000 <= Date.now()) {
+                setNow(Date.now());
+                return;
+              }
+              payment.mutate(locked);
+            }}
+          >
+            <Button.Text>{t("Pay")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        ) : (
+          <Button
+            primary
+            loading={sending || (entered && !markets) || (locking && (!open || submitted !== undefined))}
+            disabled={sending || locking || !open || !entered || !markets || !account}
+            onPress={() => {
+              const value = amount;
+              const quoted = estimate;
+              setSending(true);
+              queryClient
+                .fetchQuery({
+                  queryKey: ["ramp", "pay", "lock", code, value],
+                  queryFn: () =>
+                    traced("lock", { parent: screen(code), tag: nonceTag }, (span) => lockPayment(code, value, span)),
+                  retry: false,
+                  meta: { warnError: rejected },
+                })
+                .then(
+                  (target) => {
+                    setSending(false);
+                    if (!focusedRef.current || !target.code || !markets || owed(target) > available) return;
+                    if (quoted === undefined || owed(target) * 100n > quoted * 101n) return;
+                    payment.mutate(target);
+                  },
+                  () => {
+                    setSending(false);
+                  },
+                );
+              setSubmitted(value);
+            }}
+          >
+            <Button.Text>{open && !entered ? t("Enter amount") : t("Pay")}</Button.Text>
+            <Button.Icon>
+              <ArrowRight />
+            </Button.Icon>
+          </Button>
+        )}
+      </View>
       <RateSheet
         open={rates}
         onClose={() => {
@@ -1065,3 +1166,5 @@ function withdraw(assets: bigint, receiver: Address, owner: Address) {
     data: encodeFunctionData({ abi: marketAbi, functionName: "withdraw", args: [assets, receiver, owner] }),
   };
 }
+
+const probe = 12;
