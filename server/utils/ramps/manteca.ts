@@ -178,7 +178,12 @@ export default function manteca(key: string, url: string) {
       throw error;
     });
   }
-  async function convertFiat(userAnyId: string) {
+  async function convertFiat(userAnyId: string, pending?: null | string) {
+    const deposit = safeParse(pipe(string(), parseJson(), object({ synthetic: string() })), pending);
+    if (deposit.success) {
+      const synthetic = await getOfframp(deposit.output.synthetic);
+      if (synthetic && synthetic.status !== "COMPLETED" && synthetic.status !== "CANCELLED") return;
+    }
     const { balance } = await balances(userAnyId);
     for (const asset of currencies) {
       if (Number(balance[asset] ?? 0) <= 0) continue;

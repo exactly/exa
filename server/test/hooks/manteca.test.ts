@@ -5005,7 +5005,7 @@ describe("manteca hook", () => {
       vi.spyOn(segment, "track").mockReturnValue();
       await expect(deliver(payload)).resolves.toStrictEqual({ code: "ok" });
 
-      expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("user123");
+      await vi.waitFor(() => expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("user123", null));
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {
