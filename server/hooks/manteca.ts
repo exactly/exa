@@ -41,6 +41,7 @@ import {
   transform,
   union,
   unknown,
+  ValiError,
   variant,
   type InferInput,
 } from "valibot";
@@ -617,6 +618,31 @@ export default function hook({
         }
         const synthetic = await manteca.getRampSynthetic(details.id);
         const stages = Object.values(synthetic.stages);
+        const payout =
+          details.status === "COMPLETED"
+            ? stages.find(({ stageType, asset }) => stageType === "WITHDRAW" && asset === "ARS")
+            : undefined;
+        const paid = safeParse(Amount, payout?.amount);
+        const destination = safeParse(object({ address: string() }), payout?.destination);
+        const recorded = details.externalId;
+        if (recorded && payout && !paid.success) {
+          captureException(new ValiError(paid.issues), {
+            level: "error",
+            contexts: { offramp: { id: recorded, provider: "manteca" } },
+          });
+        }
+        if (recorded) {
+          await database
+            .update(transactions)
+            .set({
+              payload: sql`${transactions.payload} || ${JSON.stringify({
+                status: details.status,
+                ...(paid.success && { amount: Number(paid.output) }),
+                ...(destination.success && { destination: destination.output.address }),
+              })}::jsonb`,
+            })
+            .where(and(eq(transactions.id, recorded), sql`${transactions.payload}->>'type' = 'offramp'`));
+        }
         const account = safeParse(Address, `0x${synthetic.userExternalId}`);
         if (account.success) setUser({ id: account.output });
         let outcome: {
@@ -694,14 +720,10 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           const leftover = ((deposited - sold) / 10n ** 12n) * 10n ** 12n;
-          const paid = safeParse(
-            Amount,
-            stages.find(({ stageType, asset }) => stageType === "WITHDRAW" && asset === "ARS")?.amount,
-          );
-          const payout = paid.success ? paid.output : undefined;
+          const pesos = paid.success ? paid.output : undefined;
           const withdrawn = {
-            amount: f(payout ?? formatUnits(sold, 18)),
-            asset: payout ? "ARS" : "USDC",
+            amount: f(pesos ?? formatUnits(sold, 18)),
+            asset: pesos ? "ARS" : "USDC",
             rest: f(formatUnits(leftover, 18)),
           };
           if (leftover === 0n) {

@@ -2138,14 +2138,9 @@ describe("manteca hook", () => {
           { ...stages, "3": { ...stages["3"], asset: "ARS", amount: "0" } },
           f("2"),
           "USDC",
+          true,
         ],
-        [
-          "usdc for a peso payout it can't read",
-          { ...stages, "3": { ...stages["3"], asset: "ARS", amount: "x" } },
-          f("2"),
-          "USDC",
-        ],
-      ])("tells the user the %s when the whole deposit sold", async (_, paid, amount, asset) => {
+      ])("tells the user the %s when the whole deposit sold", async (_, paid, amount, asset, unread = false) => {
         const { withdrawBalance } = spies({ stages: paid });
         vi.spyOn(manteca, "getOrder").mockResolvedValue(order);
 
@@ -2164,7 +2159,14 @@ describe("manteca hook", () => {
           contents: t("{{amount}} {{asset}} withdrawn", { amount, asset }),
           idempotencyKey: v5("https://exact.ly/offramp/synthetic123/COMPLETED", v5.URL),
         });
-        expect(captureException).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+          [
+            [
+              expect.objectContaining({ name: "ValiError" }),
+              { level: "error", contexts: { offramp: { id: details.externalId, provider: "manteca" } } },
+            ],
+          ].slice(0, unread ? 1 : 0),
+        );
       });
 
       it("returns nothing for a leftover below a usdc unit", async () => {
@@ -2181,6 +2183,77 @@ describe("manteca hook", () => {
           level: "info",
           contexts: { details: completed },
         });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [
+          "the pesos and destination it paid",
+          {
+            ...stages,
+            "3": {
+              ...stages["3"],
+              asset: "ARS",
+              amount: "1394.48",
+              destination: { address: "2850590940090418135201" },
+            },
+          },
+          { amount: 1394.48, destination: "2850590940090418135201" },
+        ],
+        [
+          "the amount without a destination it can't read",
+          {
+            ...stages,
+            "3": { ...stages["3"], asset: "ARS", amount: "1394.48", destination: "2850590940090418135201" },
+          },
+          { amount: 1394.48 },
+        ],
+      ])("records %s on the cash-out", async (_, paid, payout) => {
+        spies({ stages: paid });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue(order);
+        onTestFinished(async () => {
+          await database.delete(transactions).where(eq(transactions.id, "offramp-recorded"));
+        });
+        await database.insert(transactions).values({
+          id: "offramp-recorded",
+          credentialId: "manteca-test",
+          hashes: [zeroHash],
+          payload: { type: "offramp", provider: "manteca", status: "ACTIVE", currency: "ARS", quote: 1394.48 },
+        });
+
+        const response = await postSynthetic({ status: "COMPLETED", externalId: "offramp-recorded" });
+
+        expect(response.status).toBe(200);
+        await expect(
+          database.query.transactions.findFirst({
+            columns: { payload: true },
+            where: eq(transactions.id, "offramp-recorded"),
+          }),
+        ).resolves.toStrictEqual({
+          payload: {
+            type: "offramp",
+            provider: "manteca",
+            status: "COMPLETED",
+            currency: "ARS",
+            quote: 1394.48,
+            ...payout,
+          },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("fails a cash-out record it can't update so manteca retries it", async () => {
+        const { withdrawBalance } = spies({ stages });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue(order);
+        vi.spyOn(database, "update").mockReturnValueOnce({
+          set: () => ({ where: () => Promise.reject(new Error("database down")) }),
+        } as never);
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(500);
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
 
