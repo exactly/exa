@@ -710,6 +710,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                       ...parse(WithdrawActivity, { ...row, market: market(row.market, row.usdPrice, row.chainId) }),
                       ...(offramp && {
                         offramp: {
+                          provider: offramp.provider,
                           status: offramp.status,
                           currency: offramp.currency,
                           amount: offramp.amount,
@@ -1405,9 +1406,9 @@ const OfframpRecord = object({ type: literal("offramp") });
 
 const OfframpActivity = object({
   type: literal("offramp"),
-  provider: literal("manteca"),
+  provider: picklist(["bridge", "manteca"]),
   status: picklist(syntheticStatuses),
-  currency: literal("ARS"),
+  currency: string(),
   amount: optional(pipe(number(), finite(), minValue(0))),
   quote: optional(pipe(number(), finite(), gtValue(0))),
   destination: optional(string()),
@@ -1507,8 +1508,9 @@ const Activity = array(
       receiver: Address,
       offramp: optional(
         object({
+          provider: picklist(["bridge", "manteca"]),
           status: picklist(syntheticStatuses),
-          currency: literal("ARS"),
+          currency: string(),
           amount: optional(number()),
           quote: optional(number()),
           destination: optional(string()),

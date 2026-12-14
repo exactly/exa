@@ -6,7 +6,7 @@ import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureEvent, captureException, getClient, spanToJSON } from "@sentry/core";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { createHash, createPrivateKey, createSign, generateKeyPairSync } from "node:crypto";
 import { env } from "node:process";
@@ -20,7 +20,7 @@ import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
 import { business } from "@exactly/common/tenants";
 
-import database, { credentials } from "../../database";
+import database, { credentials, transactions } from "../../database";
 import createBridgeHook from "../../hooks/bridge";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
@@ -29,7 +29,7 @@ import createBridge from "../../utils/ramps/bridge";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
-import listen from "../events";
+import listen, { flush } from "../events";
 
 const bridgeConfig = { key: "bridge", url: "https://bridge.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
@@ -1336,6 +1336,7 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "Offramp",
+      messageId: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
       properties: { currency: "usd", amount: 2.97, provider: "bridge", source: null, usdcAmount: 3 },
     });
     expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
@@ -1391,6 +1392,384 @@ describe("bridge hook", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
+  function funded(id: string) {
+    return {
+      userId: account,
+      headings: t("Withdrawal in progress"),
+      contents: t("Your funds are on the way to your bank"),
+      idempotencyKey: v5(`https://exact.ly/bridge-transfer/${id}/funds_received`, v5.URL),
+      topic: `bridge-transfer/${id}`,
+    };
+  }
+  function withdrawn(id: string, amount = "2.97") {
+    return {
+      userId: account,
+      headings: t("Withdraw completed"),
+      contents: t("{{amount}} {{asset}} withdrawn", { amount: f(amount), asset: "USD" }),
+      idempotencyKey: v5(`https://exact.ly/bridge-transfer/${id}/payment_processed`, v5.URL),
+      topic: `bridge-transfer/${id}`,
+    };
+  }
+  function offramp(id: string, amount = "2.97") {
+    return {
+      userId: account,
+      event: "Offramp",
+      messageId: v5(`https://exact.ly/bridge-transfer/${id}/payment_processed`, v5.URL),
+      properties: { currency: "usd", amount: Number(amount), provider: "bridge", source: null, usdcAmount: 3 },
+    };
+  }
+
+  function screened(id: string, amount = "2.97") {
+    return {
+      flow: {
+        id: v5(`https://exact.ly/sardine/bridge-offramp/${id}`, v5.URL),
+        name: "bridge offramp",
+        type: "transaction",
+      },
+      sessionKey: v5(`https://exact.ly/sardine/bridge-offramp/${id}`, v5.URL),
+      checkpoints: ["aml"],
+      customer: { id: "bridge-test" },
+      transaction: {
+        id,
+        actionType: "sell",
+        amount: 3,
+        currencyCode: "USD",
+        sentAmount: 3,
+        sentCurrencyCode: "USD",
+        receivedAmount: Number(amount),
+        receivedCurrencyCode: "USD",
+        itemCategory: "USDC",
+        paymentMethod: { type: "crypto", crypto: { assetSymbol: "USDC", address: account } },
+      },
+    };
+  }
+
+  describe("cash-out", () => {
+    const deposit = padHex("0xde9051", { size: 32 });
+    beforeEach(() => {
+      vi.spyOn(segment, "track").mockReturnValue();
+    });
+
+    afterEach(() =>
+      database.delete(transactions).where(inArray(transactions.id, ["tr_withdraw", "tr_pending", "tr_returned"])),
+    );
+
+    it("records the deposit and its outcome", async () => {
+      const events = await listen(account);
+      await expect(
+        transfer("tr_withdraw", "funds_received", {
+          initial_amount: "3",
+          final_amount: "2.97",
+          source_tx_hash: deposit,
+        }),
+      ).resolves.toHaveProperty("status", 200);
+      await expect(recorded("tr_withdraw")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "ACTIVE", currency: "USD" },
+      });
+
+      await deliver("tr_withdraw", "payment_processed", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      await expect(recorded("tr_withdraw")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 2.97 },
+      });
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[funded("tr_withdraw")], [withdrawn("tr_withdraw")]]);
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_withdraw"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_withdraw"));
+      await vi.waitFor(() => expect(events.mock.calls).toStrictEqual([["ramp"], ["activity"], ["ramp"], ["activity"]]));
+
+      sendPushNotificationMock.mockClear();
+      vi.mocked(segment.track).mockClear();
+      sardineCustomer.mockClear();
+      const late = await transfer("tr_withdraw", "payment_submitted", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      expect(late.status).toBe(200);
+      await expect(late.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(recorded("tr_withdraw")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 2.97 },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("records a cash-out in the currency it pays out", async () => {
+      const payload = {
+        ...transferProcessed,
+        event_object: {
+          ...transferProcessed.event_object,
+          id: "tr_withdraw",
+          destination: { ...transferProcessed.event_object.destination, currency: "eur" },
+          receipt: { initial_amount: "3", final_amount: "2.55", source_tx_hash: deposit },
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "x-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(recorded("tr_withdraw")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "EUR", amount: 2.55 },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        ...withdrawn("tr_withdraw", "2.55"),
+        contents: t("{{amount}} {{asset}} withdrawn", { amount: f("2.55"), asset: "EUR" }),
+      });
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+        ...offramp("tr_withdraw", "2.55"),
+        properties: { currency: "eur", amount: 2.55, provider: "bridge", source: null, usdcAmount: 3 },
+      });
+      const screening = screened("tr_withdraw", "2.55");
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
+        ...screening,
+        transaction: { ...screening.transaction, receivedCurrencyCode: "EUR" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("records a returned cash-out", async () => {
+      await expect(
+        transfer("tr_returned", "returned", { initial_amount: "3", final_amount: "0", source_tx_hash: deposit }),
+      ).resolves.toHaveProperty("status", 200);
+
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("drops the amount of a cash-out returned after its payment", async () => {
+      await deliver("tr_returned", "payment_processed", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      await deliver("tr_returned", "returned", { initial_amount: "3", final_amount: "0", source_tx_hash: deposit });
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(withdrawn("tr_returned"));
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_returned"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_returned"));
+
+      sendPushNotificationMock.mockClear();
+      vi.mocked(segment.track).mockClear();
+      sardineCustomer.mockClear();
+      const late = await transfer("tr_returned", "payment_processed", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      expect(late.status).toBe(200);
+      await expect(late.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(withdrawn("tr_returned"));
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_returned"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_returned"));
+    });
+
+    it("keeps a returned cash-out on a late funding event", async () => {
+      await deliver("tr_returned", "returned", { initial_amount: "3", final_amount: "0", source_tx_hash: deposit });
+
+      await deliver("tr_returned", "funds_received", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(funded("tr_returned"));
+      expect(captureException).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("stores the deposit hash in lowercase", async () => {
+      await deliver("tr_pending", "funds_received", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: `0x${deposit.slice(2).toUpperCase()}`,
+      });
+
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "ACTIVE", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(funded("tr_pending"));
+      expect(captureException).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("records the outcome of a known cash-out without its deposit", async () => {
+      await deliver("tr_pending", "funds_received", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      await deliver("tr_pending", "payment_processed", { initial_amount: "3", final_amount: "2.97" });
+
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 2.97 },
+      });
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[funded("tr_pending")], [withdrawn("tr_pending")]]);
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_pending"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_pending"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps an outcome that arrives before its deposit", async () => {
+      await deliver("tr_pending", "payment_processed", { initial_amount: "3", final_amount: "2.97" });
+      await deliver("tr_pending", "funds_received", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 2.97 },
+      });
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[withdrawn("tr_pending")], [funded("tr_pending")]]);
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_pending"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_pending"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the paid amount on a later update without its receipt", async () => {
+      await deliver("tr_pending", "payment_processed", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(withdrawn("tr_pending"));
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_pending"));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_pending"));
+      sendPushNotificationMock.mockClear();
+      vi.mocked(segment.track).mockClear();
+      sardineCustomer.mockClear();
+
+      const response = await transfer("tr_pending", "payment_processed");
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD", amount: 2.97 },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it.each(["x", ""])("records a completed cash-out without an amount it can't read (%j)", async (amount) => {
+      await deliver("tr_pending", "payment_processed", {
+        initial_amount: "3",
+        final_amount: amount,
+        source_tx_hash: deposit,
+      });
+
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(withdrawn("tr_pending", amount));
+      expect(segment.track).toHaveBeenCalledExactlyOnceWith(offramp("tr_pending", amount));
+      expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith(screened("tr_pending", amount));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "ValiError" }), {
+        level: "error",
+        contexts: { offramp: { id: "tr_pending", provider: "bridge" } },
+      });
+    });
+
+    it("skips a transfer without its deposit", async () => {
+      const events = await listen(account);
+      await deliver("tr_pending", "funds_received", { initial_amount: "3", final_amount: "2.97" });
+
+      await expect(recorded("tr_pending")).resolves.toBeUndefined();
+      await flush();
+      expect(events).toHaveBeenCalledExactlyOnceWith("ramp");
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(funded("tr_pending"));
+      expect(captureException).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("fails a cash-out it can't record so bridge retries it", async () => {
+      const spans: ReturnType<typeof spanToJSON>[] = [];
+      const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
+      onTestFinished(() => off?.());
+      vi.spyOn(database, "insert").mockReturnValueOnce({
+        values: () => ({ onConflictDoUpdate: () => Promise.reject(new Error("database down")) }),
+      } as never);
+
+      await expect(
+        transfer("tr_pending", "funds_received", {
+          initial_amount: "3",
+          final_amount: "2.97",
+          source_tx_hash: deposit,
+        }),
+      ).resolves.toHaveProperty("status", 500);
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      await expect(recorded("tr_pending")).resolves.toBeUndefined();
+      expect(
+        spans
+          .filter(({ op }) => op?.startsWith("bridge."))
+          .map(({ data, op, status, trace_id: trace }) => ({ op, status, trace, ramp: data["ramp.id"] })),
+      ).toStrictEqual([
+        {
+          op: "bridge.transfer.funds_received",
+          status: "internal_error",
+          trace: keccak256(toBytes("tr_pending")).slice(2, 34),
+          ramp: "tr_pending",
+        },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
   it("captures transfer funds_received notification errors", async () => {
     const error = new Error("push failed");
     vi.spyOn(segment, "track").mockReturnValue();
@@ -1425,6 +1804,7 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
       event: "Offramp",
+      messageId: v5("https://exact.ly/bridge-transfer/tr_123/payment_processed", v5.URL),
       properties: { currency: "usd", amount: 2.97, provider: "bridge", source: null, usdcAmount: 3 },
     });
   });
@@ -1765,7 +2145,7 @@ const transferProcessed = {
     on_behalf_of: "bridgeCustomerId",
     state: "payment_processed",
     currency: "usd",
-    destination: { payment_rail: "ach", external_account_id: "ext_123" },
+    destination: { payment_rail: "ach", currency: "usd", external_account_id: "ext_123" },
     receipt: { initial_amount: "3", final_amount: "2.97" },
   },
 };
@@ -1777,8 +2157,30 @@ const transferFundsReceived = {
     on_behalf_of: "bridgeCustomerId",
     state: "funds_received",
     currency: "usd",
-    destination: { payment_rail: "ach", external_account_id: "ext_123" },
+    destination: { payment_rail: "ach", currency: "usd", external_account_id: "ext_123" },
   },
 };
 
 vi.mock("@sentry/core", { spy: true });
+
+function transfer(id: string, state: string, receipt?: object) {
+  const payload = {
+    ...transferProcessed,
+    event_object: { ...transferProcessed.event_object, id, state, receipt },
+  };
+  return appClient.index.$post({
+    header: { "x-webhook-signature": createSignature(payload) },
+    json: payload as never,
+  });
+}
+async function deliver(...args: Parameters<typeof transfer>) {
+  const response = await transfer(...args);
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+}
+function recorded(id: string) {
+  return database.query.transactions.findFirst({
+    columns: { credentialId: true, hashes: true, payload: true },
+    where: eq(transactions.id, id),
+  });
+}

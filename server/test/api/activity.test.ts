@@ -6363,10 +6363,11 @@ describe.concurrent("authenticated", () => {
 
       await expect(list()).resolves.toStrictEqual([
         plain(2),
-        { ...plain(1), offramp: { status: "CANCELLED", currency: "ARS", quote: 1394.48 } },
+        { ...plain(1), offramp: { provider: "manteca", status: "CANCELLED", currency: "ARS", quote: 1394.48 } },
         {
           ...plain(0),
           offramp: {
+            provider: "manteca",
             status: "COMPLETED",
             currency: "ARS",
             amount: 1394.48,
@@ -6378,13 +6379,24 @@ describe.concurrent("authenticated", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("returns a bridge cash-out", async () => {
+      await record(0, "offramp-bridge", { provider: "bridge", status: "COMPLETED", currency: "USD", amount: 0.99 });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { provider: "bridge", status: "COMPLETED", currency: "USD", amount: 0.99 } },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("returns a cash-out that is still running", async () => {
       await record(0, "offramp-active", { status: "ACTIVE" });
 
       await expect(list()).resolves.toStrictEqual([
         plain(2),
         plain(1),
-        { ...plain(0), offramp: { status: "ACTIVE", currency: "ARS" } },
+        { ...plain(0), offramp: { provider: "manteca", status: "ACTIVE", currency: "ARS" } },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -6424,7 +6436,7 @@ describe.concurrent("authenticated", () => {
       await expect(response.json()).resolves.toStrictEqual([
         plain(2),
         plain(1),
-        { ...plain(0), offramp: { status: "COMPLETED", currency: "ARS" } },
+        { ...plain(0), offramp: { provider: "manteca", status: "COMPLETED", currency: "ARS" } },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
