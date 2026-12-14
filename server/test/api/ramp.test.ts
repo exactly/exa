@@ -3735,7 +3735,11 @@ describe("ramp api", () => {
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
         expect(getMinimum).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": code,
           "pay.asset": "ARS",
@@ -3909,7 +3913,11 @@ describe("ramp api", () => {
             sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
           });
           expect(setAttributes).toHaveBeenCalledTimes(2);
-          expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+          expect(setAttributes).toHaveBeenNthCalledWith(1, {
+            "pay.input": undefined,
+            "pay.qr.length": 3,
+            "pay.qr.valid": false,
+          });
           expect(setAttributes).toHaveBeenNthCalledWith(2, {
             "pay.code": code,
             "pay.asset": "ARS",
@@ -4179,7 +4187,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(4);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": "00000000-0000-4000-8000-000000000000",
           "pay.asset": "BRL",
@@ -4243,7 +4255,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "ARS",
@@ -4308,7 +4324,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "ARS",
@@ -4385,7 +4405,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "BRL",
@@ -4431,7 +4455,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "ARS",
@@ -4486,7 +4514,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "BRL",
@@ -4624,7 +4656,11 @@ describe("ramp api", () => {
           sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": undefined,
           "pay.asset": "ARS",
@@ -4938,7 +4974,11 @@ describe("ramp api", () => {
         expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
         expect(captureException).not.toHaveBeenCalled();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 3,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": code,
           "pay.asset": "ARS",
@@ -4989,7 +5029,11 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
         expect(setAttributes).toHaveBeenCalledTimes(2);
-        expect(setAttributes).toHaveBeenNthCalledWith(1, { "pay.input": undefined });
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.input": undefined,
+          "pay.qr.length": 15,
+          "pay.qr.valid": false,
+        });
         expect(setAttributes).toHaveBeenNthCalledWith(2, {
           "pay.code": "",
           "pay.asset": "ARS",
@@ -5104,7 +5148,7 @@ describe("ramp api", () => {
         const getSettlement = vi.spyOn(manteca, "getSettlement");
 
         const response = await appClient.pay.$post(
-          { json: { pay: "qr3", amount: "0" } },
+          { json: { pay: "000201530303254071500.505802AR5912Ricardo Fort6304F1C9", amount: "0" } },
           { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
         );
 
@@ -5113,7 +5157,14 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+          "pay.input": "0",
+          "pay.qr.length": 54,
+          "pay.qr.valid": true,
+          "pay.qr.open": false,
+          "pay.qr.currency": "ARS",
+          "pay.qr.currencyCode": "032",
+        });
       });
 
       it.each([

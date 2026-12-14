@@ -40,6 +40,7 @@ import {
 } from "valibot";
 import { isAddressEqual, parseUnits } from "viem";
 
+import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
@@ -1168,7 +1169,18 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           return c.json({ code: "no document", country }, 400);
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
-        getActiveSpan()?.setAttributes({ "pay.input": payment.amount });
+        const activeSpan = getActiveSpan();
+        if (activeSpan) {
+          const qr = parsePay(payment.pay);
+          activeSpan.setAttributes({
+            "pay.input": payment.amount,
+            "pay.qr.length": payment.pay.length,
+            "pay.qr.valid": !!qr,
+            "pay.qr.open": qr?.open,
+            "pay.qr.currency": qr?.currency,
+            "pay.qr.currencyCode": qr?.currencyCode,
+          });
+        }
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
