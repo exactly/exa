@@ -56,6 +56,7 @@ import ensOptions, { ensName } from "../../utils/ensOptions";
 import estimate from "../../utils/estimate";
 import executionOptions from "../../utils/executionOptions";
 import floorCents from "../../utils/floorCents";
+import { startFlow } from "../../utils/flow";
 import { presentArticle } from "../../utils/intercom";
 import {
   balancesOptions,
@@ -76,6 +77,8 @@ import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import { bundleId, fail, track } from "../../utils/useBridges";
 import useDestinations from "../../utils/useDestinations";
+import useFlowEnd from "../../utils/useFlowEnd";
+import useFlowSpan from "../../utils/useFlowSpan";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
@@ -128,6 +131,7 @@ export default function Confirm() {
   const payChain = typeof fromChain === "string" ? Number(fromChain) : chain.id;
   const destinationChain = typeof toChain === "string" ? Number(toChain) : chain.id;
   const requestedAmount = typeof amount === "string" && /^\d+$/.test(amount) ? BigInt(amount) : 0n;
+  const [flow] = useState(() => (pay && receiver ? startFlow("send") : undefined));
   const { data: resolved } = useQuery(ensOptions(name, destinationChain));
   const remote = useMemo(() => (destinationChain === chain.id ? [] : [destinationChain]), [destinationChain]);
   const { unsupported, isLoading: isGateLoading } = useDestinations(receiverParameter, remote);
@@ -557,16 +561,19 @@ export default function Confirm() {
     refetchInterval: deficit ? quoteValidity / 3 : false,
     notifyOnChangeProps: [],
   });
-  const { sendCalls, submitted, ownerSent, queryKey: sendKey } = useSend(payChain, { spend });
+  const { sendCalls, submitted, ownerSent, queryKey: sendKey } = useSend(payChain, { flow, spend });
   const {
     mutate: send,
     data: receipt,
     isPending: pending,
     isSuccess: success,
     isError: sendError,
+    isIdle: idle,
     submittedAt,
     reset,
   } = useSingleMutation({
+    mutationKey: ["send"],
+    meta: { flow },
     onMutate() {
       setEnableSimulations(false);
       if (external) setPaid(external);
@@ -919,6 +926,25 @@ export default function Confirm() {
       )
     : undefined;
   const sendable = sendReady && !failure && !shortfall;
+  const [armed, setArmed] = useState(false);
+  if (sendable && !armed) setArmed(true);
+  useFlowSpan(flow, armed ? "send.review" : "send.prepare", idle && !failure);
+  useFlowSpan(flow, "send.quote", isRouteFetching && !armed);
+  useFlowSpan(flow, "send.estimate", isTransferEstimating && !armed);
+  useFlowSpan(flow, "send.settle", success && processing);
+  useFlowEnd(flow, {
+    outcome: success && !processing ? (failed ? "failed" : "done") : undefined,
+    exit: success || submitted ? "done" : sendError ? "failed" : "cancelled",
+    attributes: {
+      asset: paySymbol,
+      "chain.id": payChain,
+      "send.chain": destinationChain,
+      "send.route": routed ? (destinationChain === payChain ? "swap" : "bridge") : "direct",
+      ...(market && { "proposal.type": routed ? "swap" : redeem ? "redeem" : "withdraw" }),
+      ...(failure && { "send.failure": failure }),
+      "flow.stage": success && processing ? "settle" : submitted ? "receipt" : pending ? "wallet" : undefined,
+    },
+  });
   const sendableRef = useRef(sendable);
   useEffect(() => {
     sendableRef.current = sendable;
