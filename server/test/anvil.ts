@@ -494,7 +494,24 @@ function alchemy(chain: (typeof chains)[number]) {
     }
     text(incoming)
       .then(async (body) => {
-        const { id, method, params } = JSON.parse(body) as {
+        const message = JSON.parse(body) as unknown;
+        if (
+          Array.isArray(message) &&
+          (message as { method?: string }[]).some(({ method }) => /UserOperation|EntryPoints/.test(method ?? ""))
+        ) {
+          const responses = await Promise.all(
+            message.map((single) =>
+              fetch(`http://localhost:${port}`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(single),
+              }).then((response) => response.json()),
+            ),
+          );
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(responses));
+          return;
+        }
+        const { id, method, params } = message as {
           id?: number;
           method?: string;
           params?: [unknown];
