@@ -36,6 +36,7 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Clock } from "../../generated/icons/Clock";
+import { Headset } from "../../generated/icons/Headset";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
@@ -604,6 +605,35 @@ export default function Pay() {
               <ArrowRight />
             </Button.Icon>
           </Button>
+        ) : lockError instanceof APIError && lockError.text === "no document" ? (
+          pay?.step ? (
+            <Button
+              primary
+              width="100%"
+              onPress={() => {
+                queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "available"] }).catch(reportError);
+                router.push("/qr/setup");
+              }}
+            >
+              <Button.Text>{t("Add document")}</Button.Text>
+              <Button.Icon>
+                <ArrowRight />
+              </Button.Icon>
+            </Button>
+          ) : (
+            <Button
+              primary
+              width="100%"
+              onPress={() => {
+                present().catch(reportError);
+              }}
+            >
+              <Button.Text>{t("Contact support")}</Button.Text>
+              <Button.Icon>
+                <Headset />
+              </Button.Icon>
+            </Button>
+          )
         ) : lockError instanceof APIError && lockError.text === "invalid order size" ? null : (
           <Button primary width="100%" onPress={scanAgain}>
             <Button.Text>{t("Scan again")}</Button.Text>
