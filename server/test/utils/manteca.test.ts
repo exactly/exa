@@ -532,19 +532,39 @@ describe("manteca utils", () => {
       await manteca.convertFiat("456");
 
       expect(orders(fetchSpy)).toMatchObject([
-        { userAnyId: "456", side: "BUY", against: "ARS", againstAmount: "1000.00" },
-        { userAnyId: "456", side: "BUY", against: "USD", againstAmount: "20" },
+        {
+          userAnyId: "456",
+          side: "BUY",
+          against: "ARS",
+          againstAmount: "1000.00",
+        },
+        {
+          userAnyId: "456",
+          side: "BUY",
+          against: "USD",
+          againstAmount: "20",
+        },
+      ]);
+      expect(orders(fetchSpy).map(({ externalId }) => String(externalId).startsWith("recover-"))).toStrictEqual([
+        true,
+        true,
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([
-      ["waits while an offramp is in flight", "ACTIVE", 0],
-      ["converts once the offramp completed", "COMPLETED", 1],
-    ])("%s", async (_, status, count) => {
+      ["waits while an offramp is in flight", mockFetchResponse({ externalId: "offramp-1", status: "ACTIVE" }), 0],
+      [
+        "leaves the fiat of a cancelled offramp",
+        mockFetchResponse({ externalId: "offramp-1", status: "CANCELLED" }),
+        0,
+      ],
+      ["leaves the fiat of an offramp manteca can't find", mockFetchError(404, "SYNTHETIC_NF"), 0],
+      ["converts once the offramp completed", mockFetchResponse({ externalId: "offramp-1", status: "COMPLETED" }), 1],
+    ])("%s", async (_, synthetic, count) => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse({ externalId: "offramp-1", status }))
+        .mockResolvedValueOnce(synthetic)
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
@@ -1098,6 +1118,26 @@ describe("manteca utils", () => {
         monthly: { available: "8000.00", limit: "10000.00", symbol: "USD" },
         yearly: { available: "95000.00", limit: "100000.00", symbol: "USD" },
       });
+    });
+
+    it.each([
+      ["an active user", mockActiveUser, [[mockActiveUser.numberId]]],
+      [
+        "an active crypto platform",
+        { ...mockActiveUser, platformStatus: { CRIPTO: "ACTIVE" } },
+        [[mockActiveUser.numberId]],
+      ],
+      ["an onboarding crypto platform", { ...mockActiveUser, platformStatus: { CRIPTO: "ONBOARDING" } }, []],
+      ["an onboarding user", mockOnboardingUser, []],
+    ])("tells the caller about %s", async (_, user, calls) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(user))
+        .mockResolvedValueOnce(mockFetchResponse(mockLimitsResponse));
+      const onActive = vi.fn<(userNumberId: string) => void>();
+
+      await manteca.getProvider(account, "AR", onActive);
+
+      expect(onActive.mock.calls).toStrictEqual(calls);
     });
 
     it("returns no limits when limits response is empty", async () => {

@@ -66,6 +66,7 @@ import {
   offramp,
   orderStatuses,
   payFailure,
+  recover,
   sweep,
   SyntheticState,
   syntheticStatuses,
@@ -977,6 +978,19 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           if (payload.data.status === "COMPLETED") {
+            if (payload.data.externalId?.startsWith(recover)) {
+              onesignal
+                .sendPushNotification({
+                  userId: account,
+                  headings: t("Deposited funds"),
+                  contents: t("{{amount}} {{asset}} deposited", {
+                    amount: f(Number(payload.data.assetAmount) * Number(payload.data.effectivePrice)),
+                    asset: payload.data.against,
+                  }),
+                  idempotencyKey: v5(`https://exact.ly/manteca-order/${payload.data.id}/recovered`, v5.URL),
+                })
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+            }
             sardine
               .customer(
                 ramp("manteca", "onramp", {
