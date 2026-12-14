@@ -41,7 +41,6 @@ const bridge = createBridge(
   parse(pipe(string("bridge key"), nonEmpty("bridge key")), env.BRIDGE_API_KEY),
   parse(pipe(string("bridge url"), nonEmpty("bridge url")), env.BRIDGE_API_URL),
 );
-const intercom = createIntercom(parse(pipe(string("intercom"), nonEmpty("intercom")), env.INTERCOM_IDENTITY_KEY));
 const issuer = legacy("issuer"); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy monolith
 const keeper = legacy("keeper"); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy monolith
 const manteca = createManteca(
@@ -69,9 +68,6 @@ const sardine = createSardine(
 );
 const segment = createSegment(parse(pipe(string("segment"), nonEmpty("segment")), env.SEGMENT_WRITE_KEY));
 const subscribe = createSubscribe(redis);
-const walletExtension = createWalletExtension(
-  parse(pipe(string("wallet"), nonEmpty("wallet")), env.WALLET_EXTENSION_SECRET),
-);
 const hooks = {
   activity: () => createActivityHook({ alchemy, database, onesignal, poke, redis, sardine }),
   block: () =>
@@ -145,7 +141,9 @@ const disabled = new Set<string>(
     pipe(
       optional(string(), ""),
       transform((value) => value.split(",").filter(Boolean)),
-      array(picklist([...Object.keys(hooks), ...Object.keys(workers), "business", "pax"], "unknown module")),
+      array(
+        picklist([...Object.keys(hooks), ...Object.keys(workers), "api", "business", "pax", "web"], "unknown module"),
+      ),
     ),
     env.DISABLED_MODULES,
   ),
@@ -157,24 +155,28 @@ const pax = disabled.has("pax")
       key: parse(pipe(string("pax key"), nonEmpty("pax key")), env.PAX_API_KEY),
       url: parse(pipe(string("pax url"), nonEmpty("pax url")), env.PAX_API_URL),
     });
-const api = createApi({
-  authSecret: parse(pipe(string("auth"), nonEmpty("auth")), env.AUTH_SECRET),
-  bridge,
-  business: !disabled.has("business"),
-  credit,
-  database,
-  intercom,
-  manteca,
-  panda,
-  pax,
-  persona,
-  pay,
-  redis,
-  sardine,
-  segment,
-  subscribe,
-  walletExtension,
-});
+const api = disabled.has("api")
+  ? undefined
+  : createApi({
+      authSecret: parse(pipe(string("auth"), nonEmpty("auth")), env.AUTH_SECRET),
+      bridge,
+      business: !disabled.has("business"),
+      credit,
+      database,
+      intercom: createIntercom(parse(pipe(string("intercom"), nonEmpty("intercom")), env.INTERCOM_IDENTITY_KEY)),
+      manteca,
+      panda,
+      pax,
+      persona,
+      pay,
+      redis,
+      sardine,
+      segment,
+      subscribe,
+      walletExtension: createWalletExtension(
+        parse(pipe(string("wallet"), nonEmpty("wallet")), env.WALLET_EXTENSION_SECRET),
+      ),
+    });
 const enabledHooks = Object.entries(hooks)
   .filter(([name]) => !disabled.has(name))
   .map(([name, create]) => [name, create()] as const);
@@ -182,11 +184,11 @@ const enabledWorkers = Object.entries(workers)
   .filter(([name]) => !disabled.has(name))
   .map(([, create]) => create());
 
-const events = listen(redis);
+const events = disabled.has("api") ? undefined : listen(redis);
 const routes = new Hono();
-routes.route("/api", api.app);
+if (api) routes.route("/api", api.app);
 for (const [name, hook] of enabledHooks) routes.route(`/hooks/${name}`, hook.app);
-const app = web(routes);
+const app = disabled.has("web") ? routes : web(routes);
 
 export default app;
 
@@ -199,8 +201,8 @@ export const close = supervise(
           app,
           drain,
           ready: Promise.all([
-            api.ready,
-            events.ready,
+            api?.ready,
+            events?.ready,
             allow.ready(),
             credit.ready(),
             poke.ready(),
@@ -213,7 +215,7 @@ export const close = supervise(
           ]),
         },
         () => allow.close(),
-        () => events.close(),
+        ...(events ? [() => events.close()] : []),
         () => credit.close(),
         ...enabledWorkers.map((worker) => () => worker.close()),
         () => poke.close(),
