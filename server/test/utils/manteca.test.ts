@@ -23,6 +23,7 @@ import createManteca, {
   payFailure,
   payStep,
   refundCurrencies,
+  refundCurrency,
   taxCountries,
   withLicenses,
 } from "../../utils/ramps/manteca";
@@ -3026,6 +3027,25 @@ describe("manteca utils", () => {
       });
     });
 
+    it("refunds a venezuelan payment through the venezuelan principal", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(lock))
+        .mockResolvedValueOnce(mockFetchResponse({ ...refund, userExternalId: "Exactly-venezuela" }))
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "1000" }, WALLET_ARG: {} } }),
+        );
+
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "VES")).resolves.toMatchObject({
+        userExternalId: "Exactly-venezuela",
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
+        userAnyId: "Exactly-venezuela",
+        legalEntity: "CRYPTO_GLOBAL",
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("throws for a currency that is not refundable", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
@@ -3033,6 +3053,28 @@ describe("manteca utils", () => {
         "not supported currency",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("refundCurrency", () => {
+    const argentina = parse(Address, padHex("0xa", { size: 20 }));
+    const global = parse(Address, padHex("0xb", { size: 20 }));
+    const settlements = { WALLET_ARG: [argentina], CRYPTO_GLOBAL: [global] };
+
+    it.each([
+      ["the currency of the lock", [global], "VES", "VES"],
+      ["a lock currency without refund", [global], "BRL", undefined],
+      ["a lock currency in another settlement", [argentina], "VES", undefined],
+      ["argentina without lock", [argentina], undefined, "ARS"],
+      ["a shared settlement without lock", [global], undefined, undefined],
+    ] as const)("returns %s", (_, receivers, paid, currency) => {
+      expect(
+        refundCurrency(
+          receivers.map((receiver) => ({ receiver })),
+          settlements,
+          paid,
+        ),
+      ).toBe(currency);
     });
   });
 

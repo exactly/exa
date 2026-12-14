@@ -1411,7 +1411,18 @@ function principal(country: string) {
   return [...Principals].find(([, code]) => code === country)?.[0];
 }
 export const CompanyUser = custom<`Exactly-${string}`>((value) => typeof value === "string" && Principals.has(value));
-export const refundCurrencies: string[] = ["ARS"];
+export const refundCurrencies: string[] = ["ARS", "VES"];
+export function refundCurrency(
+  sent: readonly { receiver: Address }[],
+  settlements: Partial<Record<string, readonly Address[]>> | undefined,
+  paid?: string,
+) {
+  return refundCurrencies.find(
+    (currency) =>
+      (paid === undefined ? entityOf(currency) !== "CRYPTO_GLOBAL" : currency === paid) &&
+      sent.some(({ receiver }) => settlements?.[entityOf(currency)]?.includes(receiver)),
+  );
+}
 
 export const QuoteResponse = object({ ticker: string(), timestamp: string(), buy: string(), sell: string() });
 
