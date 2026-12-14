@@ -48,6 +48,7 @@ export function sendFlowRoot(
   start: number,
   status: SpanStatus,
   attributes: SpanAttributes,
+  end?: number,
 ) {
   const trace = flowTrace(traceId, transaction);
   if (!trace) return;
@@ -67,7 +68,7 @@ export function sendFlowRoot(
   });
   setCapturedScopesOnSpan(root, getCurrentScope(), getIsolationScope());
   root.setStatus(status);
-  root.end();
+  root.end(end === undefined ? undefined : end / 1000);
 }
 
 export function linked(span: Span | undefined, type: string) {

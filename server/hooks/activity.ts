@@ -1,12 +1,17 @@
 // cspell:ignore hget hset
 import { vValidator } from "@hono/valibot-validator";
+import { SPAN_STATUS_OK } from "@sentry/core";
 import {
   captureException,
   getActiveSpan,
+  getRootSpan,
+  getSpanStatusFromHttpCode,
   SEMANTIC_ATTRIBUTE_SENTRY_OP,
   setContext,
   setTag,
   setUser,
+  startInactiveSpan,
+  startSpan,
 } from "@sentry/node";
 import createDebug from "debug";
 import { inArray } from "drizzle-orm";
@@ -26,6 +31,7 @@ import {
 } from "viem";
 import { anvil } from "viem/chains";
 
+import { depositTraceId } from "@exactly/common/flowTrace";
 import exaChain, {
   activityChains,
   exaPreviewerAbi,
@@ -41,6 +47,7 @@ import { credentials } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityName } from "../utils/alchemy";
 import { emit } from "../utils/events";
+import { inFlowTrace, linked, sendFlowRoot } from "../utils/flowTrace";
 import publicClient, { clients } from "../utils/publicClient";
 import { cryptoNetwork, eventTime } from "../utils/sardine";
 import validatorHook from "../utils/validatorHook";
@@ -59,6 +66,7 @@ const NATIVE = v.parse(Address, zeroAddress);
 const WETH = v.parse(Address, wethAddress);
 
 const debug = createDebug("exa:activity");
+const deposits = new WeakMap<Request, string>();
 Object.assign(debug, { inspectOpts: { depth: undefined } });
 
 export default function hook({
@@ -138,6 +146,29 @@ export default function hook({
       }),
       validatorHook({ code: "bad alchemy", status: 200, debug }),
     ),
+    async (c, next) => {
+      const active = getActiveSpan();
+      const request = active && getRootSpan(active);
+      const arrived = Date.now();
+      await next();
+      const traceId = deposits.get(c.req.raw);
+      if (!traceId) return;
+      const { createdAt, event } = c.req.valid("json");
+      const at = eventTime(createdAt);
+      const start = at !== undefined && at < arrived ? at : arrived;
+      inFlowTrace(traceId, "deposit", () => {
+        sendFlowRoot(traceId, "deposit", start, { code: SPAN_STATUS_OK }, { "alchemy.network": event.network }, start);
+        startSpan(
+          { name: "alchemy.activity", op: "alchemy.activity", startTime: start, links: linked(request, "request") },
+          (span) => {
+            if (start < arrived) {
+              startInactiveSpan({ name: "alchemy.delivery", op: "alchemy.delivery", startTime: start }).end(arrived);
+            }
+            span.setStatus(getSpanStatusFromHttpCode(c.res.status));
+          },
+        );
+      });
+    },
     async (c) => {
       const payload = c.req.valid("json");
       const chain = activityChain(payload.event.network);
@@ -330,18 +361,23 @@ export default function hook({
           pokes.set(account, { publicKey, factory, salt, source, assets: new Set([asset]) });
         }
       }
-      await Promise.all(
-        [...pokes].map(([account, { assets, factory, publicKey, salt, source }]) =>
-          poke.enqueue({
-            account,
-            assets: [...assets],
-            chainId: chain.id,
-            factory,
-            origin: "activity",
-            publicKey: bytesToHex(publicKey),
-            salt,
-            source,
-          }),
+      const [hash, ...others] = new Set(payload.event.activity.map((item) => item.hash.toLowerCase()));
+      const traceId = pokes.size > 0 && others.length === 0 ? depositTraceId(hash) : undefined;
+      if (traceId) deposits.set(c.req.raw, traceId);
+      await inFlowTrace(traceId, "deposit", () =>
+        Promise.all(
+          [...pokes].map(([account, { assets, factory, publicKey, salt, source }]) =>
+            poke.enqueue({
+              account,
+              assets: [...assets],
+              chainId: chain.id,
+              factory,
+              origin: "activity",
+              publicKey: bytesToHex(publicKey),
+              salt,
+              source,
+            }),
+          ),
         ),
       );
       for (const account of Object.keys(accounts)) emit(redis, v.parse(Address, account), "activity");

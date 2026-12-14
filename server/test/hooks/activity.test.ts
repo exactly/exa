@@ -3,6 +3,7 @@ import sendPushNotificationMock from "../mocks/onesignal";
 import sardineCustomer from "../mocks/sardine";
 import "../mocks/sentry";
 
+import * as core from "@sentry/core";
 import { captureException, setUser } from "@sentry/node";
 import { Queue } from "bullmq";
 import { testClient } from "hono/testing";
@@ -35,6 +36,7 @@ import { anvil } from "viem/chains";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
+import { depositTraceId } from "@exactly/common/flowTrace";
 import exaChain, {
   auditorAbi,
   auditorAddress,
@@ -540,6 +542,152 @@ describe("address activity", () => {
     await expect(response.json()).resolves.toStrictEqual({});
     expect(poke.enqueue).toHaveBeenCalledOnce();
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("traces a deposit by its hash from the event time", async () => {
+    const record = recordSpans();
+    const createdAt = new Date(Date.now() - 5000).toISOString();
+    const [transfer] = activityPayload.json.event.activity;
+    const [request, response] = await core.startSpan({ name: "activity request" }, async (span) => [
+      span,
+      await appClient.index.$post(delivery({ ...transfer, toAddress: account }, createdAt)),
+    ]);
+    const spans = record();
+
+    expect(response.status).toBe(200);
+    const traceId = depositTraceId(transfer.hash);
+    const start = Date.parse(createdAt) / 1000;
+    expect(spans.filter(({ op }) => op === "deposit")).toStrictEqual([
+      expect.objectContaining({
+        trace_id: traceId,
+        span_id: traceId?.slice(16),
+        start_timestamp: start,
+        timestamp: start,
+        status: "ok",
+      }),
+    ]);
+    const traced = spans.filter(({ op, trace_id }) => op === "alchemy.activity" && trace_id === traceId);
+    expect(traced).toStrictEqual([
+      expect.objectContaining({
+        parent_span_id: traceId?.slice(16),
+        start_timestamp: start,
+        status: "ok",
+        links: [
+          {
+            trace_id: request.spanContext().traceId,
+            span_id: request.spanContext().spanId,
+            sampled: true,
+            attributes: { "sentry.link.type": "request" },
+          },
+        ],
+      }),
+    ]);
+    expect(spans.filter(({ op }) => op === "alchemy.delivery")).toStrictEqual([
+      expect.objectContaining({ trace_id: traceId, parent_span_id: traced[0]?.span_id, start_timestamp: start }),
+    ]);
+    const published = spans.filter(({ op }) => op === "queue.publish");
+    expect(published.map(({ trace_id, parent_span_id }) => ({ trace_id, parent_span_id }))).toStrictEqual([
+      { trace_id: traceId, parent_span_id: traceId?.slice(16) },
+    ]);
+    const [job] = poke.enqueue.mock.calls[0] ?? [];
+    const backlog = new Queue(pokeName, { connection: redis });
+    const id = [job?.chainId, job?.account, ...(job?.assets ?? [])].join("-");
+    const queued = await backlog.getJob(id);
+    await backlog.remove(id);
+    await backlog.close();
+    expect(queued?.data).toMatchObject({ sentryTrace: `${traceId}-${published[0]?.span_id}-1` });
+  });
+
+  it("starts a deposit at arrival when the event time is in the future", async () => {
+    const record = recordSpans();
+    const [transfer] = activityPayload.json.event.activity;
+    const before = Date.now() / 1000;
+    const response = await appClient.index.$post(
+      delivery({ ...transfer, toAddress: account }, new Date(Date.now() + 60_000).toISOString()),
+    );
+    const spans = record();
+
+    expect(response.status).toBe(200);
+    const root = spans.find(({ op }) => op === "deposit");
+    expect(root?.trace_id).toBe(depositTraceId(transfer.hash));
+    expect(root?.start_timestamp).toBeGreaterThanOrEqual(before);
+    expect(root?.start_timestamp).toBeLessThanOrEqual(Date.now() / 1000);
+    expect(spans.filter(({ op }) => op === "alchemy.delivery")).toStrictEqual([]);
+  });
+
+  it("keeps one deposit root across deliveries of a transaction", async () => {
+    const error = new Error("redis unavailable");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    poke.enqueue.mockRejectedValueOnce(error);
+    const record = recordSpans();
+    const createdAt = new Date(Date.now() - 5000).toISOString();
+    const [transfer] = activityPayload.json.event.activity;
+
+    const failed = await appClient.index.$post(delivery({ ...transfer, toAddress: account }, createdAt));
+    const retried = await appClient.index.$post(delivery({ ...transfer, toAddress: account }, createdAt));
+    const spans = record();
+
+    expect([failed.status, retried.status]).toStrictEqual([500, 200]);
+    const traceId = depositTraceId(transfer.hash);
+    const start = Date.parse(createdAt) / 1000;
+    const roots = spans.filter(({ op }) => op === "deposit");
+    expect(
+      roots.map(({ trace_id, span_id, start_timestamp, timestamp, status }) => ({
+        trace_id,
+        span_id,
+        start_timestamp,
+        timestamp,
+        status,
+      })),
+    ).toStrictEqual(
+      Array.from({ length: 2 }, () => ({
+        trace_id: traceId,
+        span_id: traceId?.slice(16),
+        start_timestamp: start,
+        timestamp: start,
+        status: "ok",
+      })),
+    );
+    const deliveries = spans.filter(({ op, trace_id }) => op === "alchemy.activity" && trace_id === traceId);
+    expect(deliveries.map(({ status, parent_span_id }) => ({ status, parent_span_id }))).toStrictEqual([
+      { status: "internal_error", parent_span_id: traceId?.slice(16) },
+      { status: "ok", parent_span_id: traceId?.slice(16) },
+    ]);
+    expect(new Set(deliveries.map(({ span_id }) => span_id)).size).toBe(2);
+  });
+
+  it("skips the deposit trace for transfers to unknown accounts", async () => {
+    const record = recordSpans();
+    const [transfer] = activityPayload.json.event.activity;
+    const response = await appClient.index.$post(
+      delivery({ ...transfer, toAddress: padHex("0xdead", { size: 20 }) }, new Date(Date.now() - 5000).toISOString()),
+    );
+    const spans = record();
+
+    expect(response.status).toBe(200);
+    expect(spans.filter(({ trace_id }) => trace_id === depositTraceId(transfer.hash))).toStrictEqual([]);
+  });
+
+  it("keeps the request trace for transfers of several transactions", async () => {
+    const record = recordSpans();
+    const [first, second] = activityPayload.json.event.activity;
+    const response = await appClient.index.$post({
+      ...activityPayload,
+      json: {
+        ...activityPayload.json,
+        event: {
+          ...activityPayload.json.event,
+          activity: [
+            { ...first, toAddress: account },
+            { ...second, toAddress: account },
+          ],
+        },
+      },
+    });
+    const spans = record();
+
+    expect(response.status).toBe(200);
+    expect(spans.filter(({ op }) => op === "deposit" || op === "alchemy.delivery")).toStrictEqual([]);
   });
 
   it("reports each native internal transfer of a transaction to sardine", async () => {
@@ -1839,4 +1987,23 @@ async function deliver(app: ReturnType<typeof activity>["app"], body: string, si
       "x-alchemy-signature": createHmac("sha256", signingKey).update(body).digest("hex"),
     },
   });
+}
+
+function recordSpans() {
+  const ended: core.Span[] = [];
+  const off = core.getClient()?.on("spanEnd", (span) => ended.push(span));
+  return () => {
+    off?.();
+    return ended.map((span) => core.spanToJSON(span));
+  };
+}
+
+function delivery(
+  transfer: Parameters<typeof appClient.index.$post>[0]["json"]["event"]["activity"][number],
+  createdAt: string,
+) {
+  return {
+    ...activityPayload,
+    json: { ...activityPayload.json, createdAt, event: { ...activityPayload.json.event, activity: [transfer] } },
+  };
 }
