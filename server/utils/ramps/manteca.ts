@@ -62,6 +62,7 @@ import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
 import type { AccountOutput, IdentityDocument } from "../persona";
+import type { Redis } from "ioredis";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -157,7 +158,7 @@ export default function manteca(key: string, url: string) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
     if (!assetBalance || Number(assetBalance) <= 0) {
-      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
+      if (skipEmpty && against in BalancesResponse.entries.balance.entries) return false;
       throw new Error("asset balance not found");
     }
 
@@ -185,12 +186,17 @@ export default function manteca(key: string, url: string) {
       }
       throw error;
     });
+    return true;
   }
-  async function convertFiat(userAnyId: string, pending?: null | string) {
-    const deposit = safeParse(pipe(string(), parseJson(), object({ synthetic: string() })), pending);
-    if (deposit.success) {
-      const synthetic = await getOfframp(deposit.output.synthetic);
-      if (synthetic?.status !== "COMPLETED") return;
+  async function convertFiat(userAnyId: string, last?: null | { claimed: boolean; synthetic: string }) {
+    if (last) {
+      const synthetic = await getOfframp(last.synthetic);
+      if (
+        synthetic?.status !== "COMPLETED" &&
+        (last.claimed || (synthetic !== null && synthetic.status !== "CANCELLED"))
+      ) {
+        return;
+      }
     }
     const { balance } = await balances(userAnyId);
     for (const asset of currencies) {
@@ -1178,6 +1184,16 @@ export default function manteca(key: string, url: string) {
   }
 }
 
+export async function lastOfframp(redis: Redis, account: Address) {
+  const deposit = safeParse(
+    pipe(string(), parseJson(), object({ synthetic: string() })),
+    await redis.get(`deposit:${account}`),
+  );
+  if (!deposit.success) return null;
+  const { synthetic } = deposit.output;
+  return { claimed: (await redis.exists(`offramp:claim:${account}:${synthetic}`)) === 1, synthetic };
+}
+
 export function noFunds(error: unknown) {
   return (
     error instanceof ServiceError &&
@@ -1826,7 +1842,7 @@ export const UserResponse = object({
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
   exchange: picklist(exchanges),
   onboarding: UserOnboardingTasks,
-  platformStatus: optional(object({ CRIPTO: optional(string()) })), // cspell:ignore CRIPTO
+  platformStatus: nullish(object({ CRIPTO: nullish(string()) })), // cspell:ignore CRIPTO
   creationTime: string(),
   updatedAt: string(),
 });

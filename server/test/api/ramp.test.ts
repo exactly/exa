@@ -223,7 +223,16 @@ describe("ramp api", () => {
       });
     });
 
-    it("converts fiat left in manteca when the provider finds an active user", async () => {
+    it.each([
+      ["no offramp", undefined, undefined, null],
+      ["an offramp never funded", "offramp-1", false, { claimed: false, synthetic: "offramp-1" }],
+      ["a funded offramp", "offramp-1", true, { claimed: true, synthetic: "offramp-1" }],
+    ])("converts fiat left in manteca for an active user with %s", async (_, synthetic, claimed, last) => {
+      if (synthetic) await redis.set(`deposit:${account}`, JSON.stringify({ address: account, synthetic }));
+      if (claimed) await redis.set(`offramp:claim:${account}:${synthetic}`, "holder");
+      onTestFinished(async () => {
+        await redis.del(`deposit:${account}`, `offramp:claim:${account}:offramp-1`);
+      });
       vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
         onActive?.("456");
         return Promise.resolve({ onramp: { currencies: ["ARS"] }, status: "ACTIVE" });
@@ -238,7 +247,7 @@ describe("ramp api", () => {
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
-      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", null));
+      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", last));
     });
 
     it("passes the business account type without a bridge customer", async () => {
