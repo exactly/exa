@@ -7,6 +7,7 @@ import appOrigin, { origins, related } from "../utils/appOrigin";
 
 import type * as Api from "../api";
 import type * as Supervise from "../supervise";
+import type * as Events from "../utils/events";
 
 const hooks = {
   activity: vi.fn<() => Hook>(),
@@ -23,7 +24,8 @@ const closers = {
   pay: vi.fn<() => Promise<void>>(),
 };
 const mocks = {
-  api: vi.fn<() => Hook>(),
+  api: vi.fn<(config: { business: boolean }) => Hook>(),
+  listen: vi.fn<typeof Events.listen>(),
   supervise: vi.fn<(name: string, created: Promise<Handle>) => void>(),
 };
 
@@ -49,6 +51,11 @@ beforeEach(() => {
     workers[name].mockReset().mockReturnValue({ close: closers[name], ready: Promise.resolve() });
   }
   vi.doMock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof Api>()), default: mocks.api }));
+  vi.doMock("../utils/events", async (importOriginal) => {
+    const events = await importOriginal<typeof Events>();
+    mocks.listen.mockReset().mockImplementation(events.listen);
+    return { ...events, listen: mocks.listen };
+  });
   vi.doMock("../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
@@ -62,13 +69,28 @@ describe("server", () => {
   it.each([
     {
       disabled: undefined,
-      enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
     },
     {
       disabled: "",
+      enabled: ["api", "web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+    },
+    {
+      disabled: "activity,maturity,hook,pay",
+      enabled: ["api", "web", "block", "bridge", "manteca", "panda", "persona"],
+    },
+    {
+      disabled: "api",
+      enabled: ["web", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+    },
+    {
+      disabled: "web",
+      enabled: ["api", "activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
+    },
+    {
+      disabled: "api,web",
       enabled: ["activity", "block", "bridge", "manteca", "panda", "persona", "hook", "maturity", "pay"],
     },
-    { disabled: "activity,maturity,hook,pay", enabled: ["block", "bridge", "manteca", "panda", "persona"] },
   ])("starts only enabled modules when disabling $disabled", async ({ disabled, enabled }) => {
     if (disabled !== undefined) vi.stubEnv("DISABLED_MODULES", disabled);
 
@@ -77,8 +99,11 @@ describe("server", () => {
     if (!created) throw new Error("missing server");
     const handle = await created;
 
-    await expect(handle.ready).resolves.toHaveLength(9 + enabled.length);
-    expect(mocks.api).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ business: true }));
+    await expect(handle.ready).resolves.toHaveLength(
+      9 + enabled.filter((name) => name in { ...hooks, ...workers }).length,
+    );
+    expect(mocks.api.mock.calls.map(([{ business }]) => business)).toStrictEqual(enabled.includes("api") ? [true] : []);
+    expect(mocks.listen).toHaveBeenCalledTimes(enabled.includes("api") ? 1 : 0);
     for (const [name, create] of Object.entries({ ...hooks, ...workers })) {
       expect(create).toHaveBeenCalledTimes(enabled.includes(name) ? 1 : 0);
     }
@@ -95,13 +120,16 @@ describe("server", () => {
         enabled.includes(name) ? [name, 200, JSON.stringify({ hook: name })] : [name, 404, body],
       ),
     );
-    expect(page.headers.get("content-security-policy-report-only")).toMatch(/^default-src 'self'; /);
+    expect(page.headers.has("content-security-policy-report-only")).toBe(enabled.includes("web"));
     const [api, webauthn] = await Promise.all([app.request("/api"), app.request("/.well-known/webauthn")]);
-    expect([api.status, await api.json()]).toStrictEqual([200, { api: true }]);
-    expect([webauthn.status, await webauthn.json()]).toStrictEqual([
-      200,
-      { origins: [...origins.slice(1), ...related, appOrigin] },
-    ]);
+    expect([api.status, await api.text()]).toStrictEqual(
+      enabled.includes("api") ? [200, JSON.stringify({ api: true })] : [404, body],
+    );
+    expect([webauthn.status, await webauthn.text()]).toStrictEqual(
+      enabled.includes("web")
+        ? [200, JSON.stringify({ origins: [...origins.slice(1), ...related, appOrigin] })]
+        : [404, body],
+    );
     await handle.close();
     for (const [name, close] of Object.entries(closers)) {
       expect(close).toHaveBeenCalledTimes(enabled.includes(name) ? 1 : 0);
@@ -115,6 +143,22 @@ describe("server", () => {
 
     expect(mocks.api).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ business: false }));
     for (const create of Object.values({ ...hooks, ...workers })) expect(create).toHaveBeenCalledOnce();
+  });
+
+  it("disables api without its config", async () => {
+    vi.stubEnv("DISABLED_MODULES", "api");
+    vi.stubEnv("AUTH_SECRET", "");
+    vi.stubEnv("INTERCOM_IDENTITY_KEY", "");
+    vi.stubEnv("WALLET_EXTENSION_SECRET", "");
+
+    await import("../index");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing server");
+
+    expect(mocks.api).not.toHaveBeenCalled();
+    expect(mocks.listen).not.toHaveBeenCalled();
+    for (const create of Object.values({ ...hooks, ...workers })) expect(create).toHaveBeenCalledOnce();
+    await handle.close();
   });
 
   it("disables pax without its config", async () => {
@@ -131,13 +175,17 @@ describe("server", () => {
   });
 
   it.each([
+    { name: "AUTH_SECRET", error: "auth" },
+    { name: "INTERCOM_IDENTITY_KEY", error: "intercom" },
     { name: "PAX_API_KEY", error: "pax key" },
     { name: "PAX_API_URL", error: "pax url" },
     { name: "PAX_ASSOCIATE_ID_KEY", error: "pax associate" },
+    { name: "WALLET_EXTENSION_SECRET", error: "wallet" },
   ])("rejects missing $name before starting", async ({ name, error }) => {
     vi.stubEnv(name, "");
 
     await expect(import("../index")).rejects.toThrow(error);
+    expect(mocks.api).not.toHaveBeenCalled();
     for (const create of Object.values({ ...hooks, ...workers })) expect(create).not.toHaveBeenCalled();
     expect(mocks.supervise).not.toHaveBeenCalled();
   });
