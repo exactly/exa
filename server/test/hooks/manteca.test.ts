@@ -37,7 +37,7 @@ import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
 import { heldKey, hold } from "../../utils/ramps/held";
-import createManteca from "../../utils/ramps/manteca";
+import createManteca, { ConversionRefused } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
@@ -3305,8 +3305,8 @@ describe("manteca hook", () => {
         ["0", "1000"],
         ["100", "0"],
         ["100", "abc"],
-      ])("holds a cancelled order of %s at %s without a cap", async (assetAmount, effectivePrice) => {
-        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("blocked uif"));
+      ])("holds a cancelled order of %s at %s up to the refused balance", async (assetAmount, effectivePrice) => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new ConversionRefused("blocked uif", "70000"));
         vi.mocked(captureEvent).mockReturnValueOnce("");
         const payload = { ...order, data: { ...order.data, assetAmount, effectivePrice } };
         const response = await appClient.index.$post({
@@ -3316,7 +3316,7 @@ describe("manteca hook", () => {
 
         expect(response.status).toBe(200);
         await expect(redis.hgetall(heldKey(account))).resolves.toStrictEqual({
-          "order-order123": JSON.stringify({ asset: "ARS", userNumberId: "456" }),
+          "order-order123": JSON.stringify({ amount: "70000", asset: "ARS", userNumberId: "456" }),
         });
         await redis.del(heldKey(account));
       });
