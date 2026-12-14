@@ -27,7 +27,7 @@ module.exports = function config() {
     resolver: {
       ...base.resolver,
       extraNodeModules: { crypto: require.resolve("react-native-quick-crypto") },
-      assetExts: [...(base.resolver?.assetExts?.filter((extension) => extension !== "svg") ?? []), "wasm"],
+      assetExts: [...(base.resolver?.assetExts?.filter((extension) => extension !== "svg") ?? []), "riv", "wasm"],
       sourceExts: [...(base.resolver?.sourceExts ?? []), "svg"],
       blockList: [
         ...((base.resolver?.blockList &&
