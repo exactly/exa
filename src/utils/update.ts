@@ -12,6 +12,7 @@ import {
 } from "expo-updates";
 import type { UpdatesNativeStateMachineContext } from "expo-updates";
 
+import { timestampInSeconds } from "@sentry/core";
 import { startInactiveSpan } from "@sentry/react-native";
 
 import queryClient, { persist } from "./queryClient";
@@ -20,7 +21,7 @@ import { forget, remember } from "../app/+native-intent";
 import splashDark from "../assets/splash-dark.png";
 import splash from "../assets/splash.png";
 
-const born = Date.now();
+const born = timestampInSeconds();
 let pending = newer(latestContext);
 let available = pending || known(latestContext);
 let answeredAt: number | undefined;
@@ -152,7 +153,7 @@ if (Platform.OS === "ios" && pending) {
 
 export function launch() {
   started = true;
-  const ready = Date.now() - born;
+  const ready = Math.round((timestampInSeconds() - born) * 1000);
   launching ??= (
     pending || available
       ? Promise.race([downloaded, checking ?? attempt, new Promise((resolve) => setTimeout(resolve, 30_000))])
@@ -168,7 +169,7 @@ export function launch() {
           "update.embedded": isEmbeddedLaunch,
           "update.restarts": latestContext.restartCount,
           "update.ready": ready,
-          "update.answered": answeredAt && answeredAt - born,
+          "update.answered": answeredAt && Math.round((answeredAt - born) * 1000),
           "update.outcome": outcome ?? "none",
           "update.available": available,
           "update.pending": pending,
@@ -224,7 +225,7 @@ function hold(value: boolean) {
 }
 
 function answer(failed?: unknown) {
-  answeredAt ??= Date.now();
+  answeredAt ??= timestampInSeconds();
   outcome ??= failed ? "error" : "answer";
 }
 
