@@ -3900,6 +3900,37 @@ describe("manteca hook", () => {
       });
     });
 
+    it("reports a failed recovery push and still withdraws", async () => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
+      vi.spyOn(segment, "track").mockReturnValue();
+      const error = new Error("push failed");
+      sendPushNotificationMock.mockRejectedValueOnce(error);
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          externalId: "recover-1",
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.withdrawBalance).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" }));
+    });
+
     it("withdraws a completed order with a null update time", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
       vi.spyOn(segment, "track").mockReturnValue();
