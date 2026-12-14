@@ -635,7 +635,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(true);
 
       const withdrawCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(withdrawCall?.[1]?.body as string) as Record<string, unknown>;
@@ -649,6 +649,16 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("reports a withdraw that comes back canceled as not started", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockWithdrawResponse, status: "CANCELLED" }));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(false);
+
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("withdraws only the amount of the operation", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
@@ -657,7 +667,7 @@ describe("manteca utils", () => {
 
       await expect(
         manteca.withdrawBalance("456", "USDC", address, { amount: "1.52167628", externalId: "onramp-order123" }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(true);
 
       expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toStrictEqual({
         externalId: "onramp-order123",
@@ -697,7 +707,7 @@ describe("manteca utils", () => {
         },
       });
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(true);
 
       expect(JSON.parse(fetchSpy.mock.calls[3]?.[1]?.body as string)).toStrictEqual({
         externalId: "onramp-order123",
@@ -792,7 +802,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBe(true);
 
       expect(JSON.parse(fetchSpy.mock.calls[2]?.[1]?.body as string)).toStrictEqual({
         externalId: "onramp-order123",
@@ -816,7 +826,7 @@ describe("manteca utils", () => {
         },
       });
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBe(true);
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET", "POST", "GET", "GET"]);
       expect(captureException).toHaveBeenCalledOnce();
@@ -899,7 +909,7 @@ describe("manteca utils", () => {
           network: "BASE",
           retry: false,
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(false);
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca leftover not returned"), {
@@ -942,7 +952,7 @@ describe("manteca utils", () => {
     it.each(["0", "0.00000000"])("ignores an amount of %s", async (amount) => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, amount })).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, amount })).resolves.toBe(false);
 
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -957,11 +967,20 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(true);
 
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://manteca.test/crypto/v2/withdraws/onramp-order123");
       expect(fetchSpy.mock.calls[1]?.[1]?.method).toBe("GET");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a cancelled withdrawal as not started", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: {} }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockWithdrawResponse, status: "CANCELLED" }));
+
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(false);
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -999,12 +1018,17 @@ describe("manteca utils", () => {
       await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(ServiceError);
     });
 
-    it("accepts a repeated withdrawal without warning", async () => {
+    it.each([
+      ["started", mockFetchResponse(mockWithdrawResponse), true],
+      ["cancelled", mockFetchResponse({ ...mockWithdrawResponse, status: "CANCELLED" }), false],
+      ["missing", mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'), false],
+    ])("reports a repeated %s withdrawal without warning", async (_, existing, started) => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
-        .mockResolvedValueOnce(mockFetchError(409, '{"internalStatus":"WITHDRAW_EXISTS"}'));
+        .mockResolvedValueOnce(mockFetchError(409, '{"internalStatus":"WITHDRAW_EXISTS"}'))
+        .mockResolvedValueOnce(existing);
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(started);
 
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -1048,7 +1072,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance: { USDC: "100.00" } }))
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
-      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
+      await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBe(true);
 
       const withdrawCall = fetchSpy.mock.calls[1];
       const body = JSON.parse(withdrawCall?.[1]?.body as string) as Record<string, unknown>;

@@ -42,6 +42,7 @@ import {
   transform,
   union,
   unknown,
+  ValiError,
   variant,
   type InferInput,
 } from "valibot";
@@ -54,6 +55,7 @@ import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
+  Amount,
   classify,
   CompanyUser,
   currenciesByExchange,
@@ -62,6 +64,7 @@ import {
   findOperation,
   networks,
   offramp,
+  offramps,
   orderStatuses,
   payFailure,
   sweep,
@@ -717,8 +720,48 @@ export default function hook({
         }
         const synthetic = await manteca.getRampSynthetic(details.id);
         const stages = Object.values(synthetic.stages);
+        const payout =
+          details.status === "COMPLETED"
+            ? stages.find(
+                ({ stageType, asset }) => stageType === "WITHDRAW" && !!asset && Object.hasOwn(offramps, asset),
+              )
+            : undefined;
+        const paid = safeParse(Amount, payout?.amount);
+        if (payout && !paid.success) {
+          captureException(new ValiError(paid.issues), {
+            level: "error",
+            contexts: { offramp: { id: details.externalId, provider: "manteca" } },
+          });
+        }
         const account = safeParse(Address, `0x${synthetic.userExternalId}`);
         if (account.success) setUser({ id: account.output });
+        let outcome: {
+          contents: ReturnType<typeof t>;
+          headings: ReturnType<typeof t>;
+          refunded: (rest: ReturnType<typeof f>) => ReturnType<typeof t>;
+        };
+        const notify = (headings: ReturnType<typeof t>, contents: ReturnType<typeof t>, step?: string) => {
+          if (!account.success) return;
+          onesignal
+            .sendPushNotification({
+              userId: account.output,
+              headings,
+              contents,
+              idempotencyKey: v5(
+                `https://exact.ly/offramp/${synthetic.id}/${details.status}${step ? `/${step}` : ""}`,
+                v5.URL,
+              ),
+            })
+            .catch((error: unknown) => captureException(error, { level: "error" }));
+        };
+        const unconfirmed = () =>
+          paid.success
+            ? notify(t("Withdraw completed"), t("Your funds are on the way to your bank"))
+            : notify(
+                t("Withdrawal in progress"),
+                t("We're checking your withdrawal. Contact support if it doesn't arrive."),
+                "review",
+              );
         const funding = stages.find(({ stageType }) => stageType === "DEPOSIT");
         const fallbackEntity =
           funding?.legalEntity ?? stages.find(({ stageType }) => stageType === "ORDER")?.legalEntity ?? undefined;
@@ -736,6 +779,7 @@ export default function hook({
               tags: { reason: deposits.length === 0 ? "no deposit" : "no amount" },
               contexts: { details, leftover: { deposited: formatUnits(deposited, 18) } },
             });
+            unconfirmed();
             return c.json({ code: "ok" }, 200);
           }
           const ordered = stages.filter(({ stageType }) => stageType === "ORDER");
@@ -772,10 +816,36 @@ export default function hook({
               tags: { reason },
               contexts: { details, leftover: totals, orders: { orders: sales.map(({ order }) => order) } },
             });
+            unconfirmed();
             return c.json({ code: "ok" }, 200);
           }
           const leftover = withdrawable(deposited - sold);
-          if (leftover === 0n) return c.json({ code: "ok" }, 200);
+          const pesos = paid.success ? paid.output : undefined;
+          const withdrawn = {
+            amount: f(pesos ?? formatUnits(sold, 18)),
+            asset: pesos && payout?.asset ? payout.asset : "USDC",
+            rest: f(formatUnits(leftover, 18)),
+          };
+          if (leftover === 0n) {
+            notify(t("Withdraw completed"), t("{{amount}} {{asset}} withdrawn", withdrawn));
+            return c.json({ code: "ok" }, 200);
+          }
+          outcome =
+            sold === 0n
+              ? {
+                  headings: t("Withdraw canceled"),
+                  contents: t("{{amount}} USDC withdraw canceled", { amount: withdrawn.rest }),
+                  refunded: (rest) => t("{{amount}} USDC is on its way back to your account.", { amount: rest }),
+                }
+              : {
+                  headings: t("Withdraw completed"),
+                  contents: t("{{amount}} {{asset}} withdrawn", withdrawn),
+                  refunded: (rest) =>
+                    t("{{amount}} {{asset}} withdrawn. {{rest}} USDC is on its way back to your account.", {
+                      ...withdrawn,
+                      rest,
+                    }),
+                };
           captureEvent({
             message: "MantecaOfframpLeftover",
             level: "info",
@@ -786,8 +856,14 @@ export default function hook({
         } else {
           const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
           if (refunds.length === 0) {
-            if (stages.some(({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length)) {
+            const detected = stages.filter(
+              ({ stageType, depositIds }) => stageType === "DEPOSIT" && depositIds?.length,
+            );
+            if (detected.length > 0) {
               captureEvent({ message: "MantecaOfframpWithoutRefund", level: "warning", contexts: { details } });
+              if (detected.some(({ detectedAmount }) => safeParse(Amount, detectedAmount).success)) {
+                notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "held");
+              }
             }
             return c.json({ code: "ok" }, 200);
           }
@@ -795,12 +871,30 @@ export default function hook({
             ({ assetToRefund, internalRefund }) => assetToRefund === "USDC" && internalRefund === true,
           );
           const amount = usdc.reduce((total, { amountToRefund }) => total + parseUnits(amountToRefund ?? "0", 18), 0n);
+          const mixed = usdc.length !== refunds.length;
           captureEvent({
             message: "MantecaOfframpRefund",
-            level: amount > 0n ? "info" : "error",
+            level: amount > 0n && !mixed ? "info" : "error",
             contexts: { details },
           });
-          if (amount <= 0n) return c.json({ code: "ok" }, 200);
+          if (amount <= 0n) {
+            notify(t("Withdraw canceled"), t("Contact support to recover your funds."), "support");
+            return c.json({ code: "ok" }, 200);
+          }
+          outcome = mixed
+            ? {
+                headings: t("Withdraw canceled"),
+                contents: t("Contact support to recover your funds."),
+                refunded: (rest) =>
+                  t("{{amount}} USDC is on its way back to your account. Contact support to recover the rest.", {
+                    amount: rest,
+                  }),
+              }
+            : {
+                headings: t("Withdraw canceled"),
+                contents: t("{{amount}} USDC withdraw canceled", { amount: f(formatUnits(amount, 18)) }),
+                refunded: (rest) => t("{{amount}} USDC is on its way back to your account.", { amount: rest }),
+              };
           for (const { legalEntity, amountToRefund } of usdc) {
             const entity = legalEntity ?? fallbackEntity;
             amounts.set(entity, (amounts.get(entity) ?? 0n) + parseUnits(amountToRefund ?? "0", 18));
@@ -817,6 +911,7 @@ export default function hook({
             level: "error",
             contexts: { details: { account: synthetic.userExternalId, synthetic: synthetic.id } },
           });
+          notify(outcome.headings, outcome.contents);
           return c.json({ code: "credential not found" }, 200);
         }
         const depositId = funding?.depositIds?.[0];
@@ -827,10 +922,12 @@ export default function hook({
             level: "error",
             contexts: { details: { account: account.output, id: synthetic.id, network: deposit?.network } },
           });
+          notify(outcome.headings, outcome.contents);
           return c.json({ code: "ok" }, 200);
         }
-        await Promise.all(
-          [...amounts].map(([legalEntity, subtotal]) =>
+        const returns = [...amounts].filter(([, subtotal]) => subtotal > 0n);
+        const started = await Promise.all(
+          returns.map(([legalEntity, subtotal]) =>
             manteca.withdrawBalance(synthetic.userNumberId, "USDC", account.output, {
               amount: formatUnits(subtotal, 18),
               externalId: `${sweep.return}${synthetic.id}${legalEntity ? `-${legalEntity}` : ""}`,
@@ -840,6 +937,11 @@ export default function hook({
             }),
           ),
         );
+        const returning = returns.reduce(
+          (total, [, subtotal], index) => (started[index] ? total + subtotal : total),
+          0n,
+        );
+        notify(outcome.headings, returning > 0n ? outcome.refunded(f(formatUnits(returning, 18))) : outcome.contents);
         return c.json({ code: "ok" }, 200);
       }
 
