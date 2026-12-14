@@ -126,7 +126,7 @@ export default function HomeLayout() {
                     bottom="s0"
                     width={width / tabs.length}
                     x={(focused * width) / tabs.length}
-                    transition={{ preset: "quick", spring: { overshootClamping: true } }}
+                    transition={{ preset: "quick", bounce: 0, duration: 265 }}
                     padding="s1"
                   >
                     <View flex={1} borderRadius="r_0" backgroundColor="interactiveBaseBrandDefault" />
