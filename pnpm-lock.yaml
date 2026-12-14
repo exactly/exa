@@ -414,9 +414,12 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: ~2.2.0
         version: 2.2.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))
+      '@rive-app/canvas':
+        specifier: ^2.60.0
+        version: 2.60.0
       '@rive-app/react-native':
         specifier: 0.5.20
-        version: 0.5.20(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+        version: 0.5.20(@rive-app/canvas@2.60.0)(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@scure/base':
         specifier: ^2.4.0
         version: 2.4.0
@@ -5931,6 +5934,9 @@ packages:
   '@readme/openapi-schemas@3.1.0':
     resolution: {integrity: sha512-9FC/6ho8uFa8fV50+FPy/ngWN53jaUu4GRXlAjcxIRrzhltJnpKkBG2Tp0IDraFJeWrOpk84RJ9EMEEYzaI1Bw==}
     engines: {node: '>=18'}
+
+  '@rive-app/canvas@2.60.0':
+    resolution: {integrity: sha512-V5H43VxNDH/I3Qy/CttRe1AJn2DHRdyTbqtJWxzkO7kxncndbGFq0G0hnQJ76WbNXA3xK6a/DHRFCcxDXBWKhg==}
 
   '@rive-app/react-native@0.5.20':
     resolution: {integrity: sha512-5Jkjzt5NrM+o9vxzeQ3+4oZCsNart6DbIeKy9tcuJbNbkLh0dGFurwt3UMroH38GEXB7g8336fqtoAtOwLMkIQ==}
@@ -21643,11 +21649,15 @@ snapshots:
 
   '@readme/openapi-schemas@3.1.0': {}
 
-  '@rive-app/react-native@0.5.20(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+  '@rive-app/canvas@2.60.0': {}
+
+  '@rive-app/react-native@0.5.20(@rive-app/canvas@2.60.0)(react-native-nitro-modules@0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
       react-native-nitro-modules: 0.37.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+    optionalDependencies:
+      '@rive-app/canvas': 2.60.0
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true
