@@ -60,13 +60,7 @@ describe("bridge utils", () => {
 
   beforeEach(() => {
     chainMock.id = optimism.id;
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve({}),
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-      text: () => Promise.resolve(""),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -3961,8 +3955,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4041,8 +4035,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4099,8 +4093,8 @@ describe("bridge utils", () => {
       });
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4183,8 +4177,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4219,8 +4213,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4243,8 +4237,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -4267,8 +4261,8 @@ describe("bridge utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(documentResponse);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["front"])) } as Response)
-        .mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(["back"])) } as Response)
+        .mockResolvedValueOnce(new Response(new Blob(["front"])))
+        .mockResolvedValueOnce(new Response(new Blob(["back"])))
         .mockResolvedValueOnce(fetchResponse({ id: "cust-new", status: "not_started" }));
 
       await bridge.onboarding({
@@ -7893,24 +7887,15 @@ function gbpVirtualAccount(account: string) {
 }
 
 function fetchResponse(body: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(body)).buffer),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  } as Response;
+  return Response.json(body);
 }
 
 function fetchError(status: number, message: string) {
-  return {
-    ok: false,
-    status,
-    text: () => Promise.resolve(message),
-  } as Response;
+  return new Response(message, { status });
 }
 
 function blobResponse() {
-  return { ok: true, blob: () => Promise.resolve(new Blob(["img"], { type: "image/jpeg" })) } as Response;
+  return new Response(new Blob(["img"], { type: "image/jpeg" }));
 }
 
 const createCustomerPayload = {

@@ -194,7 +194,7 @@ describe("address activity", () => {
               ...activityPayload.json.event.activity[1],
               toAddress: account,
               value: 0,
-              rawContract: { address: wethAddress as Address, rawValue: "0x1" },
+              rawContract: { address: wethAddress, rawValue: "0x1" },
             },
           ],
         },
@@ -571,8 +571,9 @@ describe("address activity", () => {
   it("reports market deposits without amount when prices fail", async () => {
     const error = new Error("price feed down");
     const readContract = publicClient.readContract.bind(publicClient);
-    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
-      parameters.functionName === "markets" ? Promise.reject(error) : readContract(parameters)) as typeof readContract);
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "markets" ? Promise.reject(error) : readContract(parameters),
+    );
     const transfer = { ...activityPayload.json.event.activity[2], rawContract: { address: wethAddress } };
 
     const response = await appClient.index.$post({

@@ -100,6 +100,7 @@ describe("transliterate", () => {
       { text: "பிச்சை", country: "IN", expected: "Pichai" },
       { text: "வெற்றி", country: "IN", expected: "Vetri" },
       { text: "தமிழ்", country: "IN", expected: "Thamizh" },
+      { text: "வள்ளி", country: "IN", expected: "Valli" },
       { text: "பொங்கல்", country: "IN", expected: "Pongal" },
       { text: "முத்து", country: "IN", expected: "Muthu" },
       { text: "செல்வம்", country: "IN", expected: "Selvam" },

@@ -1,5 +1,8 @@
 {
   "reject": [
+    "@babel/core",
+    "@babel/preset-env",
+    "@eslint-react/eslint-plugin",
     "@eslint/js",
     "@expo/fingerprint",
     "@expo/metro-runtime",
@@ -7,11 +10,16 @@
     "@lifi/sdk",
     "@openzeppelin/contracts-v4",
     "@openzeppelin/contracts-upgradeable-v4",
+    "@pulumi/gcp",
     "@react-native-async-storage/async-storage",
     "@types/react",
     "account-abstraction",
     "babel-preset-expo",
     "eslint",
+    "eslint-config-universe",
+    "eslint-plugin-astro",
+    "eslint-plugin-n",
+    "eslint-plugin-unicorn",
     "expo",
     "expo-application",
     "expo-asset",
@@ -34,6 +42,7 @@
     "expo-system-ui",
     "expo-updates",
     "expo-web-browser",
+    "hono",
     "hono-openapi",
     "metro-config",
     "react",
@@ -47,6 +56,7 @@
     "react-native-svg",
     "react-native-webview",
     "react-native-worklets",
+    "solady-webauthn",
     "typescript"
   ]
 }

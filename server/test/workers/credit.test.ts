@@ -476,7 +476,7 @@ async function spyScopeSetUser() {
 async function spySpanSetAttribute(id: string) {
   const { startSpan: realStartSpan } = await vi.importActual<typeof sentry>("@sentry/node");
   const setAttribute = vi.fn();
-  vi.mocked(startSpan).mockImplementation(((options, callback) =>
+  vi.mocked(startSpan).mockImplementation((options, callback) =>
     realStartSpan(options, (span) => {
       if (options.attributes?.["messaging.message.id"] !== id) return callback(span);
       const originalSetAttribute = span.setAttribute.bind(span);
@@ -485,7 +485,8 @@ async function spySpanSetAttribute(id: string) {
         return originalSetAttribute(...args);
       };
       return callback(span);
-    })) as typeof startSpan);
+    }),
+  );
   return setAttribute;
 }
 

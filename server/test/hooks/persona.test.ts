@@ -204,7 +204,7 @@ describe("with reference", () => {
               },
             },
           },
-        } as never,
+        },
       });
 
       expect(response.status).toBe(200);

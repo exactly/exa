@@ -292,7 +292,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     const holdings =
       targetChain.id === chain.id
         ? undefined
-        : queryClient.ensureQueryData(balancesOptions(accountAddress)).then(
+        : queryClient.query({ ...balancesOptions(accountAddress), staleTime: "static" }).then(
             (all) => all[targetChain.id],
             () => undefined,
           );
@@ -320,7 +320,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
         }),
         balance,
         holdings,
-        queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined),
+        queryClient.query({ ...lifiChainsOptions, staleTime: "static" }).catch(() => undefined),
       ]);
     const cost =
       (BigInt(callGasLimit) + BigInt(preVerificationGas) + BigInt(verificationGasLimit)) * BigInt(maxFeePerGas);
@@ -580,7 +580,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
                 value > principal
                   ? await Promise.all([
                       getCrossChainAccount(targetChain).then(({ rpc }) => getBalance(rpc, { address: accountAddress })),
-                      queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined),
+                      queryClient.query({ ...lifiChainsOptions, staleTime: "static" }).catch(() => undefined),
                     ])
                   : [];
               const nativeToken = chains?.find(({ id }) => id === targetChainId)?.nativeToken;
@@ -710,7 +710,7 @@ function sponsorPolicy(targetChain: Chain) {
 async function ownerCode(chainId: number, staleTime?: number) {
   const { address } = getConnection(ownerConfig);
   if (!address) return;
-  return queryClient.fetchQuery({
+  return queryClient.query({
     ...getBytecodeQueryOptions(ownerConfig, { address, chainId }),
     ...(staleTime && { staleTime }),
   });
@@ -919,7 +919,7 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
         let serializedTransaction = signed;
         try {
           const { r, s, v, ...transaction } = parseTransaction(signed); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy transactions sign with v
-          if (r && s && v !== undefined) serializedTransaction = serializeTransaction(transaction, { r, s, v });
+          if (r && s && v !== undefined) serializedTransaction = serializeTransaction(transaction, { r, s, v }); // eslint-disable-line @typescript-eslint/no-deprecated -- legacy transactions sign with v
         } catch {} // eslint-disable-line no-empty -- chain specific transaction types go out as the wallet signed them
         return sendRawTransaction(client, { serializedTransaction });
       },

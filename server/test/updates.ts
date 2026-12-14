@@ -245,6 +245,6 @@ async function exportUpdate(root: string, domain: string, platform: "android" | 
   };
 }
 
-function sha256(data: crypto.BinaryLike) {
+function sha256(data: Uint8Array) {
   return crypto.createHash("sha256").update(data).digest("base64url");
 }

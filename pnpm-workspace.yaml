@@ -40,21 +40,21 @@ auditConfig:
     - GHSA-w5hq-g745-h8pq
 autoInstallPeers: false
 catalog:
-  "@aa-sdk/core": &aaSDK ^4.86.1
+  "@aa-sdk/core": &aaSDK ^4.88.5
   "@account-kit/infra": *aaSDK
   "@account-kit/smart-contracts": *aaSDK
   eslint: &eslint ^9.39.4
   "@eslint/js": *eslint
-  "@hono/node-server": ^2.1.7
-  nx: &nx ^23.2.1
+  "@hono/node-server": ^2.1.11
+  nx: &nx ^24.1.1
   "@nx/esbuild": *nx
   "@nx/eslint": *nx
   "@nx/eslint-plugin": *nx
   "@nx/js": *nx
-  "@sentry/core": &sentry ^10.71.0
+  "@sentry/core": &sentry ^10.78.0
   "@sentry/node": *sentry
   "@sentry/profiling-node": *sentry
-  tamagui: &tamagui ^3.2.0
+  tamagui: &tamagui ^3.3.3
   "@tamagui/animations-reanimated": *tamagui
   "@tamagui/cli": *tamagui
   "@tamagui/core": *tamagui
@@ -62,18 +62,18 @@ catalog:
   "@tamagui/native": *tamagui
   "@tamagui/toast": *tamagui
   "@tamagui/web": *tamagui
-  "@wagmi/core": ^3.6.6
+  "@wagmi/core": ^3.6.10
   comlink: ^4.4.2
-  hono: ^4.13.18
-  i18next: ^26.7.2
+  hono: ^4.13.26
+  i18next: ^27.2.12
   ioredis: ^5.11.1
-  ox: ^0.14.67
+  ox: ^1.10.4
   react: &react "19.3.0"
   react-dom: *react
   typescript: ^6.0.3
   valibot: ^1.6.0
-  viem: ^2.58.8
-  wagmi: ^3.7.8
+  viem: ^2.58.13
+  wagmi: ^3.7.12
 ignoreWorkspaceRootCheck: true
 includeWorkspaceRoot: true
 minimumReleaseAge: 1440
@@ -123,6 +123,7 @@ overrides:
   katex@0.16.47: ^0.18.2
   lodash-es@4: ^4.18.0
   markdown-it@14: ^14.3.1
+  minimatch@>=11.0.6 <11.0.10: ^11.0.13
   nanoid@3.3.11: ^3.3.12
   node-forge@1: ^1.4.4
   picomatch@4: ^4.0.4 # cspell:ignore picomatch
@@ -182,11 +183,11 @@ patchedDependencies:
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch
   eslint-config-universe: patches/eslint-config-universe.patch
-  hono@4.13.18: patches/hono@4.13.18.patch
+  hono@4.13.26: patches/hono@4.13.26.patch
   nx: patches/nx.patch
-  prool@0.2.17: patches/prool@0.2.17.patch
+  prool@0.3.0: patches/prool@0.3.0.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
-  viem@2.58.8: patches/viem@2.58.8.patch
+  viem@2.58.13: patches/viem@2.58.13.patch
 peerDependencyRules:
   allowedVersions:
     "@hono/mcp>hono-rate-limiter": "0.5"
@@ -205,6 +206,9 @@ publicHoistPattern:
   - zxing-wasm
 update:
   ignoreDeps:
+    - "@babel/core"
+    - "@babel/preset-env"
+    - "@eslint-react/eslint-plugin"
     - "@eslint/js"
     - "@expo/fingerprint"
     - "@expo/metro-runtime"
@@ -212,11 +216,16 @@ update:
     - "@lifi/sdk"
     - "@openzeppelin/contracts-v4"
     - "@openzeppelin/contracts-upgradeable-v4"
+    - "@pulumi/gcp"
     - "@react-native-async-storage/async-storage"
     - "@types/react"
     - account-abstraction
     - babel-preset-expo
     - eslint
+    - eslint-config-universe
+    - eslint-plugin-astro
+    - eslint-plugin-n
+    - eslint-plugin-unicorn
     - expo
     - expo-application
     - expo-asset
@@ -239,6 +248,7 @@ update:
     - expo-system-ui
     - expo-updates
     - expo-web-browser
+    - hono
     - hono-openapi
     - metro-config
     - react
@@ -252,4 +262,5 @@ update:
     - react-native-svg
     - react-native-webview
     - react-native-worklets
+    - solady-webauthn
     - typescript

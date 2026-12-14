@@ -820,7 +820,7 @@ describe("instrument", () => {
     it("keeps exception values that are not strings", () => {
       const event = { exception: { values: [{ type: "Error", value: 404 }] } };
 
-      const result = describeCauses(event as never, { originalException: new Error("x") });
+      const result = describeCauses(event, { originalException: new Error("x") });
 
       expect(result.exception?.values).toStrictEqual([{ type: "Error", value: 404 }]);
     });
@@ -917,7 +917,7 @@ describe("instrument", () => {
     vi.stubEnv("K_SERVICE", "localhost-chat");
     const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const result = config.beforeSendTransaction?.(transaction as never, {});
 
     expect(result).toBe(transaction);
     expect(transaction.transaction).toBe("POST / · chat");
@@ -927,7 +927,7 @@ describe("instrument", () => {
     vi.stubEnv("K_SERVICE", "localhost-manteca");
     const transaction = { contexts: { trace: { op: "pay.hook" } }, transaction: "synthetic completed" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const result = config.beforeSendTransaction?.(transaction as never, {});
 
     expect(result).toBe(transaction);
     expect(transaction.transaction).toBe("synthetic completed");
@@ -937,7 +937,7 @@ describe("instrument", () => {
     vi.stubEnv("K_SERVICE", "");
     const transaction = { contexts: { trace: { op: "http.server" } }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const result = config.beforeSendTransaction?.(transaction as never, {});
 
     expect(result).toBe(transaction);
     expect(transaction.transaction).toBe("POST /");
@@ -947,7 +947,7 @@ describe("instrument", () => {
     vi.stubEnv("K_SERVICE", "sandbox-chat");
     const transaction = { extra: { "exa.ignore": true }, transaction: "POST /" };
 
-    const result = config.beforeSendTransaction?.(transaction as never, {} as never);
+    const result = config.beforeSendTransaction?.(transaction as never, {});
 
     expect(result).toBeNull();
     expect(transaction.transaction).toBe("POST /");

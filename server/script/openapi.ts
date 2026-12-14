@@ -1,4 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
+import { Hono } from "hono";
 import { generateSpecs } from "hono-openapi";
 import { Redis } from "ioredis";
 import { writeFile } from "node:fs/promises";
@@ -45,7 +46,9 @@ import("../api")
       subscribe: { close: () => Promise.resolve(), ready: () => Promise.resolve(), enqueue: () => Promise.resolve() },
       walletExtension: createWalletExtension(zeroHash),
     });
-    const spec = await generateSpecs(handle.app, {
+    const app = new Hono();
+    app.route("/", handle.app);
+    const spec = await generateSpecs(app, {
       defaultValidationErrorResponse: false,
       documentation: {
         info: { version, title: "Exa API" },

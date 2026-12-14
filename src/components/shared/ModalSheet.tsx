@@ -1,4 +1,5 @@
-import React, { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import type React from "react";
+import { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Keyboard, Modal, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { FullWindowOverlay } from "react-native-screens";

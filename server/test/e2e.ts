@@ -170,7 +170,8 @@ describe("e2e", () => {
         if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
         return response.json() as Promise<T>;
       }
-      const hostedFlow = new Hono()
+      const hostedFlow = new Hono();
+      hostedFlow
         .get("/widget", (c) => {
           const inquiry = [...inquiries.values()].find(({ id }) => id === c.req.query("inquiry-id"));
           return inquiry ? c.html(widget(inquiry.templateId)) : c.text("no inquiry", 404);
@@ -182,7 +183,8 @@ describe("e2e", () => {
           await deliver(inquiry, "completed");
           return c.json({ status: inquiry.status });
         });
-      const kyb = new Hono()
+      const kyb = new Hono();
+      kyb
         .get("/verify", (c) =>
           customers.get(c.req.query("reference-id") ?? "")?.status === "not_started"
             ? c.html(widget(BRIDGE_KYB_TEMPLATE))

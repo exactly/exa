@@ -70,7 +70,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
         : await assert({
             ...options,
             rpId: stored ? (stored.rpId ?? domain) : options.rpId,
-            extensions: options.extensions as Record<string, unknown> | undefined,
+            extensions: options.extensions,
           }).then((assertion) => {
             if (!assertion) throw new Error("bad assertion");
             return { method: "webauthn" as const, ...assertion };
@@ -514,7 +514,7 @@ async function register(hints?: string[]) {
       : await Promise.resolve({
           ...options,
           ...(hints && { hints }),
-          extensions: options.extensions as Record<string, unknown> | undefined,
+          extensions: options.extensions,
         })
           .then((request) =>
             create(request).catch((error: unknown) => {
@@ -615,7 +615,7 @@ export async function auth() {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
   await (authenticating = queryClient
-    .fetchQuery({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
+    .query({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
     .finally(() => {
       authenticating = undefined;
     }));
@@ -659,9 +659,9 @@ export async function getBridgeLink(
   options: { queryFn: () => Promise<RampProviders>; queryKey: readonly unknown[]; staleTime?: number },
   pick: (bridge: RampProviders["bridge"]) => string | undefined,
 ) {
-  const link = await queryClient.fetchQuery({ staleTime: 30_000, ...options }).then((data) => pick(data.bridge));
+  const link = await queryClient.query({ staleTime: 30_000, ...options }).then((data) => pick(data.bridge));
   if (link !== "") return link;
-  return queryClient.fetchQuery({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
+  return queryClient.query({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
 }
 
 export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {

@@ -93,8 +93,8 @@ export const persister = createAsyncStoragePersister({
 });
 const failing = new WeakSet<Query<unknown, unknown>>();
 const queryClient = new (class extends QueryClient {
-  override fetchQuery: QueryClient["fetchQuery"] = (options) =>
-    super.fetchQuery({ retry: this.getQueryDefaults(options.queryKey).retry ?? false, ...options });
+  override query: QueryClient["query"] = (options) =>
+    super.query({ retry: this.getQueryDefaults(options.queryKey).retry ?? false, ...options });
 })({
   queryCache: new QueryCache({
     onSuccess: (_, query) => {
@@ -544,7 +544,7 @@ function setCache(name: string, value: string) {
     return AsyncStorage.setItem(name, value);
   }
   const chunks: [string, string][] = [];
-  for (let start = 0; start < value.length; ) {
+  for (let start = 0; start < value.length;) {
     const end = start + limit - ((value.codePointAt(start + limit - 1) ?? 0) > 0xff_ff ? 1 : 0);
     chunks.push([`${name}.${chunks.length}`, value.slice(start, end)]);
     start = end;

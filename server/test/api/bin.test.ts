@@ -42,10 +42,9 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetModules();
-  mocks.api.mockReset().mockReturnValue({
-    app: new Hono().get("/", (c) => c.json({ status: "ok" })),
-    ready: Promise.resolve(),
-  });
+  const app = new Hono();
+  app.get("/", (c) => c.json({ status: "ok" }));
+  mocks.api.mockReset().mockReturnValue({ app, ready: Promise.resolve() });
   mocks.bridge.mockReset().mockReturnValue(bridge);
   mocks.drizzle.mockReset().mockReturnValue(database);
   mocks.intercom.mockReset().mockReturnValue(intercom);

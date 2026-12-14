@@ -1337,7 +1337,7 @@ export default function Swaps() {
                               market: priced.external
                                 ? undefined
                                 : networkMarkets
-                                    .get(priced.token.chainId as number)
+                                    .get(priced.token.chainId)
                                     ?.find(({ asset }) => asset === priced.token.address)?.market,
                             },
                           });

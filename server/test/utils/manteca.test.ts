@@ -65,35 +65,17 @@ async function check(instance = createManteca("manteca", "https://manteca.test")
 }
 
 function mockFetchResponse(body: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    arrayBuffer: () => Promise.resolve(new TextEncoder().encode(JSON.stringify(body)).buffer),
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  } as Response;
+  return Response.json(body);
 }
 
 function mockFetchError(status: number, message: string) {
-  return {
-    ok: false,
-    status,
-    text: () => Promise.resolve(message),
-  } as Response;
+  return new Response(message, { status });
 }
 
 describe("manteca utils", () => {
   beforeEach(() => {
     chainMock.id = optimism.id;
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      body: new ReadableStream(),
-      headers: new Headers(),
-      json: () => Promise.resolve({}),
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-      text: () => Promise.resolve(""),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("")));
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -966,11 +948,7 @@ describe("manteca utils", () => {
     const account: Address = parse(Address, padHex("0x1", { size: 20 }));
 
     it("returns NOT_STARTED when user does not exist", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        text: () => Promise.resolve("USER_NF"),
-      } as Response);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("USER_NF", { status: 404 }));
 
       const result = await manteca.getProvider(account, "AR");
 
@@ -1368,11 +1346,7 @@ describe("manteca utils", () => {
 
     it("returns currencies on development chain", async () => {
       chainMock.id = optimismSepolia.id;
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        text: () => Promise.resolve("USER_NF"),
-      } as Response);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("USER_NF", { status: 404 }));
 
       const result = await manteca.getProvider(account, "AR");
 
@@ -3706,7 +3680,7 @@ describe("manteca utils", () => {
       ["a user that is not a principal", { externalId: "Exactly-mars", status: "ACTIVE" }],
       ["a user without external id", { status: "ACTIVE" }],
     ])("rejects %s", async (_, user) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(mockFetchResponse({ data: [user] }));
+      vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(mockFetchResponse({ data: [user] })));
 
       await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).rejects.toThrow(ValiError);
       expect(captureException).not.toHaveBeenCalled();
@@ -3772,7 +3746,9 @@ describe("manteca utils", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(0);
       const countries = createManteca("manteca", "https://manteca.test");
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(mockFetchError(500, "internal"));
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(() => Promise.resolve(mockFetchError(500, "internal")));
 
       await expect(countries.getPayCountries()).rejects.toThrow(ServiceError);
       const calls = fetchSpy.mock.calls.length;
@@ -3795,7 +3771,7 @@ describe("manteca utils", () => {
         .mockImplementation(principals([{ externalId: "Exactly-argentina", status: "ACTIVE" }]));
 
       await countries.getPayCountries();
-      fetchSpy.mockResolvedValue(mockFetchError(500, "internal"));
+      fetchSpy.mockImplementation(() => Promise.resolve(mockFetchError(500, "internal")));
       vi.setSystemTime(55 * 60_000);
       await expect(countries.getPayCountries()).resolves.toStrictEqual(["AR"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "warning" });
@@ -4137,26 +4113,18 @@ describe("manteca utils", () => {
           return Promise.resolve(mockFetchResponse({ url: "https://presigned.url/upload" }));
         }
         if (url === "https://example.com/document.jpg") {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            body: new ReadableStream(),
-            headers: new Headers({ "content-type": "image/jpeg", "content-length": "1000" }),
-          } as Response);
+          return Promise.resolve(
+            new Response(new ReadableStream(), { headers: { "content-type": "image/jpeg", "content-length": "1000" } }),
+          );
         }
         if (url === "https://presigned.url/upload") {
           forwardAttempt++;
           if (forwardAttempt < 2) {
-            return Promise.resolve({
-              ok: false,
-              status: 500,
-              statusText: "Internal Server Error",
-              text: () => Promise.resolve("server error"),
-            } as Response);
+            return Promise.resolve(new Response("server error", { status: 500, statusText: "Internal Server Error" }));
           }
-          return Promise.resolve({ ok: true, status: 200 } as Response);
+          return Promise.resolve(new Response());
         }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("") } as Response);
+        return Promise.resolve(new Response());
       });
 
       await manteca.uploadIdentityFile("user-123", "FRONT", "document.jpg", "https://example.com/document.jpg");
@@ -4172,23 +4140,13 @@ describe("manteca utils", () => {
           return Promise.resolve(mockFetchResponse({ url: "https://presigned.url/upload" }));
         }
         if (url === "https://example.com/document.jpg") {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            body: new ReadableStream(),
-            headers: new Headers({ "content-type": "image/jpeg" }),
-          } as Response);
+          return Promise.resolve(new Response(new ReadableStream(), { headers: { "content-type": "image/jpeg" } }));
         }
         if (url === "https://presigned.url/upload") {
           forwardAttempt++;
-          return Promise.resolve({
-            ok: false,
-            status: 500,
-            statusText: "Internal Server Error",
-            text: () => Promise.resolve("server error"),
-          } as Response);
+          return Promise.resolve(new Response("server error", { status: 500, statusText: "Internal Server Error" }));
         }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("") } as Response);
+        return Promise.resolve(new Response());
       });
 
       await expect(
@@ -4206,19 +4164,14 @@ describe("manteca utils", () => {
           return Promise.resolve(mockFetchResponse({ url: "https://presigned.url/upload" }));
         }
         if (url === "https://example.com/document.jpg") {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            body: new ReadableStream(),
-            headers: new Headers({ "content-type": "image/jpeg" }),
-          } as Response);
+          return Promise.resolve(new Response(new ReadableStream(), { headers: { "content-type": "image/jpeg" } }));
         }
         if (url === "https://presigned.url/upload") {
           forwardAttempt++;
           if (forwardAttempt < 2) return Promise.reject(new Error("fetch error"));
-          return Promise.resolve({ ok: true, status: 200 } as Response);
+          return Promise.resolve(new Response());
         }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("") } as Response);
+        return Promise.resolve(new Response());
       });
 
       await manteca.uploadIdentityFile("user-123", "FRONT", "document.jpg", "https://example.com/document.jpg");
@@ -4233,27 +4186,19 @@ describe("manteca utils", () => {
         if (url.includes("upload-identity-image")) {
           presignedAttempt++;
           if (presignedAttempt < 2) {
-            return Promise.resolve({
-              ok: false,
-              status: 500,
-              statusText: "Internal Server Error",
-              text: () => Promise.resolve("presigned url error"),
-            } as Response);
+            return Promise.resolve(
+              new Response("presigned url error", { status: 500, statusText: "Internal Server Error" }),
+            );
           }
           return Promise.resolve(mockFetchResponse({ url: "https://presigned.url/upload" }));
         }
         if (url === "https://example.com/document.jpg") {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            body: new ReadableStream(),
-            headers: new Headers({ "content-type": "image/jpeg" }),
-          } as Response);
+          return Promise.resolve(new Response(new ReadableStream(), { headers: { "content-type": "image/jpeg" } }));
         }
         if (url === "https://presigned.url/upload") {
-          return Promise.resolve({ ok: true, status: 200 } as Response);
+          return Promise.resolve(new Response());
         }
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("") } as Response);
+        return Promise.resolve(new Response());
       });
 
       await manteca.uploadIdentityFile("user-123", "FRONT", "document.jpg", "https://example.com/document.jpg");

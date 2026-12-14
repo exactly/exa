@@ -130,31 +130,27 @@ type ActivityItemType =
   | { date: string; height: number; type: "header" }
   | { event: ActivityEvent; height: number; isLast: boolean; type: "event" };
 
-const ListHeader = memo(function ListHeader({
-  onLayout,
-  title,
-}: {
-  onLayout: ComponentPropsWithoutRef<typeof View>["onLayout"];
-  title: boolean;
-}) {
-  const { t } = useTranslation();
-  return (
-    <View onLayout={onLayout}>
-      {title && (
-        <View padded backgroundColor="backgroundSoft">
-          <Text fontSize={20} fontWeight="bold">
-            {t("All Activity")}
-          </Text>
-        </View>
-      )}
-      <ProposalBanner />
-      <ProcessingBalanceBanner />
-    </View>
-  );
-});
+const ListHeader = memo(
+  ({ onLayout, title }: { onLayout: ComponentPropsWithoutRef<typeof View>["onLayout"]; title: boolean }) => {
+    const { t } = useTranslation();
+    return (
+      <View onLayout={onLayout}>
+        {title && (
+          <View padded backgroundColor="backgroundSoft">
+            <Text fontSize={20} fontWeight="bold">
+              {t("All Activity")}
+            </Text>
+          </View>
+        )}
+        <ProposalBanner />
+        <ProcessingBalanceBanner />
+      </View>
+    );
+  },
+);
 ListHeader.displayName = "ListHeader";
 
-const HeaderRow = memo(function HeaderRow({ date, height }: { date: string; height: number }) {
+const HeaderRow = memo(({ date, height }: { date: string; height: number }) => {
   return (
     <View height={height} paddingHorizontal="s4" paddingVertical="s3" backgroundColor="backgroundSoft">
       <Text subHeadline color="uiNeutralSecondary">

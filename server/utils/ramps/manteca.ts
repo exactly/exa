@@ -64,8 +64,7 @@ export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } a
 
 export default function manteca(key: string, url: string) {
   let company:
-    | undefined
-    | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
+    undefined | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof CompanyResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   let principals: undefined | { expiry: number; response: Promise<string[]> };
   let live: undefined | { at: number; value: string[] };

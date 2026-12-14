@@ -14,15 +14,15 @@ export default function useSingleMutation<
   const { mutateAsync: run } = mutation;
   const pendingRef = useRef<Promise<TData>>(undefined);
   const mutateAsync = useCallback<typeof run>(
-    (variables, callbacks) =>
-      (pendingRef.current ??= run(variables, callbacks).finally(() => {
+    (...rest) =>
+      (pendingRef.current ??= run(...rest).finally(() => {
         pendingRef.current = undefined;
       })),
     [run],
   );
   const mutate = useCallback<UseMutationResult<TData, TError, TVariables, TContext>["mutate"]>(
-    (variables, callbacks) => {
-      mutateAsync(variables, callbacks).catch(() => undefined); // eslint-disable-line no-restricted-syntax -- mutation state carries the error
+    (...rest) => {
+      mutateAsync(...rest).catch(() => undefined); // eslint-disable-line no-restricted-syntax -- mutation state carries the error
     },
     [mutateAsync],
   );

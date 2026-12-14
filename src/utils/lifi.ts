@@ -1,6 +1,7 @@
 import { AppState } from "react-native";
 
 import {
+  ChainId,
   ChainType,
   config,
   createConfig as createLifiConfig,
@@ -11,14 +12,13 @@ import {
   getToken,
   getTokens,
   getTools,
-  type ChainId,
   type Estimate,
   type ExtendedChain,
   type Token,
   type TokenAmount,
 } from "@lifi/sdk";
 import { base58, bech32, bech32m, createBase58check } from "@scure/base";
-import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
+import { noop, queryOptions, skipToken, experimental_streamedQuery as streamedQuery } from "@tanstack/react-query";
 import {
   array,
   assert,
@@ -138,7 +138,7 @@ export const lifiTokensOptions = queryOptions({
       .flat()
       .filter((token) => token.verificationStatus !== "flagged")
       .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
-    if (!allTokens.some((token) => token.chainId === (chain.id as typeof token.chainId))) {
+    if (!allTokens.some((token) => (token.chainId as number) === chain.id)) {
       throw new Error("missing destination tokens");
     }
     return allTokens;
@@ -158,7 +158,7 @@ export function statsOptions(chainId: number, address: string) {
           volumeUSD24H: nullish(number()),
           fdvUSD: nullish(number()),
         }),
-        lifiURL ? await getToken(chainId as ChainId, address) : {},
+        lifiURL && isChainId(chainId) ? await getToken(chainId, address) : {},
       );
     },
   });
@@ -206,15 +206,15 @@ export function balancesOptions(account: Address | undefined) {
     gcTime: isServer ? Infinity : 60_000,
     enabled: !!account && !!lifiURL,
     meta: { events: ["activity", "card"] },
-    queryFn: streamedQuery({
+    queryFn: streamedQuery<Record<number, HeldToken[]>, Record<number, HeldToken[]>>({
       refetchMode: "append",
-      initialValue: {} as Record<number, HeldToken[]>,
-      reducer: (balances, chunk: Record<number, HeldToken[]>) =>
+      initialValue: {},
+      reducer: (balances, chunk) =>
         Object.fromEntries(Object.entries({ ...balances, ...chunk }).filter(([, tokens]) => tokens.length > 0)),
       async *streamFn({ signal }) {
         if (!account) return;
         ensureConfig();
-        const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
+        const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.query(lifiTokensOptions)]);
         const known =
           knownTokens.get(lifiTokens) ??
           new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
@@ -291,7 +291,7 @@ function ensureConfig() {
       reportError(error);
     });
   configured = true;
-  queryClient.prefetchQuery(lifiTokensOptions).catch(reportError);
+  queryClient.query(lifiTokensOptions).catch(noop);
 }
 
 export async function getRoute(
@@ -366,7 +366,7 @@ export function marketTokens(
   return markets.flatMap(({ asset, decimals, market, symbol, usdPrice }): Token[] => {
     const token = {
       address: asset,
-      chainId: chain.id as ChainId,
+      chainId: chain.id as ChainId, // eslint-disable-line @typescript-eslint/no-unsafe-enum-assignment -- local chains are not lifi chains
       decimals,
       name: symbol,
       priceUSD: formatUnits(usdPrice, 18),
@@ -386,7 +386,7 @@ export function allowTokens(
   if (!lifiURL) return [];
   const allowed = swappable(allowlist, markets);
   return tokens
-    .filter((token) => token.chainId === (chain.id as Token["chainId"]) && allowed.has(token.address.toLowerCase()))
+    .filter((token) => (token.chainId as number) === chain.id && allowed.has(token.address.toLowerCase()))
     .sort((a, b) => Number(b.address === exaAddress) - Number(a.address === exaAddress));
 }
 
@@ -754,7 +754,7 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
           }
         }
         const listed = tokensByChain[id] ?? [];
-        const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => urls[id as ChainId] ?? []);
+        const rpcUrls = url ? [url] : await config.getRPCUrls().then((urls) => (isChainId(id) ? (urls[id] ?? []) : []));
         const client = createPublicClient({
           transport: fallback(
             rpcUrls.map((rpcUrl) => http(rpcUrl, { timeout: 5000, fetchOptions: { signal } })),
@@ -1005,7 +1005,7 @@ function legacy(input: string, ...versions: number[]) {
 }
 
 function witness(coder: typeof bech32, input: string, valid: (version: number, size: number) => boolean) {
-  const parsed = coder.decodeUnsafe(input as `${string}1${string}`);
+  const parsed = coder.decodeUnsafe(input);
   if (parsed?.prefix !== "bc") return false;
   const [version, ...program] = parsed.words;
   const bytes = coder.fromWordsUnsafe(program);
@@ -1034,3 +1034,11 @@ const QuoteTransaction = object({
   data: Hex,
   value: pipe(string(), transform(BigInt as (input: string) => bigint)),
 });
+
+function isChainId(id: number): id is ChainId {
+  return id in ChainId;
+}
+
+export function isChainType(value: string): value is ChainType {
+  return (Object.values(ChainType) as string[]).includes(value);
+}

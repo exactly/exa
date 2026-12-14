@@ -84,10 +84,7 @@ export default function panda({ key, url }: { key: string; url: string }) {
   async function createCard(
     userId: string,
     productId:
-      | typeof BASE_PRODUCT_ID
-      | typeof CLASSIC_PRODUCT_ID
-      | typeof PLATINUM_PRODUCT_ID
-      | typeof SIGNATURE_PRODUCT_ID,
+      typeof BASE_PRODUCT_ID | typeof CLASSIC_PRODUCT_ID | typeof PLATINUM_PRODUCT_ID | typeof SIGNATURE_PRODUCT_ID,
     amount = 1_000_000,
     idempotencyKey?: string,
     source?: null | string,

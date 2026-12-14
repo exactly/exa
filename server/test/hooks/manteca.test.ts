@@ -5330,12 +5330,13 @@ function refundPayment(paymentExternalId: string, refundedAt: string, code?: num
 
 async function seed(id: Hex) {
   const { request } = publicClient;
-  vi.spyOn(publicClient, "request").mockImplementation(((query: { method: string; params?: unknown }, options) =>
+  vi.spyOn(publicClient, "request").mockImplementation((query: { method: string; params?: unknown }, options) =>
     query.method === "eth_getUserOperationReceipt" &&
     Array.isArray(query.params) &&
     String(query.params[0]).toLowerCase() === id
       ? Promise.resolve(null)
-      : request(query as never, options)) as typeof request);
+      : request(query as never, options),
+  );
   await database
     .insert(transactions)
     .values({ id, credentialId: "manteca-test", hashes: [id], payload: { type: "pay", bodies: [] } });

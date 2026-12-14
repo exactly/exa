@@ -173,7 +173,7 @@ export default function Card() {
         }
       }
       try {
-        const data = await queryClient.fetchQuery<CardSecrets>({
+        const data = await queryClient.query<CardSecrets>({
           queryKey: ["card", "secrets", cardDetails?.cardId],
           staleTime: 0,
           retry: false,
@@ -194,7 +194,7 @@ export default function Card() {
         }
       }
       const status = await queryClient
-        .fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 })
+        .query<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 })
         .catch((error: unknown) => {
           reportError(error);
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });

@@ -11,18 +11,18 @@
     "test": "nx test infra"
   },
   "engines": {
-    "node": "^24.14.1"
+    "node": "^24.24.0"
   },
   "dependencies": {
-    "@pulumi/gcp": "^9.35.0",
-    "@pulumi/pulumi": "^3.259.0",
+    "@pulumi/gcp": "^9.37.7",
+    "@pulumi/pulumi": "^3.280.0",
     "valibot": "catalog:"
   },
   "devDependencies": {
     "@exactly/common": "workspace:^0.1.0",
-    "@types/node": "^25.5.0",
+    "@types/node": "^26.6.12",
     "eslint": "catalog:",
-    "eslint-config-universe": "^15.0.3",
+    "eslint-config-universe": "~15.0.3",
     "typescript": "catalog:"
   },
   "nx": {

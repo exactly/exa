@@ -995,11 +995,11 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         const siweMessage = parseSiweMessage(payload.verify.message);
 
-        if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
-          return c.json({ code: "no permission", message: "invalid domain" }, 403);
-
         if (!siweMessage.chainId || !chains.has(siweMessage.chainId))
           return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
+
+        if (siweMessage.domain !== new URL(origin(c.req.raw)).host)
+          return c.json({ code: "no permission", message: "invalid domain" }, 403);
 
         const { verify, ...body } = payload;
         const hash =

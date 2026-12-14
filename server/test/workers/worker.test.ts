@@ -377,7 +377,8 @@ describe("worker", () => {
     const failed = vi.fn();
     const bullmq = connect(redisUrl);
     const handle = worker({ attempts: 3, bullmq, failed, name, process: vi.fn(() => Promise.resolve()) });
-    const job = { attemptsMade: 0, data: {}, name, opts: {} } as Job;
+    const job = new Job(handle.queue, name, {});
+    job.opts = {};
     const stalled = new UnrecoverableError("job stalled more than allowable limit");
     const intermediate = new Error("intermediate");
     const missing = new Error("missing job");
