@@ -1,5 +1,6 @@
 import {
   artifactregistry,
+  certificatemanager,
   cloudrunv2,
   compute,
   kms,
@@ -37,6 +38,7 @@ const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
 const project = new Config("gcp").require("project");
 const location = config.get("location") ?? "us-west1";
+const domain = config.get("domain") ?? `${stack}.exactly.app`;
 const appOrigins = config.get("appOrigins");
 const run = new projects.Service("run", { service: "run.googleapis.com" });
 const engine = new projects.Service("compute", { service: "compute.googleapis.com" });
@@ -116,7 +118,7 @@ function module(
             }[kind],
           ],
           envs: [
-            { name: "APP_DOMAIN", value: config.get("domain") ?? `${stack}.exactly.app` },
+            { name: "APP_DOMAIN", value: domain },
             { name: "DEBUG", value: "exa:*" },
             ...(kind === "api" && appOrigins ? [{ name: "APP_ORIGINS", value: appOrigins }] : []),
             ...(features.length > 0 ? [{ name: "DISABLED_MODULES", value: features.join(",") }] : []),
@@ -158,13 +160,14 @@ function module(
   };
 }
 
-export const services = Object.fromEntries(
+const targets = Object.fromEntries(
   enabled(modules.services).map(([name, fields]) => {
     const service = module(name, fields, name === "api" ? "api" : "hook");
     const target = new cloudrunv2.Service(
       name,
       {
         deletionProtection: false,
+        ingress: name === "api" ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : undefined,
         location,
         name: `${stack}-${name}`,
         scaling: {
@@ -190,9 +193,123 @@ export const services = Object.fromEntries(
       role: "roles/run.invoker",
       name: target.name,
     });
-    return [name, target.uri];
+    return [name, target] as const;
   }),
 );
+export const services = Object.fromEntries(Object.entries(targets).map(([name, { uri }]) => [name, uri]));
+export let balancer:
+  | undefined
+  | {
+      addresses: Record<string, compute.GlobalAddress["address"]>;
+      records: Record<string, certificatemanager.DnsAuthorization["dnsResourceRecords"]>;
+    };
+if (targets.api) {
+  const certificateManager = new projects.Service("certificatemanager", {
+    service: "certificatemanager.googleapis.com",
+  });
+  const authorizations = Object.fromEntries(
+    [domain, ...(appOrigins?.split(",").map((origin) => new URL(origin).hostname) ?? [])].map(
+      (hostname) =>
+        [
+          hostname,
+          new certificatemanager.DnsAuthorization(
+            hostname,
+            { domain: hostname, name: `${stack}-${hostname.replaceAll(".", "-")}` },
+            { dependsOn: certificateManager },
+          ),
+        ] as const,
+    ),
+  );
+  const map = new certificatemanager.CertificateMap("api", { name: `${stack}-api` }, { dependsOn: certificateManager });
+  for (const [hostname, { id, name }] of Object.entries(authorizations)) {
+    new certificatemanager.CertificateMapEntry(hostname, {
+      certificates: [
+        new certificatemanager.Certificate(hostname, {
+          managed: { dnsAuthorizations: [id], domains: [hostname] },
+          name,
+        }).id,
+      ],
+      hostname,
+      map: map.name,
+      name,
+    });
+  }
+  const https = new compute.TargetHttpsProxy("api", {
+    certificateMap: interpolate`//certificatemanager.googleapis.com/${map.id}`,
+    name: `${stack}-api`,
+    quicOverride: "ENABLE",
+    sslPolicy: new compute.SSLPolicy(
+      "api",
+      { minTlsVersion: "TLS_1_2", name: `${stack}-api`, profile: "MODERN" },
+      { dependsOn: engine },
+    ).id,
+    urlMap: new compute.URLMap("api", {
+      defaultService: new compute.BackendService("api", {
+        backends: [
+          {
+            group: new compute.RegionNetworkEndpointGroup("api", {
+              cloudRun: { service: targets.api.name },
+              name: `${stack}-api`,
+              networkEndpointType: "SERVERLESS",
+              region: location,
+            }).id,
+          },
+        ],
+        cdnPolicy: {
+          cacheKeyPolicy: { includeHost: true, includeProtocol: true, includeQueryString: true },
+          cacheMode: "USE_ORIGIN_HEADERS",
+          negativeCaching: false,
+        },
+        compressionMode: "AUTOMATIC",
+        enableCdn: true,
+        loadBalancingScheme: "EXTERNAL_MANAGED",
+        name: `${stack}-api`,
+      }).id,
+      name: `${stack}-api`,
+    }).id,
+  });
+  const http = new compute.TargetHttpProxy("redirect", {
+    name: `${stack}-redirect`,
+    urlMap: new compute.URLMap(
+      "redirect",
+      {
+        defaultUrlRedirect: {
+          httpsRedirect: true,
+          redirectResponseCode: "MOVED_PERMANENTLY_DEFAULT",
+          stripQuery: false,
+        },
+        name: `${stack}-redirect`,
+      },
+      { dependsOn: engine },
+    ).id,
+  });
+  balancer = {
+    addresses: Object.fromEntries(
+      (["ipv4", "ipv6"] as const).map((version) => {
+        const ip = new compute.GlobalAddress(
+          version,
+          { ipVersion: version.toUpperCase(), name: `${stack}-${version}` },
+          { dependsOn: engine, protect: true },
+        );
+        for (const [port, target] of Object.entries({ 80: http, 443: https })) {
+          new compute.GlobalForwardingRule(`${version}-${port}`, {
+            ipAddress: ip.address,
+            loadBalancingScheme: "EXTERNAL_MANAGED",
+            name: `${stack}-${version}-${port}`,
+            portRange: port,
+            target: target.id,
+          });
+        }
+        return [version, ip.address] as const;
+      }),
+    ),
+    records: Object.fromEntries(
+      Object.entries(authorizations).map(
+        ([hostname, { dnsResourceRecords }]) => [hostname, dnsResourceRecords] as const,
+      ),
+    ),
+  };
+}
 
 const workers = enabled(modules.workers).map(([name, w]) => ({ ...module(name, w, "worker"), timeout: w.timeout }));
 const pools = workers.map(({ dependencies, name, template, timeout }) => {
