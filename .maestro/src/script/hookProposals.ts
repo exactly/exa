@@ -113,10 +113,21 @@ if (to) {
 }
 
 function pending(address: Address) {
+  const hashes = new Map(
+    anvil("eth_getLogs", [
+      {
+        address: proposalManager,
+        fromBlock: "0x0",
+        topics: encodeEventTopics({ abi: proposalManagerAbi, eventName: "Proposed", args: { account: address } }),
+      },
+    ]).flatMap(({ topics, transactionHash }) =>
+      topics[2] && transactionHash ? [[BigInt(topics[2]), transactionHash] as const] : [],
+    ),
+  );
   return readContract({
     code: appPreviewerCode,
     functionName: "preview",
     args: [address, [], { auditor: zeroAddress, previewer: zeroAddress, ratePreviewer: zeroAddress }],
     abi: appPreviewerAbi,
-  }).wallet.proposals.map(({ nonce, proposal }) => ({ ...proposal, nonce, unlock: 0n }));
+  }).wallet.proposals.map(({ nonce, proposal }) => ({ ...proposal, nonce, unlock: 0n, hash: hashes.get(nonce) }));
 }

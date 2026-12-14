@@ -65,6 +65,7 @@ export function block(
   proposals: {
     amount: bigint;
     data: Hex;
+    hash?: Hash;
     market: Address;
     nonce: bigint;
     proposalType: number;
@@ -78,7 +79,7 @@ export function block(
       data: {
         block: {
           timestamp: Math.floor(Date.now() / 1000),
-          logs: proposals.map(({ nonce, market, proposalType, amount, data, unlock }) => ({
+          logs: proposals.map(({ nonce, market, proposalType, amount, data, unlock, hash }) => ({
             topics: [
               "0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7", // Proposed
               pad(account),
@@ -90,6 +91,7 @@ export function block(
               [proposalType, amount, data, unlock],
             ),
             account: { address: proposalManager },
+            ...(hash && { transaction: { hash } }),
           })),
         },
       },
