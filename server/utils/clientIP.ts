@@ -16,7 +16,7 @@ export default function clientIP<const E extends ObjectEntries>(entries: E) {
       "x-forwarded-for": optional(pipe(string(), description("Set by the ingress, not by clients."))),
     }),
     transform(({ "do-connecting-ip": connecting, "x-forwarded-for": forwarded, ...headers }) => {
-      const address = safeParse(IPAddress, cloudRun ? forwarded?.split(",").at(-1)?.trim() : connecting);
+      const address = safeParse(IPAddress, cloudRun ? forwarded?.split(",").at(-2)?.trim() : connecting);
       return { ...headers, ip: address.success ? address.output : undefined };
     }),
   );
