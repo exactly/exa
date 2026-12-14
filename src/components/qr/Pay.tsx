@@ -394,7 +394,7 @@ export default function Pay() {
       const trace = [...traces.values()].find((candidate) => candidate.hash === hash);
       return getPayment(hash, trace?.settle ?? trace?.span);
     },
-    enabled: !!hash,
+    enabled: !!hash && !payment.isPending,
     meta: { events: ["pay"] },
   });
   const settled =
