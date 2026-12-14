@@ -22,7 +22,7 @@ import {
   useUnstableGlobalHref,
 } from "expo-router";
 import type { Href } from "expo-router";
-import { channel } from "expo-updates";
+import { channel, isEnabled } from "expo-updates";
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import {
@@ -134,7 +134,8 @@ const userFeedback = feedbackIntegration({
     },
   },
 });
-const local = __DEV__ || (e2e && !process.env.EXPO_PUBLIC_CI);
+const development = __DEV__ || (Platform.OS !== "web" && !e2e && !channel && isEnabled);
+const local = development || (e2e && !process.env.EXPO_PUBLIC_CI);
 init({
   release,
   dsn:
@@ -149,7 +150,7 @@ init({
         ? ({ "web.exactly.app": "production" }[domain] ??
           /^(?<subdomain>.+)\.exactly\.app$/.exec(domain)?.groups?.subdomain ??
           "development")
-        : __DEV__
+        : development
           ? "development"
           : "production"),
   tracesSampleRate: 1,
