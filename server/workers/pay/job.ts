@@ -28,7 +28,8 @@ export type Job = {
   sentryTrace?: string;
   synthetic?: string;
   timestamp: number;
-  toppedUp?: boolean;
+  toppedUp?: boolean; // TODO remove once no job queued before toppedUpAt is left
+  toppedUpAt?: null | number;
   withdraws?: { assets: string; receiver: Address }[];
 };
 

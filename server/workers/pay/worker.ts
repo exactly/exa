@@ -70,7 +70,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
               userOpHash: job?.id,
               attempts: job?.attemptsMade,
               refunded: job?.data.refunded,
-              toppedUp: job?.data.toppedUp,
+              toppedUpAt: job?.data.toppedUpAt,
             },
           },
           tags: { queue: name, userOpHash: job?.id },
@@ -84,12 +84,15 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         throw Object.assign(new UnrecoverableError("invalid job data"), { cause: new v.ValiError(data.issues) });
       }
       withIsolationScope(new Scope(), () => manteca.checkCredit());
+      if (job.data.toppedUp !== undefined) {
+        await job.updateData({ ...job.data, toppedUp: undefined, toppedUpAt: job.data.toppedUp ? Date.now() : null });
+      }
       const { account, code, expireAt, refunded, timestamp, userOpHash } = data.output;
       const attributes = { "pay.code": code, "pay.userOpHash": userOpHash };
       span.setAttributes({
         ...attributes,
         "pay.refunded": Boolean(refunded),
-        "pay.toppedUp": Boolean(job.data.toppedUp),
+        "pay.toppedUp": Boolean(job.data.toppedUpAt),
         "pay.synthetic": job.data.synthetic,
       });
       setUser({ id: account });
@@ -97,7 +100,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       let throttled = false;
       let manual = false;
       if (refunded) {
-        if (job.data.toppedUp) return job.data.manual ? "manual" : "refunded";
+        if (job.data.toppedUpAt) return await executed(job.data.toppedUpAt);
         const refund = await manteca.getRefund(userOpHash).catch(async (error: unknown) => {
           const report = `pay refund status unavailable: ${kind(error)}`;
           if (!job.data.reported?.includes(report)) {
@@ -123,8 +126,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         }
         if (refund.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
         await topUp(parseUnits(refund.amount, 6), data.output.currency);
-        if (job.data.toppedUp === false) return later("pay top up not sent");
-        return job.data.manual ? "manual" : "refunded";
+        if (!job.data.toppedUpAt) return later("pay top up not sent");
+        return await executed(job.data.toppedUpAt);
       }
       const settlement = await settled(await manteca.getSynthetic(userOpHash));
       if (settlement) return settlement;
@@ -224,7 +227,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             .refundPayment(userOpHash, account, amount, currency)
             .catch(async (error: unknown) => {
               if (error instanceof Error && error.message === "no funds") {
-                if (job.data.toppedUp && !job.data.reported?.includes("pay top up cancelled")) {
+                if (job.data.toppedUpAt && !job.data.reported?.includes("pay top up cancelled")) {
                   await manteca.getTopUp(userOpHash).then(
                     async (sent) => {
                       if (sent === null && !job.data.reported?.includes("pay top up not found")) {
@@ -318,21 +321,22 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           contexts: { refund: { account, userOpHash, amount: String(unsupported) } },
         });
       }
-      if (job.data.refunded && job.data.toppedUp === false) return later("pay top up not sent");
+      if (job.data.refunded && job.data.toppedUpAt === null) return later("pay top up not sent");
+      if (job.data.refunded && job.data.toppedUpAt) return await executed(job.data.toppedUpAt);
       if (manual) return "manual";
       if (job.data.refunded) return "refunded";
       return data.output.withdraws?.length ? "manual" : "unpaid";
 
       async function topUp(value: bigint, asset: string) {
-        if (job.data.toppedUp) return;
+        if (job.data.toppedUpAt) return;
         await manteca.topUp(userOpHash, value, asset).then(
           () => {
             span.setAttribute("pay.toppedUp", true);
             logger.info("pay top up sent", { ...attributes, "pay.amount": formatUnits(value, 6) });
-            return job.updateData({ ...job.data, toppedUp: true });
+            return job.updateData({ ...job.data, toppedUpAt: Date.now() });
           },
           async (error: unknown) => {
-            await job.updateData({ ...job.data, toppedUp: false });
+            await job.updateData({ ...job.data, toppedUpAt: null });
             if (error instanceof Error && error.message === "duplicate request") {
               throttled = true;
               return;
@@ -347,6 +351,30 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), report] });
           },
         );
+      }
+
+      async function executed(sentAt: number) {
+        return manteca.getTopUp(userOpHash).then(
+          (sent) => {
+            if (sent?.status === "EXECUTED") return job.data.manual ? "manual" : "refunded";
+            if (sent?.status === "CANCELLED") return "manual";
+            return pending(sent?.status ?? "not found", sent?.id);
+          },
+          (error: unknown) => pending("unavailable", undefined, error),
+        );
+
+        function pending(status: string, withdraw?: string, cause?: unknown) {
+          if (Date.now() < sentAt + stuck) return later("pay top up pending", sentAt + stuck);
+          captureException(new Error("pay top up stuck", cause === undefined ? undefined : { cause }), {
+            level: "error",
+            fingerprint: ["pay-top-up-stuck"],
+            tags: { userOpHash },
+            contexts: {
+              refund: { account, userOpHash, status, toppedUpAt: new Date(sentAt).toISOString(), withdraw },
+            },
+          });
+          return "manual" as const;
+        }
       }
 
       async function settled(current: Awaited<ReturnType<typeof manteca.getSynthetic>>) {
@@ -370,10 +398,10 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         return later("pay synthetic pending");
       }
 
-      async function later(reason: string): Promise<never> {
+      async function later(reason: string, at?: number): Promise<never> {
         span.setAttribute("pay.wait", reason);
-        if (expired()) throw new UnrecoverableError(reason);
-        await job.moveToDelayed(Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
+        if (at === undefined && expired()) throw new UnrecoverableError(reason);
+        await job.moveToDelayed(at ?? Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
         throw new DelayedError();
       }
 
@@ -383,6 +411,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     },
   });
 }
+
+const stuck = 8 * 60 * 60_000;
 
 function started({ data }: BullJob<Job>) {
   const locked = Date.parse(data.lockedAt ?? "");
@@ -394,7 +424,7 @@ function outcome({ data, id }: BullJob<Job>) {
     "pay.code": data.code,
     "pay.userOpHash": id,
     "pay.refunded": Boolean(data.refunded),
-    "pay.toppedUp": Boolean(data.toppedUp),
+    "pay.toppedUp": Boolean(data.toppedUpAt),
     "pay.synthetic": data.synthetic,
   };
 }

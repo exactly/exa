@@ -2768,11 +2768,17 @@ describe("manteca utils", () => {
     });
 
     it.each([
-      ["below the minimum", principal("999.999999"), "999.999999"],
-      ["without usdc", principal(), "0"],
-      ["without the entity", { ...mockBalanceBase, balance: { USDC: "5000" }, balances: { CRYPTO_ARG: {} } }, "0"],
-      ["without entities", { ...mockBalanceBase, balance: { USDC: "5000" } }, "0"],
-    ])("warns when the principal usdc is %s after the refund", async (_, balances, balance) => {
+      ["below 500", principal("499.999999"), "499.999999", "warning"],
+      ["below 250", principal("249.999999"), "249.999999", "error"],
+      ["without usdc", principal(), "0", "error"],
+      [
+        "without the entity",
+        { ...mockBalanceBase, balance: { USDC: "5000" }, balances: { CRYPTO_ARG: {} } },
+        "0",
+        "error",
+      ],
+      ["without entities", { ...mockBalanceBase, balance: { USDC: "5000" } }, "0", "error"],
+    ] as const)("alerts when the principal usdc is %s after the refund", async (_, balances, balance, level) => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(lock))
         .mockResolvedValueOnce(mockFetchResponse(refund))
@@ -2786,10 +2792,25 @@ describe("manteca utils", () => {
         created: true,
         status: "PENDING",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund balance low"), {
-        level: "warning",
-        contexts: { refund: { balance, userOpHash, withdraw: refund.id } },
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay reserve low"), {
+        level,
+        fingerprint: ["pay-reserve-low", "WALLET_ARG", level],
+        tags: { entity: "WALLET_ARG" },
+        contexts: { reserve: { balance, userOpHash, withdraw: refund.id } },
       });
+    });
+
+    it("stays silent at 500 usdc", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(lock))
+        .mockResolvedValueOnce(mockFetchResponse(refund))
+        .mockResolvedValueOnce(mockFetchResponse(principal("500")));
+
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "ARS")).resolves.toHaveProperty(
+        "id",
+        refund.id,
+      );
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([base.id, baseSepolia.id])("refunds on the BASE network on chain %i", async (id) => {
@@ -2983,7 +3004,7 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(lock))
         .mockResolvedValueOnce(mockFetchResponse({ ...refund, userExternalId: "Exactly-brazil" }))
         .mockResolvedValueOnce(
-          mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "999" }, WALLET_ARG: {} } }),
+          mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "499" }, WALLET_ARG: {} } }),
         );
 
       await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, "BRL")).resolves.toMatchObject({
@@ -2996,9 +3017,11 @@ describe("manteca utils", () => {
         legalEntity: "CRYPTO_GLOBAL",
       });
       expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://manteca.test/crypto/v2/user-balances/Exactly-brazil");
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund balance low"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay reserve low"), {
         level: "warning",
-        contexts: { refund: { balance: "999", userOpHash, withdraw: refund.id } },
+        fingerprint: ["pay-reserve-low", "CRYPTO_GLOBAL", "warning"],
+        tags: { entity: "CRYPTO_GLOBAL" },
+        contexts: { reserve: { balance: "499", userOpHash, withdraw: refund.id } },
       });
     });
 
