@@ -17,6 +17,7 @@
   "Refund processed": "Reembolso processado",
   "Refund received": "Reembolso recebido",
   "Transaction at {{merchantName}} for {{amount}} rejected: {{reason}}": "Transação em {{merchantName}} de {{amount}} recusada: {{reason}}",
+  "We're checking your withdrawal. Contact support if it doesn't arrive.": "Estamos verificando seu saque. Fale com o suporte se ele não chegar.",
   "We received your {{amount}} {{asset}} transfer.": "Recebemos sua transferência de {{amount}} {{asset}}.",
   "Withdraw canceled": "Saque cancelado",
   "Withdraw completed": "Saque concluído",
