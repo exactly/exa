@@ -203,7 +203,7 @@ jobs:
     needs: [fingerprint]
     after: [ios_get]
     if: ${{ !after.ios_get.outputs.build_id }}
-    image: sdk-55
+    image: auto
     env: { APPLE_TEAM_ID: 665NDX7LBZ, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: ios, profile: e2e:local }
 
