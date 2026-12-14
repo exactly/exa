@@ -30,3 +30,7 @@ export default class ServiceError extends Error {
     this.name = `${service}${type && type !== "Error" ? type.replaceAll(/\s/g, "").replace(/Error$/, "") : status}`;
   }
 }
+
+export function fingerprint(error: unknown) {
+  return error instanceof ServiceError && error.status < 500 ? ["{{ default }}", error.name, error.message] : undefined;
+}

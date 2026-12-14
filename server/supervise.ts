@@ -3,7 +3,7 @@ import { captureException, close as closeSentry } from "@sentry/node";
 import process, { env, exit } from "node:process";
 import { array, optional, parse, picklist, pipe, string, transform } from "valibot";
 
-import ServiceError from "./utils/ServiceError";
+import { fingerprint } from "./utils/ServiceError";
 
 import type { Hono } from "hono";
 import type { UnofficialStatusCode } from "hono/utils/http-status";
@@ -26,10 +26,7 @@ export default function supervise<App extends Hono | undefined = undefined>(
         captureException(error, {
           level: "error",
           tags: { unhandled: true },
-          fingerprint:
-            error instanceof ServiceError && error.status < 500
-              ? ["{{ default }}", error.name, error.message]
-              : undefined,
+          fingerprint: fingerprint(error),
         });
         return c.json({ code: "unexpected error", legacy: "unexpected error" }, 555 as UnofficialStatusCode);
       });
