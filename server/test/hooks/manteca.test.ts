@@ -35,6 +35,7 @@ import createMantecaHook from "../../hooks/manteca";
 import t, { f } from "../../i18n";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
+import { heldKey, hold } from "../../utils/ramps/held";
 import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
@@ -3568,12 +3569,40 @@ describe("manteca hook", () => {
             }),
             idempotencyKey: v5(key, v5.URL),
           });
+          await expect(redis.hgetall(heldKey(account))).resolves.toStrictEqual({
+            [`${kind}-${context.id}`]: JSON.stringify({
+              amount: kind === "order" ? "100000" : "1000",
+              asset: "ARS",
+              userNumberId: "456",
+            }),
+          });
+          await redis.del(heldKey(account));
           expect(vi.mocked(captureException).mock.calls).toStrictEqual(
             kind === "order"
               ? [[new Error("order cancelled"), { level: "error", contexts: { details: { account } } }]]
               : [],
           );
         });
+      });
+
+      it.each([
+        ["0", "1000"],
+        ["100", "0"],
+        ["100", "abc"],
+      ])("holds a cancelled order of %s at %s without a cap", async (assetAmount, effectivePrice) => {
+        vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue(new Error("blocked uif"));
+        vi.mocked(captureEvent).mockReturnValueOnce("");
+        const payload = { ...order, data: { ...order.data, assetAmount, effectivePrice } };
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        });
+
+        expect(response.status).toBe(200);
+        await expect(redis.hgetall(heldKey(account))).resolves.toStrictEqual({
+          "order-order123": JSON.stringify({ asset: "ARS", userNumberId: "456" }),
+        });
+        await redis.del(heldKey(account));
       });
 
       it.each(cases)("fails the delivery of a held %s when the warning fails", async (kind, payload, context, key) => {
@@ -3586,6 +3615,8 @@ describe("manteca hook", () => {
         });
 
         expect(response.status).toBe(500);
+        await expect(redis.hgetall(heldKey(account))).resolves.toHaveProperty(`${kind}-${context.id}`);
+        await redis.del(heldKey(account));
         expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
           userId: account,
           headings: t("Deposit on hold"),
@@ -5297,6 +5328,21 @@ describe("manteca hook", () => {
       expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
       expect(captureException).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("ramp"));
+    });
+
+    it("converts a held balance when the crypto platform becomes active", async () => {
+      await hold(redis, account, { amount: "1000", asset: "ARS", id: "deposit-activation", userNumberId: "456" });
+      vi.spyOn(segment, "track").mockReturnValue();
+      const convert = vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValueOnce();
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      await vi.waitFor(async () => expect(await redis.hgetall(heldKey(account))).toStrictEqual({}));
+      expect(convert).toHaveBeenCalledExactlyOnceWith("456", "ARS", { skipEmpty: true, upTo: "1000" });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(notification);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("tracks and notifies an active brazilian even while identity validation is in progress", async () => {
