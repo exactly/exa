@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "lib": ["ES2021.String", "ES2022.Array"],
+    "types": ["node"],
     "target": "ESNext",
     "module": "ESNext",
     "moduleDetection": "force",

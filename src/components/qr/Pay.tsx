@@ -1011,7 +1011,11 @@ export default function Pay() {
                   {...(Platform.OS === "android" && !!amount && { paddingHorizontal: "s2", width: "auto" })}
                 />
                 {Platform.OS === "ios" && !sending && (
-                  <InputAccessoryView nativeID={accessoryId}>
+                  // eslint-disable-next-line @typescript-eslint/no-deprecated -- react native names no replacement yet
+                  <InputAccessoryView
+                    nativeID={accessoryId}
+                    style={{ pointerEvents: "box-none" }} // HACK react/react-native#59354
+                  >
                     <XStack
                       justifyContent="flex-end"
                       paddingHorizontal="s4"

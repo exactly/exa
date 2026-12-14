@@ -7,8 +7,8 @@ const path = require("node:path");
 const fork = path.join(__dirname, "patches/expo-router/");
 const router = path.join(path.dirname(require.resolve("expo-router/package.json")), "build/");
 const { version: routerVersion } = require("expo-router/package.json");
-if (routerVersion !== "55.0.8")
-  throw new Error(`patches/expo-router is a copy of expo-router 55.0.8, not ${routerVersion}`);
+if (routerVersion !== "59.0.5")
+  throw new Error(`patches/expo-router is a copy of expo-router 59.0.5, not ${routerVersion}`);
 const rawTransformer = getExpoTransformer() ?? getReactNativeTransformer();
 const themeable = /\b(fill|stroke)="#([0-9a-f]{6})"/g;
 
@@ -62,6 +62,13 @@ module.exports = function config() {
           return existsSync(filePath) ? { type: "sourceFile", filePath } : resolution;
         }
         if (platform !== "web" && moduleName === "node:worker_threads") return { type: "empty" };
+        if (moduleName === "nitro-core") {
+          return context.resolveRequest(
+            { ...context, isESMImport: false, unstable_conditionNames: [], unstable_conditionsByPlatform: {} },
+            moduleName,
+            platform,
+          );
+        }
         if (platform !== "web" && /^(?:viem|ox)\//.test(moduleName)) {
           return context.resolveRequest(
             { ...context, mainFields: ["react-native", "browser", "module", "main"] },
