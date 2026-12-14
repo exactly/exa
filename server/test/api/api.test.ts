@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import "../mocks/sentry";
 
-import { captureException } from "@sentry/node";
+import { captureException, setExtra } from "@sentry/node";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { uniqueSymbol } from "hono-openapi";
@@ -11,16 +12,30 @@ import { env } from "node:process";
 import { object, parse, string } from "valibot";
 import { padHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { base } from "viem/chains";
 import { createSiweMessage } from "viem/siwe";
-import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import chain from "@exactly/common/generated/chain";
 
 import database, { organizations, sources, users } from "../../database";
+import androidFingerprints from "../../utils/android/fingerprints";
 import authSecret from "../../utils/authSecret";
 
 import type { ErrorCode, ExaAPI } from "../../api";
-import type { Env, Schema } from "hono";
+import type { ServeStaticOptions } from "@hono/node-server/serve-static";
+import type { Context, Env, Next, Schema } from "hono";
 import type { hc, InferResponseType } from "hono/client";
 import type { SuccessStatusCode } from "hono/utils/http-status";
 
@@ -28,6 +43,29 @@ vi.mock("../../utils/wallet", () => ({ default: vi.fn() }));
 vi.mock("node:dns/promises", () => ({
   resolve4: vi.fn().mockResolvedValue(["1.1.1.1"]),
   resolve6: vi.fn().mockResolvedValue([]),
+}));
+
+const { files, modified } = vi.hoisted(() => ({
+  files: new Set([
+    "/",
+    "/+not-found.html",
+    "/_expo/static/js/web/entry-0.js",
+    "/about.html",
+    "/assets/icon.0.png",
+    "/docs/",
+    "/v1.0/page.html",
+  ]),
+  modified: new Date(0).toUTCString(),
+}));
+
+vi.mock("@hono/node-server/serve-static", () => ({
+  serveStatic:
+    ({ rewriteRequestPath }: ServeStaticOptions) =>
+    (c: Context<Env>, next: Next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
+      const path = rewriteRequestPath?.(c.req.path, c) ?? c.req.path;
+      return files.has(path) ? c.body(path, 200, { "Last-Modified": modified }) : next();
+    },
 }));
 
 afterAll(() => {
@@ -373,6 +411,233 @@ describe("api", () => {
     expectTypeOf<"bad onboarding">().toExtend<ErrorCode>();
   });
 });
+
+describe("web", () => {
+  beforeEach(() => {
+    vi.mocked(setExtra).mockClear();
+  });
+
+  it("serves routes before the web", async () => {
+    const app = await site(
+      new Hono().get("/api", (c) => c.json({ api: true })).post("/hooks/panda", (c) => c.json({ hook: "panda" })),
+    );
+
+    const responses = await Promise.all([app.request("/api"), app.request("/hooks/panda", { method: "POST" })]);
+
+    expect(
+      await Promise.all(
+        responses.map(async (response) => [
+          response.status,
+          Object.fromEntries(response.headers),
+          await response.json(),
+        ]),
+      ),
+    ).toStrictEqual([
+      [200, { "content-type": "application/json" }, { api: true }],
+      [200, { "content-type": "application/json" }, { hook: "panda" }],
+    ]);
+    expect(setExtra).not.toHaveBeenCalled();
+  });
+
+  it("serves well-known documents", async () => {
+    const [{ default: appOrigin, origins, related }, { default: domain }] = await Promise.all([
+      import("../../utils/appOrigin"),
+      import("@exactly/common/domain"),
+    ]);
+    const app = await site();
+
+    const responses = await Promise.all(
+      [
+        "/.well-known/webauthn",
+        "/.well-known/apple-app-site-association",
+        "/.well-known/assetlinks.json",
+        "/.well-known/farcaster.json",
+      ].map(async (path) => {
+        const response = await app.request(path);
+        return [response.status, await response.json()];
+      }),
+    );
+
+    expect(responses).toStrictEqual([
+      [200, { origins: [...origins.slice(1), ...related, appOrigin] }],
+      [200, { webcredentials: { apps: ["665NDX7LBZ.app.exactly"] } }],
+      [
+        200,
+        [
+          {
+            relation: ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+            target: {
+              namespace: "android_app",
+              package_name: "app.exactly",
+              sha256_cert_fingerprints: androidFingerprints,
+            },
+          },
+        ],
+      ],
+      [
+        200,
+        {
+          miniapp: {
+            version: "1",
+            homeUrl: appOrigin,
+            canonicalDomain: domain,
+            name: "Exa App",
+            ogTitle: "Exa App",
+            tagline: "What finance should be today",
+            subtitle: "What finance should be today",
+            description: "A Card. A Wallet. A DeFi Protocol. All of it together.",
+            ogDescription: "A Card. A Wallet. A DeFi Protocol. All of it together.",
+            buttonTitle: "Get your card",
+            iconUrl: `${appOrigin}/assets/src/assets/icon.ee8db558f86485a670692d730dc29e85.png`,
+            imageUrl: "https://assets.exactly.app/miniapp-image.webp",
+            ogImageUrl: "https://assets.exactly.app/og-image.webp",
+            heroImageUrl: "https://assets.exactly.app/og-image.webp",
+            splashImageUrl: "https://assets.exactly.app/miniapp-splash.webp",
+            splashBackgroundColor: "#FBFDFC",
+            requiredChains: [`eip155:${chain.id}`],
+            primaryCategory: "finance",
+            tags: ["defi", "card", "yield", "credit", "earn"],
+            noindex: chain.id !== base.id,
+          },
+          accountAssociation: {
+            header: isoBase64URL.fromUTF8String(
+              `{"fid":1331679,"type":"custody","key":"0x5041Ec4691686c5756249deC0A08A3F00605B1b5"}`,
+            ),
+            payload: isoBase64URL.fromUTF8String(`{"domain":"${domain}"}`),
+            signature:
+              "MHhiMzMwY2QyN2Y4NDFkNjQ4NzZmNmI2OTMyYzY0YWExMjljNGQ5MWM4OTkyNjM0NzY4MzhhMzE5YmRhMzcxMmZjMjE2NzdiZjdlZTJkZDE5MDc5MmUzNzYwZjc1Yzg3NmVkMmQ5YmRhZTdhZjg5MzVmMTgyNDdlYzBkNzg3MzI4OTFj",
+          },
+          baseBuilder: { allowedAddresses: ["0xCc6565b0222f59102291B94b0D4F8292038811C5"] },
+        },
+      ],
+    ]);
+    expect(domain).toBe("sandbox.exactly.app");
+    expect(setExtra).not.toHaveBeenCalled();
+  });
+
+  it("serves static pages", async () => {
+    const app = await site();
+
+    const responses = await Promise.all(
+      ["/", "/about", "/docs", "/docs/", "/v1.0/page", "/assets/icon.0.png"].map(async (path) => {
+        const response = await app.request(path);
+        return [response.status, await response.text()];
+      }),
+    );
+
+    expect(responses).toStrictEqual([
+      [200, "/"],
+      [200, "/about.html"],
+      [200, "/docs/"],
+      [200, "/docs/"],
+      [200, "/v1.0/page.html"],
+      [200, "/assets/icon.0.png"],
+    ]);
+    expect(setExtra).toHaveBeenCalledTimes(6);
+    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
+  });
+
+  it("redirects trailing slashes and renders the not found page", async () => {
+    const app = await site();
+
+    const [redirect, post, page, missing, script, image] = await Promise.all([
+      app.request("/about/"),
+      app.request("/about/", { method: "POST" }),
+      app.request("/about", { method: "POST" }),
+      app.request("/missing"),
+      app.request("/_expo/static/js/web/missing.js"),
+      app.request("/assets/missing.png"),
+    ]);
+
+    expect([redirect.status, redirect.headers.get("location")]).toStrictEqual([301, "http://localhost/about"]);
+    expect([post.status, await post.text()]).toStrictEqual([404, "/+not-found.html"]);
+    expect([page.status, await page.text()]).toStrictEqual([404, "/+not-found.html"]);
+    expect([missing.status, await missing.text()]).toStrictEqual([404, "/+not-found.html"]);
+    expect(missing.headers.get("cache-control")).toBe("no-cache");
+    expect(missing.headers.get("content-security-policy-report-only")).toMatch(/^default-src 'self'; /);
+    expect([script.status, script.headers.get("cache-control")]).toStrictEqual([404, "no-cache"]);
+    expect([image.status, image.headers.get("cache-control")]).toStrictEqual([404, "no-cache"]);
+  });
+
+  it("caches hashed assets and revalidates the rest", async () => {
+    const app = await site();
+
+    const responses = await Promise.all([
+      app.request("/_expo/static/js/web/entry-0.js"),
+      app.request("/assets/icon.0.png"),
+      app.request("/"),
+      app.request("/", { headers: { "If-Modified-Since": modified } }),
+      app.request("/", { headers: { "If-Modified-Since": new Date(1000).toUTCString() } }),
+      app.request("/", { headers: { "If-Modified-Since": modified, "If-None-Match": '"other"' } }),
+    ]);
+
+    expect(responses.map(({ status, headers }) => [status, headers.get("cache-control")])).toStrictEqual([
+      [200, "public, max-age=31536000, immutable"],
+      [200, "public, max-age=31536000, immutable"],
+      [200, "no-cache"],
+      [304, "no-cache"],
+      [200, "no-cache"],
+      [200, "no-cache"],
+    ]);
+  });
+
+  it.each([
+    { domain: "web.exactly.app", environment: "production" },
+    { domain: "sandbox.exactly.app", environment: "sandbox" },
+    { domain: "localhost", environment: "localhost" },
+  ])("reports csp violations on $domain to $environment", async ({ domain: host, environment }) => {
+    const response = await home(host);
+
+    expect(response.headers.get("reporting-endpoints")).toBe(
+      `sentry="https://o1351734.ingest.us.sentry.io/api/4506186349674496/security/?sentry_key=ac8875331e4cecd67dd0a7519a36dfeb&sentry_environment=${environment}"`,
+    );
+  });
+
+  it.each([
+    { domain: "localhost", local: true },
+    { domain: "exa.localhost", local: true },
+    { domain: "notlocalhost", local: false }, // cspell:ignore notlocalhost
+    { domain: "web.exactly.app", local: false },
+  ])("allows local services on $domain: $local", async ({ domain: host, local }) => {
+    const deployed = await connectSources("web.exactly.app");
+    const allowed = await connectSources(host);
+
+    expect(deployed).toContain("https://*.g.alchemy.com");
+    expect(
+      deployed.filter((source) => source !== "'self'" && !/^(?:https|wss):\/\/(?:\*\.)?[\w-]+\.[\w.-]+$/.test(source)),
+    ).toStrictEqual([]);
+    expect(allowed.filter((source) => deployed.includes(source))).toStrictEqual(deployed);
+    expect(allowed.filter((source) => !deployed.includes(source))).toStrictEqual(
+      local ? ["http://localhost:3000", "http://localhost:8969", "http://127.0.0.1:8545", "http://127.0.0.1:9944"] : [],
+    );
+  });
+});
+
+async function home(host: string) {
+  vi.resetModules();
+  vi.doMock("@exactly/common/domain", () => ({ default: host }));
+  const app = await site();
+  const response = await app.request("/");
+  expect(response.status).toBe(200);
+  return response;
+}
+
+async function site(routes = new Hono()) {
+  const { web } = await import("../../api");
+  return web(routes);
+}
+
+async function connectSources(host: string) {
+  const response = await home(host);
+  return (
+    response.headers
+      .get("content-security-policy-report-only")
+      ?.split(";")
+      .map((directive) => directive.trim().split(" "))
+      .find(([name]) => name === "connect-src")
+      ?.slice(1) ?? []
+  );
+}
 
 type WideCodes<S> =
   S extends Record<infer Path, Schema>
