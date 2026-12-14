@@ -56,6 +56,7 @@ import en from "../i18n/en.json";
 import esAR from "../i18n/es-AR.json";
 import es from "../i18n/es.json";
 import pt from "../i18n/pt.json";
+import clock from "../utils/clock";
 import e2e from "../utils/e2e";
 import { newMessage, present, type Session } from "../utils/intercom";
 import queryClient, { hydrated, isServer } from "../utils/queryClient";
@@ -161,6 +162,7 @@ init({
   enableNativeFramesTracking: !isRunningInExpoGo(),
   enableUserInteractionTracing: true,
   integrations: [
+    clock,
     routingInstrumentation,
     userFeedback,
     extraErrorDataIntegration(),

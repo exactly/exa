@@ -18,6 +18,7 @@ import deriveAddress from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import { Credential } from "@exactly/common/validation";
 
+import { sample, stamp } from "./clock";
 import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
@@ -145,6 +146,7 @@ const api = hc<ExaAPI>(base, {
             attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
           }),
         );
+    const start = stamp();
     const response = await (
       root
         ? withActiveSpan(root, () => [fetch(input, { ...init, headers })] as const)[0]
@@ -158,6 +160,7 @@ const api = hc<ExaAPI>(base, {
       if (classifyError(cause).network !== undefined) await ping();
       throw new NetworkError(method, url, cause, root);
     });
+    sample(start, response.headers.get("Server-Time"));
     if (root) {
       setHttpStatus(root, response.status);
       root.end();

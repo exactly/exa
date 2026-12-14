@@ -27,6 +27,7 @@
     "test:deps": "pnpm audit",
     "test:build": "EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --no-minify && test -s dist/index.html",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}",
+    "test:vi": "vitest run --dir test",
     "test:markdown": "markdownlint-cli2 --config package.json --configPointer /markdownlint-cli2",
     "test:changeset": "changeset status --since origin/main"
   },
@@ -552,6 +553,7 @@
           "test:deps",
           "test:build",
           "test:ts",
+          "test:vi",
           "test:markdown",
           "test:changeset",
           "test:eslint"
