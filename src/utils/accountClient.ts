@@ -61,6 +61,7 @@ import {
   erc20Abi,
   getAddress,
   hashMessage,
+  hexToBigInt,
   hexToBytes,
   hexToNumber,
   isHex,
@@ -103,6 +104,7 @@ import domain from "@exactly/common/domain";
 import chain, { alchemyChains, upgradeableModularAccountAbi } from "@exactly/common/generated/chain";
 import { sum } from "@exactly/lib";
 
+import { findFlow, flowStep, type Flow } from "./flow";
 import {
   balancesOptions,
   bridgePolicyId,
@@ -438,6 +440,20 @@ export default async function createAccountClient({ credentialId, factory, x, y,
     initCodes.set(rpc.chain.id, promise);
     return promise;
   }
+  async function sendInFlow(flow: Flow, operation: Parameters<typeof client.buildUserOperation>[0]["uo"]) {
+    const uoStruct = await flowStep(
+      flow,
+      "wallet.prepare",
+      () => client.buildUserOperation({ uo: operation, overrides: { nonceKey: hexToBigInt(flow.key) } }),
+      { "chain.id": chain.id },
+    );
+    const signed = await flowStep(flow, "wallet.sign", () => client.signUserOperation({ uoStruct }));
+    return {
+      hash: await flowStep(flow, "wallet.submit", () =>
+        client.sendRawUserOperation(signed, account.getEntryPoint().address),
+      ),
+    };
+  }
   return createBundlerClient({
     chain,
     // @ts-expect-error bad alchemy types
@@ -452,6 +468,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               calls: readonly Call[];
               capabilities?: ExtractCapabilities<"sendCalls", "Request"> & {
                 dataSuffix?: { value?: unknown };
+                flow?: unknown;
                 retry?: () => void;
                 spend?: Spend;
               };
@@ -559,9 +576,11 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               });
               if (sent) return sent;
             }
-            const { hash } = await client.sendUserOperation({
-              uo: suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo,
-            });
+            const operation = suffix ? concatHex([await account.encodeBatchExecute(uo), suffix]) : uo;
+            const flow = findFlow(capabilities?.flow);
+            const { hash } = flow
+              ? await sendInFlow(flow, operation)
+              : await client.sendUserOperation({ uo: operation });
             return { id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]) };
           }
           case "wallet_prepareCalls": {

@@ -18,11 +18,13 @@ import {
 } from "@sentry/core";
 import { startInactiveSpan } from "@sentry/react-native";
 
-import { rootSpanId, sampleRand } from "@exactly/common/flowTrace";
+import { flowKey, rootSpanId, sampleRand } from "@exactly/common/flowTrace";
+
+import type { Hex } from "viem";
 
 const open: Flow[] = [];
 
-export type Flow = { name: string; root: Span; traceId: string };
+export type Flow = { key: Hex; name: string; root: Span; traceId: string };
 export type FlowOutcome = "cancelled" | "done" | "failed";
 
 export function startFlow(name: string, attributes?: SpanAttributes): Flow {
@@ -43,7 +45,7 @@ export function startFlow(name: string, attributes?: SpanAttributes): Flow {
     },
   });
   setCapturedScopesOnSpan(root, scope, getIsolationScope());
-  const flow = { name, root, traceId };
+  const flow = { key: flowKey(traceId), name, root, traceId };
   open.push(flow);
   while (open.length > 8) abandon(open[0]);
   return flow;
@@ -67,6 +69,10 @@ export function endFlow(flow: Flow | undefined, outcome: FlowOutcome, attributes
   flow.root.setAttributes({ "flow.status": outcome, ...attributes });
   flow.root.setStatus(status(outcome));
   flow.root.end(endTime);
+}
+
+export function findFlow(traceId: unknown) {
+  return open.find((flow) => flow.traceId === traceId);
 }
 
 export function openRoot(flow: Flow | undefined) {

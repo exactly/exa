@@ -8,9 +8,10 @@ import {
   type ClientOptions,
   type Event,
 } from "@sentry/core";
+import { hexToBigInt } from "viem";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { rootSpanId, sampleRand } from "@exactly/common/flowTrace";
+import { decodeFlowKey, rootSpanId, sampleRand } from "@exactly/common/flowTrace";
 
 import { endFlow, flowStep, startFlow } from "../../src/utils/flow";
 
@@ -58,6 +59,7 @@ describe("flow", () => {
     endFlow(flow, "done");
     await vi.waitFor(() => expect(sent).toHaveLength(1));
 
+    expect(decodeFlowKey(hexToBigInt(flow.key) << 64n)).toBe(flow.traceId);
     expect(getDynamicSamplingContextFromSpan(flow.root)).toMatchObject({
       trace_id: flow.traceId,
       sample_rand: String(sampleRand(flow.traceId)),
