@@ -21,13 +21,14 @@ import { privateKeyToAccount } from "viem/accounts";
 import { parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import AUTH_EXPIRY from "@exactly/common/AUTH_EXPIRY";
 import deriveAddress, * as derive from "@exactly/common/deriveAddress";
 import domain from "@exactly/common/domain";
 import chain, { exaAccountFactoryAddress, factories } from "@exactly/common/generated/chain";
 import tenants from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
-import authentication, { Authentication } from "../../api/auth/authentication";
+import authentication, { Authentication, LegacyAuthentication } from "../../api/auth/authentication";
 import registration from "../../api/auth/registration";
 import database, { credentials } from "../../database";
 import androidOrigins from "../../utils/android/origins";
@@ -438,8 +439,8 @@ describe("authentication", () => {
     expect(payload.user_id).toBe(zeroAddress);
     expect(payload.sub).toBe(zeroAddress);
     expect(payload).not.toHaveProperty("exa_profile");
-    expect(payload.exp).toBeGreaterThan(nowInSeconds + 86_000);
-    expect(payload.exp).toBeLessThan(nowInSeconds + 86_500);
+    expect(payload.exp).toBeGreaterThan(nowInSeconds + AUTH_EXPIRY / 1000 - 400);
+    expect(payload.exp).toBeLessThan(nowInSeconds + AUTH_EXPIRY / 1000 + 100);
     const sessionKey = sardineCustomer.mock.calls[0]?.[0].sessionKey;
     expect(sardineCustomer).toHaveBeenCalledExactlyOnceWith({
       flow: { name: "login", type: "login" },
@@ -454,6 +455,39 @@ describe("authentication", () => {
     await vi.waitFor(() => expect(redis.get(session("dGVzdC1jcmVkLWlk"))).resolves.toBe(sessionKey));
     expect(identify).toHaveBeenCalledExactlyOnceWith(zeroAddress, zeroAddress);
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
+  });
+
+  it("keeps the session for three days", async () => {
+    const before = Date.now();
+    const response = await appClient.index.$post(
+      {
+        json: {
+          method: "webauthn",
+          id: "dGVzdC1jcmVkLWlk",
+          rawId: "dGVzdC1jcmVkLWlk",
+          response: { clientDataJSON: "dGVzdA", authenticatorData: "dGVzdA", signature: "dGVzdA" },
+          clientExtensionResults: {},
+          type: "public-key",
+        },
+      },
+      { headers: { cookie: "session_id=test-session", origin: consumer } },
+    );
+    const after = Date.now();
+
+    expect(response.status).toBe(200);
+    const { auth, expires } = parse(LegacyAuthentication, await response.json());
+    expect(auth).toBeGreaterThanOrEqual(before + 3 * 86_400_000);
+    expect(auth).toBeLessThanOrEqual(after + 3 * 86_400_000);
+    expect(
+      Date.parse(
+        /expires=([^;]+)/i.exec(
+          response.headers.getSetCookie().find((value) => value.startsWith("credential_id=")) ?? "",
+        )?.[1] ?? "",
+      ),
+    ).toBe(Math.floor(auth / 1000) * 1000);
+    expect(expires).toBe(auth);
+    await vi.waitFor(() => expect(redis.ttl(session("dGVzdC1jcmVkLWlk"))).resolves.toBeGreaterThan(3 * 86_400 - 60));
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it.each([
