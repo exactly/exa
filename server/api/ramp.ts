@@ -207,10 +207,17 @@ export default function route({
         const [mantecaProvider, bridgeProvider] = await Promise.all([
           accountType === "business"
             ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
-            : manteca.getProvider(account, countryCode).catch((error: unknown) => {
-                captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
-                return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
-              }),
+            : manteca
+                .getProvider(account, countryCode, (userNumberId) => {
+                  redis
+                    .get(`deposit:${account}`)
+                    .then((pending) => manteca.convertFiat(userNumberId, pending))
+                    .catch((error: unknown) => captureException(error, { level: "error" }));
+                })
+                .catch((error: unknown) => {
+                  captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
+                  return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+                }),
           bridge
             .getProvider(
               {
@@ -231,12 +238,6 @@ export default function route({
               };
             }),
         ]);
-        if (mantecaProvider.status === "ACTIVE") {
-          manteca
-            .getUser(account)
-            .then(async (user) => user && manteca.convertFiat(user.numberId, await redis.get(`deposit:${account}`)))
-            .catch((error: unknown) => captureException(error, { level: "error" }));
-        }
 
         return c.json(
           {
