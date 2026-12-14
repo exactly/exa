@@ -334,5 +334,7 @@
   "Add your ID or passport to pay with QR": "Agregá tu documento o pasaporte para pagar con QR",
   "This CUIT or CUIL isn’t valid. Check the number and try again.": "Este CUIT o CUIL no es válido. Revisá el número e intentalo de nuevo.",
   "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contactá a soporte para que revisemos qué pasó.",
-  "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contactá a soporte para que revisemos qué pasó."
+  "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contactá a soporte para que revisemos qué pasó.",
+  "Pay with QR in": "Pagá con QR en",
+  "Pay with QR in {{countries}}": "Pagá con QR en {{countries}}"
 }
