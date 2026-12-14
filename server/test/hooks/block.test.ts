@@ -24,6 +24,7 @@ import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis, type RedisKey } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
 import { parse, ValiError, type InferOutput } from "valibot";
@@ -84,6 +85,7 @@ import {
 } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
+import { flowKey } from "@exactly/common/flowTrace";
 import chain, {
   auditorAbi,
   exaAccountFactoryAbi,
@@ -457,6 +459,162 @@ describe("validation", () => {
 describe("proposal", () => {
   let proposals: Log<bigint, number, false, (typeof proposalManagerAbi)[29], true>[];
 
+  describe("in a flow", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("schedules proposals in the flow trace of their user operation", async () => {
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+      const { flows, plain, receipt } = await flowProposals("flow-trace", traceId);
+      const receiptRead = vi.spyOn(publicClient, "getTransactionReceipt");
+      const executions = waitForSuccessfulProposalExecutions([...flows, plain].map(({ args }) => args.nonce));
+      const record = recordSpans();
+
+      const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+        const response = await appClient.index.$post(
+          withLogs(
+            [...flows, plain].map(({ topics, data, address }) => ({
+              topics,
+              data,
+              account: { address },
+              transaction: { hash: receipt.transactionHash },
+            })),
+          ),
+        );
+        return [span, response.status] as const;
+      });
+      await executions;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 3, 26_666);
+      const spans = record();
+
+      expect(status).toBe(200);
+      expect(receiptRead).toHaveBeenCalledExactlyOnceWith({ hash: receipt.transactionHash });
+      expect(core.spanToJSON(request).data).not.toHaveProperty("exa.flow.lookup");
+      expect(core.spanToJSON(request).links).toStrictEqual([
+        { trace_id: traceId, span_id: traceId.slice(16), sampled: true, attributes: { "sentry.link.type": "flow" } },
+      ]);
+      const scheduled = spans.filter(({ description }) => description === "schedule proposal");
+      for (const flow of flows) {
+        expect(scheduled.find(({ data }) => data.nonce === Number(flow.args.nonce))).toMatchObject({
+          trace_id: traceId,
+          parent_span_id: traceId.slice(16),
+          links: [
+            {
+              trace_id: request.spanContext().traceId,
+              span_id: request.spanContext().spanId,
+              attributes: { "sentry.link.type": "request" },
+            },
+          ],
+        });
+      }
+      expect(scheduled.find(({ data }) => data.nonce === Number(plain.args.nonce))).toMatchObject({
+        trace_id: request.spanContext().traceId,
+        links: undefined,
+      });
+      const executed = spans.filter(({ op }) => op === "exa.execute").map(({ trace_id }) => trace_id);
+      expect(executed).toContain(traceId);
+      expect(executed).toContain(request.spanContext().traceId);
+    });
+
+    it("schedules proposals outside the flow when their receipt read fails", async () => {
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const traceId = "5c03a04688c45eb7b4df030e1f1f5847";
+      const { flows, plain, receipt } = await flowProposals("flow-receipt", traceId);
+      const error = new Error("receipt unavailable");
+      const getTransactionReceipt = publicClient.getTransactionReceipt.bind(publicClient);
+      const receiptRead = vi
+        .spyOn(publicClient, "getTransactionReceipt")
+        .mockImplementation((parameters) =>
+          parameters.hash === receipt.transactionHash ? Promise.reject(error) : getTransactionReceipt(parameters),
+        );
+      const executions = waitForSuccessfulProposalExecutions([...flows, plain].map(({ args }) => args.nonce));
+      const record = recordSpans();
+
+      const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+        const response = await appClient.index.$post(
+          withLogs(
+            [...flows, plain].map(({ topics, data, address }) => ({
+              topics,
+              data,
+              account: { address },
+              transaction: { hash: receipt.transactionHash },
+            })),
+          ),
+        );
+        return [span, response.status] as const;
+      });
+      await executions;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 3, 26_666);
+      const spans = record();
+
+      expect(status).toBe(200);
+      expect(receiptRead).toHaveBeenCalledExactlyOnceWith({ hash: receipt.transactionHash });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+      expect(core.spanToJSON(request).data).not.toHaveProperty("exa.flow.lookup");
+      expect(core.spanToJSON(request).links).toBeUndefined();
+      const scheduled = spans.filter(({ description }) => description === "schedule proposal");
+      expect(scheduled.map(({ data, trace_id, links }) => ({ nonce: data.nonce, trace_id, links }))).toStrictEqual(
+        [...flows, plain].map(({ args }) => ({
+          nonce: Number(args.nonce),
+          trace_id: request.spanContext().traceId,
+          links: undefined,
+        })),
+      );
+      expect(spans.filter(({ trace_id }) => trace_id === traceId)).toStrictEqual([]);
+      expect(new Set(spans.filter(({ op }) => op === "exa.execute").map(({ trace_id }) => trace_id))).toStrictEqual(
+        new Set([request.spanContext().traceId]),
+      );
+    });
+
+    it("schedules proposals that can execute now without waiting for their flow", async () => {
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const traceId = "6d14b15799d56fc8c5e0141f2f2f6958";
+      const { flows, plain, receipt } = await flowProposals("flow-due", traceId);
+      vi.setSystemTime(new Date(Number(plain.args.unlock + 10n) * 1000));
+      const getTransactionReceipt = publicClient.getTransactionReceipt.bind(publicClient);
+      const receiptRead = vi
+        .spyOn(publicClient, "getTransactionReceipt")
+        .mockImplementation((parameters) =>
+          parameters.hash === receipt.transactionHash
+            ? setTimeout(100).then(() => getTransactionReceipt(parameters))
+            : getTransactionReceipt(parameters),
+        );
+      const executions = waitForSuccessfulProposalExecutions([...flows, plain].map(({ args }) => args.nonce));
+      const record = recordSpans();
+
+      const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+        const response = await appClient.index.$post(
+          withLogs(
+            [...flows, plain].map(({ topics, data, address }) => ({
+              topics,
+              data,
+              account: { address },
+              transaction: { hash: receipt.transactionHash },
+            })),
+          ),
+        );
+        return [span, response.status] as const;
+      });
+      await executions;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 3, 26_666);
+      const spans = record();
+
+      expect(status).toBe(200);
+      expect(receiptRead).toHaveBeenCalledWith({ hash: receipt.transactionHash });
+      expect(core.spanToJSON(request).data["exa.flow.lookup"]).toBe("timeout");
+      expect(core.spanToJSON(request).links).toBeUndefined();
+      const scheduled = spans.filter(({ description }) => description === "schedule proposal");
+      expect(scheduled.map(({ data, trace_id, links }) => ({ nonce: data.nonce, trace_id, links }))).toStrictEqual(
+        [...flows, plain].map(({ args }) => ({
+          nonce: Number(args.nonce),
+          trace_id: request.spanContext().traceId,
+          links: undefined,
+        })),
+      );
+      expect(spans.filter(({ trace_id }) => trace_id === traceId)).toStrictEqual([]);
+    });
+  });
+
   describe("with valid proposals", () => {
     beforeEach(async () => {
       const hashes = await Promise.all(
@@ -570,6 +728,104 @@ describe("proposal", () => {
       await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
       const block: unknown = expect.stringMatching(/^\d+$/);
       expect(published.mock.calls).toStrictEqual(Array.from({ length: 4 }, () => ["proposal", block]));
+    });
+
+    it("schedules proposals of a transaction without user operations in the hook trace", async () => {
+      vi.setSystemTime(new Date(Number((proposals[0]?.args.unlock ?? 0n) + 10n) * 1000 - 500));
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const receiptRead = vi.spyOn(publicClient, "getTransactionReceipt");
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const record = recordSpans();
+
+      const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+        const response = await appClient.index.$post(
+          withLogs(
+            proposals.map(({ topics, data, address, transactionHash }) => ({
+              topics,
+              data,
+              account: { address },
+              transaction: { hash: transactionHash },
+            })),
+          ),
+        );
+        return [span, response.status] as const;
+      });
+      await executions;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 2, 26_666);
+      const spans = record();
+
+      expect(status).toBe(200);
+      const hashes = new Set(proposals.map(({ transactionHash }) => transactionHash));
+      expect(
+        receiptRead.mock.calls
+          .map(([{ hash }]) => hash)
+          .filter((hash) => hashes.has(hash))
+          .toSorted(),
+      ).toStrictEqual([...hashes].toSorted());
+      expect(core.spanToJSON(request).data).not.toHaveProperty("exa.flow.lookup");
+      expect(core.spanToJSON(request).links).toBeUndefined();
+      expect(captureException).not.toHaveBeenCalled();
+      const scheduled = spans.filter(({ description }) => description === "schedule proposal");
+      expect(scheduled.map(({ data, trace_id, links }) => ({ nonce: data.nonce, trace_id, links }))).toStrictEqual(
+        proposals.map(({ args }) => ({
+          nonce: Number(args.nonce),
+          trace_id: request.spanContext().traceId,
+          links: undefined,
+        })),
+      );
+    });
+
+    it("schedules proposals without waiting for a stalled receipt", async () => {
+      vi.setSystemTime(new Date(Number((proposals[0]?.args.unlock ?? 0n) + 10n) * 1000 - 500));
+      const published = await listen(bobAccount);
+      const sendPushNotification = sendPushNotificationMock.mockResolvedValue({});
+      const stalled = new Set<string>(proposals.map(({ transactionHash }) => transactionHash));
+      const getTransactionReceipt = publicClient.getTransactionReceipt.bind(publicClient);
+      const receipt = vi
+        .spyOn(publicClient, "getTransactionReceipt")
+        .mockImplementation((parameters) =>
+          stalled.has(parameters.hash) ? new Promise(() => undefined) : getTransactionReceipt(parameters),
+        );
+      const executions = waitForSuccessfulProposalExecutions(proposals.map(({ args }) => args.nonce));
+      const record = recordSpans();
+
+      const started = performance.now();
+      const [request, status] = await startSpan({ name: "block request" }, async (span) => {
+        const response = await appClient.index.$post(
+          withLogs(
+            proposals.map(({ topics, data, address, transactionHash }) => ({
+              topics,
+              data,
+              account: { address },
+              transaction: { hash: transactionHash },
+            })),
+          ),
+        );
+        return [span, response.status] as const;
+      });
+      const elapsed = performance.now() - started;
+      const spans = record();
+
+      expect(status).toBe(200);
+      expect(elapsed).toBeLessThan(2000);
+      expect(core.spanToJSON(request).data["exa.flow.lookup"]).toBe("timeout");
+      expect(
+        receipt.mock.calls
+          .map(([{ hash }]) => hash)
+          .filter((hash) => stalled.has(hash))
+          .toSorted(),
+      ).toStrictEqual([...stalled].toSorted());
+      const scheduled = spans.filter(({ description }) => description === "schedule proposal");
+      expect(scheduled.map(({ data, trace_id, links }) => ({ nonce: data.nonce, trace_id, links }))).toStrictEqual(
+        proposals.map(({ args }) => ({
+          nonce: Number(args.nonce),
+          trace_id: request.spanContext().traceId,
+          links: undefined,
+        })),
+      );
+      await executions;
+      await vi.waitUntil(() => sendPushNotification.mock.calls.length === 2, 26_666);
+      await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(4));
     });
 
     it("executes withdrawals despite a notification failure", async () => {
@@ -9824,6 +10080,137 @@ describe("pay", () => {
     }
   });
 });
+
+async function flowProposals(id: string, traceId: string) {
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const account = await fundedAccount(id, owner);
+  const propose = (amount: bigint) => ({
+    target: account,
+    value: 0n,
+    data: encodeFunctionData({
+      abi: exaPluginAbi,
+      functionName: "propose",
+      args: [
+        marketUSDCAddress,
+        amount,
+        ProposalType.Withdraw,
+        encodeAbiParameters([{ type: "address" }], [padHex("0x69", { size: 20 })]),
+      ],
+    }),
+  });
+  const batch = (...amounts: bigint[]) =>
+    encodeFunctionData({
+      abi: upgradeableModularAccountAbi,
+      functionName: "executeBatch",
+      args: [amounts.map((amount) => propose(amount))],
+    });
+  const receipt = await handleOperations(owner, account, [
+    { key: hexToBigInt(flowKey(traceId)), callData: batch(1_000_000n, 500_000n) },
+    { key: 0n, callData: batch(1_000_000n) },
+  ]);
+  const [first, second, plain] = parseEventLogs({
+    abi: proposalManagerAbi,
+    eventName: "Proposed",
+    logs: receipt.logs,
+    strict: true,
+  });
+  if (!first || !second || !plain) throw new Error("missing proposals");
+  expect(
+    parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs }).map(({ args }) => ({
+      sender: args.sender,
+      key: args.nonce >> 64n,
+      success: args.success,
+    })),
+  ).toStrictEqual([
+    { sender: account, key: hexToBigInt(flowKey(traceId)), success: true },
+    { sender: account, key: 0n, success: true },
+  ]);
+  await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+  vi.setSystemTime(new Date(Number(plain.args.unlock + 10n) * 1000 - 500));
+  return { flows: [first, second], plain, receipt };
+}
+
+async function fundedAccount(id: string, owner: ReturnType<typeof privateKeyToAccount>) {
+  const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.address), y: zeroHash });
+  await database.insert(credentials).values({
+    id,
+    publicKey: new Uint8Array(hexToBytes(owner.address)),
+    account,
+    factory: exaAccountFactoryAddress,
+  });
+  await keeper.exaSend(
+    { name: "create account", op: "exa.account" },
+    {
+      address: exaAccountFactoryAddress,
+      abi: exaAccountFactoryAbi,
+      functionName: "createAccount",
+      args: [0n, [{ x: hexToBigInt(owner.address), y: 0n }]],
+    },
+  );
+  await keeper.exaSend(
+    { name: "mint usdc", op: "exa.usdc" },
+    {
+      address: usdcAddress,
+      abi: parseAbi(["function mint(address to, uint256 amount)"]),
+      functionName: "mint",
+      args: [account, 3_000_000n],
+    },
+  );
+  await keeper.exaSend(
+    { name: "poke", op: "exa.poke" },
+    { address: account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+  );
+  await anvilClient.setBalance({ address: account, value: 10n ** 18n });
+  return account;
+}
+
+async function handleOperations(
+  owner: ReturnType<typeof privateKeyToAccount>,
+  account: Address,
+  operations: { callData: Hex; key: bigint }[],
+) {
+  const userOperations = await Promise.all(
+    operations.map(async ({ callData, key }) => {
+      const userOperation = {
+        sender: account,
+        nonce: await publicClient.readContract({
+          address: entryPoint06Address,
+          abi: entryPoint06Abi,
+          functionName: "getNonce",
+          args: [account, key],
+        }),
+        initCode: "0x",
+        callData,
+        callGasLimit: 1_000_000n,
+        verificationGasLimit: 1_000_000n,
+        preVerificationGas: 100_000n,
+        maxFeePerGas: 1_000_000_000n,
+        maxPriorityFeePerGas: 1_000_000n,
+        paymasterAndData: "0x",
+        signature: "0x",
+      } as const;
+      const hash = getUserOperationHash({
+        chainId: chain.id,
+        entryPointAddress: entryPoint06Address,
+        entryPointVersion: "0.6",
+        userOperation,
+      });
+      const signature = encodePacked(["uint8", "bytes"], [0, await owner.signMessage({ message: { raw: hash } })]);
+      return { ...userOperation, signature };
+    }),
+  );
+  const receipt = await keeper.exaSend(
+    { name: "handle ops", op: "exa.ops" },
+    {
+      address: entryPoint06Address,
+      abi: entryPoint06Abi,
+      functionName: "handleOps",
+      args: [userOperations, bob.account.address],
+    },
+  );
+  if (!receipt) throw new Error("missing receipt");
+  return receipt;
+}
 
 async function payOnchain(
   id: string,

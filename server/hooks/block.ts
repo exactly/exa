@@ -37,10 +37,12 @@ import {
   parseUnits,
   toEventSelector,
   type LocalAccount,
+  type TransactionReceipt,
 } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { optimism, optimismSepolia } from "viem/chains";
 
+import { decodeFlowKey, rootSpanId } from "@exactly/common/flowTrace";
 import chain, {
   auditorAbi,
   exaAccountFactoryAbi,
@@ -66,7 +68,7 @@ import t, { f } from "../i18n";
 import { blockName, headerValidator } from "../utils/alchemy";
 import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
-import { linked } from "../utils/flowTrace";
+import { inFlowTrace, linked } from "../utils/flowTrace";
 import { inPayTrace } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
 import { decodeNonceKey, entityOf, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
@@ -248,16 +250,21 @@ export default function hook({
       }
 
       // TODO use .filter((event) => event.eventName === "Proposed") after migration
+      const proposalLogs = new WeakMap<object, ProposalLog>();
       const proposed =
         proposalsBySignature
           .get("0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7")
-          ?.map(({ topics, data, account: { address } }) => ({
+          ?.map(({ topics, data, account: { address }, transaction }) => ({
             ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }),
             address,
+            log: { topics, hash: transaction?.hash },
           }))
           .map((event) => {
             const p = v.safeParse(Proposal, { ...event.args, timestamp, manager: event.address });
-            if (p.success) return p.output;
+            if (p.success) {
+              proposalLogs.set(p.output, event.log);
+              return p.output;
+            }
             captureException(new v.ValiError(p.issues), { level: "error" });
             return null;
           })
@@ -305,6 +312,63 @@ export default function hook({
       const proposalsByAccount = new Map(proposed.entries().filter(([account]) => known.has(account)));
       const oldWithdraws = withdraws.filter(({ args }) => known.has(args.account));
 
+      const flowReceipts = new Map<Hash, Promise<TransactionReceipt | undefined>>();
+      function flowReceipt(hash: Hash) {
+        const cached = flowReceipts.get(hash);
+        if (cached) return cached;
+        const receipt = publicClient.getTransactionReceipt({ hash }).catch((error: unknown): undefined => {
+          captureException(error, { level: "warning" });
+        });
+        flowReceipts.set(hash, receipt);
+        return receipt;
+      }
+      function flowOf({ hash, topics }: ProposalLog | undefined = {}, account: `0x${string}`) {
+        if (!hash) return;
+        return flowReceipt(hash).then((receipt) => {
+          if (!receipt) return;
+          const proposal = receipt.logs.find(
+            (log) =>
+              log.topics.length === topics?.length && log.topics.every((topic, index) => topic === topics[index]),
+          );
+          const operation = proposal && userOperations(receipt).find(({ logIndex }) => logIndex > proposal.logIndex);
+          return operation && isAddressEqual(operation.args.sender, account)
+            ? decodeFlowKey(operation.args.nonce)
+            : undefined;
+        });
+      }
+      const flows = new Map<object, ReturnType<typeof flowOf>>(
+        proposalsByAccount
+          .values()
+          .flatMap((ps) => ps.map((p) => [p, flowOf(proposalLogs.get(p), p.account)] as const)),
+      );
+      const flowDeadline = setTimeout(FLOW_LOOKUP_TIMEOUT, timeout, { ref: false });
+      const hookSpan = getActiveSpan();
+      const hookRoot = hookSpan && getRootSpan(hookSpan);
+      const linkedFlows = new Set<string>();
+      async function inFlow<T>(
+        proposal: v.InferOutput<typeof Proposal>,
+        callback: (links: ReturnType<typeof linked>) => Promise<T>,
+      ) {
+        const lookup = flows.get(proposal);
+        const due = untilExecution(proposal.unlock);
+        const traceId =
+          lookup &&
+          (await Promise.race([
+            lookup,
+            due < FLOW_LOOKUP_TIMEOUT ? setTimeout(due, timeout, { ref: false }) : flowDeadline,
+          ]));
+        if (traceId === timeout) hookRoot?.setAttribute("exa.flow.lookup", "timeout");
+        if (!traceId || traceId === timeout) return callback([]);
+        if (!linkedFlows.has(traceId)) {
+          linkedFlows.add(traceId);
+          hookRoot?.addLink({
+            context: { traceId, spanId: rootSpanId(traceId), traceFlags: 1 },
+            attributes: { "sentry.link.type": "flow" },
+          });
+        }
+        return inFlowTrace(traceId, undefined, () => callback(linked(hookRoot, "request")));
+      }
+
       const failures: unknown[] = [];
       await Promise.all([
         ...proposalsByAccount.values().map(async (ps) => {
@@ -319,7 +383,9 @@ export default function hook({
                 return false;
               },
             );
-            await scheduleProposal(bound ? proposal : { ...proposal, rebind: true }, number);
+            await inFlow(proposal, (links) =>
+              scheduleProposal(bound ? proposal : { ...proposal, rebind: true }, number, links),
+            );
           }
         }),
         ...oldWithdraws.map(async (event) => {
@@ -358,11 +424,7 @@ export default function hook({
               const payers = new Set<string>();
               if (hash) {
                 const receipt = await publicClient.getTransactionReceipt({ hash });
-                const operations = parseEventLogs({
-                  abi: entryPoint06Abi,
-                  eventName: "UserOperationEvent",
-                  logs: receipt.logs,
-                }).filter(({ address }) => isAddressEqual(address, entryPoint06Address));
+                const operations = userOperations(receipt);
                 for (const [index, { args, logIndex }] of operations.entries()) {
                   if (!settled.some((p) => p.transaction?.hash === hash && isAddressEqual(p.args.owner, args.sender))) {
                     continue;
@@ -643,11 +705,16 @@ export default function hook({
     await redis.set(`offramp:${manager}:${account}:${nonce}`, JSON.stringify(deposit.output), "EX", 30 * 86_400, "NX");
   }
 
-  function scheduleProposal(proposal: v.InferOutput<typeof Proposal>, block?: number) {
+  function scheduleProposal(
+    proposal: v.InferOutput<typeof Proposal>,
+    block?: number,
+    links?: ReturnType<typeof linked>,
+  ) {
     return startSpan(
       {
         name: "schedule proposal",
         op: "queue.publish",
+        links,
         attributes: {
           account: proposal.account,
           amount: String(proposal.amount),
@@ -1113,7 +1180,7 @@ export default function hook({
         );
       });
 
-    setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
+    setTimeout(untilExecution(unlock))
       .then(() => {
         const mutex = mutexes.get(account) ?? createMutex(account);
         return continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
@@ -1240,7 +1307,7 @@ export default function hook({
         );
       });
 
-    setTimeout(Math.max(0, (Number(unlock) + 10) * 1000 - Date.now()))
+    setTimeout(untilExecution(unlock))
       .then(() =>
         continueTrace({ sentryTrace, baggage: sentryBaggage }, () =>
           withScope((scope) => {
@@ -1292,6 +1359,12 @@ const legacyEmitters: Partial<Record<number, { factories: Address[]; plugins: Ad
 
 const LOOKUP_BATCH = 100;
 const FOREIGN_TTL = 5 * 60_000;
+const FLOW_LOOKUP_TIMEOUT = 500;
+const timeout = Symbol("timeout");
+
+function untilExecution(unlock: bigint) {
+  return Math.max(0, (Number(unlock) + 10) * 1000 - Date.now());
+}
 
 async function initializedAccounts(accounts: string[], blockNumber?: number) {
   if (accounts.length === 0) return [];
@@ -1345,6 +1418,14 @@ function discoverEmitters(chainId: number) {
             .toSorted(),
         ),
     );
+}
+
+type ProposalLog = { hash?: Hash; topics?: readonly Hex[] };
+
+function userOperations(receipt: TransactionReceipt) {
+  return parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs }).filter(
+    ({ address }) => isAddressEqual(address, entryPoint06Address),
+  );
 }
 
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
