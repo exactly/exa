@@ -4101,24 +4101,6 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("returns 400 when manteca blocks the payer", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
-        const lockPayment = vi
-          .spyOn(manteca, "lockPayment")
-          .mockRejectedValueOnce(new Error("no document", { cause: new Error("synthetic provider error") }));
-
-        const response = await appClient.pay.$post(
-          { json: { pay: "pix" } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "no document" });
-        expect(lockPayment).toHaveBeenCalledOnce();
-        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("payer blocked"), { level: "warning" });
-        expect(vi.mocked(captureException).mock.calls[0]?.[0]).not.toHaveProperty("cause");
-      });
-
       it("returns 400 when manteca rejects the payer", async () => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
         const lockPayment = vi

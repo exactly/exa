@@ -594,14 +594,15 @@ export default function manteca(key: string, url: string) {
               throw new Error("invalid pay", { cause: error });
             }
           }
-          if (cause.includes("PAYER_BLOCKED")) throw new Error("no document", { cause: error });
           if (error.status === 403 && cause.includes("PERMISSIONS") && /not enabled for qr payments/i.test(cause)) {
             captureException(error, { level: "warning", fingerprint: ["pay-country-not-enabled"] });
             throw new Error("not supported currency", { cause: error });
           }
           const rejection = cause.includes("legalId has wrong value")
             ? "INVALID_LEGAL_ID"
-            : (["PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) => cause.includes(status));
+            : (["PAYER_BLOCKED", "PAYER_NAME_MISMATCH", "RESTRICTED_NATIONALITY"] as const).find((status) =>
+                cause.includes(status),
+              );
           if (rejection) {
             getActiveSpan()?.setAttributes({ "pay.rejection": rejection });
             captureException(new Error(rejection), {

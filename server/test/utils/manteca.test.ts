@@ -1892,7 +1892,6 @@ describe("manteca utils", () => {
       ["missing amount", 400, { internalStatus: "PAYMENT_DESTINATION_MISSING_AMOUNT" }],
       ["expired pay", 409, { internalStatus: "PAYMENT_DESTINATION_EXPIRED" }],
       ["invalid pay", 409, { internalStatus: "PAYMENT_DESTINATION_NOT_FOUND" }],
-      ["no document", 400, { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
     ])("throws %s when manteca rejects the user input", async (code, status, body) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify(body)));
 
@@ -2002,6 +2001,7 @@ describe("manteca utils", () => {
     });
 
     it.each([
+      ["PAYER_BLOCKED", { internalStatus: "PAYER_BLOCKED", message: "Payer is blocked" }],
       ["PAYER_NAME_MISMATCH", { internalStatus: "PAYER_NAME_MISMATCH" }],
       ["RESTRICTED_NATIONALITY", { internalStatus: "RESTRICTED_NATIONALITY" }],
       [
