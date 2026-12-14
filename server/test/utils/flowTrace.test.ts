@@ -9,13 +9,26 @@ import {
   startSpan,
   type Span,
 } from "@sentry/core";
+import { hexToBigInt, stringToHex } from "viem";
 import { describe, expect, it } from "vitest";
+
+import { decodeFlowKey, flowKey } from "@exactly/common/flowTrace";
 
 import { flowTrace, inFlowTrace, sendFlowRoot } from "../../utils/flowTrace";
 
 const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
 
 describe("flow trace", () => {
+  it("reads the trace id from a flow nonce key", () => {
+    expect(decodeFlowKey((hexToBigInt(flowKey(traceId)) << 64n) + 3n)).toBe(traceId);
+  });
+
+  it("leaves other nonce keys out of any flow", () => {
+    expect(decodeFlowKey(0n)).toBeUndefined();
+    expect(decodeFlowKey(hexToBigInt(`${stringToHex("exa", { size: 8 })}${traceId}`) << 64n)).toBeUndefined();
+    expect(decodeFlowKey(hexToBigInt(flowKey("0".repeat(32))) << 64n)).toBeUndefined();
+  });
+
   it("leaves an id that is not a trace id out of any flow", () => {
     for (const id of [undefined, "", "not-a-trace", traceId.toUpperCase(), "0".repeat(32), `${traceId}00`]) {
       expect(flowTrace(id, "send")).toBeUndefined();
