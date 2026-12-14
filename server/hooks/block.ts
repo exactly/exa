@@ -75,6 +75,7 @@ import {
   extend,
   offrampAmount,
   offrampExpiry,
+  offrampPrice,
   pay,
   refundCurrencies,
   refundCurrency,
@@ -759,6 +760,7 @@ export default function hook({
           );
         const holder = `${manager}:${nonce}`;
         let bound: string | undefined;
+        let rate: number | undefined;
         async function release() {
           if (bound === undefined) return;
           const own = bound;
@@ -929,7 +931,9 @@ export default function hook({
                       ),
                     )
                     .returning({ id: transactions.id });
-                  return claimed.length === 0 ? "claimed" : "ok";
+                  if (claimed.length === 0) return "claimed";
+                  rate = Number(offrampPrice(synthetic)) || undefined;
+                  return "ok";
                 })().catch((error: unknown) => {
                   captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
                   return checkable && Date.now() >= deadline ? ("unavailable" as const) : ("retry" as const);
@@ -1046,7 +1050,26 @@ export default function hook({
                     contexts: { proposal: { account, market, nonce: Number(nonce), hash: receipt?.transactionHash } },
                   });
                 }
-                if (check === "ok") return redis.zrem("proposals", message);
+                if (check === "ok") {
+                  if (bound !== undefined && receipt) {
+                    await database
+                      .update(transactions)
+                      .set({
+                        hashes: [receipt.transactionHash],
+                        payload: sql`'{"status":"ACTIVE"}'::jsonb || ${transactions.payload} || ${JSON.stringify({ provider: "manteca", currency: "ARS", ...(rate && { quote: rate }) })}::jsonb`,
+                      })
+                      .where(eq(transactions.id, bound))
+                      .then(
+                        () => emit(redis, account, "activity"),
+                        (error: unknown) =>
+                          captureException(error, {
+                            level: "error",
+                            contexts: { offramp: { id: bound, hash: receipt.transactionHash } },
+                          }),
+                      );
+                  }
+                  return redis.zrem("proposals", message);
+                }
                 startSpan(
                   { name: "send withdraw notification", op: "notification.send", attributes: { account, receiver } },
                   () =>
