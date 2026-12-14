@@ -22,7 +22,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { v5 } from "uuid";
 import { hexToBytes, keccak256, numberToHex, padHex, toBytes, zeroAddress, zeroHash, type Hash, type Hex } from "viem";
-import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
+import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -79,12 +79,14 @@ describe("manteca hook", () => {
         pandaId: "mantecaPandaId",
       },
     ]);
-    await database.insert(transactions).values({
-      id: userOpHash,
-      credentialId: "manteca-test",
-      hashes: [zeroHash],
-      payload: { type: "pay", bodies: [] },
-    });
+    await database.insert(transactions).values(
+      [userOpHash, absent].map((id) => ({
+        id,
+        credentialId: "manteca-test",
+        hashes: [zeroHash],
+        payload: { type: "pay" as const, bodies: [] },
+      })),
+    );
   });
 
   afterEach(() => {
@@ -495,10 +497,7 @@ describe("manteca hook", () => {
         "pay.userOpHash": reference,
         "pay.hook": "synthetic completed",
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ name: "MethodNotFoundRpcError" }),
-        { level: "warning" },
-      );
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("publishes a pay event to the account of a payment", async () => {
@@ -609,10 +608,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(vi.mocked(captureException).mock.calls).toStrictEqual([
-        [expect.objectContaining({ name: "MethodNotFoundRpcError" }), { level: "warning" }],
-        [error, { level: "warning" }],
-      ]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
       expect(ended.map((span) => spanToJSON(span).description)).toContain("refund");
     });
 
@@ -754,7 +750,7 @@ describe("manteca hook", () => {
   });
 
   it("finds the account, withdraw and synthetic of a payment refund by the user operation hash", async () => {
-    const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
+    const request = vi.spyOn(publicClient, "request");
     const getRefund = vi
       .spyOn(manteca, "getRefund")
       .mockResolvedValueOnce({ id: "6b058b534f2bf5256e10c47f", numberId: "1", amount: "5.92", status: "PENDING" });
@@ -868,9 +864,7 @@ describe("manteca hook", () => {
   });
 
   it("tags a payment refund without withdraw, synthetic or automatic refund", async () => {
-    const request = vi
-      .spyOn(publicClient, "request")
-      .mockRejectedValueOnce(new UserOperationReceiptNotFoundError({ hash: userOpHash }));
+    const request = vi.spyOn(publicClient, "request");
     const getRefund = vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
     const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
     const payload = {
@@ -879,7 +873,7 @@ describe("manteca hook", () => {
         amount: "4128.09",
         asset: "ARS",
         partial: false,
-        paymentExternalId: userOpHash,
+        paymentExternalId: absent,
         paymentNumberId: "70516",
         refundReason: "User initiated refund",
         refundedAt: "2026-11-11T14:16:04.288-03:00",
@@ -894,9 +888,9 @@ describe("manteca hook", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-    expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
-    expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
-    expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(userOpHash);
+    expect(request).toHaveBeenCalledExactlyOnceWith(absentQuery, { dedupe: true });
+    expect(getRefund).toHaveBeenCalledExactlyOnceWith(absent);
+    expect(getSynthetic).toHaveBeenCalledExactlyOnceWith(absent);
     expect(captureException).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
     expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
@@ -957,7 +951,7 @@ describe("manteca hook", () => {
         amount: "4128.09",
         asset: "ARS",
         partial: false,
-        paymentExternalId: userOpHash,
+        paymentExternalId: absent,
         paymentNumberId: "70516",
         refundReason: "User initiated refund",
         refundedAt: "2026-11-11T14:16:04.288-03:00",
@@ -967,22 +961,19 @@ describe("manteca hook", () => {
     };
 
     it("tags it pending while the check is open", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(null);
       const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -998,9 +989,6 @@ describe("manteca hook", () => {
     });
 
     it("tags it pending for a cancelled synthetic while the check is open", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
         id: "6af4a2b4f66675b8af775fbe",
@@ -1012,13 +1000,13 @@ describe("manteca hook", () => {
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1034,9 +1022,6 @@ describe("manteca hook", () => {
     });
 
     it("tags it none for an active synthetic while the check is open", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
         id: "6af4a2b4f66675b8af775fbe",
@@ -1048,13 +1033,13 @@ describe("manteca hook", () => {
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1073,9 +1058,6 @@ describe("manteca hook", () => {
       "tags it none for synthetic %s while the withdraw fails",
       async (status) => {
         const error = new Error("withdraw down");
-        vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-          new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-        );
         vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
           id: "6af4a2b4f66675b8af775fbe",
@@ -1107,9 +1089,6 @@ describe("manteca hook", () => {
 
     it("tags it unavailable for a cancelled synthetic while the withdraw fails", async () => {
       const error = new Error("withdraw down");
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
         id: "6af4a2b4f66675b8af775fbe",
@@ -1139,9 +1118,6 @@ describe("manteca hook", () => {
     });
 
     it("tags it none for a pending withdraw while the check is open", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({
         id: "6b058b534f2bf5256e10c47f",
         numberId: "1",
@@ -1153,13 +1129,13 @@ describe("manteca hook", () => {
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1176,9 +1152,6 @@ describe("manteca hook", () => {
 
     it("tags it none for a pending withdraw while the synthetic fails", async () => {
       const error = new Error("synthetic down");
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({
         id: "6b058b534f2bf5256e10c47f",
         numberId: "1",
@@ -1190,13 +1163,13 @@ describe("manteca hook", () => {
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1213,22 +1186,19 @@ describe("manteca hook", () => {
 
     it("tags it unavailable when only the synthetic fails", async () => {
       const error = new Error("synthetic down");
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockRejectedValueOnce(error);
       const getMinimum = vi.spyOn(manteca, "getMinimum");
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1244,9 +1214,6 @@ describe("manteca hook", () => {
     });
 
     it("tags it none for a completed synthetic", async () => {
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
         id: "6af4a2b4f66675b8af775fbe",
@@ -1258,13 +1225,13 @@ describe("manteca hook", () => {
       vi.mocked(captureEvent).mockReturnValueOnce("");
       await pay.enqueue(
         { account, amount: "2449218", code: "code", timestamp: Math.floor(Date.now() / 1000) },
-        userOpHash,
+        absent,
         3_600_000,
       );
 
       const response = await appClient.index
         .$post({ header: { "md-webhook-signature": createSignature(payload) }, json: payload as never })
-        .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+        .finally(() => pay.getJob(absent).then((job) => job?.remove()));
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
@@ -1298,7 +1265,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(request).toHaveBeenCalledExactlyOnceWith(absentQuery, { dedupe: true });
       expect(getMinimum).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
@@ -1312,9 +1279,6 @@ describe("manteca hook", () => {
 
     it("tags it none for a completed synthetic while the withdraw fails", async () => {
       const error = new Error("withdraw down");
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
         id: "6af4a2b4f66675b8af775fbe",
@@ -1366,9 +1330,6 @@ describe("manteca hook", () => {
           segment: createSegment("segment"),
         }).app,
       );
-      vi.spyOn(publicClient, "request").mockRejectedValueOnce(
-        new UserOperationReceiptNotFoundError({ hash: userOpHash }),
-      );
       vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce(synthetic);
       vi.mocked(captureEvent).mockReturnValueOnce("");
@@ -1399,7 +1360,7 @@ describe("manteca hook", () => {
     it("finds the account of a payment by the user operation hash", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
-      const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account));
+      const request = vi.spyOn(publicClient, "request");
       const payload = { event: "SYNTHETIC_STATUS_UPDATE", data: { ...refundedSynthetic, externalId: userOpHash } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -1452,10 +1413,10 @@ describe("manteca hook", () => {
     });
 
     it("captures a payment whose user operation is not found", async () => {
-      const request = vi.spyOn(publicClient, "request").mockResolvedValueOnce(null);
+      const request = vi.spyOn(publicClient, "request");
       const payload = {
         event: "SYNTHETIC_STATUS_UPDATE",
-        data: { ...refundedSynthetic, externalId: userOpHash, status: "CANCELLED", currentStage: 5 },
+        data: { ...refundedSynthetic, externalId: absent, status: "CANCELLED", currentStage: 5 },
       };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -1464,7 +1425,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(request).toHaveBeenCalledExactlyOnceWith(receiptQuery, { dedupe: true });
+      expect(request).toHaveBeenCalledExactlyOnceWith(absentQuery, { dedupe: true });
       expect(setUser).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
@@ -2139,11 +2100,6 @@ describe("manteca hook", () => {
       ]),
     );
 
-    const methodNotFound: unknown = expect.objectContaining({ name: "MethodNotFoundRpcError" });
-    const expectSilence = () => expect(captureException).not.toHaveBeenCalled();
-    const expectUnbundled = () =>
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
-
     const record = () =>
       database
         .insert(transactions)
@@ -2219,7 +2175,7 @@ describe("manteca hook", () => {
       await post(synthetic({ externalId: `0x${id.slice(2).toUpperCase()}` }));
 
       await expectTracked("PayCompleted", `pay-completed/${id}`, properties());
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("takes the country from the currency", async () => {
@@ -2231,7 +2187,7 @@ describe("manteca hook", () => {
         currency: "BRL",
         merchant: { name: "Ricardo Fort", country: "BR" },
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("tracks a payment whose job has no lock data nor a known credential", async () => {
@@ -2247,7 +2203,7 @@ describe("manteca hook", () => {
           properties: { id, source: null, merchant: {} },
         }),
       );
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -2266,7 +2222,7 @@ describe("manteca hook", () => {
       await post(synthetic({ status: "CANCELLED", stages }));
 
       await expectTracked("PayRejected", `pay-rejected/${id}`, { ...properties(), reason });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -2322,7 +2278,7 @@ describe("manteca hook", () => {
         type: "merchant",
         usdAmount,
       });
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(methodNotFound, { level: "warning" });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("tracks a merchant refund without a payment job", async () => {
@@ -2350,7 +2306,6 @@ describe("manteca hook", () => {
         () => synthetic({}),
         () =>
           expect(vi.mocked(captureException).mock.calls).toStrictEqual([
-            [methodNotFound, { level: "warning" }],
             [
               new Error("pay transaction not found"),
               {
@@ -2384,7 +2339,6 @@ describe("manteca hook", () => {
                 contexts: { refund: { userOpHash: id, refundedAt: at } },
               },
             ],
-            [methodNotFound, { level: "warning" }],
           ]),
       ],
     ])("doesn't track a %s without a payment job nor an operation", async (_, payload, expectCaptures) => {
@@ -2401,7 +2355,7 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["a running synthetic", () => synthetic({ status: "ACTIVE" }), expectUnbundled],
+      ["a running synthetic", () => synthetic({ status: "ACTIVE" }), expectSilence],
       ["an offramp synthetic", () => synthetic({ externalId: `offramp-${id}` }), expectSilence],
       ["a synthetic without an external id", () => synthetic({ externalId: undefined }), expectSilence],
       ["a pending refund", () => withdraw({ status: "PENDING" }), expectSilence],
@@ -2410,12 +2364,12 @@ describe("manteca hook", () => {
       [
         "a merchant refunded synthetic",
         () => synthetic({ status: "CANCELLED", stages: refundedSynthetic.stages }),
-        expectUnbundled,
+        expectSilence,
       ],
       [
         "a cancelled synthetic refunded by the recipient without stages",
         () => synthetic({ status: "CANCELLED", details: refundedSynthetic.details }),
-        expectUnbundled,
+        expectSilence,
       ],
     ])("doesn't track %s", async (_, payload, expectCaptures) => {
       const getJob = vi.spyOn(pay, "getJob");
@@ -2435,10 +2389,8 @@ describe("manteca hook", () => {
       await redis.set(`bull:pay:${id}`, "corrupt");
       await post(synthetic({}));
 
-      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(2));
-      expect(captureException).toHaveBeenNthCalledWith(1, methodNotFound, { level: "warning" });
-      expect(captureException).toHaveBeenNthCalledWith(
-        2,
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(1));
+      expect(captureException).toHaveBeenCalledWith(
         expect.objectContaining({ message: expect.stringContaining("WRONGTYPE") as unknown }), // cspell:ignore WRONGTYPE
         { level: "warning" },
       );
@@ -3328,19 +3280,14 @@ describe("manteca hook", () => {
 
   describe("when a merchant withdrawal status is updated", () => {
     it.each([
-      ["with the account of its operation", merchantWithdraw, operation(account), { id: account }],
+      ["with the account of its operation", merchantWithdraw, "mined", { id: account }],
       ["without an operation", merchantWithdraw, null, undefined],
       ["when the operation lookup fails", merchantWithdraw, new Error("bundler down"), undefined],
-      [
-        "of the company",
-        { ...merchantWithdraw, userExternalId: "Exactly-argentina" },
-        operation(account),
-        { id: account },
-      ],
+      ["of the company", { ...merchantWithdraw, userExternalId: "Exactly-argentina" }, "mined", { id: account }],
       [
         "of the company to an address",
         { ...merchantWithdraw, destination: account, userExternalId: "Exactly-argentina", userNumberId: "100114168" },
-        operation(account),
+        "mined",
         { id: account },
       ],
       [
@@ -3352,13 +3299,13 @@ describe("manteca hook", () => {
           userExternalId: "Exactly-argentina",
           userNumberId: "100114168",
         },
-        operation(account),
+        "mined",
         { id: account },
       ],
       [
         "of the company to a bank",
         { ...fiatWithdraw, externalId: userOpHash, userExternalId: "Exactly-argentina" },
-        operation(account),
+        "mined",
         { id: account },
       ],
     ] as const)("reports a cancelled merchant withdrawal once %s", async (_, data, result, user) => {
@@ -3366,7 +3313,7 @@ describe("manteca hook", () => {
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
-      else request.mockResolvedValueOnce(result);
+      else if (result !== "mined") request.mockResolvedValueOnce(result);
       const payload = { event: "WITHDRAW_STATUS_UPDATE", data };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -3482,13 +3429,13 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["with the account of its operation", operation(account), { id: account }],
+      ["with the account of its operation", "mined", { id: account }],
       ["without an operation", null, undefined],
       ["when the operation lookup fails", new Error("bundler down"), undefined],
     ] as const)("reports a cancelled pay refund once %s", async (_, result, user) => {
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
-      else request.mockResolvedValueOnce(result);
+      else if (result !== "mined") request.mockResolvedValueOnce(result);
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
         data: {
@@ -3535,14 +3482,14 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["with the account of its operation", operation(account), { id: account }],
+      ["with the account of its operation", "mined", { id: account }],
       ["without an operation", null, undefined],
       ["when the operation lookup fails", new Error("bundler down"), undefined],
     ] as const)("reports a cancelled pay top-up of the company once %s", async (_, result, user) => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       const request = vi.spyOn(publicClient, "request");
       if (result instanceof Error) request.mockRejectedValueOnce(result);
-      else request.mockResolvedValueOnce(result);
+      else if (result !== "mined") request.mockResolvedValueOnce(result);
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
         data: {
@@ -3716,9 +3663,10 @@ describe("manteca hook", () => {
 
     it("waits for a slow lookup up to its bound", async () => {
       vi.spyOn(segment, "track").mockReturnValue();
+      const receipt = await publicClient.request(receiptQuery as never);
       const request = vi
         .spyOn(publicClient, "request")
-        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 4999, operation(account))));
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 4999, receipt)));
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const payload = { event: "WITHDRAW_STATUS_UPDATE", data: merchantWithdraw };
       const pending = appClient.index.$post({
@@ -3799,14 +3747,13 @@ describe("manteca hook", () => {
     });
 
     it.each([
-      ["of a pay", userOpHash, "pay order cancelled", operation(account), { userOpHash }],
+      ["of a pay", userOpHash, "pay order cancelled", "mined", { userOpHash }],
       ["without a pay", "treasury-1", "company order cancelled", undefined, undefined],
     ] as const)("reports a cancelled order %s without converting", async (_, externalId, message, result, tags) => {
       vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValue();
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.spyOn(segment, "track").mockReturnValue();
       const request = vi.spyOn(publicClient, "request");
-      if (result) request.mockResolvedValueOnce(result);
       const payload = { event: "ORDER_STATUS_UPDATE", data: { ...companyOrder, externalId, status: "CANCELLED" } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -4005,7 +3952,6 @@ describe("manteca hook", () => {
       ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
       ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
     ] as const)("acknowledges a %s of a payment without a job", async (_, send, status, context, body) => {
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
       const id = padHex(send === transition ? "0xac" : "0xad", { size: 32 });
 
       await send(id, status);
@@ -4022,7 +3968,6 @@ describe("manteca hook", () => {
       ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
       ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
     ] as const)("acknowledges a %s of a payment whose job is an hour old", async (_, send, status, context, body) => {
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
       const id = padHex(send === transition ? "0xb0" : "0xb1", { size: 32 });
       vi.useRealTimers();
       await pay.enqueue({ account, code: randomUUID(), timestamp: Math.floor(Date.now() / 1000) }, id, 3_600_000);
@@ -4044,7 +3989,6 @@ describe("manteca hook", () => {
       ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }],
       ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }],
     ] as const)("asks for a %s again when its job read fails", async (_, send, status, context, body) => {
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
       const id = padHex(send === transition ? "0xae" : "0xaf", { size: 32 });
       interceptJobRead(id, () => Promise.reject(new Error("redis down")));
 
@@ -4130,7 +4074,6 @@ describe("manteca hook", () => {
       await database
         .insert(transactions)
         .values({ id, cardId: "manteca-card", hashes: [id], payload: { type: "panda", bodies: [] } });
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
 
       await transition(id, "COMPLETED");
       await reimburse(id, "EXECUTED");
@@ -4147,7 +4090,6 @@ describe("manteca hook", () => {
 
     it("starts the bodies of a transaction without them", async () => {
       const id = padHex("0xaa", { size: 32 });
-      vi.spyOn(publicClient, "request").mockResolvedValue(null);
       await database
         .insert(transactions)
         .values({ id, credentialId: "manteca-test", hashes: [id], payload: { type: "pay" } });
@@ -4745,7 +4687,24 @@ const offrampSynthetic = {
   },
 };
 
-const userOpHash = padHex("0x4e7d", { size: 32 });
+const expectSilence = () => expect(captureException).not.toHaveBeenCalled();
+
+const absent = padHex("0x4e7d", { size: 32 });
+
+const absentQuery = { method: "eth_getUserOperationReceipt", params: [absent] };
+
+const [fixture] = await publicClient.getContractEvents({
+  address: entryPoint06Address,
+  abi: entryPoint06Abi,
+  eventName: "UserOperationEvent",
+  strict: true,
+  args: {
+    sender: deriveAddress(exaAccountFactoryAddress, { x: padHex(privateKeyToAddress(padHex("0xabc"))), y: zeroHash }),
+  },
+  fromBlock: 0n,
+});
+if (!fixture) throw new Error("missing fixture operation");
+const { userOpHash } = fixture.args;
 
 const receiptQuery = { method: "eth_getUserOperationReceipt", params: [userOpHash] };
 
