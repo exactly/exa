@@ -568,13 +568,23 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchResponse(mockWithdrawResponse));
 
       await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(
-        new Error("asset balance not found"),
+        new Error("manteca balance short"),
       );
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "99.99999999" } },
+        fingerprint: ["manteca-withdraw-above-balance", "total"],
+        tags: { legalEntity: "total" },
+        contexts: {
+          withdraw: {
+            externalId: "onramp-order123",
+            asset: "USDC",
+            legalEntity: undefined,
+            amount: "100.00",
+            balance: "99.99999999",
+          },
+        },
       });
 
       await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).resolves.toBeUndefined();
@@ -608,12 +618,22 @@ describe("manteca utils", () => {
           legalEntity: "CRYPTO_ARG",
           network: "BASE",
         }),
-      ).rejects.toThrow(new Error("asset balance not found"));
+      ).rejects.toThrow(new Error("manteca balance short"));
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "return-synthetic123", amount: "1", balance: "0.25" } },
+        fingerprint: ["manteca-withdraw-above-balance", "CRYPTO_ARG"],
+        tags: { legalEntity: "CRYPTO_ARG" },
+        contexts: {
+          withdraw: {
+            externalId: "return-synthetic123",
+            asset: "USDC",
+            legalEntity: "CRYPTO_ARG",
+            amount: "1",
+            balance: "0.25",
+          },
+        },
       });
     });
 
@@ -634,12 +654,22 @@ describe("manteca utils", () => {
           legalEntity: "CRYPTO_ARG",
           network: "BASE",
         }),
-      ).rejects.toThrow(new Error("asset balance not found"));
+      ).rejects.toThrow(new Error("manteca balance short"));
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "return-synthetic123-CRYPTO_ARG", amount: "60", balance } },
+        fingerprint: ["manteca-withdraw-above-balance", "CRYPTO_ARG"],
+        tags: { legalEntity: "CRYPTO_ARG" },
+        contexts: {
+          withdraw: {
+            externalId: "return-synthetic123-CRYPTO_ARG",
+            asset: "USDC",
+            legalEntity: "CRYPTO_ARG",
+            amount: "60",
+            balance,
+          },
+        },
       });
     });
 
@@ -663,7 +693,17 @@ describe("manteca utils", () => {
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "99.00" } },
+        fingerprint: ["manteca-withdraw-above-balance", "total"],
+        tags: { legalEntity: "total" },
+        contexts: {
+          withdraw: {
+            externalId: "onramp-order123",
+            asset: "USDC",
+            legalEntity: undefined,
+            amount: "100.00",
+            balance: "99.00",
+          },
+        },
       });
 
       await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).resolves.toBeUndefined();
@@ -684,13 +724,23 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
 
       await expect(manteca.withdrawBalance("456", "USDC", address, { ...sweep, cap: true })).rejects.toThrow(
-        new Error("asset balance not found"),
+        new Error("manteca balance short"),
       );
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: reported } },
+        fingerprint: ["manteca-withdraw-above-balance", "total"],
+        tags: { legalEntity: "total" },
+        contexts: {
+          withdraw: {
+            externalId: "onramp-order123",
+            asset: "USDC",
+            legalEntity: undefined,
+            amount: "100.00",
+            balance: reported,
+          },
+        },
       });
     });
 
@@ -744,7 +794,17 @@ describe("manteca utils", () => {
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "error",
-        contexts: { withdraw: { externalId: "return-synthetic123-CRYPTO_ARG", amount: "2", balance: "1" } },
+        fingerprint: ["manteca-withdraw-above-balance", "CRYPTO_ARG"],
+        tags: { legalEntity: "CRYPTO_ARG" },
+        contexts: {
+          withdraw: {
+            externalId: "return-synthetic123-CRYPTO_ARG",
+            asset: "USDC",
+            legalEntity: "CRYPTO_ARG",
+            amount: "2",
+            balance: "1",
+          },
+        },
       });
     });
 
@@ -802,12 +862,22 @@ describe("manteca utils", () => {
         .mockResolvedValueOnce(mockFetchError(404, '{"internalStatus":"WITHDRAW_NF"}'));
 
       await expect(manteca.withdrawBalance("456", "USDC", address, sweep)).rejects.toThrow(
-        new Error("asset balance not found"),
+        new Error("manteca balance short"),
       );
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
         level: "warning",
-        contexts: { withdraw: { externalId: "onramp-order123", amount: "100.00", balance: "0" } },
+        fingerprint: ["manteca-withdraw-above-balance", "total"],
+        tags: { legalEntity: "total" },
+        contexts: {
+          withdraw: {
+            externalId: "onramp-order123",
+            asset: "USDC",
+            legalEntity: undefined,
+            amount: "100.00",
+            balance: "0",
+          },
+        },
       });
     });
 

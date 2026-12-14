@@ -938,11 +938,13 @@ export default function manteca(key: string, url: string) {
       if (await getWithdraw(externalId)) return;
       captureException(new Error("manteca withdraw above balance"), {
         level: retry ? "warning" : "error",
-        contexts: { withdraw: { externalId, amount, balance: assetBalance } },
+        fingerprint: ["manteca-withdraw-above-balance", legalEntity ?? "total"],
+        tags: { legalEntity: legalEntity ?? "total" },
+        contexts: { withdraw: { externalId, asset, legalEntity, amount, balance: assetBalance } },
       });
       if (!retry) return;
       if (!cap || parseUnits(assetBalance, 18) * 100n < parseUnits(amount, 18) * 99n) {
-        throw new Error("asset balance not found");
+        throw new Error("manteca balance short");
       }
     }
 
