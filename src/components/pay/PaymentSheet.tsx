@@ -45,7 +45,7 @@ export default function PaymentSheet({
   const { checking: checkingRollover, check: checkRollover, cancel: cancelRollover } = useRolloverCheck(displayChain);
   const { market: USDCMarket, timestamp } = useAsset(network(displayChain).marketUSDC, displayChain);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [open, setOpen] = useState(() => !!maturity);
+  const open = !!maturity;
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [displayMaturity, setDisplayMaturity] = useState(maturity);
   const { data: rolloverIntroShown } = useQuery<boolean>({ queryKey: ["settings", "rollover-intro-shown"] });
@@ -53,14 +53,11 @@ export default function PaymentSheet({
     t,
     i18n: { language },
   } = useTranslation();
-  if (maturity) {
-    if (maturity !== displayMaturity || chainId !== displayChain) {
-      setDisplayMaturity(maturity);
-      setDisplayChain(chainId);
-      setBreakdownOpen(false);
-      setInfoOpen(false);
-    }
-    if (!open) setOpen(true);
+  if (maturity && (maturity !== displayMaturity || chainId !== displayChain)) {
+    setDisplayMaturity(maturity);
+    setDisplayChain(chainId);
+    setBreakdownOpen(false);
+    setInfoOpen(false);
   }
 
   const borrow = useMemo<
@@ -99,7 +96,6 @@ export default function PaymentSheet({
     cancelRollover();
     setInfoOpen(false);
     setBreakdownOpen(false);
-    setOpen(false);
     router.setParams({ ...parameters, maturity: undefined, chainId: undefined });
   }, [cancelRollover, parameters, router]);
 
