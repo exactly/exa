@@ -39,7 +39,7 @@ import { Clock } from "../../generated/icons/Clock";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
-import { prepareCalls, sponsorshipExpiry } from "../../utils/accountClient";
+import { baseFeeOptions, isUsable, prepareCalls } from "../../utils/accountClient";
 import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
@@ -320,6 +320,12 @@ export default function Pay() {
   }
   async function prepare(): Promise<Prepared> {
     if (!valid || !assets || !account) throw new Error("payment not ready");
+    const previous = queryClient.getQueryData<Prepared>(prepareKeyOf(locked));
+    if (
+      previous &&
+      isUsable(previous.operation, await queryClient.fetchQuery(baseFeeOptions).catch(() => null), Date.now() + 30_000)
+    )
+      return previous;
     const [paid, operation] = await traced("prepare", { nonce: locked.nonceKey }, () =>
       Promise.all([
         sent(account, locked.nonceKey).catch(() => undefined),
@@ -335,10 +341,7 @@ export default function Pay() {
     staleTime: Infinity,
     gcTime: 0,
     retry: 1,
-    refetchInterval: ({ state: { data, status } }) => {
-      const expiry = status === "success" && data ? sponsorshipExpiry(data.operation) : undefined;
-      return expiry === undefined ? false : Math.max(1000, expiry * 1000 - 60_000 - Date.now());
-    },
+    refetchInterval: ({ state: { data, status } }) => (data ? (status === "error" ? 30_000 : 5000) : false),
   });
 
   const sentAt = submission?.at;
