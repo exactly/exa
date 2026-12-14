@@ -77,6 +77,7 @@ export default function manteca(key: string, url: string) {
     convertBalanceToUsdc,
     createOrder,
     executePayment,
+    findRefund,
     getDeposit,
     getDepositDetails,
     getLimits,
@@ -235,6 +236,34 @@ export default function manteca(key: string, url: string) {
     const result = safeParse(picklist(mantecaCountries), countryCode);
     if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
     return exchangeByCountry[result.output];
+  }
+  async function findRefund(hash: Hash, account: Address) {
+    const withdraw = await request(
+      object({ externalId: nullish(string()), networkId: nullish(string()), destination: nullish(string()) }),
+      `/crypto/v2/withdraws/${hash}`,
+      {},
+      undefined,
+      "GET",
+      5000,
+    ).catch(missing);
+    const id = withdraw?.externalId?.startsWith("refund-")
+      ? withdraw.externalId.slice("refund-".length).toLowerCase()
+      : undefined;
+    const userOpHash = id && isHash(id) ? id : undefined;
+    const outcome = withdraw
+      ? userOpHash
+        ? withdraw.networkId?.toLowerCase() !== hash.toLowerCase() ||
+          withdraw.destination?.toLowerCase() !== account.toLowerCase()
+          ? "mismatch"
+          : "found"
+        : "not a refund"
+      : "not found";
+    logger.info("pay refund lookup", {
+      "pay.refund.lookup": outcome,
+      "pay.refund.hash": hash,
+      ...(userOpHash && { "pay.userOpHash": userOpHash }),
+    });
+    return outcome === "found" ? userOpHash : undefined;
   }
   async function getDeposit(id: string) {
     return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
@@ -446,12 +475,7 @@ export default function manteca(key: string, url: string) {
   }
   async function getWithdraw(externalId: string) {
     return await request(WithdrawResponse, `/crypto/v2/withdraws/${externalId}`, {}, undefined, "GET", 10_000).catch(
-      (error: unknown) => {
-        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("WITHDRAW_NF")) {
-          return null;
-        }
-        throw error;
-      },
+      missing,
     );
   }
   async function getQuote(coinPair: string) {
@@ -1874,3 +1898,10 @@ function legalId(value: string) {
 }
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });
+
+function missing(error: unknown): null {
+  if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("WITHDRAW_NF")) {
+    return null;
+  }
+  throw error;
+}

@@ -86,7 +86,7 @@ const walletExtension = createWalletExtension(
   parse(pipe(string("wallet"), nonEmpty("wallet")), env.WALLET_EXTENSION_SECRET),
 );
 const hooks = {
-  activity: () => createActivityHook({ alchemy, database, onesignal, poke, redis, sardine }),
+  activity: () => createActivityHook({ alchemy, database, manteca, onesignal, poke, redis, sardine }),
   block: () =>
     createBlockHook({
       alchemy,

@@ -9,9 +9,10 @@ import {
   setUser,
 } from "@sentry/node";
 import createDebug from "debug";
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
+import { setTimeout as sleep } from "node:timers/promises";
 import { v5 } from "uuid";
 import * as v from "valibot";
 import {
@@ -33,11 +34,12 @@ import exaChain, {
   factoryChains,
   lifiURL,
   marketAbi,
+  usdcAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityName } from "../utils/alchemy";
 import { emit } from "../utils/events";
@@ -49,6 +51,7 @@ import verifySignature from "../utils/verifySignature";
 import type * as schema from "../database/schema";
 import type createAlchemy from "../utils/alchemy";
 import type createOnesignal from "../utils/onesignal";
+import type createManteca from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createPoke from "../workers/poke/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -64,6 +67,7 @@ Object.assign(debug, { inspectOpts: { depth: undefined } });
 export default function hook({
   alchemy,
   database,
+  manteca,
   onesignal,
   poke,
   redis,
@@ -71,6 +75,7 @@ export default function hook({
 }: {
   alchemy: ReturnType<typeof createAlchemy>;
   database: NodePgDatabase<typeof schema>;
+  manteca: ReturnType<typeof createManteca>;
   onesignal: ReturnType<typeof createOnesignal>;
   poke: ReturnType<typeof createPoke>;
   redis: Redis;
@@ -201,6 +206,12 @@ export default function hook({
           : [new Map<Address, Address>(), new Map<Address, number>()];
       const markets = new Set(marketsByAsset.values());
       const receipts = new Map<string, Promise<TransactionReceipt>>();
+      const credits = new Map<string, number>();
+      for (const { hash, toAddress, rawContract } of transfers) {
+        if (rawContract?.address && isAddressEqual(rawContract.address, usdcAddress)) {
+          credits.set(`${hash}/${toAddress}`, (credits.get(`${hash}/${toAddress}`) ?? 0) + 1);
+        }
+      }
       const pokes = new Map<
         Address,
         {
@@ -231,6 +242,14 @@ export default function hook({
         const underlying = asset === ETH ? WETH : asset;
         const activityId = `${chain.id}/${hash}/${log?.logIndex ?? typeTraceAddress ?? category}/${account}`;
         const key = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
+        const formatted = value
+          ? Object.fromEntries(
+              Object.entries(f(value)).map(([language, amount]) => [
+                language,
+                assetSymbol ? `${amount} ${assetSymbol}` : amount,
+              ]),
+            )
+          : assetSymbol;
         const notification = {
           userId: account,
           headings: t("Funds received"),
@@ -238,19 +257,58 @@ export default function hook({
             chain.id === exaChain.id && marketsByAsset.has(underlying)
               ? "{{amount}} received and instantly started earning yield"
               : "{{amount}} received",
-            {
-              amount: value
-                ? Object.fromEntries(
-                    Object.entries(f(value)).map(([language, amount]) => [
-                      language,
-                      assetSymbol ? `${amount} ${assetSymbol}` : amount,
-                    ]),
-                  )
-                : assetSymbol,
-            },
+            { amount: formatted },
           ),
           idempotencyKey: v5(`https://exact.ly/activity/${activityId}`, v5.URL),
         };
+        const refund =
+          chain.id === exaChain.id &&
+          isAddressEqual(asset, usdcAddress) &&
+          !markets.has(fromAddress) &&
+          credits.get(`${hash}/${account}`) === 1 &&
+          value
+            ? database.query.transactions
+                .findFirst({
+                  columns: { id: true },
+                  where: and(eq(transactions.credentialId, customer.id), sql`${transactions.payload}->>'type' = 'pay'`),
+                })
+                .then(async (paid) => {
+                  if (!paid) return;
+                  const userOpHash = await manteca.findRefund(hash, account);
+                  if (!userOpHash) return;
+                  const pay = v.safeParse(
+                    v.object({
+                      type: v.literal("pay"),
+                      bodies: v.array(v.object({ paymentRecipientName: v.optional(v.string()) })),
+                    }),
+                    await database.query.transactions
+                      .findFirst({
+                        columns: { payload: true },
+                        where: and(eq(transactions.id, userOpHash), eq(transactions.credentialId, customer.id)),
+                      })
+                      .then((row) => row?.payload),
+                  );
+                  const merchant = pay.success
+                    ? pay.output.bodies
+                        .map(({ paymentRecipientName }) => paymentRecipientName?.trim())
+                        .findLast(Boolean)
+                    : undefined;
+                  return {
+                    ...notification,
+                    headings: t("Refund received"),
+                    contents: merchant
+                      ? t("{{amount}} refunded from your payment to {{merchant}}", { amount: formatted, merchant })
+                      : t("{{amount}} refunded from a payment", { amount: formatted }),
+                  };
+                })
+                .catch((error: unknown) => {
+                  captureException(error, {
+                    level: "warning",
+                    fingerprint: ["pay-refund-lookup"],
+                    contexts: { refund: { hash, account } },
+                  });
+                })
+            : undefined;
         const isMarket = marketsByAsset.has(underlying);
         const token = asset === ETH || isMarket ? undefined : lifiToken(chain.id, underlying, redis);
         const known = token ? token.then((result) => result.known) : Promise.resolve(true);
@@ -319,7 +377,9 @@ export default function hook({
                 });
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
-            return onesignal.sendPushNotification(notification);
+            return Promise.resolve(refund && Promise.race([refund, sleep(3000, undefined, { ref: false })])).then(
+              (push) => onesignal.sendPushNotification(push ?? notification),
+            );
           })
           .catch((error: unknown) => captureException(error, { level: "error" }));
 

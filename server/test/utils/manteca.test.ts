@@ -1,6 +1,6 @@
 import "../mocks/sentry";
 
-import { captureException, getActiveSpan, type Span } from "@sentry/core";
+import { captureException, getActiveSpan, logger, type Span } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
 import { parse, ValiError } from "valibot";
 import { hexToBigInt, padHex } from "viem";
@@ -3480,6 +3480,79 @@ describe("manteca utils", () => {
 
       await expect(manteca.getTopUp(userOpHash)).rejects.toThrow(ServiceError);
       expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("findRefund", () => {
+    const userOpHash = padHex("0x4337", { size: 32 });
+    const hash = padHex("0x7a", { size: 32 });
+    const account = parse(Address, "0x00000000000000000000000000000000000A11cE");
+
+    it("returns the user operation of the refund sent by the transaction", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          ...refund,
+          networkId: hash.toUpperCase().replace("0X", "0x"),
+          destination: refund.destination.toLowerCase(),
+          status: "EXECUTED",
+        }),
+      );
+
+      await expect(manteca.findRefund(hash, account)).resolves.toBe(userOpHash);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay refund lookup", {
+        "pay.refund.lookup": "found",
+        "pay.refund.hash": hash,
+        "pay.userOpHash": userOpHash,
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/withdraws/${hash}`);
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["another destination", "mismatch", { destination: padHex("0xb0b", { size: 20 }) }],
+      ["no destination", "mismatch", { destination: undefined }],
+      ["a null destination", "mismatch", { destination: null }],
+      ["another transaction", "mismatch", { networkId: padHex("0x7b", { size: 32 }) }],
+      ["no transaction", "mismatch", { networkId: undefined }],
+      ["a null transaction", "mismatch", { networkId: null }],
+      ["a withdraw that is not a refund", "not a refund", { externalId: `topup-${userOpHash}` }],
+      ["no external id", "not a refund", { externalId: undefined }],
+      ["a null external id", "not a refund", { externalId: null }],
+      ["an external id without a user operation", "not a refund", { externalId: "refund-0x1" }],
+    ])("returns nothing for %s", async (_, outcome, overrides) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ ...refund, networkId: hash, status: "EXECUTED", ...overrides }),
+      );
+
+      await expect(manteca.findRefund(hash, account)).resolves.toBeUndefined();
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay refund lookup", {
+        "pay.refund.lookup": outcome,
+        "pay.refund.hash": hash,
+        ...(outcome === "mismatch" && { "pay.userOpHash": userOpHash }),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns nothing when no withdraw has the transaction", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(404, JSON.stringify({ internalStatus: "WITHDRAW_NF", message: "Withdraw not found." })),
+      );
+
+      await expect(manteca.findRefund(hash, account)).resolves.toBeUndefined();
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith("pay refund lookup", {
+        "pay.refund.lookup": "not found",
+        "pay.refund.hash": hash,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws on other errors", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
+
+      await expect(manteca.findRefund(hash, account)).rejects.toThrow(ServiceError);
+      expect(logger.info).not.toHaveBeenCalled();
     });
   });
 

@@ -111,6 +111,7 @@ describe("hook bin", () => {
       config: {
         alchemy,
         database,
+        manteca,
         onesignal,
         poke: queue,
         redis: expect.any(Redis) as Redis,
@@ -121,6 +122,8 @@ describe("hook bin", () => {
       secrets: [
         "activity-alchemy-webhooks-key",
         "activity-postgres-url",
+        "activity-manteca-api-key",
+        "manteca-api-url",
         "activity-onesignal-api-key",
         "redis-url",
         "activity-sardine-api-key",
@@ -298,6 +301,9 @@ describe("hook bin", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ status: "ok" });
       expect(mocks.hook).toHaveBeenCalledExactlyOnceWith(config);
+      expect(mocks.manteca.mock.calls).toStrictEqual(
+        "manteca" in config ? [[`${name}-manteca-api-key`, "manteca-api-url"]] : [],
+      );
       expect(mocks.sardine.mock.calls).toStrictEqual(
         "sardine" in config ? [[`${name}-sardine-api-key`, "sardine-api-url"]] : [],
       );

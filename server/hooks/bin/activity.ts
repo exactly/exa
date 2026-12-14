@@ -6,6 +6,7 @@ import * as schema from "../../database/schema";
 import supervise, { own } from "../../supervise";
 import createAlchemy from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
+import createManteca from "../../utils/ramps/manteca";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createPoke from "../../workers/poke/queue";
@@ -18,6 +19,9 @@ supervise(
   Promise.all([
     secret("activity-alchemy-webhooks-key", secrets).then((key) => createAlchemy(key)),
     secret("activity-postgres-url", secrets).then((url) => drizzle(url, { schema })),
+    Promise.all([secret("activity-manteca-api-key", secrets), secret("manteca-api-url", secrets)]).then(([key, url]) =>
+      createManteca(key, url),
+    ),
     secret("activity-onesignal-api-key", secrets).then((key) => createOnesignal(key)),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
@@ -25,8 +29,8 @@ supervise(
     Promise.all([secret("activity-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
-  ]).then(([alchemy, database, onesignal, [redis, poke], sardine]) => {
-    const hook = activity({ alchemy, database, onesignal, poke, redis, sardine });
+  ]).then(([alchemy, database, manteca, onesignal, [redis, poke], sardine]) => {
+    const hook = activity({ alchemy, database, manteca, onesignal, poke, redis, sardine });
     return own(
       { ...hook, ready: Promise.all([hook.ready, poke.ready()]) },
       () => database.$client.end(),

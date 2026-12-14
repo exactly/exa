@@ -5,6 +5,7 @@ import "../mocks/sentry";
 
 import { captureException, setUser } from "@sentry/node";
 import { Queue } from "bullmq";
+import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
 import { createHmac } from "node:crypto";
@@ -19,6 +20,7 @@ import {
   hexToBigInt,
   hexToBytes,
   http,
+  keccak256,
   numberToHex,
   padHex,
   parseAbi,
@@ -27,6 +29,7 @@ import {
   zeroHash,
   type Address,
   type Hash,
+  type Hex,
   type PrivateKeyAccount,
   type TransactionReceipt,
 } from "viem";
@@ -55,12 +58,13 @@ import ProposalType from "@exactly/common/ProposalType";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import deploy from "@exactly/plugin/deploy.json";
 
-import database, { credentials } from "../../database";
+import database, { credentials, transactions } from "../../database";
 import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
 import createAlchemy, { activityChain, activityName, type Webhook } from "../../utils/alchemy";
 import createOnesignal from "../../utils/onesignal";
 import publicClient from "../../utils/publicClient";
+import createManteca from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
 import { name as pokeName } from "../../workers/poke/job";
@@ -71,6 +75,7 @@ import listen from "../events";
 import type * as C from "@exactly/common/generated/chain";
 
 const alchemy = createAlchemy("webhooks");
+const manteca = createManteca("manteca", "https://manteca.test");
 const onesignal = createOnesignal("onesignal");
 const queue = createPoke(redis);
 const poke = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
@@ -1145,6 +1150,277 @@ describe("address activity", () => {
     expect(response.status).toBe(200);
   });
 
+  describe("with a pay refund", () => {
+    let hash: Hash;
+    let userOpHash: Hash;
+    const amount = Object.fromEntries(Object.entries(f(5)).map(([language, value]) => [language, `${value} USDC`]));
+
+    beforeEach(async () => {
+      hash = keccak256(account);
+      userOpHash = keccak256(hash);
+      await database
+        .insert(transactions)
+        .values({ id: keccak256(userOpHash), credentialId: account, hashes: [], payload: { type: "pay", bodies: [] } });
+    });
+
+    it("notifies the refund with the merchant of the payment", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValueOnce(userOpHash);
+      await database.insert(transactions).values({
+        id: userOpHash,
+        credentialId: account,
+        hashes: [],
+        payload: { type: "pay", bodies: [{ paymentRecipientName: "Café Tortoni " }, { refund: "EXECUTED" }] },
+      });
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Refund received"),
+        contents: t("{{amount}} refunded from your payment to {{merchant}}", { amount, merchant: "Café Tortoni" }),
+        idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(manteca.findRefund).toHaveBeenCalledExactlyOnceWith(hash, account);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies the refund without a merchant when the payment has none", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValueOnce(userOpHash);
+      await database.insert(transactions).values({
+        id: userOpHash,
+        credentialId: account,
+        hashes: [],
+        payload: { type: "pay", bodies: [{ paymentRecipientName: " " }, { status: "CANCELLED" }] },
+      });
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Refund received"),
+        contents: t("{{amount}} refunded from a payment", { amount }),
+        idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies the refund without a merchant when the payment belongs to another credential", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValueOnce(userOpHash);
+      const other = deriveAddress(exaAccountFactoryAddress, { x: padHex(account), y: zeroHash });
+      await database.insert(credentials).values({
+        id: other,
+        publicKey: new Uint8Array(hexToBytes(account)),
+        account: other,
+        factory: exaAccountFactoryAddress,
+        salt: zeroAddress,
+      });
+      await database.insert(transactions).values({
+        id: userOpHash,
+        credentialId: other,
+        hashes: [],
+        payload: { type: "pay", bodies: [{ paymentRecipientName: "Café Tortoni" }] },
+      });
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Refund received"),
+        contents: t("{{amount}} refunded from a payment", { amount }),
+        idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up accounts that never paid", async () => {
+      await database.delete(transactions).where(eq(transactions.credentialId, account));
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(manteca.findRefund).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies the refund without a merchant when the payment is not recorded", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValueOnce(userOpHash);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Refund received"),
+        contents: t("{{amount}} refunded from a payment", { amount }),
+        idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received for each of several credits in one transaction", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValue(userOpHash);
+
+      const response = await appClient.index.$post(refund(account, hash, ["0x3", "0x4"]));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 1);
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual(
+        ["0x3", "0x4"].map((index) => [
+          {
+            ...received(account, hash, amount),
+            idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/${index}/${account}`, v5.URL),
+          },
+        ]),
+      );
+      expect(manteca.findRefund).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up transfers on another chain", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValue(userOpHash);
+      const network = activityChain("OPT_MAINNET");
+      if (!network) throw new Error("missing OPT_MAINNET");
+      mockLifiTokens({ [network.id]: [{ address: usdcAddress }] });
+      const { json } = refund(account, hash);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: { ...json, webhookId: "OPT_MAINNET", event: { ...json.event, network: "OPT_MAINNET" } },
+      });
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received", { amount }),
+        idempotencyKey: v5(`https://exact.ly/activity/${network.id}/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(manteca.findRefund).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up transfers from a market", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValue(userOpHash);
+      vi.spyOn(publicClient, "getTransactionReceipt").mockRejectedValueOnce(new Error("receipt failed"));
+      const history = vi.spyOn(database.query.transactions, "findFirst");
+      const { json } = refund(account, hash);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: {
+          ...json,
+          event: {
+            ...json.event,
+            activity: json.event.activity.map((transfer) => ({ ...transfer, fromAddress: marketUSDCAddress })),
+          },
+        },
+      });
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(history).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up transfers without a value", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValue(userOpHash);
+      const { json } = refund(account, hash);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: {
+          ...json,
+          event: {
+            ...json.event,
+            activity: json.event.activity.map((transfer) => ({ ...transfer, value: undefined })),
+          },
+        },
+      });
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, "USDC"));
+      expect(manteca.findRefund).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up other assets in the transaction of a refund", async () => {
+      vi.mocked(manteca.findRefund).mockResolvedValue(userOpHash);
+      const { json } = refund(account, hash);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: {
+          ...json,
+          event: {
+            ...json.event,
+            activity: [
+              ...json.event.activity,
+              {
+                ...activityPayload.json.event.activity[0],
+                toAddress: account,
+                hash,
+                value: 5,
+                rawContract: { rawValue: "0x4563918244f40000" },
+              },
+            ],
+          },
+        },
+      });
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 1);
+      expect(sendPushNotificationMock.mock.calls.map(([{ headings }]) => headings)).toStrictEqual(
+        expect.arrayContaining([t("Refund received"), t("Funds received")]),
+      );
+      expect(manteca.findRefund).toHaveBeenCalledExactlyOnceWith(hash, account);
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received when the lookup takes too long", async () => {
+      vi.mocked(manteca.findRefund).mockReturnValueOnce(new Promise(() => undefined));
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0, { timeout: 5000 });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(manteca.findRefund).toHaveBeenCalledExactlyOnceWith(hash, account);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received when the transfer is not a refund", async () => {
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(manteca.findRefund).toHaveBeenCalledExactlyOnceWith(hash, account);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received when the lookup fails", async () => {
+      const error = new Error("manteca down");
+      vi.mocked(manteca.findRefund).mockRejectedValueOnce(error);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["pay-refund-lookup"],
+        contexts: { refund: { hash, account } },
+      });
+      expect(response.status).toBe(200);
+    });
+  });
+
   describe("lifi token filter", () => {
     const optMainnet = activityChain("OPT_MAINNET");
     if (!optMainnet) throw new Error("missing OPT_MAINNET");
@@ -1694,6 +1970,40 @@ function notification(receipt: TransactionReceipt, account: Address) {
   };
 }
 
+function refund(account: Address, hash: Hash, indexes: Hex[] = ["0x3"]) {
+  return {
+    ...activityPayload,
+    json: {
+      ...activityPayload.json,
+      event: {
+        ...activityPayload.json.event,
+        activity: indexes.map(
+          (logIndex) =>
+            ({
+              fromAddress: "0x6d37817d118f72f362cf01e64d9454bdd8e8e92f",
+              toAddress: account,
+              hash,
+              log: { logIndex },
+              value: 5,
+              asset: "USDC",
+              category: "token",
+              rawContract: { rawValue: "0x4c4b40", address: usdcAddress, decimals: 6 },
+            }) as const,
+        ),
+      },
+    },
+  };
+}
+
+function received(account: Address, hash: Hash, amount: Record<string, string> | string) {
+  return {
+    userId: account,
+    headings: t("Funds received"),
+    contents: t("{{amount}} received and instantly started earning yield", { amount }),
+    idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+  };
+}
+
 function mockLifiTokens(response: Error | Record<string, { address: string; priceUSD?: string }[]> | Response) {
   const originalFetch = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
@@ -1781,6 +2091,7 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
 });
 beforeEach(() => {
   mocks.lifiURL.mockReset().mockImplementation((url) => url);
+  vi.spyOn(manteca, "findRefund").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -1795,6 +2106,7 @@ function createHook(current = alchemy) {
   return activity({
     alchemy: current,
     database,
+    manteca,
     onesignal,
     poke,
     redis,

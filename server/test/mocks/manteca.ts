@@ -23,6 +23,7 @@ const mock = vi.hoisted(() => {
         current().convertBalanceToUsdc(...parameters),
       createOrder: (...parameters: Parameters<Manteca["createOrder"]>) => current().createOrder(...parameters),
       executePayment: (...parameters: Parameters<Manteca["executePayment"]>) => current().executePayment(...parameters),
+      findRefund: (...parameters: Parameters<Manteca["findRefund"]>) => current().findRefund(...parameters),
       getDeposit: (...parameters: Parameters<Manteca["getDeposit"]>) => current().getDeposit(...parameters),
       getDepositDetails: (...parameters: Parameters<Manteca["getDepositDetails"]>) =>
         current().getDepositDetails(...parameters),
