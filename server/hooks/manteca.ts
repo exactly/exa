@@ -7,6 +7,7 @@ import {
   getActiveSpan,
   getClient,
   getDynamicSamplingContextFromClient,
+  getIsolationScope,
   getRootSpan,
   getSpanStatusFromHttpCode,
   logger,
@@ -67,6 +68,7 @@ import {
   syntheticStatuses,
   UserOnboardingTasks,
   userStatuses,
+  withdrawable,
   withdrawStatuses,
 } from "../utils/ramps/manteca";
 import { eventTime, ramp } from "../utils/sardine";
@@ -346,6 +348,14 @@ export default function hook({
                     payload.data.status?.toLowerCase() ?? "unknown",
                   ]
                 : [];
+      if (
+        external?.startsWith(offramp) ||
+        (payload.event === "WITHDRAW_STATUS_UPDATE" &&
+          "network" in payload.data &&
+          payload.data.network === "BANK_TRANSFER")
+      ) {
+        getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
+      }
       const id = external?.replace(/^(?:refund|topup)-/, "") ?? own;
       if (!id || isHash(id) || !client) return next();
       const hash = keccak256(toBytes(id));
@@ -735,7 +745,7 @@ export default function hook({
             });
             return c.json({ code: "ok" }, 200);
           }
-          const leftover = ((deposited - sold) / 10n ** 12n) * 10n ** 12n;
+          const leftover = withdrawable(deposited - sold);
           if (leftover === 0n) return c.json({ code: "ok" }, 200);
           captureEvent({
             message: "MantecaOfframpLeftover",

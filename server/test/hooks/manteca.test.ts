@@ -9,6 +9,7 @@ import {
   captureException,
   getActiveSpan,
   getClient,
+  getIsolationScope,
   logger,
   setUser,
   spanToJSON,
@@ -3713,6 +3714,7 @@ describe("manteca hook", () => {
     });
 
     it("alerts a cancelled onchain offramp withdrawal without sweeping", async () => {
+      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
       const payload = {
@@ -3748,6 +3750,7 @@ describe("manteca hook", () => {
           },
         },
       });
+      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -3817,6 +3820,7 @@ describe("manteca hook", () => {
     });
 
     it("alerts a cancelled fiat withdrawal without sweeping", async () => {
+      const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
       const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...fiatWithdraw, userExternalId } };
@@ -3842,6 +3846,7 @@ describe("manteca hook", () => {
           },
         },
       });
+      expect(metadata).toHaveBeenCalledWith({ ignoreRequestBody: true });
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
     });
