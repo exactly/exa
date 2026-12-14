@@ -1,0 +1,13 @@
+diff --git a/js/lib/module/NitroModules.js b/js/lib/module/NitroModules.js
+index a75ced7f44fc446c4487f59dc98934b1028660a5..18a382ef46cd47198823401bb1aaa1c19e58721d 100644
+--- a/js/lib/module/NitroModules.js
++++ b/js/lib/module/NitroModules.js
+@@ -24,7 +24,7 @@ export function getNitroModules() {
+         throw new Error('Nitro is not installed in this JavaScript runtime. Initialize the host integration before using NitroModules.');
+     }
+     NitroModules = nitroModules;
+-    return nitroModules;
++    return NitroModules;
+ }
+ /**
+  * Returns whether the runtime still has Nitro's JSI cache and dispatcher.

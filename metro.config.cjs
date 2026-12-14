@@ -7,8 +7,8 @@ const path = require("node:path");
 const fork = path.join(__dirname, "patches/expo-router/");
 const router = path.join(path.dirname(require.resolve("expo-router/package.json")), "build/");
 const { version: routerVersion } = require("expo-router/package.json");
-if (routerVersion !== "55.0.8")
-  throw new Error(`patches/expo-router is a copy of expo-router 55.0.8, not ${routerVersion}`);
+if (routerVersion !== "59.0.3")
+  throw new Error(`patches/expo-router is a copy of expo-router 59.0.3, not ${routerVersion}`);
 const rawTransformer = getExpoTransformer() ?? getReactNativeTransformer();
 const themeable = /\b(fill|stroke)="#([0-9a-f]{6})"/g;
 
