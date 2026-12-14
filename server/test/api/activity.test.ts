@@ -2814,6 +2814,236 @@ describe.concurrent("authenticated", () => {
     });
   });
 
+  describe("offramp", { concurrent: false }, () => {
+    const owner = createWalletClient({ chain, transport: http(), account: privateKeyToAccount(generatePrivateKey()) });
+    const cashier = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+    const address = padHex("0x0ff", { size: 20 });
+    const other = padHex("0x0fe", { size: 20 });
+    const sends: { amount: number; id: string; receiver: Hex; timestamp: string; transactionHash: Hex }[] = [];
+    const record = (index: number, id: string, payload: object) =>
+      database.insert(transactions).values({
+        id,
+        credentialId: owner.account.address,
+        hashes: [sends[index]?.transactionHash ?? zeroHash],
+        payload: { type: "offramp", provider: "manteca", currency: "ARS", ...payload },
+      });
+    const plain = (index: number) => {
+      const { id, amount, receiver, timestamp, transactionHash } = sends[index] ?? {};
+      return { id, type: "sent", currency: "USDC", amount, usdAmount: amount, receiver, transactionHash, timestamp };
+    };
+    async function list() {
+      const response = await appClient.index.$get(
+        { query: { include: "sent" } },
+        { headers: { "test-credential-id": owner.account.address } },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    }
+
+    beforeAll(async () => {
+      const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+      const lender = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      await Promise.all([
+        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+        anvilClient.setBalance({ address: lender.account.address, value: 10n ** 24n }),
+        database.insert(credentials).values({
+          id: owner.account.address,
+          publicKey: new Uint8Array(),
+          account: cashier,
+          factory: exaAccountFactoryAddress,
+        }),
+      ]);
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [lender.account.address, 10_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 10_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [10_000_000n, cashier],
+          gas: 1_000_000n,
+        }),
+      });
+      for (const [nonce, [amount, receiver]] of [
+        [1_000_000n, address],
+        [2_000_000n, address],
+        [3_000_000n, other],
+      ].entries()) {
+        const proposal = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: cashier,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 1_000_000n,
+            args: [
+              [
+                {
+                  target: cashier,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: exaPluginAbi,
+                    functionName: "propose",
+                    args: [
+                      marketUSDCAddress,
+                      amount as bigint,
+                      ProposalType.Withdraw,
+                      encodeAbiParameters([{ type: "address" }], [receiver as Hex]),
+                    ],
+                  }),
+                },
+              ],
+            ],
+          }),
+        });
+        assert.equal(proposal.status, "success");
+        await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+        const receipt = await keeper.exaSend(
+          { name: "execute proposal", op: "exa.execute" },
+          { address: cashier, abi: exaPluginAbi, functionName: "executeProposal", args: [BigInt(nonce)] },
+        );
+        const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] });
+        assert.ok(withdraw);
+        const { timestamp } = await anvilClient.getBlock({ blockNumber: withdraw.blockNumber });
+        sends.push({
+          id: `${chain.id}:${withdraw.blockNumber}:${withdraw.transactionIndex}:${withdraw.logIndex}`,
+          amount: Number(amount) / 1e6,
+          receiver: receiver as Hex,
+          timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+          transactionHash: withdraw.transactionHash,
+        });
+      }
+    });
+
+    afterEach(() => database.delete(transactions).where(eq(transactions.credentialId, owner.account.address)));
+
+    it("returns the cash-out recorded for each withdraw", async () => {
+      await Promise.all([
+        record(0, "offramp-completed", {
+          status: "COMPLETED",
+          amount: 1394.48,
+          quote: 1394.48,
+          destination: "2850590940090418135201",
+        }),
+        record(1, "offramp-cancelled", { status: "CANCELLED", quote: 1394.48 }),
+      ]);
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        { ...plain(1), offramp: { status: "CANCELLED", currency: "ARS", quote: 1394.48 } },
+        {
+          ...plain(0),
+          offramp: {
+            status: "COMPLETED",
+            currency: "ARS",
+            amount: 1394.48,
+            quote: 1394.48,
+            destination: "2850590940090418135201",
+          },
+        },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("returns a cash-out that is still running", async () => {
+      await record(0, "offramp-active", { status: "ACTIVE" });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { status: "ACTIVE", currency: "ARS" } },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the cash-out of another user off the withdraw", async () => {
+      const stranger = padHex("0x5717", { size: 20 });
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.credentialId, stranger));
+        await database.delete(credentials).where(eq(credentials.id, stranger));
+      });
+      await database.insert(credentials).values({
+        id: stranger,
+        publicKey: new Uint8Array(),
+        account: stranger,
+        factory: exaAccountFactoryAddress,
+      });
+      await database.insert(transactions).values({
+        id: "offramp-stranger",
+        credentialId: stranger,
+        hashes: [sends[0]?.transactionHash ?? zeroHash],
+        payload: { type: "offramp", provider: "manteca", status: "COMPLETED", currency: "ARS", amount: 1 },
+      });
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("keeps the cash-outs out of the pay items", async () => {
+      await record(0, "offramp-completed", { status: "COMPLETED" });
+
+      const response = await appClient.index.$get(
+        { query: { include: ["pay", "sent"] } },
+        { headers: { "test-credential-id": owner.account.address } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { status: "COMPLETED", currency: "ARS" } },
+      ]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("skips a cash-out quoted but not yet withdrawn", async () => {
+      await database.insert(transactions).values({
+        id: "offramp-quoted",
+        credentialId: owner.account.address,
+        hashes: [],
+        payload: { type: "offramp", address, at: 1 },
+      });
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a cash-out record it can't read and returns the plain withdraw", async () => {
+      await record(0, "offramp-unknown", { status: "UNKNOWN" });
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad offramp transaction"), {
+        level: "error",
+        contexts: { offramp: expect.objectContaining({ id: "offramp-unknown" }) as object },
+      });
+    });
+  });
+
   describe("swapped", { concurrent: false }, () => {
     it("returns weth withdraws executed after weth swaps in the same batch", async () => {
       const { returns } = JSON.parse(

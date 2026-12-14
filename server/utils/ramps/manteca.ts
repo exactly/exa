@@ -1320,6 +1320,12 @@ export function offrampExpiry(synthetic: InferOutput<typeof OfframpSynthetic>) {
   return synthetic.expireAt ?? synthetic.stages["1"]?.expireAt;
 }
 
+export function offrampPrice(synthetic: InferOutput<typeof OfframpSynthetic>) {
+  return [synthetic.stages["2"]?.price, synthetic.details.price].find(
+    (quoted): quoted is string => typeof quoted === "string",
+  );
+}
+
 export function offrampAmount(synthetic: InferOutput<typeof OfframpSynthetic>) {
   const order = synthetic.stages["2"];
   if (
@@ -1361,6 +1367,7 @@ export const RampSyntheticResponse = object({
       depositIds: nullish(array(string())),
       detectedAmount: nullish(string()),
       orderId: nullish(string()),
+      destination: optional(unknown()),
     }),
   ),
 });

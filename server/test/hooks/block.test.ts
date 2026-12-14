@@ -1097,6 +1097,81 @@ describe("proposal", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { hashes: true, payload: true },
+          where: eq(transactions.id, "offramp-123"),
+        }),
+      ).resolves.toStrictEqual({
+        hashes: [receipts[0]?.transactionHash],
+        payload: expect.objectContaining({
+          type: "offramp",
+          provider: "manteca",
+          status: "ACTIVE",
+          currency: "ARS",
+        }) as object,
+      });
+    });
+
+    it("records the quote of the cash-out", async () => {
+      const synthetic = live();
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        details: { price: "1394.48" },
+        stages: { ...synthetic.stages, "2": { ...order, price: undefined } },
+      });
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { payload: true },
+          where: eq(transactions.id, "offramp-123"),
+        }),
+      ).resolves.toStrictEqual({ payload: expect.objectContaining({ quote: 1394.48 }) as object });
+    });
+
+    it("keeps an outcome that arrives before the receipt", async () => {
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      await database
+        .update(transactions)
+        .set({ payload: sql`${transactions.payload} || '{"status":"COMPLETED"}'::jsonb` })
+        .where(eq(transactions.id, "offramp-123"));
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      await expect(
+        database.query.transactions.findFirst({
+          columns: { hashes: true, payload: true },
+          where: eq(transactions.id, "offramp-123"),
+        }),
+      ).resolves.toStrictEqual({
+        hashes: [receipts[0]?.transactionHash],
+        payload: expect.objectContaining({ provider: "manteca", status: "COMPLETED", currency: "ARS" }) as object,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports the cash-out it can't record with its hash", async () => {
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const error = new Error("database down");
+      const update = database.update.bind(database);
+      vi.spyOn(database, "update")
+        .mockImplementationOnce(update)
+        .mockReturnValueOnce({ set: () => ({ where: () => Promise.reject(error) }) } as never);
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await drained(bobAccount, proposal.args.nonce);
+
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "error",
+        contexts: { offramp: { id: "offramp-123", hash: receipts[0]?.transactionHash } },
+      });
     });
 
     it("executes with the expiry of the deposit stage", async () => {
