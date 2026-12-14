@@ -1,4 +1,5 @@
 import React from "react";
+import type { Ref } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
@@ -6,6 +7,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
+import type { TamaguiElement } from "tamagui";
 
 import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -14,6 +16,7 @@ import { X } from "../../generated/icons/X";
 import formatTokenAmount from "../../utils/formatTokenAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -21,6 +24,7 @@ import ExaSpinner from "../shared/Spinner";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import TransactionDetails from "../shared/TransactionDetails";
+import useCascade from "../shared/useCascade";
 import View from "../shared/View";
 
 import type { Token } from "@lifi/sdk";
@@ -37,6 +41,7 @@ export default function Success({
   toAmount,
   toToken,
   onClose,
+  target,
 }: {
   chainId: number;
   completed: boolean;
@@ -46,10 +51,12 @@ export default function Success({
   fromUsdAmount: number;
   hash?: string;
   onClose: () => void;
+  target?: Ref<TamaguiElement>;
   toAmount: bigint;
   toToken: Token;
   toUsdAmount: number;
 }) {
+  const cascade = useCascade();
   const theme = useTheme();
   const router = useRouter();
   const {
@@ -80,32 +87,43 @@ export default function Success({
                 onClose();
               }}
             />
-            <XStack justifyContent="center" alignItems="center">
-              <Square
-                borderRadius="r4"
-                backgroundColor={
-                  completed ? "interactiveBaseSuccessSoftDefault" : "interactiveBaseInformationSoftDefault"
+            <XStack {...cascade(0)} justifyContent="center" alignItems="center">
+              <Animation
+                ref={target}
+                name="status"
+                trigger={completed ? "succeed" : "wait"}
+                colors={{ info: "uiInfoSecondary", infoSoft: "interactiveBaseInformationSoftDefault" }}
+                width="s11"
+                height="s11"
+                margin={-8}
+                fallback={
+                  <Square
+                    borderRadius="r4"
+                    backgroundColor={
+                      completed ? "interactiveBaseSuccessSoftDefault" : "interactiveBaseInformationSoftDefault"
+                    }
+                    size="s10"
+                  >
+                    {completed ? (
+                      <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />
+                    ) : (
+                      <ExaSpinner backgroundColor="transparent" color="uiInfoSecondary" />
+                    )}
+                  </Square>
                 }
-                size="s10"
-              >
-                {completed ? (
-                  <Check size={48} color="uiSuccessSecondary" strokeWidth={2} />
-                ) : (
-                  <ExaSpinner backgroundColor="transparent" color="uiInfoSecondary" />
-                )}
-              </Square>
+              />
             </XStack>
             <YStack gap="s4_5" justifyContent="center" alignItems="center">
-              <Text secondary body>
+              <Text {...cascade(1)} secondary body>
                 <Trans
                   i18nKey={completed ? "Swap <em>completed</em>" : "Swap request <em>sent</em>"}
                   components={{ em: <Text secondary body emphasized /> }}
                 />
               </Text>
-              <Text title primary color="uiNeutralPrimary">
+              <Text {...cascade(2)} title primary color="uiNeutralPrimary">
                 {`$${fromUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(3)} gap="s2" alignItems="center">
                 <AssetLogo
                   uri={fromToken.logoURI}
                   symbol={fromToken.symbol}
@@ -117,11 +135,13 @@ export default function Success({
                   {formatTokenAmount(fromAmount, fromToken.decimals, language)}
                 </Text>
               </XStack>
-              <ArrowDown size={24} color="interactiveBaseBrandDefault" />
-              <Text title primary color="uiNeutralPrimary">
+              <View {...cascade(4)}>
+                <ArrowDown size={24} color="interactiveBaseBrandDefault" />
+              </View>
+              <Text {...cascade(5)} title primary color="uiNeutralPrimary">
                 {`$${toUsdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </Text>
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(6)} gap="s2" alignItems="center">
                 <AssetLogo
                   uri={toToken.logoURI}
                   symbol={toToken.symbol}
