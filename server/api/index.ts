@@ -77,11 +77,16 @@ export default function api({
   const org = createOrg(betterAuth);
   const credential = createCredential({ authSecret, database, redis, sardine, segment, subscribe });
   const app = new Hono()
+    .use(async (c, next) => {
+      const received = Date.now();
+      await next();
+      c.header("Server-Time", `${received} ${Date.now()}`);
+    })
     .use(
       cors({
         origin: [...origins, "http://localhost:8081"],
         credentials: true,
-        exposeHeaders: ["User-Country", "X-Session-Id"],
+        exposeHeaders: ["Server-Time", "User-Country", "X-Session-Id"],
       }),
     )
     .use((c, next) => {

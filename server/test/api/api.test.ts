@@ -362,6 +362,42 @@ describe("api", () => {
     ]).toStrictEqual([]);
   });
 
+  it("sends its receive and send times in ms on every response", async () => {
+    const [{ default: api }, { default: appOrigin }] = await Promise.all([
+      import("../../api"),
+      import("../../utils/appOrigin"),
+    ]);
+    const { app } = api({
+      authSecret,
+      database,
+      bridge: undefined as never,
+      business: true,
+      credit: undefined as never,
+      intercom: undefined as never,
+      manteca: undefined as never,
+      panda: undefined as never,
+      pax: undefined as never,
+      persona: undefined as never,
+      pay: undefined as never,
+      redis: undefined as never,
+      sardine: undefined as never,
+      segment: undefined as never,
+      subscribe: undefined as never,
+      walletExtension: undefined as never,
+    });
+    const before = Date.now();
+    const response = await app.request("http://internal/activity", { headers: { origin: appOrigin } });
+    const after = Date.now();
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized", legacy: "unauthorized" });
+    expect(response.headers.get("access-control-expose-headers")).toContain("Server-Time");
+    const [received, sent] = response.headers.get("server-time")?.split(" ").map(Number) ?? [];
+    expect(received).toBeGreaterThanOrEqual(before);
+    expect(sent).toBeGreaterThanOrEqual(received ?? Infinity);
+    expect(sent).toBeLessThanOrEqual(after);
+  });
+
   it("types validator hook codes", () => {
     expectTypeOf<
       Extract<InferResponseType<ReturnType<typeof hc<ExaAPI>>["ramp"]["$post"], 400>, { code: "bad onboarding" }>
