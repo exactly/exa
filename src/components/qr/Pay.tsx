@@ -39,7 +39,7 @@ import { Clock } from "../../generated/icons/Clock";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
-import { prepareCalls, sponsorshipExpiry } from "../../utils/accountClient";
+import { baseFeeOptions, isUsable, prepareCalls, sponsorshipExpiry } from "../../utils/accountClient";
 import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
@@ -325,10 +325,15 @@ export default function Pay() {
     );
     return { paid, operation };
   }
-  useQuery({
+  const preparing = valid && !expired && !insufficient && !!account && focused && payment.isIdle;
+  const {
+    data: prepared,
+    dataUpdatedAt: preparedAt,
+    refetch: rebuild,
+  } = useQuery({
     queryKey: prepareKeyOf(locked),
     queryFn: prepare,
-    enabled: valid && !expired && !insufficient && !!account && focused && payment.isIdle,
+    enabled: preparing,
     staleTime: Infinity,
     gcTime: 0,
     retry: 1,
@@ -337,6 +342,21 @@ export default function Pay() {
       return expiry === undefined ? false : Math.max(1000, expiry * 1000 - 60_000 - Date.now());
     },
   });
+  const { data: baseFee, dataUpdatedAt: baseFeeAt } = useQuery({
+    ...baseFeeOptions,
+    enabled: preparing && !!prepared,
+    retry: false,
+    refetchInterval: BASE_FEE_REFRESH,
+    meta: { reportOnce: true },
+  });
+  const rebuiltRef = useRef<number>(undefined);
+  useEffect(() => {
+    if (!preparing || !prepared || baseFee === undefined || baseFeeAt < preparedAt) return;
+    if (rebuiltRef.current === preparedAt) return;
+    if (isUsable(prepared.operation, baseFee, Date.now() + BASE_FEE_REFRESH)) return;
+    rebuiltRef.current = preparedAt;
+    rebuild({ cancelRefetch: false }).catch(reportError);
+  }, [preparing, prepared, preparedAt, baseFee, baseFeeAt, rebuild]);
 
   const sentAt = submission?.at;
   useEffect(() => {
@@ -963,6 +983,8 @@ class ExpiredError extends Error {}
 class UnsentError extends Error {}
 
 type Prepared = { operation: Awaited<ReturnType<typeof prepareCalls>>; paid: boolean | undefined };
+
+const BASE_FEE_REFRESH = 4000;
 
 async function sent(sender: Address, nonceKey: Hex) {
   const { address, abi } = getEntryPoint(chain);
