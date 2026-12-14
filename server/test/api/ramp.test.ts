@@ -224,7 +224,40 @@ describe("ramp api", () => {
       });
     });
 
-    it("converts fiat left in manteca when the provider finds an active user", async () => {
+    it.each([
+      ["no offramp", undefined, undefined, "COMPLETED", null],
+      ["an offramp never funded", "offramp-1", false, "COMPLETED", { claimed: false, synthetic: "offramp-1" }],
+      ["a funded offramp", "offramp-1", true, "COMPLETED", { claimed: true, synthetic: "offramp-1" }],
+      ["an older funded offramp in flight", "offramp-1", false, undefined, { claimed: true, synthetic: "offramp-0" }],
+      ["an older funded offramp active", "offramp-1", false, "ACTIVE", { claimed: true, synthetic: "offramp-0" }],
+      [
+        "an older funded offramp cancelled",
+        "offramp-1",
+        false,
+        "CANCELLED",
+        { claimed: false, synthetic: "offramp-1" },
+      ],
+    ])("converts fiat left in manteca for an active user with %s", async (_, synthetic, claimed, status, last) => {
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.credentialId, "ramp-test"));
+      });
+      if (synthetic) {
+        await database.insert(transactions).values([
+          {
+            id: "offramp-0",
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", address: account, at: 3, expireAt: 2, claim: "holder", status },
+          },
+          {
+            id: synthetic,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: { type: "offramp", address: account, at: 2, expireAt: 2, ...(claimed && { claim: "holder" }) },
+          },
+          { id: "offramp-2", credentialId: "ramp-test", hashes: [], payload: { type: "offramp", address: account } },
+        ]);
+      }
       vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
         onActive?.("456");
         return Promise.resolve({ onramp: { currencies: ["ARS"] }, status: "ACTIVE" });
@@ -239,7 +272,7 @@ describe("ramp api", () => {
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
-      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", null));
+      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", last));
     });
 
     it("passes the business account type without a bridge customer", async () => {
