@@ -23,7 +23,7 @@ export default function RepayAmountSelector({
 }: {
   balancerBalance: bigint | undefined;
   maxRepayInput: bigint;
-  onChange: (value: bigint) => void;
+  onChange: (value?: bigint) => void;
   positionValue: bigint;
   totalPositionRepay: bigint;
   value: bigint;
@@ -35,9 +35,12 @@ export default function RepayAmountSelector({
   const [focused, setFocused] = useState(false);
   const [editingValue, setEditingValue] = useState<string | undefined>();
 
-  const displayValue = editingValue ?? formatUnits(value, 6);
   const canPayFullDebt = maxRepayInput >= totalPositionRepay && totalPositionRepay > 0n;
   const effectiveMax = canPayFullDebt ? totalPositionRepay : maxRepayInput;
+  const displayValue =
+    editingValue !== undefined && (effectiveMax === 0n || parseAmount(editingValue, 6) <= effectiveMax)
+      ? editingValue
+      : formatUnits(value, 6);
   const clampedValue = min(value, effectiveMax);
   const maxReached = clampedValue >= effectiveMax && effectiveMax > 0n;
 
@@ -50,15 +53,9 @@ export default function RepayAmountSelector({
   const handleAmountChange = useCallback(
     (input: string) => {
       setEditingValue(input);
-      const inputAmount = parseAmount(input, 6);
-      if (inputAmount > effectiveMax) {
-        onChange(effectiveMax);
-        setEditingValue(formatUnits(effectiveMax, 6));
-      } else {
-        onChange(inputAmount);
-      }
+      onChange(parseAmount(input, 6));
     },
-    [onChange, effectiveMax],
+    [onChange],
   );
 
   const handleSliderChange = useCallback(
@@ -66,20 +63,23 @@ export default function RepayAmountSelector({
       if (values[0] === undefined) return;
       const sliderValue = Math.round(values[0] * 1e6) / 1e6;
       setEditingValue(undefined);
-      if (sliderValue >= Number(effectiveMax) / 1e6) {
-        onChange(effectiveMax);
+      if (
+        sliderValue > 0 &&
+        (sliderValue >= Number(effectiveMax) / 1e6 || sliderValue + sliderStep / 2 > Number(totalPositionRepay) / 1e6)
+      ) {
+        onChange();
       } else {
         const sliderAmount = parseAmount(sliderValue.toFixed(6), 6);
         onChange(sliderAmount);
       }
     },
-    [onChange, effectiveMax],
+    [onChange, effectiveMax, sliderStep, totalPositionRepay],
   );
 
   const handleMaxPress = useCallback(() => {
     setEditingValue(undefined);
-    onChange(effectiveMax);
-  }, [onChange, effectiveMax]);
+    onChange();
+  }, [onChange]);
 
   return (
     <YStack
@@ -131,7 +131,7 @@ export default function RepayAmountSelector({
               decimals={6}
               onBlur={() => {
                 setFocused(false);
-                setEditingValue(value > 0n ? formatUnits(value, 6) : undefined);
+                setEditingValue(undefined);
               }}
               onChangeText={handleAmountChange}
               onFocus={(event) => {

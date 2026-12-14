@@ -241,7 +241,7 @@ export default function Repay() {
 
   const maxRepayInput = repayAssetsForFullDebt ? min(effectiveAvailable, repayAssetsForFullDebt) : 0n;
 
-  const repayAssets = selectedRepayAssets ?? maxRepayInput;
+  const repayAssets = selectedRepayAssets === undefined ? maxRepayInput : min(selectedRepayAssets, maxRepayInput);
 
   const positionAssets =
     fixedRepaySnapshot && repayAssets && simulationTimestamp && positionValue > 0n
@@ -561,8 +561,7 @@ export default function Repay() {
     isSimulating ||
     !!simulationError ||
     (needsRoute && (!route || quoteExpired)) ||
-    !!shortfall ||
-    repayAssets > maxRepayInput;
+    !!shortfall;
   const loading =
     isSimulating || isPending || (selectedAsset.external && isRoutePending) || (needsRoute && quoteExpired);
   const dueDateFormatted = useMemo(
@@ -579,7 +578,7 @@ export default function Repay() {
 
   const handleButtonText = () => {
     if (repayAssets === 0n) return t("Enter amount");
-    if (simulationError || shortfall || repayAssets > maxRepayInput) return t("Cannot proceed");
+    if (simulationError || shortfall) return t("Cannot proceed");
     if (loading) return t("Please wait...");
     return t("Confirm payment");
   };
