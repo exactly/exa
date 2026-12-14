@@ -171,6 +171,7 @@ const dehydrateOptions = {
     ].includes(queryKey[0] as string) &&
     !(queryKey[0] === "card" && queryKey[1] !== "details") &&
     !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
+    !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
     !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
     !(
       queryKey[0] === "ramp" &&
@@ -381,6 +382,20 @@ queryClient.setQueryDefaults<boolean>(["settings", "stocks-intro-shown"], {
   queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
 });
 queryClient.setQueryDefaults<boolean>(["settings", "stocks-tab-seen"], {
+  initialData: false,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
+});
+queryClient.setQueryDefaults<boolean>(["settings", "pay-intro-seen"], {
+  initialData: false,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
+});
+queryClient.setQueryDefaults<boolean>(["settings", "pay-opened"], {
   initialData: false,
   retry: false,
   staleTime: Infinity,
