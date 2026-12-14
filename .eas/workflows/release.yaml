@@ -19,7 +19,7 @@ jobs:
   ios_build:
     type: build
     needs: [approval]
-    image: sdk-55
+    image: macos-tahoe-26.6-xcode-27.1
     env: { EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1", EXPO_UNSTABLE_TREE_SHAKING: "1" }
     params: { platform: ios, profile: production }
 

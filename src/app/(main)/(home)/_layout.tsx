@@ -17,7 +17,7 @@ import {
 import { selectionAsync } from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui";
+import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui/index";
 import Head from "expo-router/head";
 
 import { getTokens, useTheme, XStack, YStack } from "tamagui";
