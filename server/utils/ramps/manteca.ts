@@ -145,13 +145,18 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
+  async function convertBalanceToUsdc(
+    userNumberId: string,
+    against: string,
+    { skipEmpty = false, upTo }: { skipEmpty?: boolean; upTo?: string } = {},
+  ) {
     const userBalances = await balances(userNumberId);
-    const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
-    if (!assetBalance || Number(assetBalance) <= 0) {
+    const balance = userBalances.balance[against as keyof typeof userBalances.balance];
+    if (!balance || Number(balance) <= 0) {
       if (skipEmpty && against in BalancesResponse.entries.balance.entries) return;
       throw new Error("asset balance not found");
     }
+    const assetBalance = upTo !== undefined && parseUnits(upTo, 18) < parseUnits(balance, 18) ? upTo : balance;
 
     await createOrder({
       userAnyId: userNumberId,
