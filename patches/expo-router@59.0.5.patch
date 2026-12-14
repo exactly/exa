@@ -1,0 +1,58 @@
+diff --git a/build/react-navigation/core/useDescriptors.js b/build/react-navigation/core/useDescriptors.js
+index f49dadd834125b858b1e800cb54ca3559cef275b..38d9bd28521f4b18e4e8b72f5c9185d656d83884 100644
+--- a/build/react-navigation/core/useDescriptors.js
++++ b/build/react-navigation/core/useDescriptors.js
+@@ -74,7 +74,7 @@ function _interop_require_wildcard(obj, nodeInterop) {
+     }
+     return newObj;
+ }
+-function useDescriptors({ routes, routeNames, screens, activityEnabled, activityDefaultThreshold, navigation, screenOptions, screenLayout, state, addListener, router, emitter, routeNode }) {
++function useDescriptors({ getFocusedRouteKey, routes, routeNames, screens, activityEnabled, activityDefaultThreshold, navigation, screenOptions, screenLayout, state, addListener, router, emitter, routeNode }) {
+     const theme = (0, _react().use)(_ThemeContext.ThemeContext);
+     const [options, setOptions] = _react().useState({});
+     const { handleAction, resetNavigator } = (0, _react().use)(_NavigationBuilderContext.NavigationBuilderContext);
+@@ -90,6 +90,7 @@ function useDescriptors({ routes, routeNames, screens, activityEnabled, activity
+         addListener
+     ]);
+     const getNavigation = (0, _useNavigationCache.useNavigationCache)({
++        getFocusedRouteKey,
+         routes,
+         routeNames,
+         navigation,
+diff --git a/build/react-navigation/core/useNavigationBuilder.js b/build/react-navigation/core/useNavigationBuilder.js
+index 61b838b6e067f44e899211af99906e109a730574..0d71b927ae9f3cf3bb4e930613c5c5f8772b628a 100644
+--- a/build/react-navigation/core/useNavigationBuilder.js
++++ b/build/react-navigation/core/useNavigationBuilder.js
+@@ -452,7 +452,9 @@ function useNavigationBuilder(createRouter, options, { activityDefaultThreshold
+         navigation,
+         focusedListeners: childListeners.focus
+     });
++    const getFocusedRouteKey = (0, _useLatestCallback.default)(()=>state.routes[state.index]?.key);
+     const { describe, descriptors } = (0, _useDescriptors.useDescriptors)({
++        getFocusedRouteKey,
+         routes: state.routes,
+         routeNames: state.routeNames,
+         screens,
+diff --git a/build/react-navigation/core/useNavigationCache.js b/build/react-navigation/core/useNavigationCache.js
+index a310cf2fb9f93dd67be377132d7c7f30c1b61e46..4dd9174a29e89d246f2e56eac90a862af8670570 100644
+--- a/build/react-navigation/core/useNavigationCache.js
++++ b/build/react-navigation/core/useNavigationCache.js
+@@ -59,7 +59,7 @@ function _interop_require_wildcard(obj, nodeInterop) {
+     }
+     return newObj;
+ }
+-function useNavigationCache({ routes, routeNames, navigation, setOptions, router, emitter }) {
++function useNavigationCache({ getFocusedRouteKey, routes, routeNames, navigation, setOptions, router, emitter }) {
+     // Cache object which holds navigation objects for each screen
+     // We use `React.useMemo` instead of `React.useRef` coz we want to invalidate it when deps change
+     // In reality, these deps will rarely change, if ever
+@@ -143,8 +143,7 @@ function useNavigationCache({ routes, routeNames, navigation, setOptions, router
+                     }));
+             },
+             isFocused: (0, _isRenderingComponent.withWarnOnceIfCalledDuringRender)(()=>{
+-                const state = rest.getState();
+-                if (state.routes[state.index]?.key !== route.key) {
++                if (getFocusedRouteKey() !== route.key) {
+                     return false;
+                 }
+                 // If the current screen is focused, we also need to check if parent navigator is focused
