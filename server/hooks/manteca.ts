@@ -58,6 +58,7 @@ import {
   Amount,
   classify,
   CompanyUser,
+  ConversionRefused,
   currenciesByExchange,
   exchanges,
   extend,
@@ -1317,7 +1318,12 @@ async function hold(
     return;
   }
   if (error.message !== "blocked uif" && error.message !== "user needs extra doc") throw error;
-  await holdBalance(redis, account, { amount: held, asset: details.asset, id: `${kind}-${details.id}`, userNumberId });
+  await holdBalance(redis, account, {
+    amount: held ?? (error instanceof ConversionRefused ? error.amount : undefined),
+    asset: details.asset,
+    id: `${kind}-${details.id}`,
+    userNumberId,
+  });
   captureEvent({
     message: "MantecaDepositHeld",
     level: "error",
