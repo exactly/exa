@@ -1,4 +1,4 @@
-From e4ca251617339fc14390c597d4839458b2a1c7cf Mon Sep 17 00:00:00 2001
+From 425e5b3c8afd21592b453545ed682d81a5f1e557 Mon Sep 17 00:00:00 2001
 From: danilo neves cruz <cruzdanilo@gmail.com>
 Date: Sun, 18 Oct 2026 22:51:13 +0000
 Subject: [PATCH] feat: add enrollBiometrics and matchBiometrics commands
@@ -67,10 +67,10 @@ index 29a0550..6d784f0 100644
          driver.setAndroidChromeDevToolsEnabled(enabled)
      }
 diff --git a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
-index 76b89ee..04e1110 100644
+index 8876977..ccc8c0c 100644
 --- a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
 +++ b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
-@@ -60,6 +60,7 @@ import java.util.concurrent.CompletableFuture
+@@ -61,6 +61,7 @@ import java.util.concurrent.CompletableFuture
  import java.util.concurrent.ExecutionException
  import java.util.concurrent.Executors
  import java.util.concurrent.TimeUnit
@@ -78,7 +78,7 @@ index 76b89ee..04e1110 100644
  import javax.xml.parsers.DocumentBuilderFactory
  import kotlin.io.use
  
-@@ -835,6 +836,38 @@ class AndroidDriver(
+@@ -840,6 +841,38 @@ class AndroidDriver(
          }
      }
  
@@ -117,7 +117,7 @@ index 76b89ee..04e1110 100644
      private fun broadcastAirplaneMode(enabled: Boolean) {
          val command = "am broadcast -a android.intent.action.AIRPLANE_MODE --ez state $enabled"
          try {
-@@ -1535,6 +1568,9 @@ class AndroidDriver(
+@@ -1552,6 +1585,9 @@ class AndroidDriver(
          const val SET_LOCALE_RESULT_UPDATE_CONFIGURATION_FAILED = 2
  
          private const val SERVER_LAUNCH_TIMEOUT_MS = 15000L
@@ -128,7 +128,7 @@ index 76b89ee..04e1110 100644
          private const val WINDOW_UPDATE_TIMEOUT_MS = 750
          private const val MAESTRO_IME_ID = "dev.mobile.maestro/.input.MaestroInputMethodService"
 diff --git a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
-index 71205bc..9e91b11 100644
+index f974136..d2106ec 100644
 --- a/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
 +++ b/maestro-client/src/main/java/maestro/drivers/CdpWebDriver.kt
 @@ -37,6 +37,7 @@ import org.openqa.selenium.chrome.ChromeDriver
@@ -137,8 +137,8 @@ index 71205bc..9e91b11 100644
  import org.openqa.selenium.chromium.ChromiumDriverLogLevel
 +import org.openqa.selenium.chromium.HasCdp
  import org.openqa.selenium.devtools.HasDevTools
- import org.openqa.selenium.devtools.v155.emulation.Emulation
- import org.openqa.selenium.devtools.v155.emulation.model.MediaFeature
+ import org.openqa.selenium.devtools.v158.emulation.Emulation
+ import org.openqa.selenium.devtools.v158.emulation.model.MediaFeature
 @@ -71,6 +72,7 @@ class CdpWebDriver(
      private var injectedArguments: Map<String, Any> = emptyMap()
  
@@ -203,7 +203,7 @@ index 8615998..643ef7e 100644
          metrics.measured("operation", mapOf("command" to "addMediaToDevice")) {
              val namedSource = NamedSource(
 diff --git a/maestro-client/src/main/java/maestro/drivers/WebDriver.kt b/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
-index 2739adb..006b867 100644
+index 8145ef9..da01356 100644
 --- a/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
 +++ b/maestro-client/src/main/java/maestro/drivers/WebDriver.kt
 @@ -641,6 +641,14 @@ class WebDriver(
@@ -377,10 +377,10 @@ index 588942e..0bfbf24 100644
          logger.info("[Start] Uninstall the runner app")
          uninstall(id = LocalXCTestInstaller.UI_TEST_RUNNER_APP_BUNDLE_ID)
 diff --git a/maestro-ios/src/main/java/ios/xctest/XCTestIOSDevice.kt b/maestro-ios/src/main/java/ios/xctest/XCTestIOSDevice.kt
-index 8ffa233..779a018 100644
+index 0d94c8e..eea6a1e 100644
 --- a/maestro-ios/src/main/java/ios/xctest/XCTestIOSDevice.kt
 +++ b/maestro-ios/src/main/java/ios/xctest/XCTestIOSDevice.kt
-@@ -73,6 +73,14 @@ class XCTestIOSDevice(
+@@ -69,6 +69,14 @@ class XCTestIOSDevice(
          error("Not supported")
      }
  
@@ -463,7 +463,7 @@ index 5357d4a..835e70d 100644
          else -> null
      }
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
-index 3d21f70..c324c95 100644
+index 8cf7afb..01f02e6 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 @@ -490,6 +490,8 @@ class Orchestra(
@@ -588,10 +588,10 @@ index 0000000..4f556dd
 +    val optional: Boolean = false,
 +)
 diff --git a/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt b/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
-index 758d1eb..849e036 100644
+index 849cfe2..07a5c06 100644
 --- a/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
 +++ b/maestro-test/src/main/kotlin/maestro/test/drivers/FakeDriver.kt
-@@ -432,6 +432,18 @@ open class FakeDriver : Driver {
+@@ -436,6 +436,18 @@ open class FakeDriver : Driver {
          this.darkMode = enabled
      }
  
@@ -608,9 +608,9 @@ index 758d1eb..849e036 100644
 +    }
 +
      override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> {
+         onDeviceQueryCount++
          if (query is OnDeviceElementQuery.Css) {
-             return searchCssRecursive(layout, query.css)
-@@ -551,6 +563,10 @@ open class FakeDriver : Driver {
+@@ -556,6 +568,10 @@ open class FakeDriver : Driver {
  
          object AddMedia : Event()
  

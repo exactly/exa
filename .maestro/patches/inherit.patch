@@ -1,4 +1,4 @@
-From bb9c80880965c57ef11b085e8ced5ef30c695af6 Mon Sep 17 00:00:00 2001
+From ad47213121b521aabf8f032762fb43dc9bb1bde5 Mon Sep 17 00:00:00 2001
 From: danilo neves cruz <cruzdanilo@gmail.com>
 Date: Mon, 23 Nov 2026 22:43:06 +0000
 Subject: [PATCH] fix: report disabled android elements through their
@@ -10,11 +10,11 @@ Android marks only the disabled view itself, so the text inside a disabled butto
  1 file changed, 6 insertions(+), 4 deletions(-)
 
 diff --git a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
-index 8822e67..c7c8a44 100644
+index ccc8c0c..53a4350 100644
 --- a/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
 +++ b/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt
-@@ -1158,7 +1158,9 @@ class AndroidDriver(
-         }
+@@ -1195,7 +1195,9 @@ class AndroidDriver(
+         }.toSet()
      }
  
 -    private fun mapHierarchy(node: Node): TreeNode {
@@ -24,7 +24,7 @@ index 8822e67..c7c8a44 100644
          val attributes = if (node is Element) {
              val attributesBuilder = mutableMapOf<String, String>()
  
-@@ -1194,7 +1196,7 @@ class AndroidDriver(
+@@ -1231,7 +1233,7 @@ class AndroidDriver(
              }
  
              if (node.hasAttribute("enabled")) {
@@ -33,7 +33,7 @@ index 8822e67..c7c8a44 100644
              }
  
              if (node.hasAttribute("focused")) {
-@@ -1233,14 +1235,14 @@ class AndroidDriver(
+@@ -1270,14 +1272,14 @@ class AndroidDriver(
          val children = mutableListOf<TreeNode>()
          val childNodes = node.childNodes
          (0 until childNodes.length).forEach { i ->
