@@ -219,6 +219,9 @@ export default function Pay() {
           parentSpan: root,
           attributes: { "pay.nonce": nonceKey },
         });
+      queryClient
+        .invalidateQueries({ queryKey: ["ramp", "pay", "payment", sender, code, hash] }, { cancelRefetch: false })
+        .catch(reportError);
       if (status === "failure") throw new Error("payment failed");
       if (status === "success") setSubmission((current) => current && { ...current, landed: true });
     },
@@ -381,6 +384,8 @@ export default function Pay() {
       return getPayment(hash, trace?.settle ?? trace?.span);
     },
     enabled: !!hash,
+    initialData: payment.isPending ? null : undefined,
+    staleTime: ({ state }) => (state.data === null ? Infinity : 0),
     meta: { events: ["pay"] },
   });
   const settled =
