@@ -46,7 +46,8 @@ import { OctagonX } from "../../generated/icons/OctagonX";
 import { Repeat } from "../../generated/icons/Repeat";
 import { Wallet } from "../../generated/icons/Wallet";
 import { X } from "../../generated/icons/X";
-import { callsResult, callsStatus, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
+import { callsResult, estimateCalls, sendOwnerCalls } from "../../utils/accountClient";
+import { endFlow, flowStep, startFlow, type Flow } from "../../utils/flow";
 import {
   balancesOptions,
   bridgeSlippage,
@@ -71,7 +72,7 @@ import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAllowlists from "../../utils/useAllowlists";
-import { fail, track } from "../../utils/useBridges";
+import { depositLinks, fail, track } from "../../utils/useBridges";
 import useDeployments from "../../utils/useDeployments";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
@@ -131,6 +132,7 @@ export default function Bridge() {
   const [refreshed, setRefreshed] = useState<string>();
   const sourceKeptRef = useRef(false);
   const mountedRef = useRef(true);
+  const flowRef = useRef<Flow>(undefined);
   const [bridgePreview, setBridgePreview] = useState<
     undefined | { operation: "bridge" | "swap" | "transfer"; sourceAmount: bigint; sourceToken: Token }
   >();
@@ -718,6 +720,16 @@ export default function Bridge() {
         .find({ predicate: ({ state }) => state.variables === variables })?.mutationId;
       if (!senderAddress || !source || !account) throw new Error("missing bridge context");
       if (isTransfer) throw new Error("invalid bridge context");
+      const flow = startFlow("bridge", {
+        "bridge.operation": isSwap ? "swap" : "bridge",
+        "bridge.sender": isExaSender ? "exa" : "wallet",
+        "bridge.to_chain": destinationChainId,
+        "chain.id": source.chain,
+        "quote.age": Date.now() - at,
+        asset: sourceToken?.symbol,
+        provider: from.tool,
+      });
+      flowRef.current = flow;
       const spender = from.estimate.approvalAddress;
       const requiresApproval =
         !!spender &&
@@ -730,7 +742,7 @@ export default function Bridge() {
       if (requiresApproval) {
         setBridgeStatus(t("Checking allowance..."));
         try {
-          const result = await refetchAllowance();
+          const result = await flowStep(flow, "bridge.allowance", () => refetchAllowance());
           if (result.data !== undefined) {
             currentAllowance = result.data;
           }
@@ -743,7 +755,7 @@ export default function Bridge() {
         setBridgeStatus(
           t("Switching to {{chain}}...", { chain: selectedGroup?.chain.name ?? `Chain ${from.chainId}` }),
         );
-        await switchChain(senderConfig, { chainId: source.chain });
+        await flowStep(flow, "wallet.switch", () => switchChain(senderConfig, { chainId: source.chain }));
       }
       sourceKeptRef.current = false;
       let expired = false;
@@ -757,17 +769,20 @@ export default function Bridge() {
         setBridgeStatus(t("Submitting bridge transaction..."));
         const calls = routeCalls(from, requiresApproval ? (currentAllowance ?? 0n) : maxUint256);
         const forceAtomic = is(object({ atomic: object({ status: literal("supported") }) }), sourceCapabilities);
-        const sent = isExaSender
-          ? await sendCallsTx({
-              chainId: source.chain,
-              forceAtomic,
-              calls,
-              capabilities: {
-                spend: from.spend,
-                retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
-              },
-            })
-          : await sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls });
+        const sent = await flowStep(isExaSender && source.chain === chain.id ? undefined : flow, "wallet.send", () =>
+          isExaSender
+            ? sendCallsTx({
+                chainId: source.chain,
+                forceAtomic,
+                calls,
+                capabilities: {
+                  flow: flow.traceId,
+                  spend: from.spend,
+                  retry: () => setBridgeStatus(t("Retrying bridge transaction...")),
+                },
+              })
+            : sendOwnerCalls({ chainId: source.chain, forceAtomic, experimental_fallback: true, calls }),
+        );
         const tracked = destinationToken && {
           amount: from.toAmount,
           duration: from.estimate.executionDuration,
@@ -778,8 +793,8 @@ export default function Bridge() {
           wallet: !isExaSender,
         };
         const bundle = isHex(sent.id) ? sent.id : stringToHex(sent.id);
-        if (tracked) track(account, { ...tracked, bundle: sent.id, id: bundle }, { submission });
-        const { status, hash } = await callsResult(senderConfig, sent.id);
+        if (tracked) track(account, { ...tracked, bundle: sent.id, id: bundle }, { submission, trace: flow.traceId });
+        const { status, hash } = await flowStep(flow, "wallet.receipt", () => callsResult(senderConfig, sent.id));
         if (status === "failure") {
           fail(account, bundle);
           throw new Error("failed to submit bridge transaction");
@@ -793,6 +808,11 @@ export default function Bridge() {
       }
     },
     onSuccess: (sent) => {
+      endFlow(
+        flowRef.current,
+        sent === false ? "cancelled" : "done",
+        sent === false ? { "flow.reason": "quote expired" } : undefined,
+      );
       if (sent === false) {
         toast.warning(
           mountedRef.current
@@ -820,7 +840,9 @@ export default function Bridge() {
       ).catch(reportError);
     },
     onError(error) {
-      if (reportError(error).authKnown) {
+      const { authKnown } = reportError(error);
+      endFlow(flowRef.current, authKnown ? "cancelled" : "failed");
+      if (authKnown) {
         setBridgePreview(undefined);
         resetBridgeMutation();
         return;
@@ -853,7 +875,14 @@ export default function Bridge() {
     mutationFn: async () => {
       if (!senderAddress || !source || !account) throw new Error("missing transfer context");
       if (!isTransfer) throw new Error("transfer mutation invoked for different chains");
-      await switchChain(senderConfig, { chainId: source.chain });
+      const flow = startFlow("bridge", {
+        "bridge.operation": "transfer",
+        "bridge.sender": "wallet",
+        "chain.id": source.chain,
+        asset: sourceToken?.symbol,
+      });
+      flowRef.current = flow;
+      await flowStep(flow, "wallet.switch", () => switchChain(senderConfig, { chainId: source.chain }));
       try {
         setBridgeStatus(t("Submitting transfer transaction..."));
         if (!isNativeSource && !transferSimulation) throw new Error("missing transfer simulation");
@@ -865,16 +894,19 @@ export default function Bridge() {
                 dataSuffix: transferSimulation.request.dataSuffix,
               }
             : { to: getAddress(account), value: sourceAmount };
-        const { id } = await sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] });
-        if ((await callsStatus(senderConfig, id)) === "failure") {
-          throw new Error("failed to submit transfer transaction");
-        }
+        const { id } = await flowStep(flow, "wallet.send", () =>
+          sendOwnerCalls({ chainId: source.chain, experimental_fallback: true, calls: [call] }),
+        );
+        const { status, hash } = await flowStep(flow, "wallet.receipt", () => callsResult(senderConfig, id));
+        if (status === "failure") throw new Error("failed to submit transfer transaction");
+        for (const link of depositLinks(hash)) flow.root.addLink(link);
         setBridgeStatus(t("Transfer transaction submitted"));
       } finally {
         if (source.chain !== chain.id) await switchChain(senderConfig, { chainId: chain.id }).catch(reportError);
       }
     },
     onSuccess: async () => {
+      endFlow(flowRef.current, "done");
       toast.success(t("Transfer transaction submitted"), { duration: 1000 });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: balancesOptions(senderAddress).queryKey }),
@@ -889,7 +921,9 @@ export default function Bridge() {
       ]);
     },
     onError(error) {
-      if (reportError(error).authKnown) {
+      const { authKnown } = reportError(error);
+      endFlow(flowRef.current, authKnown ? "cancelled" : "failed");
+      if (authKnown) {
         setBridgePreview(undefined);
         resetTransferMutation();
         return;

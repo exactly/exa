@@ -1,4 +1,4 @@
-import { numberToHex, stringToHex, type Hex } from "viem";
+import { isHash, numberToHex, stringToHex, type Hex } from "viem";
 
 const prefix = stringToHex("flow", { size: 8 });
 
@@ -23,4 +23,8 @@ export function rootSpanId(traceId: string) {
 
 export function sampleRand(traceId: string) {
   return Number.parseInt(traceId.slice(19), 16) / 2 ** 52;
+}
+
+export function depositTraceId(hash: unknown) {
+  return typeof hash === "string" && isHash(hash) ? hash.slice(2, 34).toLowerCase() : undefined;
 }

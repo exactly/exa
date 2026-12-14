@@ -1,6 +1,10 @@
 import {
+  continueTrace,
+  dynamicSamplingContextToSentryBaggageHeader,
   generateTraceId,
+  getClient,
   getCurrentScope,
+  getDynamicSamplingContextFromClient,
   getIsolationScope,
   getSpanDescendants,
   SEMANTIC_ATTRIBUTE_SENTRY_OP,
@@ -14,11 +18,14 @@ import {
   spanToJSON,
   type Span,
   type SpanAttributes,
+  type SpanLink,
   type SpanStatus,
 } from "@sentry/core";
 import { startInactiveSpan } from "@sentry/react-native";
 
-import { flowKey, rootSpanId, sampleRand } from "@exactly/common/flowTrace";
+import { flowKey, isTraceId, rootSpanId, sampleRand } from "@exactly/common/flowTrace";
+
+import { stamp } from "./clock";
 
 import type { Hex } from "viem";
 
@@ -102,6 +109,42 @@ export function flowStep<T>(flow: Flow | undefined, op: string, run: () => T, at
     span.end();
     return value;
   }, fail) as T;
+}
+
+export function flowLate(
+  traceId: string,
+  op: string,
+  startedAt: number,
+  outcome: FlowOutcome,
+  attributes?: SpanAttributes,
+  links?: SpanLink[],
+) {
+  if (!isTraceId(traceId)) return;
+  const client = getClient();
+  continueTrace(
+    {
+      sentryTrace: `${traceId}-${rootSpanId(traceId)}-1`,
+      baggage: dynamicSamplingContextToSentryBaggageHeader({
+        ...(client && getDynamicSamplingContextFromClient(traceId, client)),
+        trace_id: traceId,
+        sampled: "true",
+        sample_rate: "1",
+        sample_rand: String(sampleRand(traceId)),
+      }),
+    },
+    () => {
+      const span = startInactiveSpan({
+        name: op,
+        op,
+        startTime: startedAt - stamp().gap,
+        forceTransaction: true,
+        attributes,
+        links,
+      });
+      span.setStatus(status(outcome));
+      span.end();
+    },
+  );
 }
 
 function status(outcome: FlowOutcome): SpanStatus {

@@ -12,10 +12,12 @@ import { digits, number, object, optional, pipe, safeParse, string, transform } 
 import { formatUnits, isHex, stringToHex } from "viem";
 import { getCallsStatus as getTransactions } from "viem/actions";
 
+import { depositTraceId, rootSpanId } from "@exactly/common/flowTrace";
 import { alchemyChains } from "@exactly/common/generated/chain";
 
 import decodeProposal from "./decodeProposal";
 import executionOptions from "./executionOptions";
+import { flowLate } from "./flow";
 import { lifiChainsOptions, statusOptions } from "./lifi";
 import networkOptions from "./networkOptions";
 import queryClient from "./queryClient";
@@ -26,6 +28,7 @@ import ownerConfig from "./wagmi/owner";
 import { publicClient } from "./waitForCalls";
 
 import type { StatusResponse } from "@lifi/sdk";
+import type { SpanLink } from "@sentry/core";
 import type { Address, Hex } from "viem";
 
 export default function useBridges() {
@@ -114,7 +117,7 @@ export default function useBridges() {
     const done = new Set<Hex>();
     const results = new Map<Hex, Pick<Bridge, "amount" | "quoted" | "result" | "toToken">>();
     const settled = new Set<number>();
-    for (const { id, state, result, amount, toToken, fromChain, toChain } of states) {
+    for (const { id, state, result, amount, toToken, fromChain, toChain, trace, tool } of states) {
       if (result) continue;
       const key = `${id}:${state}`;
       const received =
@@ -147,6 +150,20 @@ export default function useBridges() {
         continue;
       }
       applied.add(key);
+      if (trace) {
+        flowLate(
+          trace.id,
+          "bridge.arrival",
+          trace.start,
+          state === "done" || state === "partial" ? "done" : "failed",
+          {
+            "bridge.state": state,
+            "chain.id": toChain,
+            provider: tool,
+          },
+          depositLinks(received?.txHash),
+        );
+      }
       if (state === "done") done.add(id);
       else {
         const { decimals, logoURI, symbol } = received?.token ?? toToken;
@@ -185,7 +202,7 @@ export function bridgesOptions(account: Address | undefined) {
 export function track(
   account: Address | undefined,
   bridge: Omit<Bridge, "result" | "timestamp">,
-  { replaces, submission }: { replaces?: Hex; submission?: number } = {},
+  { replaces, submission, trace }: { replaces?: Hex; submission?: number; trace?: string } = {},
 ) {
   if (!account || bridge.fromChain === bridge.toChain) return;
   if (submission !== undefined) submissions.set(submission, bridge.id);
@@ -200,8 +217,23 @@ export function track(
       proposal: proposal && { nonce: proposal.nonce, proposalManager: proposal.proposalManager, since: proposal.since },
       toToken: { decimals, logoURI, symbol },
       timestamp: Date.now(),
+      trace: trace
+        ? { id: trace, start: Date.now() / 1000 }
+        : old.find((item) => item.id === bridge.id || item.id === replaces)?.trace,
     },
   ]);
+}
+
+export function depositLinks(hash: string | undefined): SpanLink[] {
+  const traceId = depositTraceId(hash);
+  return traceId
+    ? [
+        {
+          context: { traceId, spanId: rootSpanId(traceId), traceFlags: 1 },
+          attributes: { "sentry.link.type": "deposit" },
+        },
+      ]
+    : [];
 }
 
 export function bundleId(bundle: string) {
@@ -290,6 +322,7 @@ export type Bridge = {
   toChain: number;
   tool?: string;
   toToken: { chainId?: number; decimals: number; logoURI?: string; symbol: string };
+  trace?: { id: string; start: number };
   wallet?: boolean;
 };
 
@@ -303,6 +336,7 @@ const Received = object({
   amount: pipe(string(), digits(), transform<string, bigint>(BigInt)),
   chainId: optional(number()),
   token: object({ decimals: number(), logoURI: optional(string()), symbol: string() }),
+  txHash: optional(string()),
 });
 
 const announced = new Set<string>();

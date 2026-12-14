@@ -13,7 +13,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { decodeFlowKey, rootSpanId, sampleRand } from "@exactly/common/flowTrace";
 
-import { endFlow, flowStep, startFlow } from "../../src/utils/flow";
+import { endFlow, flowLate, flowStep, startFlow } from "../../src/utils/flow";
 
 vi.mock("@sentry/react-native", () => ({ startInactiveSpan }));
 
@@ -138,5 +138,33 @@ describe("flow", () => {
     expect(sent[0]?.timestamp).toBe(submit?.start_timestamp);
     expect(timestampInSeconds() - (sent[0]?.timestamp ?? 0)).toBeGreaterThanOrEqual(0.04);
     for (const flow of [...rest, evictor]) endFlow(flow, "cancelled");
+  });
+
+  it("sends a late step in the trace of an ended flow", async () => {
+    const flow = startFlow("bridge");
+    endFlow(flow, "done");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const link = startInactiveSpan({ name: "deposit" });
+    link.end();
+
+    const startedAt = Date.now() / 1000 - 60;
+    const gap = Date.now() / 1000 - timestampInSeconds();
+    flowLate(flow.traceId, "bridge.arrival", startedAt, "done", { provider: "lifi" }, [
+      { context: link.spanContext(), attributes: { "sentry.link.type": "deposit" } },
+    ]);
+    flowLate("not-a-trace", "bridge.arrival", Date.now() / 1000, "done");
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2));
+
+    const late = sent.find(({ transaction }) => transaction === "bridge.arrival");
+    expect(late?.contexts?.trace).toMatchObject({
+      trace_id: flow.traceId,
+      parent_span_id: rootSpanId(flow.traceId),
+      op: "bridge.arrival",
+      status: "ok",
+      data: { provider: "lifi" },
+      links: [{ span_id: link.spanContext().spanId, attributes: { "sentry.link.type": "deposit" } }],
+    });
+    expect(late?.start_timestamp).toBeCloseTo(startedAt - gap, 1);
+    expect(sent.filter(({ transaction }) => transaction === "bridge.arrival")).toHaveLength(1);
   });
 });
