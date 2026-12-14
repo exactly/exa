@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { YStack } from "tamagui";
 
 import { AlertTriangle } from "../../generated/icons/AlertTriangle";
+import Animation from "../shared/Animation";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -17,7 +18,13 @@ export default function LocalCurrencySheet({ open, onClose }: { onClose: () => v
       <SafeView paddingTop="s0" backgroundColor="backgroundSoft">
         <View padded gap="s4">
           <YStack alignItems="center" gap="s5">
-            <AlertTriangle size={48} color="interactiveOnBaseWarningSoft" strokeWidth={2} />
+            <Animation
+              name="warning"
+              width="s9"
+              height="s9"
+              margin={-8}
+              fallback={<AlertTriangle size={48} color="interactiveOnBaseWarningSoft" strokeWidth={2} />}
+            />
             <Text emphasized title centered>
               {t("Always pay in local currency")}
             </Text>
