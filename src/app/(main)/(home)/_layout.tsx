@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 
 import { selectionAsync } from "expo-haptics";
-import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui";
+import { TabSlot, TabTrigger, useTabsWithTriggers } from "expo-router/build/ui/index";
 import Head from "expo-router/head";
 
 import { getTokens, XStack, YStack } from "tamagui";

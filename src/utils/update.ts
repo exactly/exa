@@ -1,6 +1,7 @@
 import { Appearance, AppState, Platform } from "react-native";
 
 import Constants from "expo-constants";
+import type { Props as SplashProperties } from "expo-splash-screen/plugin";
 import {
   addUpdatesStateChangeListener,
   checkForUpdateAsync,
@@ -225,8 +226,9 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
       }
       if (!busy() && (held || away())) {
         const dark = Appearance.getColorScheme() === "dark";
-        const screen =
-          Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
+        const screen = Constants.expoConfig?.plugins?.find(
+          (plugin): plugin is [string, SplashProperties] => Array.isArray(plugin) && plugin[0] === "expo-splash-screen",
+        )?.[1];
         await reloadAsync({
           reloadScreenOptions: {
             backgroundColor: dark ? screen?.dark?.backgroundColor : screen?.backgroundColor,

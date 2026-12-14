@@ -7,7 +7,7 @@ import {
   StatusBar,
   StyleSheet,
   useWindowDimensions,
-  type View as RNView,
+  type ViewInstance,
 } from "react-native";
 import SVG, { Defs, Mask, Rect } from "react-native-svg";
 
@@ -30,7 +30,7 @@ export default function Spotlight({
   onPress?: () => void;
   scrollOffset?: React.RefObject<number>;
   scrollRef?: React.RefObject<null | ScrollView>;
-  targetRef: React.RefObject<null | RNView | TamaguiElement>;
+  targetRef: React.RefObject<null | TamaguiElement | ViewInstance>;
 }) {
   const { t } = useTranslation();
   const theme = useThemeName();
