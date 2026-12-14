@@ -193,20 +193,22 @@ function Copied({
       </XStack>
       {qr && address && (
         <QR data={address} size={228}>
-          <View
-            width="s6"
-            height="s6"
-            borderRadius="r_0"
-            backgroundColor="grayscaleLight12"
-            alignItems="center"
-            justifyContent="center"
-          >
-            <Logo
-              width={getTokens().iconSize.sm.val}
-              height={getTokens().iconSize.sm.val}
-              color={getTokens().color.grayscaleLight1.val}
-            />
-          </View>
+          {(size) => (
+            <View
+              width={size}
+              height={size}
+              borderRadius="r1"
+              backgroundColor="grayscaleLight12"
+              alignItems="center"
+              justifyContent="center"
+            >
+              <Logo
+                width={getTokens().iconSize.md.val}
+                height={getTokens().iconSize.md.val}
+                color={getTokens().color.grayscaleLight1.val}
+              />
+            </View>
+          )}
         </QR>
       )}
       <Text mono primary title2 textAlign="center">

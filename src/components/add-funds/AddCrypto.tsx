@@ -207,17 +207,19 @@ export default function AddCrypto() {
                 </Text>
                 {address && !memo ? (
                   <QR data={address} size={228}>
-                    {bridgeLogoURI ? (
-                      <Image
-                        source={{ uri: bridgeLogoURI }}
-                        width="s6"
-                        height="s6"
-                        borderRadius="r_0"
-                        overflow="hidden"
-                      />
-                    ) : (
-                      <ChainLogo chainId={receiveChainId} size={32} />
-                    )}
+                    {(size) =>
+                      bridgeLogoURI ? (
+                        <Image
+                          source={{ uri: bridgeLogoURI }}
+                          width={size}
+                          height={size}
+                          borderRadius="r_0"
+                          overflow="hidden"
+                        />
+                      ) : (
+                        <ChainLogo chainId={receiveChainId} size={size} />
+                      )
+                    }
                   </QR>
                 ) : null}
                 <Pressable hitSlop={15} onPress={copy} disabled={!address}>
