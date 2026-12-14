@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { ComponentProps } from "react";
 import { StyleSheet } from "react-native";
 import { Easing, LinearTransition, useReducedMotion } from "react-native-reanimated";
-import Carousel from "react-native-reanimated-carousel";
+import { Carousel } from "react-native-reanimated-carousel";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
@@ -234,17 +234,19 @@ export default function BenefitsSection({
             <Skeleton width={itemWidth - 8} height={HEIGHT} radius={12} />
           ) : (
             <Carousel
-              style={styles.overflow}
-              containerStyle={styles.overflow}
-              width={itemWidth}
-              height={HEIGHT}
+              style={[styles.overflow, { width: itemWidth, height: HEIGHT }]}
+              contentContainerStyle={styles.overflow}
+              itemSize={itemWidth}
               data={benefits}
-              enabled={scrollable}
+              scrollEnabled={scrollable}
               loop={scrollable}
-              autoPlay={scrollable && !reducedMotion}
-              autoPlayInterval={5000}
-              withAnimation={{ type: "timing", config: { duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) } }}
-              onConfigurePanGesture={(gesture) => gesture.activeOffsetX([-10, 10]).failOffsetY([-5, 5])}
+              autoplay={scrollable && !reducedMotion}
+              autoplayInterval={5000}
+              animation={{ type: "timing", duration: 512, easing: Easing.bezier(0.7, 0, 0.3, 1) }}
+              onConfigurePanGesture={(gesture) => {
+                gesture.config.touchAction = "pan-y";
+                gesture.activeOffsetX([-10, 10]).failOffsetY([-5, 5]);
+              }}
               renderItem={({ item }) => (
                 <View paddingHorizontal="s2">
                   <BenefitCard benefit={item} onPress={() => open(item)} />

@@ -8,7 +8,7 @@ import queryClient, { hydrated, persist } from "./queryClient";
 import reportError from "./reportError";
 import { cover } from "./update";
 
-const { enablePrompt, login, logout } = (
+const { enablePrompt, login, logout, moveOn } = (
   Platform.OS === "web"
     ? () => {
         const OneSignal = require("react-onesignal") as typeof OneSignalWeb; // eslint-disable-line unicorn/prefer-module
@@ -68,6 +68,7 @@ const { enablePrompt, login, logout } = (
           logout: () => {
             init?.then((ready) => (ready ? OneSignal.logout() : undefined)).catch(reportError);
           },
+          moveOn: () => undefined,
         };
       }
     : () => {
@@ -111,6 +112,13 @@ const { enablePrompt, login, logout } = (
           uncover?.();
           uncover = undefined;
         }
+        let linked = Promise.resolve();
+        let pending: (() => void) | undefined;
+        let armed: (() => void) | undefined;
+        function link() {
+          armed?.();
+          armed = undefined;
+        }
         let shown = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         function prompt(value: boolean, delay?: number) {
@@ -132,20 +140,25 @@ const { enablePrompt, login, logout } = (
           persist().catch(reportError);
           OneSignal.InAppMessages.removeTrigger("onboard");
           release();
+          link();
           if (AppState.currentState === "active") prompt(false, 1000);
         });
         AppState.addEventListener("change", (status) => {
+          if (status === "background" && !shown) link();
           if (shown || !queryClient.getQueryData(["onesignal", "prompt"])) return;
           if (status === "active") prompt(false);
           else clearTimeout(timer);
         });
         return {
           enablePrompt: () => {
+            armed = pending;
+            pending = undefined;
             Promise.all([hydrated, ready]).then(
               () => {
                 const lastDismiss = queryClient.getQueryData<number>(["onesignal", "dismiss"]) ?? 0;
                 if (!appId || lastDismiss + DISMISS_EXPIRY >= Date.now()) {
                   prompt(false);
+                  link();
                   return;
                 }
                 OneSignal.InAppMessages.addTrigger("onboard", "1");
@@ -153,22 +166,31 @@ const { enablePrompt, login, logout } = (
               },
               () => {
                 prompt(false);
+                link();
               },
             );
           },
           login: (userId: string) => {
             if (!appId) return;
-            if (process.env.EXPO_PUBLIC_ENV === "e2e") {
-              ready.then(() => OneSignal.login(Math.random().toString(36).slice(2))).catch(reportError);
-            } else OneSignal.login(userId);
+            const externalId = process.env.EXPO_PUBLIC_ENV === "e2e" ? Math.random().toString(36).slice(2) : userId;
+            Promise.all([ready, linked])
+              .then(() => OneSignal.login(externalId))
+              .catch(reportError);
           },
           logout: () => {
-            if (appId) OneSignal.logout();
+            if (!appId) return;
+            OneSignal.logout();
+            linked = new Promise((resolve) => {
+              pending = resolve;
+            });
+          },
+          moveOn: () => {
+            if (!shown) link();
           },
         };
       }
 )();
 
-export { enablePrompt, login, logout };
+export { enablePrompt, login, logout, moveOn };
 
 export const DISMISS_EXPIRY = 30 * 24 * 60 * 60 * 1000;
