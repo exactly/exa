@@ -1,6 +1,7 @@
 import { captureException, getActiveSpan, logger, SPAN_STATUS_ERROR } from "@sentry/core";
 import { rawTimeZones } from "@vvo/tzdb";
 import { sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import {
   array,
   boolean,
@@ -65,6 +66,7 @@ import type { AccountOutput, IdentityDocument } from "../persona";
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
 export const sweep = { onramp: "onramp-", retry: "retry-", return: "return-" } as const;
+export const recover = "recover-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
@@ -147,7 +149,11 @@ export default function manteca(key: string, url: string) {
         });
     }
   }
-  async function convertBalanceToUsdc(userNumberId: string, against: string, { skipEmpty = false } = {}) {
+  async function convertBalanceToUsdc(
+    userNumberId: string,
+    against: string,
+    { externalId, skipEmpty = false }: { externalId?: string; skipEmpty?: boolean } = {},
+  ) {
     const userBalances = await balances(userNumberId);
     const assetBalance = userBalances.balance[against as keyof typeof userBalances.balance];
     if (!assetBalance || Number(assetBalance) <= 0) {
@@ -156,6 +162,7 @@ export default function manteca(key: string, url: string) {
     }
 
     await createOrder({
+      ...(externalId && { externalId }),
       userAnyId: userNumberId,
       side: "BUY",
       disallowDebt: true,
@@ -183,27 +190,29 @@ export default function manteca(key: string, url: string) {
     const deposit = safeParse(pipe(string(), parseJson(), object({ synthetic: string() })), pending);
     if (deposit.success) {
       const synthetic = await getOfframp(deposit.output.synthetic);
-      if (synthetic && synthetic.status !== "COMPLETED" && synthetic.status !== "CANCELLED") return;
+      if (synthetic?.status !== "COMPLETED") return;
     }
     const { balance } = await balances(userAnyId);
     for (const asset of currencies) {
       if (Number(balance[asset] ?? 0) <= 0) continue;
-      await convertBalanceToUsdc(userAnyId, asset, { skipEmpty: true }).catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          (error.message === "blocked uif" ||
-            error.message === "user needs extra doc" ||
-            error.message === "invalid order size")
-        ) {
-          return;
-        }
-        if (noFunds(error)) return;
-        captureException(error, {
-          level: "error",
-          fingerprint: ["manteca-convert-fiat"],
-          contexts: { fiat: { asset } },
-        });
-      });
+      await convertBalanceToUsdc(userAnyId, asset, { externalId: `${recover}${randomUUID()}`, skipEmpty: true }).catch(
+        (error: unknown) => {
+          if (
+            error instanceof Error &&
+            (error.message === "blocked uif" ||
+              error.message === "user needs extra doc" ||
+              error.message === "invalid order size")
+          ) {
+            return;
+          }
+          if (noFunds(error)) return;
+          captureException(error, {
+            level: "error",
+            fingerprint: ["manteca-convert-fiat"],
+            contexts: { fiat: { asset } },
+          });
+        },
+      );
     }
   }
   async function createOfframp(ramp: InferInput<typeof Offramp>) {
@@ -423,7 +432,7 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  async function getProvider(account: Address, countryCode?: string) {
+  async function getProvider(account: Address, countryCode?: string, onActive?: (userNumberId: string) => void) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
       return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
@@ -435,6 +444,12 @@ export default function manteca(key: string, url: string) {
     }
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
+      if (
+        classify("crypto platform", userStatuses, mantecaUser.platformStatus?.CRIPTO ?? "ACTIVE", "UNKNOWN") ===
+        "ACTIVE"
+      ) {
+        onActive?.(mantecaUser.numberId);
+      }
       const exchange = mantecaUser.exchange;
       const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
         captureException(error, { level: "error" });
@@ -1811,6 +1826,7 @@ export const UserResponse = object({
   type: picklist(["INDIVIDUAL", "BUSINESS"]),
   exchange: picklist(exchanges),
   onboarding: UserOnboardingTasks,
+  platformStatus: optional(object({ CRIPTO: optional(string()) })), // cspell:ignore CRIPTO
   creationTime: string(),
   updatedAt: string(),
 });

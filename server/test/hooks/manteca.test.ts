@@ -3469,6 +3469,50 @@ describe("manteca hook", () => {
       });
     });
 
+    it.each([
+      ["tells the user a recovered deposit arrived", "recover-1", 1],
+      ["sends no deposit push for a regular order", undefined, 0],
+    ])("%s", async (_, externalId, pushes) => {
+      vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
+      vi.spyOn(segment, "track").mockReturnValue();
+      const payload = {
+        event: "ORDER_STATUS_UPDATE",
+        data: {
+          id: "order123",
+          ...(externalId && { externalId }),
+          against: "ARS",
+          asset: "USDC",
+          assetAmount: "100",
+          effectivePrice: "1000",
+          exchange: "ARGENTINA",
+          status: "COMPLETED",
+          userExternalId,
+          userNumberId: "456",
+        },
+      };
+      const response = await appClient.index.$post({
+        header: { "md-webhook-signature": createSignature(payload) },
+        json: payload as never,
+      });
+
+      expect(response.status).toBe(200);
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual(
+        pushes
+          ? [
+              [
+                {
+                  userId: account,
+                  headings: t("Deposited funds"),
+                  contents: t("{{amount}} {{asset}} deposited", { amount: f(100_000), asset: "ARS" }),
+                  idempotencyKey: v5("https://exact.ly/manteca-order/order123/recovered", v5.URL),
+                },
+              ],
+            ]
+          : [],
+      );
+      expect(manteca.withdrawBalance).toHaveBeenCalledOnce();
+    });
+
     it("withdraws a completed order with a null update time", async () => {
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue(true);
       vi.spyOn(segment, "track").mockReturnValue();
