@@ -963,6 +963,7 @@ export default function Pay() {
                   placeholderTextColor="uiNeutralPlaceholder"
                 />
                 {Platform.OS === "ios" && !sending && (
+                  // eslint-disable-next-line @typescript-eslint/no-deprecated -- react native names no replacement yet
                   <InputAccessoryView nativeID={accessoryId}>
                     <XStack
                       justifyContent="flex-end"

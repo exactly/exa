@@ -1,5 +1,6 @@
-import type { PluginConfigType as BuildPropertiesConfig } from "expo-build-properties/build/pluginConfig";
+import buildProperties from "expo-build-properties/plugin";
 import type { FontProps } from "expo-font/plugin/build/withFonts";
+import splashScreen from "expo-splash-screen/plugin";
 
 import { AndroidConfig, withAndroidManifest, withAppBuildGradle, type ConfigPlugin } from "expo/config-plugins";
 import { env } from "node:process";
@@ -29,12 +30,6 @@ export default {
     permissions: ["android.permission.CAMERA"],
     userInterfaceStyle: "automatic",
     versionCode,
-    splash: {
-      backgroundColor: "#FCFCFC",
-      image: "src/assets/splash.png",
-      resizeMode: "contain",
-      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
-    },
   },
   ios: {
     icon: "src/assets/icon.png",
@@ -52,25 +47,24 @@ export default {
       NSLocationWhenInUseUsageDescription: "Exa uses your location to verify your identity.",
     },
     userInterfaceStyle: "automatic",
-    splash: {
-      backgroundColor: "#FCFCFC",
-      image: "src/assets/splash.png",
-      resizeMode: "contain",
-      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
-    },
   },
   web: { output: "static", favicon: "src/assets/favicon.png" },
   plugins: [
-    [
-      "expo-build-properties",
-      {
-        android: {
-          packagingOptions: { pickFirst: ["**/libcrypto.so"] },
-          extraMavenRepos: ["https://sdk.withpersona.com/android/releases"],
-          usesCleartextTraffic: local,
-        },
-      } satisfies BuildPropertiesConfig,
-    ],
+    buildProperties({
+      android: {
+        packagingOptions: { pickFirst: ["**/libcrypto.so"] },
+        extraMavenRepos: ["https://sdk.withpersona.com/android/releases"],
+        usesCleartextTraffic: local,
+      },
+    }),
+    splashScreen({
+      backgroundColor: "#FCFCFC",
+      image: "src/assets/splash.png",
+      resizeMode: "contain",
+      imageWidth: 200,
+      dark: { backgroundColor: "#1D1D1D", image: "src/assets/splash-dark.png" },
+      ios: { enableFullScreenImage_legacy: true },
+    }),
     "expo-camera",
     [
       "expo-dev-client",
@@ -116,6 +110,7 @@ export default {
       "onesignal-expo-plugin",
       {
         mode: env.NODE_ENV === "production" ? "production" : "development",
+        iPhoneDeploymentTarget: "16.4",
         smallIcons: ["src/assets/notifications_default.png"],
         largeIcons: ["src/assets/notifications_default_large.png"],
       },
@@ -132,6 +127,81 @@ export default {
             /dependencies\s*\{/,
             '$&\nimplementation(enforcedPlatform("com.squareup.okhttp3:okhttp-bom:4.12.0"))', // cspell:ignore okhttp
           );
+          // cspell:ignore objectweb insn invokestatic iconst lconst invokespecial invokevirtual lcom ljava instrumentable
+          c.modResults.contents += `
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import static org.objectweb.asm.Opcodes.*
+
+class OneSignalFlushMethodVisitor extends MethodVisitor {
+  static final String REPO = "com/onesignal/core/internal/operations/impl/OperationRepo"
+  final List<Boolean> patched
+  OneSignalFlushMethodVisitor(MethodVisitor next, List<Boolean> patched) {
+    super(ASM9, next)
+    this.patched = patched
+  }
+  void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+    if (owner != REPO || name != "forceExecuteOperations") {
+      super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+      return
+    }
+    super.visitInsn(DUP)
+    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+    super.visitMethodInsn(INVOKESTATIC, REPO, 'access$getWaiter$p', "(L" + REPO + ";)Lcom/onesignal/common/threading/WaiterWithValue;", false)
+    super.visitTypeInsn(NEW, REPO + '$LoopWaiterMessage')
+    super.visitInsn(DUP)
+    super.visitInsn(ICONST_1)
+    super.visitInsn(LCONST_0)
+    super.visitMethodInsn(INVOKESPECIAL, REPO + '$LoopWaiterMessage', "<init>", "(ZJ)V", false)
+    super.visitMethodInsn(INVOKEVIRTUAL, "com/onesignal/common/threading/WaiterWithValue", "wake", "(Ljava/lang/Object;)V", false)
+    patched.add(true)
+  }
+}
+
+class OneSignalFlushClassVisitor extends ClassVisitor {
+  final List<Boolean> patched = []
+  OneSignalFlushClassVisitor(ClassVisitor next) {
+    super(ASM9, next)
+  }
+  MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+    def visitor = super.visitMethod(access, name, descriptor, signature, exceptions)
+    name == "invokeSuspend" ? new OneSignalFlushMethodVisitor(visitor, patched) : visitor
+  }
+  void visitEnd() {
+    if (patched.size() != 1) throw new GradleException("onesignal core changed: " + patched.size() + " hydrate flushes")
+    super.visitEnd()
+  }
+}
+
+abstract class OneSignalFlush implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+  boolean isInstrumentable(ClassData data) {
+    data.className == 'com.onesignal.core.internal.operations.impl.OperationRepo$onJwtConfigHydrated$1'
+  }
+  ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+    new OneSignalFlushClassVisitor(next)
+  }
+}
+
+configurations.configureEach {
+  resolutionStrategy.eachDependency {
+    if (requested.group == "com.onesignal" && requested.name == "core" && requested.version != "5.11.2")
+      throw new GradleException("onesignal core flush patch is for 5.11.2, not " + requested.version)
+  }
+}
+
+androidComponents {
+  onVariants(selector().all()) { variant ->
+    variant.instrumentation.transformClassesWith(OneSignalFlush, InstrumentationScope.ALL) {}
+    variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS)
+  }
+}
+`;
           return c;
         }),
         (configWithManifest) => {

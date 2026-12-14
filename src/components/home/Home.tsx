@@ -34,6 +34,7 @@ import { isUnsupported, revalidateUnsupported } from "../../utils/deployedOption
 import errorToast from "../../utils/errorToast";
 import { balancesOptions, restrictedCountries } from "../../utils/lifi";
 import { refreshNetworks } from "../../utils/networkOptions";
+import { moveOn } from "../../utils/onesignal";
 import { isPromoActive, PROMO } from "../../utils/promo";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -103,6 +104,7 @@ export default function Home() {
       check().catch(reportError);
       return () => {
         setFocused(false);
+        moveOn();
       };
     }, []),
   );
@@ -486,7 +488,7 @@ export default function Home() {
             }}
           />
         </ScrollView>
-        <TimeToFullDisplay record={!!markets && !!activity} />
+        <TimeToFullDisplay ready={!!markets && !!activity} />
       </View>
     </SafeView>
   );

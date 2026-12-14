@@ -1,0 +1,26 @@
+diff --git a/ios/PersonaInquiry2.swift b/ios/PersonaInquiry2.swift
+index e521b67..08a92aa 100644
+--- a/ios/PersonaInquiry2.swift
++++ b/ios/PersonaInquiry2.swift
+@@ -43,7 +43,7 @@ public class PersonaInquiry2: RCTEventEmitter {
+         true
+     }
+ 
+-    public override func constantsToExport() -> [AnyHashable : Any]! {
++    public override func constantsToExport() -> [AnyHashable : Any] {
+         ["INQUIRY_SDK_VERSION": Inquiry.versionNumber]
+     }
+ 
+diff --git a/ios/PersonaInquiryViewManager.swift b/ios/PersonaInquiryViewManager.swift
+index 67b1ac8..86f3066 100644
+--- a/ios/PersonaInquiryViewManager.swift
++++ b/ios/PersonaInquiryViewManager.swift
+@@ -102,7 +102,7 @@ public final class PersonaInquiryViewManager: RCTViewManager {
+         return true
+     }
+ 
+-    public override func constantsToExport() -> [AnyHashable : Any]! {
++    public override func constantsToExport() -> [AnyHashable : Any] {
+         return ["test": "PersonaInquiryViewManager loaded"]
+     }
+ 
