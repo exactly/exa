@@ -25,7 +25,7 @@ import { nonEmpty, parse, pipe, string, ValiError } from "valibot";
 import { hexToBytes, InvalidParamsRpcError, numberToHex, padHex, zeroAddress, zeroHash, type Hex } from "viem";
 import { entryPoint06Address } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
@@ -4652,28 +4652,33 @@ describe("ramp api", () => {
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
-      it.each(["invalid amount", "invalid pay", "missing amount", "expired pay"])(
-        "returns 400 with %s",
-        async (error) => {
-          const setAttributes = vi.fn<Span["setAttributes"]>();
-          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
-          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
-          const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
-          const getSettlement = vi.spyOn(manteca, "getSettlement");
+      it.each([
+        [400, "invalid amount"],
+        [400, "invalid pay"],
+        [400, "missing amount"],
+        [400, "expired pay"],
+        [400, "max amount"],
+        [400, "merchant blocked"],
+        [503, "pay unavailable"],
+      ] as const)("returns %s with %s", async (status, error) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
+        const getSettlement = vi.spyOn(manteca, "getSettlement");
 
-          const response = await appClient.pay.$post(
-            { json: { pay: "qr3", amount: "0" } },
-            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
-          );
+        const response = await appClient.pay.$post(
+          { json: { pay: "qr3", amount: "0" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
 
-          expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({ code: error });
-          expect(lockPayment).toHaveBeenCalledOnce();
-          expect(getSettlement).not.toHaveBeenCalled();
-          expect(captureException).not.toHaveBeenCalled();
-          expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
-        },
-      );
+        expect(response.status).toBe(status);
+        await expect(response.json()).resolves.toStrictEqual({ code: error });
+        expect(lockPayment).toHaveBeenCalledOnce();
+        expect(getSettlement).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.input": "0" });
+      });
 
       it.each([
         ["longer than 512 characters", "0".repeat(513)],
@@ -5305,6 +5310,11 @@ describe("ramp api", () => {
         ["EXECUTED", "REFUNDED"],
         ["CANCELLED", "EXPIRED"],
       ] as const)("returns the refund of a cancelled synthetic with a %s withdraw", async (withdraw, status) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
         vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
         vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({ ...synthetic, status: "CANCELLED" });
@@ -5319,10 +5329,71 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ status });
+        expect(setAttributes).not.toHaveBeenCalled();
         expect(getRefund).toHaveBeenCalledExactlyOnceWith(userOpHash);
         expect(captureException).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
       });
+
+      it.each([
+        ["REFUNDING", "PENDING", "P4"],
+        ["REFUNDED", "EXECUTED", "P2"],
+        ["EXPIRED", "CANCELLED", "P8"],
+      ] as const)("returns %s with why manteca cancelled the payment", async (status, withdraw, reason) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
+        vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+        vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getSynthetic").mockResolvedValueOnce({
+          ...synthetic,
+          status: "CANCELLED",
+          stages: { "2": { stageType: "WITHDRAW", errors: [`${reason}: Payment failed`] } },
+        });
+        vi.spyOn(manteca, "getRefund").mockResolvedValueOnce({
+          id: "refund",
+          numberId: "100069658",
+          amount: "2.449218",
+          status: withdraw,
+        });
+
+        const response = await appClient.pay[":userOpHash"].$get(
+          { param: { userOpHash } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ status, reason });
+        expect(setAttributes.mock.calls).toStrictEqual([[{ "pay.failure": reason }]]);
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["the cancelled synthetic", "0", { id: "synthetic", status: "CANCELLED", reason: "P5" }],
+        ["refunding", "2449218", { status: "REFUNDING", reason: "P5" }],
+      ] as const)(
+        "returns %s with why manteca cancelled the payment while its refund check is pending",
+        async (_, amount, payment) => {
+          await pay.enqueue({ account, amount, code, timestamp: Math.floor(Date.now() / 1000) }, userOpHash, 3_600_000);
+          vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));
+          vi.spyOn(manteca, "getSynthetic").mockResolvedValue({
+            ...synthetic,
+            status: "CANCELLED",
+            stages: { "2": { stageType: "WITHDRAW", errors: ["P5: Invalid QR"] } },
+          });
+          vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(null);
+
+          const response = await appClient.pay[":userOpHash"]
+            .$get({ param: { userOpHash } }, { headers: { "test-credential-id": "ramp-test" } })
+            .finally(() => pay.getJob(userOpHash).then((job) => job?.remove()));
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual(payment);
+          expect(captureException).not.toHaveBeenCalled();
+        },
+      );
 
       it("returns expired for a cancelled refund", async () => {
         vi.spyOn(publicClient, "request").mockResolvedValueOnce(operation(account, nonce));

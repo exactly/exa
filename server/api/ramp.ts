@@ -82,6 +82,8 @@ import {
   payCurrencies,
   payDocument,
   payerDocuments,
+  payFailure,
+  payFailures,
   payStep,
   syntheticStatuses,
   taxCountries,
@@ -1052,7 +1054,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
         description: `
 Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id, then a passport, of any country, then the CPF of a Brazilian driver license, then the CUIT or CUIL of the user's Argentine national id or driver license, added as tax id, but an Argentine document pays in Argentina only as a national id or a tax id, and a Brazilian one can't pay in Brazil. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`not supported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`not supported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`max amount\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
@@ -1090,6 +1092,8 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "invalid amount",
                       "invalid order size",
                       "invalid pay",
+                      "max amount",
+                      "merchant blocked",
                       "missing amount",
                       "expired pay",
                       "no document",
@@ -1112,10 +1116,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             content: { "application/json": { schema: resolver(PayPending, { errorMode: "ignore" }) } },
           },
           503: {
-            description: "Minimum order unavailable",
+            description: "Minimum order or destination decoding unavailable",
             content: {
               "application/json": {
-                schema: resolver(object({ code: literal("no quote") })),
+                schema: resolver(object({ code: picklist(["no quote", "pay unavailable"]) })),
               },
             },
           },
@@ -1309,12 +1313,17 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             error instanceof Error &&
             (error.message === "invalid amount" ||
               error.message === "invalid pay" ||
+              error.message === "max amount" ||
+              error.message === "merchant blocked" ||
               error.message === "missing amount" ||
               error.message === "expired pay" ||
               error.message === "not supported currency" ||
               error.message === "payer rejected")
           ) {
             return c.json({ code: error.message }, 400);
+          }
+          if (error instanceof Error && error.message === "pay unavailable") {
+            return c.json({ code: error.message }, 503);
           }
           throw error;
         }
@@ -1328,7 +1337,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         description: `
 Retrieve the status of the payment made by the user operation \`userOpHash\` of the authenticated user.
 
-Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
+Returns the synthetic of the payment once the server executed it, or \`FAILED\` when the user operation reverted. When the lock expired before the execution, manteca refused the execution or the merchant cancelled the synthetic, the server refunds to the account the USDC that went to the ARS settlement and returns \`REFUNDING\` while the refund is pending, \`REFUNDED\` once it is sent, or \`EXPIRED\` if it is cancelled. When nothing is refunded, like for a payment to the BRL settlement, it returns the cancelled synthetic, or \`EXPIRED\` when the lock expired or manteca refused the execution. When the synthetic was cancelled after manteca tried to pay the merchant, \`reason\` carries manteca's code for why the payment failed (\`P1\` to \`P8\`). Returns 404 with \`payment not executed\` while the server has not processed the payment yet.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -1396,9 +1405,15 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
         }
         if (!lock || synthetic) {
+          const failure = synthetic ? payFailure(synthetic.stages) : undefined;
+          if (failure) getActiveSpan()?.setAttributes({ "pay.failure": failure });
+          const reason = failure && { reason: failure };
           const refund = await manteca.getRefund(userOpHash);
           if (refund) {
-            return c.json({ status: refundStatus[refund.status] } satisfies InferOutput<typeof Payment>, 200);
+            return c.json(
+              { status: refundStatus[refund.status], ...reason } satisfies InferOutput<typeof Payment>,
+              200,
+            );
           }
           const job = await pay.getJob(userOpHash);
           if (!job && !synthetic) {
@@ -1410,10 +1425,13 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           }
           const automatic = refunding(job);
           if (synthetic && automatic === "none") {
-            return c.json({ id: synthetic.id, status: synthetic.status } satisfies InferOutput<typeof Payment>, 200);
+            return c.json(
+              { id: synthetic.id, status: synthetic.status, ...reason } satisfies InferOutput<typeof Payment>,
+              200,
+            );
           }
           return c.json(
-            { status: automatic === "none" ? "EXPIRED" : "REFUNDING" } satisfies InferOutput<typeof Payment>,
+            { status: automatic === "none" ? "EXPIRED" : "REFUNDING", ...reason } satisfies InferOutput<typeof Payment>,
             200,
           );
         }
@@ -1785,8 +1803,8 @@ const PayRejected = object({
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
 
 const Payment = union([
-  object({ id: string(), status: picklist(syntheticStatuses) }),
-  object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]) }),
+  object({ id: string(), status: picklist(syntheticStatuses), reason: optional(picklist(payFailures)) }),
+  object({ status: picklist(["EXPIRED", "FAILED", "REFUNDING", "REFUNDED"]), reason: optional(picklist(payFailures)) }),
 ]);
 
 const refundStatus = { PENDING: "REFUNDING", EXECUTED: "REFUNDED", CANCELLED: "EXPIRED" } as const;

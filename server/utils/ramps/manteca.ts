@@ -6,6 +6,8 @@ import {
   boolean,
   check,
   custom,
+  fallback,
+  nullable,
   nullish,
   object,
   optional,
@@ -571,6 +573,12 @@ export default function manteca(key: string, url: string) {
         if (error instanceof ServiceError && typeof error.cause === "string") {
           const { cause } = error;
           if (cause.includes("amount has wrong value")) throw new Error("invalid amount", { cause: error });
+          const refused = lockRefusals.find((status) => cause.includes(status));
+          if (refused) {
+            getActiveSpan()?.setAttributes({ "pay.rejection": refused });
+            captureException(new Error(refused), { level: "warning", fingerprint: ["pay-lock-refused", refused] });
+            throw new Error(lockRefusal[refused], { cause: error });
+          }
           if (error.status < 500) {
             const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), cause);
             const status = refusal.success ? refusal.output.internalStatus : undefined;
@@ -1116,7 +1124,41 @@ export const SyntheticResponse = object({
   externalId: optional(string()),
   status: SyntheticState,
   type: string(),
+  stages: optional(
+    fallback(
+      nullable(
+        record(
+          string(),
+          object({
+            stageType: optional(fallback(nullable(string()), null)),
+            errors: optional(fallback(nullable(array(string())), null)),
+          }),
+        ),
+      ),
+      null,
+    ),
+  ),
 });
+
+const lockRefusal = {
+  MERCHANT_BLOCKED: "merchant blocked",
+  PAYMENT_MAX_AMOUNT: "max amount",
+  PAYMENT_DESTINATION_DECODING_DISABLED: "pay unavailable",
+  FAILED_TO_CONNECT_WITH_PROVIDER: "pay unavailable",
+} as const;
+const lockRefusals = Object.keys(lockRefusal) as (keyof typeof lockRefusal)[];
+
+export const payFailures = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"] as const;
+export function payFailure(
+  stages: null | Record<string, { errors?: null | readonly string[]; stageType?: null | string }> | undefined,
+) {
+  const last = Object.values(stages ?? {})
+    .filter(({ stageType }) => stageType === "WITHDRAW")
+    .flatMap(({ errors }) => errors ?? [])
+    .at(-1);
+  const code = last && /^(P\d+)\s*:/.exec(last)?.[1];
+  return payFailures.find((failure) => failure === code);
+}
 
 const Amount = pipe(
   string(),

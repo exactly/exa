@@ -19,6 +19,7 @@ import createManteca, {
   payCountry,
   payDocument,
   payerDocuments,
+  payFailure,
   payStep,
   refundCurrencies,
   taxCountries,
@@ -1978,19 +1979,29 @@ describe("manteca utils", () => {
       });
     });
 
-    it("rethrows an unavailable destination decoder", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        mockFetchError(503, JSON.stringify({ internalStatus: "PAYMENT_DESTINATION_DECODING_DISABLED" })),
-      );
+    it.each([
+      ["max amount", 400, "PAYMENT_MAX_AMOUNT"],
+      ["merchant blocked", 400, "MERCHANT_BLOCKED"],
+      ["pay unavailable", 503, "PAYMENT_DESTINATION_DECODING_DISABLED"],
+      ["pay unavailable", 503, "FAILED_TO_CONNECT_WITH_PROVIDER"],
+    ])("throws %s for a %s %s lock refusal", async (code, status, internalStatus) => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify({ internalStatus })));
 
       await expect(
         manteca.lockPayment({
           paymentDestination: "qr3",
+          amount: "1000",
           against: "USDC",
           sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
         }),
-      ).rejects.toBeInstanceOf(ServiceError);
-      expect(captureException).not.toHaveBeenCalled();
+      ).rejects.toThrow(new Error(code));
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error(internalStatus), {
+        level: "warning",
+        fingerprint: ["pay-lock-refused", internalStatus],
+      });
     });
 
     it.each([
@@ -2349,6 +2360,28 @@ describe("manteca utils", () => {
 
       await expect(manteca.getSynthetic(synthetic.externalId)).resolves.toStrictEqual(synthetic);
       expect(fetchSpy.mock.calls[0]?.[0]).toBe(`https://manteca.test/crypto/v2/synthetics/${synthetic.externalId}`);
+    });
+
+    it("returns the errors of the stages of a cancelled synthetic", async () => {
+      const synthetic = {
+        id: "6af4be64204ef0670ed08a32",
+        numberId: "70528",
+        status: "CANCELLED",
+        type: "QR3_PAYMENT",
+        stages: {
+          "1": { stageType: "ORDER", side: "SELL" },
+          "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+        },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(synthetic));
+
+      await expect(manteca.getSynthetic("0xabc")).resolves.toStrictEqual({
+        ...synthetic,
+        stages: {
+          "1": { stageType: "ORDER" },
+          "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] },
+        },
+      });
     });
 
     it.each([
@@ -3591,6 +3624,41 @@ describe("manteca utils", () => {
       vi.setSystemTime(60 * 60_000);
       await expect(countries.getPayCountries()).rejects.toThrow(ServiceError);
       vi.useRealTimers();
+    });
+  });
+
+  describe("payFailure", () => {
+    it.each([
+      [
+        "the code of the withdraw stage",
+        { "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver"] } },
+        "P4",
+      ],
+      [
+        "the last code of the withdraw stages",
+        {
+          "1": { stageType: "ORDER", errors: ["P2: Rejected by receiving bank"] },
+          "2": { stageType: "WITHDRAW", errors: ["P8: Payment provider error", "P6:Invalid pix key"] },
+        },
+        "P6",
+      ],
+      ["no code for another stage", { "1": { stageType: "ORDER", errors: ["P2: Rejected"] } }, undefined],
+      ["no code for an unknown one", { "2": { stageType: "WITHDRAW", errors: ["P9: New error"] } }, undefined],
+      [
+        "no code when the last error is unknown",
+        { "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver", "P9: New error"] } },
+        undefined,
+      ],
+      [
+        "no code when the last error has none",
+        { "2": { stageType: "WITHDRAW", errors: ["P4: Payment blocked by receiver", "timeout"] } },
+        undefined,
+      ],
+      ["no code for a message without one", { "2": { stageType: "WITHDRAW", errors: ["timeout"] } }, undefined],
+      ["no code without errors", { "2": { stageType: "WITHDRAW", errors: null } }, undefined],
+      ["no code without stages", null, undefined],
+    ])("returns %s", (_, stages, code) => {
+      expect(payFailure(stages)).toBe(code);
     });
   });
 

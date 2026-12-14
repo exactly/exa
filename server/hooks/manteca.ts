@@ -61,6 +61,7 @@ import {
   networks,
   offramp,
   orderStatuses,
+  payFailure,
   sweep,
   SyntheticState,
   syntheticStatuses,
@@ -551,6 +552,8 @@ export default function hook({
       if (payload.event === "SYNTHETIC_STATUS_UPDATE") {
         const { details: recipient, stages: phases, updatedAt, userExternalId, ...details } = payload.data;
         await identify(details.externalId);
+        const failure = details.status === "CANCELLED" ? payFailure(phases) : undefined;
+        if (failure) getActiveSpan()?.setAttributes({ "pay.failure": failure });
         if (
           details.status &&
           !(await append(database, details.externalId, "status", { status: details.status })) &&

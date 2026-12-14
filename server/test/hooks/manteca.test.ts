@@ -7,6 +7,7 @@ import "../mocks/sentry";
 import {
   captureEvent,
   captureException,
+  getActiveSpan,
   getClient,
   logger,
   setUser,
@@ -3926,6 +3927,39 @@ describe("manteca hook", () => {
         updated(id, "WAITING"),
         updated(id, "CANCELLED"),
       ]);
+    });
+
+    it.each([
+      ["why manteca cancelled the payment", ["P4: Payment blocked by receiver"], "0xb7", [[{ "pay.failure": "P4" }]]],
+      ["no failure without a failure code", null, "0xb8", []],
+    ] as const)("traces %s", async (_, errors, hex, traced) => {
+      const id = padHex(hex, { size: 32 });
+      await seed(id);
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+      onTestFinished(() => {
+        vi.mocked(getActiveSpan).mockReset();
+      });
+
+      await post({
+        event: "SYNTHETIC_STATUS_UPDATE",
+        data: {
+          ...refundedSynthetic,
+          externalId: id,
+          status: "CANCELLED",
+          stages: { ...refundedSynthetic.stages, "2": { stageType: "WITHDRAW", errors } },
+        },
+      });
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash],
+        payload: { type: "pay", bodies: appended([{ status: "CANCELLED" }]) },
+      });
+      expect(setAttributes.mock.calls.filter(([attributes]) => "pay.failure" in attributes)).toStrictEqual(traced);
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each(["CANCELLED", "EXECUTED"])("keeps a %s refund after a late pending update", async (status) => {
