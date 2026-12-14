@@ -170,10 +170,10 @@ export default function manteca(key: string, url: string) {
       if (error.status < 500) {
         const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
         if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") {
-          throw new Error("blocked uif", { cause: error });
+          throw new ConversionRefused("blocked uif", assetBalance, { cause: error });
         }
         if (refusal.success && refusal.output.internalStatus === "USER_NEEDS_EXTRA_DOC") {
-          throw new Error("user needs extra doc", { cause: error });
+          throw new ConversionRefused("user needs extra doc", assetBalance, { cause: error });
         }
       }
       if (typeof error.cause === "string" && error.cause.includes("MIN_SIZE")) {
@@ -1113,6 +1113,16 @@ export default function manteca(key: string, url: string) {
         });
         throw new Error("not supported currency");
     }
+  }
+}
+
+export class ConversionRefused extends Error {
+  constructor(
+    message: "blocked uif" | "user needs extra doc",
+    readonly amount: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
   }
 }
 
