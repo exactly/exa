@@ -539,6 +539,23 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["waits while an offramp is in flight", "ACTIVE", 0],
+      ["converts once the offramp completed", "COMPLETED", 1],
+    ])("%s", async (_, status, count) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ externalId: "offramp-1", status }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockBalanceBase, balance }))
+        .mockResolvedValueOnce(mockFetchResponse(mockOrderResponse));
+
+      await manteca.convertFiat("456", JSON.stringify({ address: "0x1", synthetic: "offramp-1" }));
+
+      expect(fetchSpy.mock.calls[0]?.[0]).toContain("/crypto/v2/synthetics/offramp-1");
+      expect(orders(fetchSpy)).toHaveLength(count);
+    });
+
     it("does nothing without fiat", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
