@@ -76,6 +76,8 @@ import {
   extend,
   offrampAmount,
   offrampExpiry,
+  offrampOrder,
+  offrampPrice,
   pay,
   refundCurrencies,
   refundCurrency,
@@ -771,6 +773,9 @@ export default function hook({
           );
         const holder = `${manager}:${nonce}`;
         let bound: string | undefined;
+        let rate: number | undefined;
+        let currency: string | undefined;
+        let sent: Hash | undefined;
         async function release() {
           if (bound === undefined) return;
           const own = bound;
@@ -783,6 +788,21 @@ export default function hook({
                 fingerprint: ["offramp-release"],
                 contexts: { offramp: { account, synthetic: own } },
               }),
+            );
+        }
+        async function attach(hash: Hash) {
+          if (bound === undefined) return;
+          const own = bound;
+          await database
+            .update(transactions)
+            .set({
+              hashes: sql`array_append(array_remove(${transactions.hashes}, ${hash}::text), ${hash}::text)`,
+              payload: sql`'{"status":"ACTIVE"}'::jsonb || ${transactions.payload} || ${JSON.stringify({ provider: "manteca", currency, ...(rate && { quote: rate }) })}::jsonb`,
+            })
+            .where(eq(transactions.id, own))
+            .then(
+              () => emit(redis, account, "activity"),
+              (error: unknown) => captureException(error, { level: "error", contexts: { offramp: { id: own, hash } } }),
             );
         }
         return startSpan({ name: "exa.execute", op: "exa.execute", forceTransaction: true }, (parent) =>
@@ -941,7 +961,10 @@ export default function hook({
                       ),
                     )
                     .returning({ id: transactions.id });
-                  return claimed.length === 0 ? "claimed" : "ok";
+                  if (claimed.length === 0) return "claimed";
+                  rate = Number(offrampPrice(synthetic)) || undefined;
+                  currency = offrampOrder(synthetic)?.currency;
+                  return "ok";
                 })().catch((error: unknown) => {
                   captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
                   return checkable && Date.now() >= deadline ? ("unavailable" as const) : ("retry" as const);
@@ -1024,6 +1047,12 @@ export default function hook({
                           : error instanceof ContractFunctionExecutionError
                             ? "warning"
                             : "error",
+                      onHash: (hash) => {
+                        sent = hash;
+                        return check === "ok" ? attach(hash) : undefined;
+                      },
+                      onReceipt: ({ transactionHash }) =>
+                        check === "ok" && transactionHash !== sent ? attach(transactionHash) : undefined,
                     },
                   ));
 

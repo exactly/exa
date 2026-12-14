@@ -715,7 +715,8 @@ export default function hook({
             }),
           );
         }
-        if (!isOfframp || (details.status !== "CANCELLED" && details.status !== "COMPLETED")) {
+        const { externalId } = details;
+        if (!externalId?.startsWith(offramp) || (details.status !== "CANCELLED" && details.status !== "COMPLETED")) {
           return c.json({ code: "ok" }, 200);
         }
         const synthetic = await manteca.getRampSynthetic(details.id);
@@ -727,14 +728,28 @@ export default function hook({
               )
             : undefined;
         const paid = safeParse(Amount, payout?.amount);
+        const destination = safeParse(object({ address: string() }), payout?.destination);
         if (payout && !paid.success) {
           captureException(new ValiError(paid.issues), {
             level: "error",
-            contexts: { offramp: { id: details.externalId, provider: "manteca" } },
+            contexts: { offramp: { id: externalId, provider: "manteca" } },
           });
         }
         const account = safeParse(Address, `0x${synthetic.userExternalId}`);
         if (account.success) setUser({ id: account.output });
+        const settle = async (status: string) => {
+          await database
+            .update(transactions)
+            .set({
+              payload: sql`${transactions.payload} || ${JSON.stringify({
+                status,
+                ...(paid.success && { amount: Number(paid.output) }),
+                ...(destination.success && { destination: destination.output.address }),
+              })}::jsonb`,
+            })
+            .where(and(eq(transactions.id, externalId), sql`${transactions.payload}->>'type' = 'offramp'`));
+          if (account.success) emit(redis, account.output, "activity");
+        };
         let outcome: {
           contents: ReturnType<typeof t>;
           headings: ReturnType<typeof t>;
@@ -779,6 +794,7 @@ export default function hook({
               tags: { reason: deposits.length === 0 ? "no deposit" : "no amount" },
               contexts: { details, leftover: { deposited: formatUnits(deposited, 18) } },
             });
+            await settle(details.status);
             unconfirmed();
             return c.json({ code: "ok" }, 200);
           }
@@ -809,6 +825,7 @@ export default function hook({
                       ) && "unexpected order"
                 : "no order id";
           const totals = { deposited: formatUnits(deposited, 18), sold: formatUnits(sold, 18) };
+          await settle(!reason && sold === 0n ? "CANCELLED" : details.status);
           if (reason) {
             captureEvent({
               message: "MantecaOfframpOrderUnexpected",
@@ -854,6 +871,7 @@ export default function hook({
           });
           amounts.set(entity, leftover);
         } else {
+          await settle(details.status);
           const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
           if (refunds.length === 0) {
             const detected = stages.filter(

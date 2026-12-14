@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { captureException, setUser } from "@sentry/node";
 import { Semaphore } from "async-mutex";
-import { and, arrayOverlaps, eq, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { describeRoute, resolver } from "hono-openapi";
@@ -14,13 +14,17 @@ import {
   decimal,
   digits,
   fallback,
+  finite,
   flatten,
+  gtValue,
   intersect,
+  is,
   isoTimestamp,
   length,
   literal,
   looseObject,
   minLength,
+  minValue,
   nullable,
   nullish,
   number,
@@ -97,6 +101,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
 Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
 
 \`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
+
+A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when the withdraw ran and updated by the provider's outcome.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -200,7 +206,10 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           },
           transactions: {
             columns: { id: true, hashes: true, payload: true },
-            where: sql`${transactions.payload}->>'type' = 'pay'`,
+            where: or(
+              sql`${transactions.payload}->>'type' = 'pay'`,
+              and(sql`${transactions.payload}->>'type' = 'offramp'`, sql`cardinality(${transactions.hashes}) > 0`),
+            ),
             limit: ignore("pay") && ignore("sent") ? 0 : undefined,
           },
         },
@@ -431,6 +440,18 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
                     }
                   }),
                 );
+                const offramps = new Map(
+                  credential.transactions.flatMap(({ id, hashes, payload }) => {
+                    if (hashes.length === 0 || !is(OfframpRecord, payload)) return [];
+                    const offramp = safeParse(OfframpActivity, payload);
+                    if (offramp.success) return hashes.map((hash) => [hash, offramp.output] as const);
+                    captureException(new Error("bad offramp transaction"), {
+                      level: "error",
+                      contexts: { offramp: { id, ...flatten(offramp.issues) } },
+                    });
+                    return [];
+                  }),
+                );
                 return withdraw
                   .map((log) => {
                     const receiver = log.args.receiver.toLowerCase() as Hex;
@@ -450,11 +471,26 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
                     }
                   })
                   .filter((log) => !!log)
-                  .map((log) =>
-                    parse(WithdrawActivity, { ...log, market: market(log.address) } satisfies InferInput<
-                      typeof WithdrawActivity
-                    >),
-                  );
+                  .map((log) => {
+                    const offramp =
+                      log.address.toLowerCase() === marketUSDCAddress.toLowerCase()
+                        ? offramps.get(log.transactionHash)
+                        : undefined;
+                    return {
+                      ...parse(WithdrawActivity, { ...log, market: market(log.address) } satisfies InferInput<
+                        typeof WithdrawActivity
+                      >),
+                      ...(offramp && {
+                        offramp: {
+                          status: offramp.status,
+                          currency: offramp.currency,
+                          amount: offramp.amount,
+                          quote: offramp.quote,
+                          destination: offramp.destination,
+                        },
+                      }),
+                    };
+                  });
               }),
             ),
         ignore("card")
@@ -504,11 +540,12 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
       const timestamps = new Map(blocks.map(({ number: block, timestamp }) => [block, timestamp]));
       const sends = new Map(withdraws.map((withdraw) => [withdraw.id, withdraw]));
       const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
-        funding: WithdrawActivity[];
+        funding: (typeof withdraws)[number][];
         hash: string;
         id: string;
       })[] = [];
       for (const { id, hashes, payload } of credential.transactions) {
+        if (is(OfframpRecord, payload)) continue;
         const pay = safeParse(PayActivity, payload);
         if (!pay.success) {
           captureException(new Error("bad pay transaction"), {
@@ -740,7 +777,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
           }),
         ),
         ...pays.map(({ createdAt, funding, hash, id, ...pay }) => {
-          const operations = funding.map(({ blockNumber, receiver: _, type: __, ...send }) => {
+          const operations = funding.map(({ blockNumber, offramp: ___, receiver: _, type: __, ...send }) => {
             const timestamp = timestamps.get(blockNumber);
             return {
               ...send,
@@ -881,6 +918,18 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
   );
 }
 
+const OfframpRecord = object({ type: literal("offramp") });
+
+const OfframpActivity = object({
+  type: literal("offramp"),
+  provider: literal("manteca"),
+  status: picklist(syntheticStatuses),
+  currency: string(),
+  amount: optional(pipe(number(), finite(), minValue(0))),
+  quote: optional(pipe(number(), finite(), gtValue(0))),
+  destination: optional(string()),
+});
+
 const Borrow = object({ maturity: bigint(), assets: bigint(), fee: bigint() });
 
 const Merchant = object({
@@ -967,7 +1016,20 @@ const Activity = array(
     }),
     object({ ...Onchain, type: literal("received") }),
     object({ ...Onchain, type: literal("repay"), positionAmount: number() }),
-    object({ ...Onchain, type: literal("sent"), receiver: Address }),
+    object({
+      ...Onchain,
+      type: literal("sent"),
+      receiver: Address,
+      offramp: optional(
+        object({
+          status: picklist(syntheticStatuses),
+          currency: string(),
+          amount: optional(number()),
+          quote: optional(number()),
+          destination: optional(string()),
+        }),
+      ),
+    }),
   ]),
 );
 

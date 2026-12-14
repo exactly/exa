@@ -97,6 +97,7 @@ import {
   offramp,
   offrampExpiry,
   offrampOrder,
+  offrampPrice,
   offramps,
   payCountry,
   payCurrencies,
@@ -1494,9 +1495,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           const deposit = safeParse(Address, synthetic.details.depositAddress);
           const order = offrampOrder(synthetic);
           const expireAt = offrampExpiry(synthetic);
-          const price = [synthetic.stages["2"]?.price, synthetic.details.price].find(
-            (quoted): quoted is string => typeof quoted === "string",
-          );
+          const price = offrampPrice(synthetic);
           if (synthetic.status === "STARTING" && (!deposit.success || !order || !price || !expireAt)) {
             root?.setAttribute("offramp.code", "offramp pending");
             return c.json({ code: "offramp pending" }, 409);
