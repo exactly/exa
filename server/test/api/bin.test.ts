@@ -33,6 +33,7 @@ const mocks = {
   segment: vi.fn<(key: string) => typeof segment>(),
   supervise: vi.fn<(name: string, created: Promise<Handle>) => void>(),
   walletExtension: vi.fn<(secret: string) => object>(),
+  web: vi.fn<(routes: Hono) => Hono>(),
 };
 
 afterEach(() => {
@@ -58,8 +59,9 @@ beforeEach(() => {
   mocks.segment.mockReset().mockReturnValue(segment);
   mocks.supervise.mockReset();
   mocks.walletExtension.mockReset().mockReturnValue(walletExtension);
+  mocks.web.mockReset().mockImplementation((routes) => routes);
   vi.doMock("drizzle-orm/node-postgres", () => ({ drizzle: mocks.drizzle }));
-  vi.doMock("../../api", () => ({ default: mocks.api }));
+  vi.doMock("../../api", () => ({ default: mocks.api, web: mocks.web }));
   vi.doMock("../../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
@@ -143,6 +145,21 @@ describe("api bin", () => {
     expect(database.$client.end).toHaveBeenCalledOnce();
     expect(segment.close).toHaveBeenCalledOnce();
     await expect(redis.ping()).rejects.toThrow("Connection is closed.");
+  });
+
+  it("serves the web around the api", async () => {
+    await import("../../api/bin");
+    const handle = await mocks.supervise.mock.calls[0]?.[1];
+    if (!handle) throw new Error("missing api");
+
+    const response = await handle.app.request("/api");
+
+    expect(mocks.web).toHaveBeenCalledOnce();
+    expect(handle.app).toBe(mocks.web.mock.results[0]?.value);
+    expect([response.status, await response.json()]).toStrictEqual([200, { status: "ok" }]);
+
+    await handle.ready;
+    await handle.close();
   });
 
   it("disables business when its module is disabled", async () => {
