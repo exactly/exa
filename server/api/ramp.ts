@@ -83,6 +83,7 @@ import {
   fiatCurrencies,
   UpdateExternalAccountInput,
 } from "../utils/ramps/bridge";
+import { release } from "../utils/ramps/held";
 import {
   classify,
   currencies,
@@ -228,6 +229,9 @@ export default function route({
               };
             }),
         ]);
+        if (mantecaProvider.status === "ACTIVE") {
+          release(redis, manteca, account).catch((error: unknown) => captureException(error, { level: "error" }));
+        }
 
         return c.json(
           {
