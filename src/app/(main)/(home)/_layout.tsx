@@ -27,6 +27,7 @@ import { useQuery } from "@tanstack/react-query";
 import TabBarContext from "../../../components/context/TabBarContext";
 import { availabilityOptions, flag } from "../../../components/qr/RateSheet";
 import AnimatedView from "../../../components/shared/AnimatedView";
+import Animation from "../../../components/shared/Animation";
 import StatusIndicator from "../../../components/shared/StatusIndicator";
 import Text from "../../../components/shared/Text";
 import View from "../../../components/shared/View";
@@ -46,30 +47,45 @@ import { emitTabPress } from "../../../utils/useTabPress";
 import useTimeZone from "../../../utils/useTimeZone";
 
 const tabs = [
-  { name: "index", title: "Home", href: "/", Icon: Home },
-  { name: "card", title: "Card", href: "/card", Icon: CreditCard },
-  { name: "pay-mode", title: "Payments", href: "/pay-mode", Icon: CalendarCheck },
-  { name: "activity", title: "Activity", href: "/activity", Icon: History },
+  { name: "index", title: "Home", href: "/", Icon: Home, artboard: "Home" },
+  { name: "card", title: "Card", href: "/card", Icon: CreditCard, artboard: "CreditCard" },
+  { name: "pay-mode", title: "Payments", href: "/pay-mode", Icon: CalendarCheck, artboard: "CalendarCheck" },
+  { name: "activity", title: "Activity", href: "/activity", Icon: History, artboard: "History" },
 ] as const;
 
 function TabItem({
+  artboard,
   Icon,
   isFocused,
   showNotification,
 }: {
+  artboard: string;
   Icon: typeof Home;
   isFocused: boolean;
   showNotification: boolean;
 }) {
+  const icon = (
+    <Icon
+      size={getTokens().iconSize.lg.val}
+      strokeWidth={getTokens().iconStroke.lg.val}
+      color={isFocused ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
+    />
+  );
   return (
     <YStack alignItems="center" paddingVertical="s3">
       <YStack>
         {showNotification && <StatusIndicator type="notification" />}
-        <Icon
-          size={getTokens().iconSize.lg.val}
-          strokeWidth={getTokens().iconStroke.lg.val}
-          color={isFocused ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
-        />
+        {isFocused ? (
+          <Animation
+            name="tabs"
+            artboard={artboard}
+            width={getTokens().iconSize.lg.val}
+            height={getTokens().iconSize.lg.val}
+            fallback={icon}
+          />
+        ) : (
+          icon
+        )}
       </YStack>
     </YStack>
   );
@@ -326,7 +342,7 @@ export default function HomeLayout() {
                         backgroundColor="interactiveDisabled"
                       />
                     )}
-                    {tabs.map(({ name, title, href, Icon }, index) => (
+                    {tabs.map(({ name, title, href, Icon, artboard }, index) => (
                       <TabTrigger
                         key={name}
                         name={name}
@@ -346,6 +362,7 @@ export default function HomeLayout() {
                         }}
                       >
                         <TabItem
+                          artboard={artboard}
                           Icon={Icon}
                           isFocused={index === focused}
                           showNotification={name === "activity" && pending > 0}
