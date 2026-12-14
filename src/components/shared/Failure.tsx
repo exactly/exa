@@ -1,13 +1,17 @@
 import React, { useMemo } from "react";
+import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
 import { Square, XStack, YStack } from "tamagui";
+import type { TamaguiElement } from "tamagui";
 
 import { marketUSDCAddress } from "@exactly/common/generated/chain";
 
+import Animation from "./Animation";
 import GradientScrollView from "./GradientScrollView";
 import IconButton from "./IconButton";
+import useCascade from "./useCascade";
 import { X } from "../../generated/icons/X";
 import AssetLogo from "../shared/AssetLogo";
 import Text from "../shared/Text";
@@ -24,6 +28,7 @@ export default function Failure({
   timestamp,
   selectedAsset,
   onClose,
+  target,
 }: {
   amount: number;
   chainId: number;
@@ -32,8 +37,10 @@ export default function Failure({
   onClose: () => void;
   repayAssets: bigint;
   selectedAsset?: Hex;
+  target?: Ref<TamaguiElement>;
   timestamp: bigint;
 }) {
+  const cascade = useCascade();
   const {
     t,
     i18n: { language },
@@ -43,13 +50,22 @@ export default function Failure({
       <View flex={1}>
         <YStack gap="s7" paddingBottom="s9">
           <IconButton alignSelf="flex-start" icon={X} aria-label={t("Close")} onPress={onClose} />
-          <XStack justifyContent="center" alignItems="center">
-            <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
-              <X size={48} color="uiErrorSecondary" strokeWidth={2} />
-            </Square>
+          <XStack {...cascade(0)} justifyContent="center" alignItems="center">
+            <Animation
+              ref={target}
+              name="failure"
+              width="s11"
+              height="s11"
+              margin={-8}
+              fallback={
+                <Square borderRadius="r4" backgroundColor="interactiveBaseErrorSoftDefault" size="s10">
+                  <X size={48} color="uiErrorSecondary" strokeWidth={2} />
+                </Square>
+              }
+            />
           </XStack>
           <YStack gap="s4_5" justifyContent="center" alignItems="center">
-            <Text secondary body>
+            <Text {...cascade(1)} secondary body>
               {t("Failed")}&nbsp;
               <Text emphasized primary body color={maturity <= timestamp ? "uiErrorSecondary" : "uiNeutralPrimary"}>
                 {t("Due {{date}}", {
@@ -65,7 +81,7 @@ export default function Failure({
                 })}
               </Text>
             </Text>
-            <XStack gap="s2" alignItems="center">
+            <XStack {...cascade(2)} gap="s2" alignItems="center">
               <Text title primary color="uiNeutralPrimary">
                 {(Number(repayAssets) / 1e6).toLocaleString(language, {
                   minimumFractionDigits: 2,
@@ -79,7 +95,7 @@ export default function Failure({
               <AssetLogo symbol="USDC" width={28} height={28} />
             </XStack>
             {currency !== "USDC" && (
-              <XStack gap="s2" alignItems="center">
+              <XStack {...cascade(3)} gap="s2" alignItems="center">
                 <Text headline primary color="uiNeutralPrimary">
                   {t("with")}&nbsp;
                 </Text>

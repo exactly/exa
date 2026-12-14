@@ -22,6 +22,7 @@ import { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import useBack from "../../utils/useBack";
 import useTimeZone from "../../utils/useTimeZone";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Button from "../shared/StyledButton";
@@ -140,9 +141,17 @@ export default function Setup() {
         <IconButton alignSelf="flex-start" icon={ArrowLeft} aria-label={t("Back")} onPress={close} />
         <ScrollView flex={1}>
           <YStack flex={1} padding="s4" gap="s6" justifyContent="center">
-            <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
-              <ThemedSvg xml={faceId} width="100%" height="100%" />
-            </View>
+            <Animation
+              name="verify"
+              width="70%"
+              aspectRatio={1}
+              alignSelf="center"
+              fallback={
+                <View width="100%" aspectRatio={1} justifyContent="center" alignItems="center">
+                  <ThemedSvg xml={faceId} width="100%" height="100%" />
+                </View>
+              }
+            />
             <YStack gap="s4">
               <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
                 {t("Add your ID or passport to pay with QR")}
