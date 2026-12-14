@@ -618,7 +618,12 @@ export default function hook({
             0n,
           );
           if (deposited <= 0n || deposits.some(({ detectedAmount }) => !detectedAmount)) {
-            captureEvent({ message: "MantecaOfframpDepositUnexpected", level: "error", contexts: { details } });
+            captureEvent({
+              message: "MantecaOfframpDepositUnexpected",
+              level: "error",
+              tags: { reason: deposits.length === 0 ? "no deposit" : "no amount" },
+              contexts: { details, leftover: { deposited: formatUnits(deposited, 18) } },
+            });
             return c.json({ code: "ok" }, 200);
           }
           const ordered = stages.filter(({ stageType }) => stageType === "ORDER");
@@ -628,34 +633,44 @@ export default function hook({
               .map(({ orderId }) => manteca.getOrder(orderId).then((order) => ({ order }))),
           );
           const sold = sales.reduce((total, { order }) => total + parseUnits(order.filledAmount, 18), 0n);
-          if (
-            ordered.length === 0 ||
-            sales.length !== ordered.length ||
-            sold > deposited ||
-            new Set(sales.map(({ order }) => order.legalEntity ?? undefined)).size > 1 ||
-            sales.some(
-              ({ order }) =>
-                order.userNumberId !== synthetic.userNumberId ||
-                order.side !== "SELL" ||
-                order.asset !== "USDC" ||
-                parseUnits(order.filledAmount, 18) < 0n ||
-                order.status === "PENDING",
-            )
-          ) {
+          const entity = sales[0]?.order.legalEntity ?? fallbackEntity;
+          const reason =
+            ordered.length === 0
+              ? "no order"
+              : sales.length === ordered.length
+                ? sold > deposited
+                  ? "sold above deposit"
+                  : new Set(sales.map(({ order }) => order.legalEntity ?? undefined)).size > 1 ||
+                      (funding?.legalEntity && entity !== funding.legalEntity)
+                    ? "mixed entities"
+                    : sales.find(
+                        ({ order }) =>
+                          order.userNumberId !== synthetic.userNumberId ||
+                          order.side !== "SELL" ||
+                          order.asset !== "USDC" ||
+                          parseUnits(order.filledAmount, 18) < 0n ||
+                          order.status === "PENDING",
+                      ) && "unexpected order"
+                : "no order id";
+          const totals = { deposited: formatUnits(deposited, 18), sold: formatUnits(sold, 18) };
+          if (reason) {
             captureEvent({
               message: "MantecaOfframpOrderUnexpected",
               level: "error",
-              contexts: { details, orders: { orders: sales.map(({ order }) => order) } },
+              tags: { reason },
+              contexts: { details, leftover: totals, orders: { orders: sales.map(({ order }) => order) } },
             });
             return c.json({ code: "ok" }, 200);
           }
-          if (deposited === sold) return c.json({ code: "ok" }, 200);
+          const leftover = ((deposited - sold) / 10n ** 12n) * 10n ** 12n;
+          if (leftover === 0n) return c.json({ code: "ok" }, 200);
           captureEvent({
             message: "MantecaOfframpLeftover",
             level: "info",
-            contexts: { details, leftover: { deposited: formatUnits(deposited, 18), sold: formatUnits(sold, 18) } },
+            tags: { leftover: formatUnits(leftover, 18) },
+            contexts: { details, leftover: totals },
           });
-          amounts.set(sales[0]?.order.legalEntity ?? fallbackEntity, deposited - sold);
+          amounts.set(entity, leftover);
         } else {
           const refunds = stages.filter(({ stageType }) => stageType === "REFUND");
           if (refunds.length === 0) {

@@ -936,9 +936,12 @@ export default function manteca(key: string, url: string) {
     const short = parseUnits(assetBalance, 18) < parseUnits(amount, 18);
     if (short) {
       if (await getWithdraw(externalId)) return;
-      captureException(new Error("manteca withdraw above balance"), {
+      captureException(new Error(retry ? "manteca withdraw above balance" : "manteca leftover not returned"), {
         level: retry ? "warning" : "error",
-        fingerprint: ["manteca-withdraw-above-balance", legalEntity ?? "total"],
+        fingerprint: [
+          retry ? "manteca-withdraw-above-balance" : "manteca-leftover-not-returned",
+          legalEntity ?? "total",
+        ],
         tags: { legalEntity: legalEntity ?? "total" },
         contexts: { withdraw: { externalId, asset, legalEntity, amount, balance: assetBalance } },
       });

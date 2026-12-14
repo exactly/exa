@@ -1898,7 +1898,8 @@ describe("manteca hook", () => {
           {
             message: "MantecaOfframpDepositUnexpected",
             level: "error",
-            contexts: { details: { ...details, status: "COMPLETED" } },
+            tags: { reason: "no amount" },
+            contexts: { details: { ...details, status: "COMPLETED" }, leftover: { deposited: "0" } },
           },
         ],
       ]);
@@ -1986,6 +1987,7 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpLeftover",
               level: "info",
+              tags: { leftover: amount },
               contexts: { details: completed, leftover: { deposited: "2", sold } },
             },
           ],
@@ -2017,6 +2019,7 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpLeftover",
               level: "info",
+              tags: { leftover: "2" },
               contexts: { details: completed, leftover: { deposited: "2", sold: "0" } },
             },
           ],
@@ -2040,10 +2043,27 @@ describe("manteca hook", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns nothing for a leftover below a usdc unit", async () => {
+        const { withdrawBalance } = spies({ stages });
+        vi.spyOn(manteca, "getOrder").mockResolvedValue({ ...order, filledAmount: "1.99999999" });
+
+        const response = await postSynthetic({ status: "COMPLETED" });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(withdrawBalance).not.toHaveBeenCalled();
+        expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+          message: "MantecaSyntheticStatusUpdate",
+          level: "info",
+          contexts: { details: completed },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
       it.each([
-        ["an order stage without its order", { ...stages, "2": offrampSynthetic.stages["2"] }],
-        ["no order stage", { "1": stages["1"], "3": stages["3"] }],
-      ])("returns nothing for %s", async (_, ordered) => {
+        ["an order stage without its order", { ...stages, "2": offrampSynthetic.stages["2"] }, "no order id"],
+        ["no order stage", { "1": stages["1"], "3": stages["3"] }, "no order"],
+      ])("returns nothing for %s", async (_, ordered, reason) => {
         const { withdrawBalance } = spies({ stages: ordered });
         const getOrder = vi.spyOn(manteca, "getOrder");
 
@@ -2059,7 +2079,8 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpOrderUnexpected",
               level: "error",
-              contexts: { details: completed, orders: { orders: [] } },
+              tags: { reason },
+              contexts: { details: completed, leftover: { deposited: "2", sold: "0" }, orders: { orders: [] } },
             },
           ],
         ]);
@@ -2067,9 +2088,9 @@ describe("manteca hook", () => {
       });
 
       it.each([
-        ["a deposit without its amount", { ...stages, "4": offrampSynthetic.stages["1"] }],
-        ["no deposit", { "2": stages["2"], "3": stages["3"] }],
-      ])("returns nothing for %s", async (_, deposits) => {
+        ["a deposit without its amount", { ...stages, "4": offrampSynthetic.stages["1"] }, "no amount", "2"],
+        ["no deposit", { "2": stages["2"], "3": stages["3"] }, "no deposit", "0"],
+      ])("returns nothing for %s", async (_, deposits, reason, deposited) => {
         const { withdrawBalance } = spies({ stages: deposits });
         const getOrder = vi.spyOn(manteca, "getOrder");
 
@@ -2081,7 +2102,14 @@ describe("manteca hook", () => {
         expect(withdrawBalance).not.toHaveBeenCalled();
         expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
           [{ message: "MantecaSyntheticStatusUpdate", level: "info", contexts: { details: completed } }],
-          [{ message: "MantecaOfframpDepositUnexpected", level: "error", contexts: { details: completed } }],
+          [
+            {
+              message: "MantecaOfframpDepositUnexpected",
+              level: "error",
+              tags: { reason },
+              contexts: { details: completed, leftover: { deposited } },
+            },
+          ],
         ]);
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -2108,6 +2136,7 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpLeftover",
               level: "info",
+              tags: { leftover: "0.5" },
               contexts: { details: completed, leftover: { deposited: "2", sold: "1.5" } },
             },
           ],
@@ -2132,7 +2161,12 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpOrderUnexpected",
               level: "error",
-              contexts: { details: completed, orders: { orders: [{ ...order, filledAmount: "1" }, other] } },
+              tags: { reason: "mixed entities" },
+              contexts: {
+                details: completed,
+                leftover: { deposited: "2", sold: "1" },
+                orders: { orders: [{ ...order, filledAmount: "1" }, other] },
+              },
             },
           ],
         ]);
@@ -2153,13 +2187,14 @@ describe("manteca hook", () => {
       });
 
       it.each([
-        ["of another user", { userNumberId: "999" }],
-        ["that buys", { side: "BUY" as const }],
-        ["of another asset", { asset: "USDT" }],
-        ["that sold more than the deposit", { filledAmount: "2.50000000" }],
-        ["with a negative fill", { filledAmount: "-1" }],
-        ["still pending", { status: "PENDING" as const, filledAmount: "0" }],
-      ])("returns nothing for an order %s", async (_, sale) => {
+        ["of another user", { userNumberId: "999" }, "unexpected order", "2"],
+        ["that buys", { side: "BUY" as const }, "unexpected order", "2"],
+        ["of another asset", { asset: "USDT" }, "unexpected order", "2"],
+        ["that sold more than the deposit", { filledAmount: "2.50000000" }, "sold above deposit", "2.5"],
+        ["with a negative fill", { filledAmount: "-1" }, "unexpected order", "-1"],
+        ["still pending", { status: "PENDING" as const, filledAmount: "0" }, "unexpected order", "0"],
+        ["in another entity than the deposit", { legalEntity: "CRYPTO_GLOBAL" }, "mixed entities", "2"],
+      ])("returns nothing for an order %s", async (_, sale, reason, sold) => {
         const { withdrawBalance } = spies({ stages });
         vi.spyOn(manteca, "getOrder").mockResolvedValue({ ...order, ...sale });
 
@@ -2173,7 +2208,12 @@ describe("manteca hook", () => {
             {
               message: "MantecaOfframpOrderUnexpected",
               level: "error",
-              contexts: { details: completed, orders: { orders: [{ ...order, ...sale }] } },
+              tags: { reason },
+              contexts: {
+                details: completed,
+                leftover: { deposited: "2", sold },
+                orders: { orders: [{ ...order, ...sale }] },
+              },
             },
           ],
         ]);

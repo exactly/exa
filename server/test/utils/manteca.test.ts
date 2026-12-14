@@ -792,9 +792,9 @@ describe("manteca utils", () => {
       ).resolves.toBeUndefined();
 
       expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toStrictEqual(["GET", "GET"]);
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca withdraw above balance"), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca leftover not returned"), {
         level: "error",
-        fingerprint: ["manteca-withdraw-above-balance", "CRYPTO_ARG"],
+        fingerprint: ["manteca-leftover-not-returned", "CRYPTO_ARG"],
         tags: { legalEntity: "CRYPTO_ARG" },
         contexts: {
           withdraw: {
