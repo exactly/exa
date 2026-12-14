@@ -1054,6 +1054,7 @@ export default function hook({
                     contexts: { proposal: { account, market, nonce: Number(nonce), hash: receipt?.transactionHash } },
                   });
                 }
+                if (check === "ok") return redis.zrem("proposals", message);
                 startSpan(
                   { name: "send withdraw notification", op: "notification.send", attributes: { account, receiver } },
                   () =>
