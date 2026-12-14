@@ -1289,6 +1289,7 @@
   "CUIT or CUIL": "CUIT ou CUIL",
   "This CUIT or CUIL isn’t valid. Check the number and try again.": "Este CUIT ou CUIL não é válido. Confira o número e tente de novo.",
   "Add document": "Adicionar documento",
+  "Add CUIT or CUIL": "Adicionar CUIT ou CUIL",
   "We’re verifying your document": "Estamos verificando seu documento",
   "You’ll be able to pay with QR once it’s verified.": "Você poderá pagar com QR quando ele for verificado.",
   "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "Não conseguimos adicionar este CUIT ou CUIL. Fale com o suporte para verificarmos o que aconteceu.",
