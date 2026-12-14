@@ -1426,6 +1426,26 @@ function icons() {
   return file;
 }
 
+function tabs() {
+  const file = new RivFile();
+  const accent = file.color("accent", argb("#12A594"));
+  for (const name of ["Home", "CreditCard", "CalendarCheck", "History"]) {
+    const ab = file.artboard(name, 48, 48);
+    const icon = ab.node({ x: 24, y: 24 });
+    const trims = glyph(ab, name, accent, { x: -24, y: -24, scale: 2, thickness: 3.2 }, icon);
+    ab.play(
+      ab.animate("draw", 22 + trims.length * 3, "oneShot", [
+        ...scale(icon, [
+          [0, 0.8, ease.back],
+          [18, 1],
+        ]),
+        ...draw(trims, 2, 18, 3),
+      ]),
+    );
+  }
+  return file;
+}
+
 function glyph(
   ab: Artboard,
   name: string,
@@ -1484,6 +1504,7 @@ const animations = {
   scanner,
   pay,
   icons,
+  tabs,
 };
 
 for (const [name, build] of Object.entries(animations))
