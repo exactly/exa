@@ -23,6 +23,7 @@ import createManteca, {
   payFailure,
   payStep,
   refundCurrencies,
+  refundCurrency,
   taxCountries,
   UnexpectedResponse,
   withLicenses,
@@ -3061,8 +3062,8 @@ describe("manteca utils", () => {
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay reserve low"), {
         level,
-        fingerprint: ["pay-reserve-low", "WALLET_ARG", level],
-        tags: { entity: "WALLET_ARG" },
+        fingerprint: ["pay-reserve-low", "WALLET_ARG", "Exactly-argentina", level],
+        tags: { entity: "WALLET_ARG", principal: "Exactly-argentina" },
         contexts: { reserve: { balance, userOpHash, withdraw: refund.id } },
       });
     });
@@ -3286,10 +3287,35 @@ describe("manteca utils", () => {
       expect(fetchSpy.mock.calls[2]?.[0]).toBe("https://manteca.test/crypto/v2/user-balances/Exactly-brazil");
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay reserve low"), {
         level: "warning",
-        fingerprint: ["pay-reserve-low", "CRYPTO_GLOBAL", "warning"],
-        tags: { entity: "CRYPTO_GLOBAL" },
+        fingerprint: ["pay-reserve-low", "CRYPTO_GLOBAL", "Exactly-brazil", "warning"],
+        tags: { entity: "CRYPTO_GLOBAL", principal: "Exactly-brazil" },
         contexts: { reserve: { balance: "499", userOpHash, withdraw: refund.id } },
       });
+    });
+
+    it.each([
+      ["BOB", "Exactly-bolivia"],
+      ["COP", "Exactly-colombia"],
+      ["PEN", "Exactly-peru"],
+      ["PYG", "Exactly-paraguay"],
+      ["VES", "Exactly-venezuela"],
+    ] as const)("refunds a %s payment through the principal of its country", async (currency, principalId) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(lock))
+        .mockResolvedValueOnce(mockFetchResponse({ ...refund, userExternalId: principalId }))
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ...principal("1000"), balances: { CRYPTO_GLOBAL: { USDC: "1000" }, WALLET_ARG: {} } }),
+        );
+
+      await expect(manteca.refundPayment(userOpHash, address, 2_449_218n, currency)).resolves.toMatchObject({
+        userExternalId: principalId,
+      });
+      expect(JSON.parse(fetchSpy.mock.calls[1]?.[1]?.body as string)).toMatchObject({
+        userAnyId: principalId,
+        legalEntity: "CRYPTO_GLOBAL",
+      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("throws for a currency that is not refundable", async () => {
@@ -3299,6 +3325,29 @@ describe("manteca utils", () => {
         "not supported currency",
       );
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("refundCurrency", () => {
+    const argentina = parse(Address, padHex("0xa", { size: 20 }));
+    const global = parse(Address, padHex("0xb", { size: 20 }));
+    const settlements = { WALLET_ARG: [argentina], CRYPTO_GLOBAL: [global] };
+
+    it.each([
+      ["the currency of the lock", [global], "VES", "VES"],
+      ["the currency of a colombian lock", [global], "COP", "COP"],
+      ["a lock currency without refund", [global], "BRL", undefined],
+      ["a lock currency in another settlement", [argentina], "VES", undefined],
+      ["argentina without lock", [argentina], undefined, "ARS"],
+      ["a shared settlement without lock", [global], undefined, undefined],
+    ] as const)("returns %s", (_, receivers, paid, currency) => {
+      expect(
+        refundCurrency(
+          receivers.map((receiver) => ({ receiver })),
+          settlements,
+          paid,
+        ),
+      ).toBe(currency);
     });
   });
 
