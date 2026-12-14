@@ -78,6 +78,7 @@ import createPersona, {
 } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
+import { heldKey, hold } from "../../utils/ramps/held";
 import createManteca, { BalancesResponse, encodeNonceKey, type OfframpSynthetic } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
@@ -241,6 +242,51 @@ describe("ramp api", () => {
           status: "NOT_AVAILABLE",
         },
       });
+    });
+
+    it("converts a held manteca balance when an active user reads the ramp", async () => {
+      await hold(redis, account, { amount: "1000", asset: "ARS", id: "deposit-ramp", userNumberId: "456" });
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
+        status: "ACTIVE",
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      const convert = vi.spyOn(manteca, "convertBalanceToUsdc").mockResolvedValueOnce();
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(async () => expect(await redis.hgetall(heldKey(account))).toStrictEqual({}));
+      expect(convert).toHaveBeenCalledExactlyOnceWith("456", "ARS", { skipEmpty: true, upTo: "1000" });
+    });
+
+    it("keeps a held manteca balance while the user is not active", async () => {
+      await hold(redis, account, { amount: "1000", asset: "ARS", id: "deposit-ramp", userNumberId: "456" });
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
+        status: "ONBOARDING",
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+      const convert = vi.spyOn(manteca, "convertBalanceToUsdc");
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      expect(convert).not.toHaveBeenCalled();
+      await expect(redis.hgetall(heldKey(account))).resolves.toStrictEqual({
+        "deposit-ramp": JSON.stringify({ amount: "1000", asset: "ARS", userNumberId: "456" }),
+      });
+      await redis.del(heldKey(account));
     });
 
     it.each([{}, { offramp: "bridge" } as unknown as { offramp: "manteca" }])(
