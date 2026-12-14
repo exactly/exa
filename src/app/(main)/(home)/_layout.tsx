@@ -53,7 +53,6 @@ const tabs = [
 ] as const;
 
 function TabItem({
-  title,
   Icon,
   isFocused,
   showNotification,
@@ -61,27 +60,17 @@ function TabItem({
   Icon: typeof Home;
   isFocused: boolean;
   showNotification: boolean;
-  title: string;
 }) {
   return (
-    <YStack alignItems="center" paddingTop="s3_5" paddingBottom="s3">
+    <YStack alignItems="center" paddingVertical="s3">
       <YStack>
         {showNotification && <StatusIndicator type="notification" />}
         <Icon
           size={getTokens().iconSize.lg.val}
           strokeWidth={getTokens().iconStroke.lg.val}
-          color={isFocused ? "interactiveOnBaseBrandDefault" : "uiNeutralSecondary"}
+          color={isFocused ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}
         />
       </YStack>
-      <Text
-        numberOfLines={1}
-        maxFontSizeMultiplier={1.3}
-        caption2
-        emphasized={isFocused}
-        color={isFocused ? "interactiveOnBaseBrandDefault" : "uiNeutralSecondary"}
-      >
-        {title}
-      </Text>
     </YStack>
   );
 }
@@ -183,7 +172,7 @@ export default function HomeLayout() {
     const progress = interpolate(attention.value * 10_000, [0, 1200], [0, 1], "clamp");
     return {
       opacity: attention.value === 0 ? 0 : interpolate(progress, [0, 0.15, 0.85, 1], [0, 1, 1, 0]),
-      transform: [{ translateY: ((24 * button) / 56) * Easing.inOut(Easing.ease)(progress) }],
+      transform: [{ translateY: 40 * Easing.inOut(Easing.ease)(progress) }],
     };
   });
   /* istanbul ignore next */
@@ -310,10 +299,10 @@ export default function HomeLayout() {
               if (nativeEvent.layout.height > 0) setHeight(nativeEvent.layout.height);
             }}
           >
-            <XStack marginHorizontal="s4" gap="s3_5">
+            <XStack marginHorizontal="s4" gap="s3_5" alignItems="center">
               <XStack
                 flex={1}
-                padding="s1"
+                padding="s3"
                 borderRadius="r_0"
                 borderWidth={1}
                 borderColor="borderNeutralMild"
@@ -325,15 +314,14 @@ export default function HomeLayout() {
                     {focused !== -1 && width > 0 && (
                       <View
                         position="absolute"
-                        top="s0"
-                        bottom="s0"
-                        width={width / tabs.length}
-                        x={(focused * width) / tabs.length}
+                        top={-7}
+                        bottom={-7}
+                        width={width / tabs.length + 12}
+                        x={(focused * width) / tabs.length - 6}
                         transition={{ preset: "quick", bounce: 0, duration: 265 }}
-                        padding="s1"
-                      >
-                        <View flex={1} borderRadius="r_0" backgroundColor="interactiveBaseBrandDefault" />
-                      </View>
+                        borderRadius="r_0"
+                        backgroundColor="interactiveDisabled"
+                      />
                     )}
                     {tabs.map(({ name, title, href, Icon }, index) => (
                       <TabTrigger
@@ -341,6 +329,7 @@ export default function HomeLayout() {
                         name={name}
                         href={href}
                         role="tab"
+                        aria-label={t(title)}
                         aria-selected={index === focused}
                         hitSlop={{ top: 4, bottom: 4 }}
                         style={{ flex: 1 }}
@@ -354,7 +343,6 @@ export default function HomeLayout() {
                         }}
                       >
                         <TabItem
-                          title={t(title)}
                           Icon={Icon}
                           isFocused={index === focused}
                           showNotification={name === "activity" && pending > 0}
@@ -440,7 +428,7 @@ export default function HomeLayout() {
                 )}
               </XStack>
               {!business && (pay?.available === true || pay?.step !== undefined) && (
-                <View aspectRatio={1} onLayout={({ nativeEvent }) => setButton(nativeEvent.layout.width)}>
+                <View onLayout={({ nativeEvent }) => setButton(nativeEvent.layout.width)}>
                   <AnimatedView
                     position="absolute"
                     top="s0"
@@ -456,12 +444,12 @@ export default function HomeLayout() {
                     role="button"
                     tabIndex={0}
                     aria-label={t("Pay with QR")}
-                    flex={1}
+                    padding="s3_5"
                     alignItems="center"
                     justifyContent="center"
                     borderRadius="r_0"
                     borderWidth={2}
-                    borderColor="borderBrandSoft"
+                    borderColor="interactiveOnBaseBrandDefault"
                     backgroundColor="interactiveBaseBrandDefault hover:interactiveBaseBrandHover press:interactiveBaseBrandPressed"
                     cursor="pointer"
                     onPress={openPay}
@@ -480,16 +468,16 @@ export default function HomeLayout() {
                     />
                     <AnimatedView style={iconStyle}>
                       <QrCode
-                        size={getTokens().iconSize.xl.val}
-                        strokeWidth={getTokens().iconStroke.xl.val}
+                        size={40}
+                        strokeWidth={getTokens().iconStroke.lg.val}
                         color="interactiveOnBaseBrandDefault"
                       />
                     </AnimatedView>
                     <AnimatedView
                       position="absolute"
-                      top={(15 * button) / 56 - 2}
-                      left={(button - (26 * button) / 56) / 2 - 2}
-                      width={(26 * button) / 56}
+                      top={getTokens().space.s3_5.val - 1}
+                      left={getTokens().space.s3_5.val - 1}
+                      right={getTokens().space.s3_5.val - 1}
                       height={2}
                       borderRadius="r_0"
                       backgroundColor="interactiveOnBaseBrandDefault"
