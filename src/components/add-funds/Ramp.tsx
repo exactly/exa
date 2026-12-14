@@ -545,7 +545,9 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
   switch (deposit.network) {
     case "ARG_FIAT_TRANSFER":
       return [
-        ...("beneficiaryName" in deposit ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }] : []),
+        ...("beneficiaryName" in deposit && deposit.beneficiaryName
+          ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }]
+          : []),
         { label: deposit.displayName, value: deposit.cbu },
         ...("depositAlias" in deposit && deposit.depositAlias
           ? [{ label: "Deposit alias", value: deposit.depositAlias }]
