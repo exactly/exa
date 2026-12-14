@@ -4,6 +4,7 @@
   "atm limit reached": "limite de saque atingido",
   "Account assets updated": "Ativos da conta atualizados",
   "Card purchase": "Compra no cartão",
+  "Contact support to recover your funds.": "Fale com o suporte para recuperar seus fundos.",
   "Credit mode activated": "Modo crédito ativado",
   "Deposit on hold": "Depósito retido",
   "Deposited funds": "Fundos depositados",
@@ -57,7 +58,10 @@
   "{{amount}} refunded from a payment": "{{amount}} reembolsados de um pagamento",
   "{{amount}} refunded from your payment to {{merchant}}": "{{amount}} reembolsados do seu pagamento para {{merchant}}",
   "{{amount}} {{asset}} deposited": "{{amount}} {{asset}} depositados",
+  "{{amount}} USDC withdraw canceled": "Saque de {{amount}} USDC cancelado",
+  "{{amount}} USDC is on its way back to your account.": "{{amount}} USDC estão voltando para sua conta.",
   "{{amount}} {{asset}} withdrawn": "{{amount}} {{asset}} sacados",
+  "{{amount}} {{asset}} withdrawn. {{rest}} USDC is on its way back to your account.": "{{amount}} {{asset}} sacados. {{rest}} USDC estão voltando para sua conta.",
   "{{amount}} {{symbol}} sent to {{recipient}}": "{{amount}} {{symbol}} enviados para {{recipient}}",
   "{{symbol}} sent to {{recipient}}": "{{symbol}} enviados para {{recipient}}",
   "{{refundAmount}} USDC from {{merchantName}} have been refunded to your account": "{{refundAmount}} USDC de {{merchantName}} foram reembolsados para sua conta"
