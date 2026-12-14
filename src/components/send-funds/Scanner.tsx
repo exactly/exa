@@ -19,6 +19,7 @@ import reportError from "../../utils/reportError";
 import { cover } from "../../utils/update";
 import useInsets from "../../utils/useInsets";
 import zxing from "../../utils/zxing";
+import Animation from "../shared/Animation";
 import IconButton from "../shared/IconButton";
 import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
@@ -308,13 +309,22 @@ function Frame({
           d={`M0 0H${width}V${height}H0Z M${x + radius} ${y}H${x + hole - radius}A${radius} ${radius} 0 0 1 ${x + hole} ${y + radius}V${y + hole - radius}A${radius} ${radius} 0 0 1 ${x + hole - radius} ${y + hole}H${x + radius}A${radius} ${radius} 0 0 1 ${x} ${y + hole - radius}V${y + radius}A${radius} ${radius} 0 0 1 ${x + radius} ${y}Z`}
         />
       </Svg>
-      <View position="absolute" top={y - (corners - hole) / 2} left={(width - corners) / 2} pointerEvents="none">
-        <Svg width={corners} height={corners} viewBox="0 0 340 340">
-          {cornerPaths.map((d) => (
-            <Path key={d} d={d} fill={getTokens().color.grayscaleLight6.val} />
-          ))}
-        </Svg>
-      </View>
+      <Animation
+        name="scanner"
+        colors={{ accent: getTokens().color.grayscaleLight6.val }}
+        position="absolute"
+        top={y - (corners * 1.2 - hole) / 2}
+        left={(width - corners * 1.2) / 2}
+        width={corners * 1.2}
+        height={corners * 1.2}
+        fallback={
+          <Svg width={corners} height={corners} viewBox="0 0 340 340" pointerEvents="none">
+            {cornerPaths.map((d) => (
+              <Path key={d} d={d} fill={getTokens().color.grayscaleLight6.val} />
+            ))}
+          </Svg>
+        }
+      />
     </>
   );
 }

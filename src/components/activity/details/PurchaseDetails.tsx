@@ -11,7 +11,6 @@ import { format } from "date-fns";
 
 import shortenHex from "@exactly/common/shortenHex";
 
-import { CalendarSync } from "../../../generated/icons/CalendarSync";
 import { Copy } from "../../../generated/icons/Copy";
 import reportError from "../../../utils/reportError";
 import Text from "../../shared/Text";
@@ -35,7 +34,7 @@ export default function PurchaseDetails({
         <Text emphasized headline>
           {refund
             ? t("Refund details")
-            : categoryIcon(item.merchant.mcc) === CalendarSync
+            : categoryIcon(item.merchant.mcc) === "CalendarSync"
               ? t("Subscription details")
               : t("Purchase details")}
         </Text>
