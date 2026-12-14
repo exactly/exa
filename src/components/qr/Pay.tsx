@@ -457,6 +457,31 @@ export default function Pay() {
     (missing && (onchain.data === true || onchain.isError)) ||
     (!!tracked && !completed && !refunding && !refunded && now - tracked.submittedAt > CONFIRM_TIMEOUT);
   const shown = { ...display, recipient };
+  const rejection = submitted !== undefined && lockError instanceof APIError ? lockError.text : undefined;
+  const invalid = rejection === "invalid amount" || rejection === "invalid order size" || rejection === "max amount";
+  const waiting = locking && lockFailure instanceof APIError && lockFailure.text === "missing amount";
+  const refused = lockError instanceof APIError ? (lockError.text ?? String(lockError.code)) : lockError?.name;
+  const stage =
+    tracked || !payment.isIdle
+      ? "submitted"
+      : waiting
+        ? "waiting amount"
+        : lockError && !invalid
+          ? "rejected"
+          : valid
+            ? insufficient
+              ? "insufficient"
+              : expired
+                ? "expired"
+                : "ready"
+            : open
+              ? parseAmount(amount) > 0n
+                ? "amount entered"
+                : "no amount"
+              : "loading";
+  useEffect(() => {
+    if (code) screen(code).setAttributes({ "pay.stage": stage, "pay.refused": refused });
+  }, [code, stage, refused]);
 
   if (!code) return <Redirect href="/qr" />;
 
@@ -472,13 +497,11 @@ export default function Pay() {
     setRates(true);
   }
 
-  const rejection = submitted !== undefined && lockError instanceof APIError ? lockError.text : undefined;
-  const invalid = rejection === "invalid amount" || rejection === "invalid order size" || rejection === "max amount";
   const minimum =
     lockError instanceof APIError && lockError.text === "invalid order size" && quotes?.min && price
       ? money(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100)
       : undefined;
-  if (locking && lockFailure instanceof APIError && lockFailure.text === "missing amount") {
+  if (waiting) {
     return (
       <Status
         variant="pending"
