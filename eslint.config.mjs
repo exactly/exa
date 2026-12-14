@@ -34,7 +34,7 @@ export default defineConfig([
               message: "Use `parseAmount` from utils.",
             },
             { name: "wagmi", importNames: ["useAccount"], message: "Use `useAccount` from utils." },
-            { name: "expo-router/ui", message: "Use `expo-router/build/ui`, tree shaking empties this barrel." },
+            { name: "expo-router/ui", message: "Use `expo-router/build/ui/index`, tree shaking empties this barrel." },
           ],
         },
       ],
