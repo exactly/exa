@@ -52,8 +52,11 @@ env:
 - runFlow:
     file: ../subflows/borrow.yaml
     env: { amount: "100", installments: "1", receiver: "0x000000000000000000000000000000000000dEaD" }
-- tapOn: Payments
-- runFlow: { file: ../subflows/repay.yaml, env: { external: USDT } }
+- runScript:
+    file: ../dist/passMaturity.js
+    env: { account: "${output.account}" }
+- tapOn: Home
+- runFlow: { file: ../subflows/repay.yaml, env: { external: USDT, overdue: "true" } }
 - tapOn: Home
 - scrollUntilVisible: { element: "Good (morning|afternoon|evening)!", direction: UP }
 - runFlow: ../subflows/storeCoverage.yaml
