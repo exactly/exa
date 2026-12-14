@@ -1,7 +1,7 @@
 appId: ${APP_ID ?? "app.exactly"}
 ---
 - assertTrue: ${merchant}
-- tapOn: Payments
+- runFlow: { file: tapAria.yaml, env: { aria: Payments } }
 - tapOn: { text: Payments, index: -1 }
 - assertVisible: Total outstanding
 - tapOn: View statement
@@ -19,4 +19,4 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: ${merchant}.*
 - assertVisible: Installment 2 of 3
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
-- tapOn: Home
+- runFlow: { file: tapAria.yaml, env: { aria: Home } }
