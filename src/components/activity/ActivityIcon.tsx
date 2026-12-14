@@ -1,9 +1,11 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
+import { Platform } from "react-native";
 
 import { getTokens, Square } from "tamagui";
 
-import CategoryIcon from "./CategoryIcon";
-import PayIcon from "./PayIcon";
+import CategoryIcon, { category } from "./CategoryIcon";
+import PayIcon, { payIcons } from "./PayIcon";
 import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
 import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
 import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
@@ -12,7 +14,9 @@ import { ClockAlert } from "../../generated/icons/ClockAlert";
 import { Import } from "../../generated/icons/Import";
 import { SquareDashed } from "../../generated/icons/SquareDashed";
 import Flag from "../qr/Flag";
+import Animation from "../shared/Animation";
 import Image from "../shared/Image";
+import View from "../shared/View";
 
 import type payState from "./payState";
 import type { offrampState } from "../../utils/offramp";
@@ -35,10 +39,11 @@ export default function ActivityIcon({
   refund?: boolean;
   variant: keyof typeof variants;
 }) {
+  const { t } = useTranslation();
   const size = variants[variant];
   const card = item.type === "panda" || (item.type === "card" && variant === "details");
   const uri = card && !refund && !processing ? item.merchant?.icon : undefined;
-  return (
+  const square = (
     <Square size={size.frame} borderRadius={size.radius} backgroundColor={uri ? "white" : "backgroundStrong"}>
       {pay ? (
         <PayIcon state={pay} size={getTokens().iconSize[size.pay].val} />
@@ -66,6 +71,41 @@ export default function ActivityIcon({
         <SquareDashed {...size.icon} color="uiNeutralPrimary" />
       )}
     </Square>
+  );
+  if (variant !== "details" || uri || offramp) return square;
+  const [icon, label] = category(item.merchant?.mcc);
+  const artboard = pay
+    ? payIcons[pay]
+    : refund
+      ? payIcons.refunded
+      : processing
+        ? payIcons.processing
+        : card
+          ? ({ name: icon, color: "uiNeutralPrimary", label: t(label) } as const)
+          : undefined;
+  if (!artboard) {
+    return item.type === "received" || item.type === "sent" ? (
+      <Animation name={item.type} width="s11" height="s11" margin={-8} fallback={square} />
+    ) : (
+      square
+    );
+  }
+  const animation = (
+    <Animation
+      name="icons"
+      artboard={artboard.name}
+      colors={{ accent: artboard.color }}
+      width="s11"
+      height="s11"
+      margin={-8}
+      fallback={square}
+    />
+  );
+  if (!("label" in artboard)) return animation;
+  return (
+    <View accessible role="img" aria-label={artboard.label} {...(Platform.OS === "web" && { title: artboard.label })}>
+      {animation}
+    </View>
   );
 }
 
