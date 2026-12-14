@@ -69,7 +69,16 @@ import ensClient from "../utils/ensClient";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, entityOf, extend, pay, refundCurrencies } from "../utils/ramps/manteca";
+import {
+  decodeNonceKey,
+  entityOf,
+  extend,
+  offrampAmount,
+  offrampExpiry,
+  pay,
+  refundCurrencies,
+  UnexpectedResponse,
+} from "../utils/ramps/manteca";
 import revertFingerprint from "../utils/revertFingerprint";
 import validatorHook from "../utils/validatorHook";
 import createWallet from "../utils/wallet";
@@ -298,17 +307,7 @@ export default function hook({
       await Promise.all([
         ...proposalsByAccount.values().map(async (ps) => {
           for (const proposal of ps.toSorted((a, b) => Number(a.nonce - b.nonce))) {
-            const bound = await bindOfframp(proposal).then(
-              () => true,
-              (error: unknown) => {
-                captureException(error, {
-                  level: "warning",
-                  contexts: { proposal: { account: proposal.account, nonce: Number(proposal.nonce) } },
-                });
-                return false;
-              },
-            );
-            await scheduleProposal(bound ? proposal : { ...proposal, rebind: true }, number);
+            await scheduleProposal(proposal, number);
           }
         }),
         ...oldWithdraws.map(async (event) => {
@@ -667,15 +666,6 @@ export default function hook({
     },
   );
 
-  async function bindOfframp({ account, data, manager, nonce, proposalType }: v.InferOutput<typeof Proposal>) {
-    if (proposalType !== ProposalType.Withdraw && proposalType !== ProposalType.Redeem) return;
-    const deposit = v.safeParse(Deposit, await redis.get(`deposit:${account}`));
-    if (!deposit.success) return;
-    const receiver = withdrawReceiver(data);
-    if (!receiver || !isAddressEqual(deposit.output.address, receiver)) return;
-    await redis.set(`offramp:${manager}:${account}:${nonce}`, JSON.stringify(deposit.output), "EX", 30 * 86_400, "NX");
-  }
-
   function scheduleProposal(proposal: v.InferOutput<typeof Proposal>, block?: number) {
     return startSpan(
       {
@@ -724,7 +714,6 @@ export default function hook({
       market,
       nonce,
       proposalType,
-      rebind,
       retryCount,
       sentryBaggage,
       sentryTrace,
@@ -754,7 +743,21 @@ export default function hook({
             { ignore: ["NonceTooLow()"] },
           );
         const holder = `${manager}:${nonce}`;
-        let claim: string | undefined;
+        let bound: string | undefined;
+        async function release() {
+          if (bound === undefined) return;
+          const own = bound;
+          await database
+            .update(transactions)
+            .set({ payload: sql`${transactions.payload} - 'claim'` })
+            .where(and(eq(transactions.id, own), sql`${transactions.payload}->>'claim' = ${holder}`))
+            .catch((releaseError: unknown) =>
+              captureException(releaseError, {
+                fingerprint: ["offramp-release"],
+                contexts: { offramp: { account, synthetic: own } },
+              }),
+            );
+        }
         return startSpan({ name: "exa.execute", op: "exa.execute", forceTransaction: true }, (parent) =>
           startSpan(
             {
@@ -785,25 +788,19 @@ export default function hook({
                 let checkable = false;
                 const outcome = await (async () => {
                   const receiver = withdrawReceiver(data);
-                  const [binding, latest, used] = await Promise.all([
-                    redis.get(`offramp:${manager}:${account}:${nonce}`),
-                    redis.get(`deposit:${account}`),
-                    receiver ? redis.sismember(`deposits:${account}`, receiver) : 0,
-                  ]);
-                  const deposit = v.safeParse(
-                    Deposit,
-                    binding === null && rebind
-                      ? await bindOfframp(proposal).then(() => redis.get(`offramp:${manager}:${account}:${nonce}`))
-                      : binding,
-                  );
-                  if (!deposit.success) {
-                    const current = v.safeParse(Deposit, latest);
-                    if (
-                      (!current.success || !receiver || !isAddressEqual(current.output.address, receiver)) &&
-                      used !== 1
-                    )
-                      return;
-                  }
+                  if (!receiver) return;
+                  const rows = await database
+                    .select({ id: transactions.id, payload: transactions.payload })
+                    .from(transactions)
+                    .innerJoin(credentials, eq(credentials.id, transactions.credentialId))
+                    .where(
+                      and(
+                        eq(credentials.account, account),
+                        sql`${transactions.payload}->>'type' = 'offramp'`,
+                        sql`lower(${transactions.payload}->>'address') = ${receiver.toLowerCase()}`,
+                      ),
+                    );
+                  if (rows.length === 0) return;
                   const external = !isAddressEqual(manager, proposalManagerAddress);
                   if (external) {
                     const plugins = await publicClient.readContract({
@@ -856,7 +853,6 @@ export default function hook({
                           nonce: idle.nonce,
                           account,
                           held: true,
-                          rebind: true,
                           unlock: idle.unlock,
                           retryCount: retryCount + 1,
                         }),
@@ -867,15 +863,25 @@ export default function hook({
                   checkable = true;
                   if (proposalType === ProposalType.Redeem || !isAddressEqual(market, marketUSDCAddress))
                     return "asset";
-                  if (!deposit.success) return "unbound";
+                  const deposit = rows
+                    .map(({ id: synthetic, payload }) => {
+                      const quote = v.parse(Quote, payload);
+                      return { synthetic, at: quote.at, expireAt: quote.expireAt };
+                    })
+                    .filter(({ at }) => at < timestamp)
+                    .toSorted((a, b) => b.expireAt - a.expireAt || (b.synthetic > a.synthetic ? 1 : -1))
+                    .at(0);
+                  if (!deposit) return "unbound";
+                  span.setAttribute("ramp.id", deposit.synthetic);
+                  bound = deposit.synthetic;
                   const read = async (
                     attempt: number,
                   ): Promise<"unavailable" | Awaited<ReturnType<typeof manteca.getOfframp>>> => {
                     try {
-                      return await manteca.getOfframp(deposit.output.synthetic);
+                      return await manteca.getOfframp(deposit.synthetic);
                     } catch (error: unknown) {
                       captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
-                      if (error instanceof v.ValiError) return null;
+                      if (error instanceof UnexpectedResponse) return null;
                       const delay = Math.min(5000 * 2 ** attempt, 60_000);
                       if (Date.now() + delay >= deadline) return "unavailable";
                       await setTimeout(delay);
@@ -884,33 +890,31 @@ export default function hook({
                   };
                   const synthetic = await read(0);
                   if (synthetic === "unavailable") return synthetic;
-                  const order = synthetic?.stages["2"];
-                  const expiry = synthetic?.expireAt ?? synthetic?.stages["1"]?.expireAt;
+                  const sold = synthetic && offrampAmount(synthetic);
+                  const expiry = synthetic && offrampExpiry(synthetic);
                   if (
                     !(
                       synthetic?.userExternalId?.toLowerCase() === account.slice(2).toLowerCase() &&
-                      synthetic.externalId === deposit.output.synthetic &&
+                      synthetic.externalId === deposit.synthetic &&
                       synthetic.status === "ACTIVE" &&
-                      order?.stageType === "ORDER" &&
-                      order.side === "SELL" &&
-                      order.asset === "USDC" &&
-                      order.against === "ARS" &&
-                      order.assetAmount !== undefined &&
-                      !order.assetAmount.split(".")[1]?.slice(6).replaceAll("0", "") &&
-                      parseUnits(order.assetAmount, 6) === amount &&
-                      expiry !== undefined &&
+                      !!sold &&
+                      parseUnits(sold, 6) === amount &&
+                      !!expiry &&
                       Date.now() + 30_000 < new Date(expiry).getTime()
                     )
                   )
                     return "expired";
-                  const key = `offramp:claim:${account}:${deposit.output.synthetic}`;
-                  if (
-                    (await redis.set(key, holder, "EX", 30 * 86_400, "NX")) !== "OK" &&
-                    (await redis.get(key)) !== holder
-                  )
-                    return "claimed";
-                  claim = key;
-                  return "ok";
+                  const claimed = await database
+                    .update(transactions)
+                    .set({ payload: sql`jsonb_set(${transactions.payload}, '{claim}', to_jsonb(${holder}::text))` })
+                    .where(
+                      and(
+                        eq(transactions.id, deposit.synthetic),
+                        sql`coalesce(${transactions.payload}->>'claim', ${holder}) = ${holder}`,
+                      ),
+                    )
+                    .returning({ id: transactions.id });
+                  return claimed.length === 0 ? "claimed" : "ok";
                 })().catch((error: unknown) => {
                   captureException(error, { level: "warning", fingerprint: ["offramp-check", "{{ default }}"] });
                   return checkable && Date.now() >= deadline ? ("unavailable" as const) : ("retry" as const);
@@ -936,6 +940,7 @@ export default function hook({
                 const skipped = await skipNonce();
                 parent.setStatus({ code: SPAN_STATUS_OK, message: "skipped" });
                 if (!skipped) return redis.zrem("proposals", message);
+                await release();
                 onesignal
                   .sendPushNotification({
                     userId: account,
@@ -1080,7 +1085,6 @@ export default function hook({
                       nonce: idle.nonce,
                       account,
                       held: idle.nonce < nonce || held,
-                      rebind: true,
                       unlock: idle.unlock,
                       retryCount: retryCount + 1,
                     }),
@@ -1128,9 +1132,7 @@ export default function hook({
                       });
                       return false;
                     });
-                  if (skipped === "skipped" && claim !== undefined) {
-                    await redis.del(claim).catch((releaseError: unknown) => captureException(releaseError));
-                  }
+                  if (skipped === "skipped") await release();
                   if (skipped) return redis.zrem("proposals", message);
                 } else {
                   captureException(error, {
@@ -1493,7 +1495,6 @@ const Proposal = v.pipe(
     market: Address,
     nonce: v.bigint(),
     proposalType: v.enum(ProposalType),
-    rebind: v.optional(v.boolean(), false),
     retryCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
     sentryBaggage: v.optional(v.string()),
     sentryTrace: v.optional(v.string()),
@@ -1506,7 +1507,7 @@ const Proposal = v.pipe(
   }),
 );
 
-const Deposit = v.pipe(v.string(), v.parseJson(), v.object({ address: Address, synthetic: v.string() }));
+const Quote = v.object({ type: v.literal("offramp"), address: Address, at: v.number(), expireAt: v.number() });
 const Withdraw = v.pipe(
   v.object({
     account: Address,

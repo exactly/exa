@@ -67,6 +67,7 @@ import {
   syntheticStatuses,
   UserOnboardingTasks,
   userStatuses,
+  withdrawable,
   withdrawStatuses,
 } from "../utils/ramps/manteca";
 import { eventTime, ramp } from "../utils/sardine";
@@ -735,7 +736,7 @@ export default function hook({
             });
             return c.json({ code: "ok" }, 200);
           }
-          const leftover = ((deposited - sold) / 10n ** 12n) * 10n ** 12n;
+          const leftover = withdrawable(deposited - sold);
           if (leftover === 0n) return c.json({ code: "ok" }, 200);
           captureEvent({
             message: "MantecaOfframpLeftover",

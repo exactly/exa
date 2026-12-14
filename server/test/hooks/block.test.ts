@@ -19,13 +19,13 @@ import {
 } from "@sentry/node";
 import { deserialize } from "@wagmi/core";
 import { Job, Queue, QueueEvents } from "bullmq";
-import { eq } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
-import { Redis, type RedisKey } from "ioredis";
+import { Redis } from "ioredis";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { v5 } from "uuid";
-import { parse, ValiError, type InferOutput } from "valibot";
+import { object, optional, parse, string, ValiError, type InferOutput } from "valibot";
 import {
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
@@ -124,6 +124,7 @@ import createManteca, {
   encodeNonceKey,
   entityOf,
   refundCurrencies,
+  UnexpectedResponse,
   type OfframpSynthetic,
 } from "../../utils/ramps/manteca";
 import redis, { bullmq } from "../../utils/redis";
@@ -1088,10 +1089,11 @@ describe("proposal", () => {
 
   describe("with an offramp proposal", () => {
     const deposit = getAddress(padHex("0xdeb051", { size: 20 }));
+    const quoted: string[] = [];
     let proposal: (typeof proposals)[number];
 
     beforeEach(async () => {
-      await redis.set(`deposit:${bobAccount}`, JSON.stringify({ address: deposit, synthetic: "offramp-123" }));
+      await quote("offramp-123", 0);
       proposals = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       proposal = proposals[0]!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
@@ -1102,8 +1104,7 @@ describe("proposal", () => {
 
     afterEach(async () => {
       vi.useRealTimers();
-      const bindings = await redis.keys(`offramp:*:${bobAccount}:*`);
-      await redis.del(`deposit:${bobAccount}`, `deposits:${bobAccount}`, ...bindings);
+      await database.delete(transactions).where(inArray(transactions.id, quoted.splice(0)));
     });
 
     it("executes with a live synthetic", async () => {
@@ -1121,6 +1122,7 @@ describe("proposal", () => {
         expect.objectContaining({ userId: bobAccount, headings: t("Withdraw completed") }),
       );
       expect(captureException).not.toHaveBeenCalled();
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("executes with the expiry of the deposit stage", async () => {
@@ -1199,35 +1201,74 @@ describe("proposal", () => {
       await expect(expectSkip("expired")).resolves.toBe("expired");
     });
 
-    it("binds a proposal whose deposit read fails before its check", async () => {
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
-      const error = new Error("redis down");
-      const get = redis.get.bind(redis);
-      let failures = 1;
-      vi.spyOn(redis, "get").mockImplementation((key: RedisKey) => {
-        if (key !== `deposit:${bobAccount}` || failures === 0) return get(key);
-        failures -= 1;
-        return Promise.reject(error);
+    it.each([
+      ["releases its own claim", () => `${getAddress(proposal.address)}:${proposal.args.nonce}`, undefined],
+      ["keeps the claim of another withdraw", () => "other", "other"],
+    ])("%s when the synthetic expired after it", async (_, holder, kept) => {
+      await claim("offramp-123", holder());
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...live(),
+        expireAt: new Date(Date.now() + 30_000).toISOString(),
       });
-      const zadd = spyZadd();
-      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
-      const [response, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+      await expect(expectSkip("expired")).resolves.toBe("expired");
 
-      expect(response.status).toBe(200);
-      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
-      expect(
-        scheduledFor(zadd, bobAccount).map((message) => [message.nonce, (message as { rebind?: boolean }).rebind]),
-      ).toStrictEqual([[proposal.args.nonce, true]]);
+      await expect(claimOf("offramp-123")).resolves.toBe(kept);
+    });
+
+    it("releases its own claim when the skip of an expired synthetic reverts once", async () => {
+      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...live(),
+        expireAt: new Date(Date.now() + 30_000).toISOString(),
+      });
+      const exaSend = keeper.exaSend.bind(keeper);
+      let reverts = 1;
+      vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) => {
+        if (call.functionName !== "setProposalNonce" || !isAddressEqual(call.address, bobAccount) || reverts === 0) {
+          return exaSend(span, call, options);
+        }
+        reverts -= 1;
+        return Promise.reject(
+          new ContractFunctionExecutionError(
+            new ContractFunctionRevertedError({
+              abi: [],
+              functionName: "setProposalNonce",
+              message: "execution reverted: skip",
+            }),
+            {
+              abi: [],
+              contractAddress: bobAccount,
+              functionName: "setProposalNonce",
+              args: [proposal.args.nonce + 1n],
+            },
+          ),
+        );
+      });
+      const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
+
+      const [, removed] = await Promise.all([postOfframp(proposal), removals]);
+
+      expect(removed).toStrictEqual([1]);
+      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
+    });
+
+    it("reports a failed release of its claim when the synthetic expired after it", async () => {
+      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...live(),
+        expireAt: new Date(Date.now() + 30_000).toISOString(),
+      });
+      const error = new Error("database down");
+      vi.spyOn(database, "update").mockImplementationOnce(() => failing(error));
+
+      await expect(expectSkip("expired", { captured: false })).resolves.toBe("expired");
+
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
-        level: "warning",
-        contexts: { proposal: { account: bobAccount, nonce: Number(proposal.args.nonce) } },
+        fingerprint: ["offramp-release"],
+        contexts: { offramp: { account: bobAccount, synthetic: "offramp-123" } },
       });
-      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
-      await expect(
-        redis.get(`offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`),
-      ).resolves.toBe(JSON.stringify({ address: deposit, synthetic: "offramp-123" }));
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("checks the synthetic the proposal was quoted on", async () => {
@@ -1241,16 +1282,76 @@ describe("proposal", () => {
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
     });
 
-    it("retries when the binding read fails", async () => {
-      const error = new Error("redis down");
-      const get = redis.get.bind(redis);
-      let failed = false;
-      vi.spyOn(redis, "get").mockImplementation((key: RedisKey) => {
-        if (failed || key !== `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`)
-          return get(key);
-        failed = true;
-        return Promise.reject(error);
-      });
+    it("checks the newest quote answered before the proposal", async () => {
+      await quote("offramp-456", 1);
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) =>
+          Promise.resolve({ ...live(), externalId: id, stages: { "2": { ...order, assetAmount: "5.00000000" } } }),
+        );
+
+      await expect(expectSkip("expired")).resolves.toBe("expired");
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-456");
+    });
+
+    it("checks the quote that expires last when an older one was stored later", async () => {
+      await quote("offramp-456", 2, "bob", -1);
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+    });
+
+    it("checks the last synthetic among quotes that expire together", async () => {
+      await quote("offramp-789", 1, "bob", 0);
+      await quote("offramp-456", 2, "bob", 0);
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-789");
+    });
+
+    it.each([0, 1])("skips a withdraw proposed %i s before its quote", async (offset) => {
+      const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
+      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
+      await quote("offramp-456", queued + offset);
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
+
+      await expect(expectSkip("unbound")).resolves.toBe("unbound");
+      expect(getOfframp).not.toHaveBeenCalled();
+    });
+
+    it("executes a withdraw proposed after its quote", async () => {
+      const queued = Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id];
+      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
+      await quote("offramp-123", queued - 1);
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
+
+      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
+
+      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
+    });
+
+    it("retries when the quote read fails", async () => {
+      const error = new Error("database down");
+      vi.spyOn(database, "select").mockImplementationOnce(() => failing(error));
       vi.spyOn(manteca, "getOfframp").mockImplementation(() => Promise.resolve(live()));
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
@@ -1264,17 +1365,10 @@ describe("proposal", () => {
       });
     }, 36_666);
 
-    it("retries a failed binding read 30 minutes after the proposal and executes", async () => {
+    it("retries a failed quote read 30 minutes after the proposal and executes", async () => {
       vi.setSystemTime(new Date((Number(proposal.args.unlock) + 30 * 60) * 1000));
-      const error = new Error("redis down");
-      const get = redis.get.bind(redis);
-      let failed = false;
-      vi.spyOn(redis, "get").mockImplementation((key: RedisKey) => {
-        if (failed || key !== `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`)
-          return get(key);
-        failed = true;
-        return Promise.reject(error);
-      });
+      const error = new Error("database down");
+      vi.spyOn(database, "select").mockImplementationOnce(() => failing(error));
       vi.spyOn(manteca, "getOfframp").mockImplementation(() => Promise.resolve(live()));
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
@@ -1290,12 +1384,8 @@ describe("proposal", () => {
 
     it("skips when the claim fails 30 minutes after the proposal", async () => {
       vi.setSystemTime(new Date((Number(proposal.args.unlock) + 30 * 60) * 1000));
-      const error = new Error("redis down");
-      const set = redis.set.bind(redis);
-      vi.spyOn(redis, "set").mockImplementation(((key: RedisKey, ...rest: unknown[]) =>
-        key === `offramp:claim:${bobAccount}:offramp-123`
-          ? Promise.reject(error)
-          : (set as (...parameters: unknown[]) => Promise<unknown>)(key, ...rest)) as typeof redis.set);
+      const error = new Error("database down");
+      vi.spyOn(database, "update").mockImplementationOnce(() => failing(error));
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
 
       await expect(expectSkip("unavailable", { captured: false })).resolves.toBe("unavailable");
@@ -1307,7 +1397,8 @@ describe("proposal", () => {
       });
     });
 
-    it("does not notify when the nonce was already consumed", async () => {
+    it("does not notify nor release its claim when the nonce was already consumed", async () => {
+      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(null);
       const exaSend = keeper.exaSend.bind(keeper);
       vi.spyOn(keeper, "exaSend").mockImplementation((span, call, options) =>
@@ -1321,17 +1412,11 @@ describe("proposal", () => {
 
       expect(removed).toStrictEqual([1]);
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
-    it.each([
-      ["a newer quote replaces it", JSON.stringify({ address: deposit, synthetic: "offramp-456" })],
-      ["the deposit key expires", null],
-    ])("executes the bound quote when %s", async (_, replaced) => {
-      await redis.set(
-        `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-123" }),
-      );
-      await (replaced === null ? redis.del(`deposit:${bobAccount}`) : redis.set(`deposit:${bobAccount}`, replaced));
+    it("executes against the quote answered before the proposal when a newer one follows", async () => {
+      await quote("offramp-456", Number(proposal.args.unlock));
       const getOfframp = vi
         .spyOn(manteca, "getOfframp")
         .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
@@ -1342,9 +1427,7 @@ describe("proposal", () => {
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
-      await expect(
-        redis.get(`offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`),
-      ).resolves.toContain("offramp-123");
+      await expect(claimOf("offramp-456")).resolves.toBeUndefined();
     });
 
     it("skips a second withdraw bound to the same synthetic", async () => {
@@ -1377,9 +1460,7 @@ describe("proposal", () => {
           args: [bobAccount],
         }),
       ).resolves.toBe(later.args.nonce + 1n);
-      await expect(redis.get(`offramp:claim:${bobAccount}:offramp-123`)).resolves.toBe(
-        `${getAddress(proposal.address)}:${proposal.args.nonce}`,
-      );
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     }, 36_666);
 
     it("releases the claim when the execution reverts", async () => {
@@ -1412,7 +1493,7 @@ describe("proposal", () => {
           args: [bobAccount],
         }),
       ).resolves.toBe(proposal.args.nonce + 1n);
-      await expect(redis.exists(`offramp:claim:${bobAccount}:offramp-123`)).resolves.toBe(0);
+      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
     });
 
     it("keeps the claim when the reverted execution's nonce was already consumed", async () => {
@@ -1441,16 +1522,11 @@ describe("proposal", () => {
       const [, removed] = await Promise.all([postOfframp(proposal), removals]);
 
       expect(removed).toStrictEqual([1]);
-      await expect(redis.get(`offramp:claim:${bobAccount}:offramp-123`)).resolves.toBe(
-        `${getAddress(proposal.address)}:${proposal.args.nonce}`,
-      );
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
     });
 
     it("executes a withdraw that already holds the synthetic", async () => {
-      await redis.set(
-        `offramp:claim:${bobAccount}:offramp-123`,
-        `${getAddress(proposal.address)}:${proposal.args.nonce}`,
-      );
+      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
@@ -1460,25 +1536,8 @@ describe("proposal", () => {
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
     });
 
-    it("skips an unbound withdraw to a deposit address the account used before", async () => {
-      await redis.set(
-        `deposit:${bobAccount}`,
-        JSON.stringify({ address: getAddress(padHex("0xfee", { size: 20 })), synthetic: "offramp-456" }),
-      );
-      await redis.sadd(`deposits:${bobAccount}`, deposit);
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
-
-      await expect(expectSkip("unbound")).resolves.toBe("unbound");
-      expect(getOfframp).not.toHaveBeenCalled();
-    });
-
-    it("skips unbound withdraws to an earlier deposit address in order", async () => {
-      await redis.set(
-        `deposit:${bobAccount}`,
-        JSON.stringify({ address: getAddress(padHex("0xfee", { size: 20 })), synthetic: "offramp-456" }),
-      );
-      await redis.sadd(`deposits:${bobAccount}`, deposit);
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+    it("skips withdraws to the deposit address of an expired quote in order", async () => {
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(null);
       const [later] = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       if (!later) throw new Error("missing proposal");
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
@@ -1493,27 +1552,12 @@ describe("proposal", () => {
         ["setProposalNonce", proposal.args.nonce + 1n],
         ["setProposalNonce", later.args.nonce + 1n],
       ]);
-      expect(getOfframp).not.toHaveBeenCalled();
+      expect(getOfframp.mock.calls).toStrictEqual([["offramp-123"], ["offramp-123"]]);
       expect(sendPushNotificationMock).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({ userId: bobAccount, headings: t("Withdraw canceled") }),
       );
     }, 36_666);
-
-    it("skips a withdraw to the deposit address that was never bound", async () => {
-      const zadd = redis.zadd.bind(redis) as (key: string, score: number, member: string) => Promise<number>;
-      vi.spyOn<{ zadd: typeof zadd }, "zadd">(redis as unknown as { zadd: typeof zadd }, "zadd").mockImplementation(
-        async (key, score, member) => {
-          const bindings = await redis.keys(`offramp:*:${bobAccount}:*`);
-          if (bindings.length > 0) await redis.del(...bindings);
-          return zadd(key, score, member);
-        },
-      );
-      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
-
-      await expect(expectSkip("unbound")).resolves.toBe("unbound");
-      expect(getOfframp).not.toHaveBeenCalled();
-    });
 
     it("holds a proposal of an older manager without reading the current queue", async () => {
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockImplementation(() => Promise.resolve(live()));
@@ -1555,7 +1599,6 @@ describe("proposal", () => {
           args: [account],
         }),
       ).resolves.toBe(0n);
-      await redis.del(`deposit:${account}`, `offramp:${manager}:${account}:1`, `offramp:claim:${account}:offramp-123`);
       await consume();
     }, 66_666);
 
@@ -1597,9 +1640,6 @@ describe("proposal", () => {
       ).toContain(exaPluginAddress);
       await expect(nonces(manager)).resolves.toBe(0n);
       await expect(nonces(proposalManagerAddress)).resolves.toBe(current);
-      await expect(redis.get(`offramp:${manager}:${bobAccount}:0`)).resolves.toBe(
-        JSON.stringify({ address: deposit, synthetic: "offramp-123" }),
-      );
       await consume();
     });
 
@@ -1643,11 +1683,6 @@ describe("proposal", () => {
           fingerprint: ["offramp-check", "{{ default }}"],
         });
         expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-123");
-        await redis.del(
-          `deposit:${account}`,
-          `offramp:${manager}:${account}:0`,
-          `offramp:claim:${account}:offramp-123`,
-        );
         await consume();
       },
       36_666,
@@ -1674,7 +1709,6 @@ describe("proposal", () => {
       await expect(
         readContract({ address: manager, abi: proposalManagerAbi, functionName: "nonces", args: [account] }),
       ).resolves.toBe(0n);
-      await redis.del(`deposit:${account}`, `offramp:${manager}:${account}:0`, `offramp:claim:${account}:offramp-123`);
       await consume();
     });
 
@@ -1685,16 +1719,12 @@ describe("proposal", () => {
     });
 
     it("skips a synthetic that does not parse without retrying", async () => {
-      const getOfframp = vi
-        .spyOn(manteca, "getOfframp")
-        .mockImplementation(() =>
-          Promise.resolve().then(() => ({ ...live(), externalId: parse(validation.Address, "3,0") })),
-        );
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValue(new UnexpectedResponse([]));
 
       await expect(expectSkip("expired", { captured: false })).resolves.toBe("expired");
 
       expect(getOfframp).toHaveBeenCalledOnce();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ValiError), {
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(UnexpectedResponse), {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });
@@ -1702,6 +1732,7 @@ describe("proposal", () => {
 
     it("skips once the reads keep failing for 30 minutes", async () => {
       vi.setSystemTime(new Date((Number(proposal.args.unlock) + 30 * 60) * 1000));
+      await claim("offramp-123", `${getAddress(proposal.address)}:${proposal.args.nonce}`);
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockRejectedValue(new Error("manteca down"));
 
       await expect(expectSkip("unavailable", { captured: false })).resolves.toBe("unavailable");
@@ -1711,6 +1742,7 @@ describe("proposal", () => {
         level: "warning",
         fingerprint: ["offramp-check", "{{ default }}"],
       });
+      await expect(claimOf("offramp-123")).resolves.toBeUndefined();
     });
 
     it("retries a failed read and executes", async () => {
@@ -1737,16 +1769,9 @@ describe("proposal", () => {
         .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
       const [later] = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       if (!later) throw new Error("missing proposal");
-      await redis.set(
-        `offramp:${getAddress(later.address)}:${bobAccount}:${later.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-456" }),
-      );
+      await quote("offramp-456", Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id]);
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(later.args.unlock + 10n) * 1000));
-      await redis.set(
-        `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-123" }),
-      );
       const zadd = spyZadd();
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
@@ -1771,19 +1796,15 @@ describe("proposal", () => {
       ]);
     }, 36_666);
 
-    it("binds an earlier proposal that a later one schedules", async () => {
+    it("checks an earlier proposal that a later one schedules against its own quote", async () => {
       const getOfframp = vi
         .spyOn(manteca, "getOfframp")
         .mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
       const [later] = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       if (!later) throw new Error("missing proposal");
-      await redis.set(
-        `offramp:${getAddress(later.address)}:${bobAccount}:${later.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-456" }),
-      );
+      await quote("offramp-456", Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id]);
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(later.args.unlock + 10n) * 1000));
-      const zadd = spyZadd();
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce, later.args.nonce]);
 
       const [, receipts] = await Promise.all([postOfframp(later), executions]);
@@ -1796,37 +1817,25 @@ describe("proposal", () => {
         ]),
       ).toBe(true);
       expect(getOfframp.mock.calls).toStrictEqual([["offramp-123"], ["offramp-456"]]);
-      await expect(
-        redis.get(`offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`),
-      ).resolves.toBe(JSON.stringify({ address: deposit, synthetic: "offramp-123" }));
-      expect(
-        scheduledFor(zadd, bobAccount)
-          .filter(({ nonce }) => nonce === proposal.args.nonce)
-          .map((message) => (message as { rebind?: boolean }).rebind),
-      ).toStrictEqual([true]);
+      await expect(claimOf("offramp-123")).resolves.toBe(`${getAddress(proposal.address)}:${proposal.args.nonce}`);
+      await expect(claimOf("offramp-456")).resolves.toBe(`${getAddress(later.address)}:${later.args.nonce}`);
     }, 36_666);
 
     it("recovers the earlier proposals once per hold", async () => {
       vi.spyOn(manteca, "getOfframp").mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
       const [later] = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       if (!later) throw new Error("missing proposal");
-      await redis.set(
-        `offramp:${getAddress(later.address)}:${bobAccount}:${later.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-456" }),
-      );
+      await quote("offramp-456", Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id]);
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(later.args.unlock + 10n) * 1000));
-      const binding = `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`;
-      await redis.set(binding, JSON.stringify({ address: deposit, synthetic: "offramp-123" }));
-      const error = new Error("redis down");
-      const get = redis.get.bind(redis);
-      let failures = 1;
-      vi.spyOn(redis, "get").mockImplementation((key: RedisKey) => {
-        if (key !== binding || failures === 0) return get(key);
-        failures -= 1;
-        return Promise.reject(error);
-      });
-      const reads = vi.spyOn(publicClient, "readContract");
+      const error = new Error("database down");
+      const select = database.select.bind(database);
+      let reads = 0;
+      vi.spyOn(database, "select").mockImplementation(((...parameters: Parameters<typeof select>) => {
+        reads += 1;
+        return reads === 2 ? failing(error) : select(...parameters);
+      }) as typeof select);
+      const contractReads = vi.spyOn(publicClient, "readContract");
       const zadd = spyZadd();
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
 
@@ -1853,7 +1862,7 @@ describe("proposal", () => {
         fingerprint: ["offramp-check", "{{ default }}"],
       });
       expect(
-        reads.mock.calls.filter(
+        contractReads.mock.calls.filter(
           ([{ args, functionName }]) => functionName === "pendingProposals" && args?.[0] === bobAccount,
         ),
       ).toHaveLength(1);
@@ -1877,16 +1886,9 @@ describe("proposal", () => {
       vi.spyOn(manteca, "getOfframp").mockImplementation((id) => Promise.resolve({ ...live(), externalId: id }));
       const [later] = await getLogs([await proposeWithdraw(3_000_000n, deposit)]);
       if (!later) throw new Error("missing proposal");
-      await redis.set(
-        `offramp:${getAddress(later.address)}:${bobAccount}:${later.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-456" }),
-      );
+      await quote("offramp-456", Number(proposal.args.unlock) - deploy.proposalManager.delay[anvil.id]);
       await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
       vi.setSystemTime(new Date(Number(later.args.unlock + 10n) * 1000));
-      await redis.set(
-        `offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`,
-        JSON.stringify({ address: deposit, synthetic: "offramp-123" }),
-      );
       const error = new Error("rpc down");
       const exaSend = keeper.exaSend.bind(keeper);
       let failures = 1;
@@ -1955,7 +1957,7 @@ describe("proposal", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
-    it("binds only withdraws with a receiver", async () => {
+    it("checks only withdraws with a receiver", async () => {
       const nonce = proposal.args.nonce + 1000n;
       const proposed = getAbiItem({ abi: proposalManagerAbi, name: "Proposed" });
       const withdraw = {
@@ -1985,6 +1987,7 @@ describe("proposal", () => {
         );
       });
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
+      const spans = recordSpans();
       const removals = waitForProposalRemovals([
         { account: proposal.args.account, nonce: proposal.args.nonce },
         { account: bobAccount, nonce },
@@ -1994,7 +1997,11 @@ describe("proposal", () => {
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(removed).toStrictEqual([1, 1]);
-      await expect(redis.keys(`offramp:*:${bobAccount}:${nonce}`)).resolves.toStrictEqual([]);
+      expect(
+        spans()
+          .filter(({ attributes }) => attributes["sentry.op"] === "offramp.check")
+          .map(({ attributes }) => attributes["offramp.outcome"]),
+      ).toStrictEqual(["ok", "none"]);
     });
 
     it.each([
@@ -2066,7 +2073,7 @@ describe("proposal", () => {
           { abi: proposalManagerAbi, address: bobAccount, functionName: "executeProposal", args: [nonce] },
         );
       });
-      const get = vi.spyOn(Redis.prototype, "get");
+      const select = vi.spyOn(database, "select");
       const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(live());
       const removals = waitForProposalRemovals([
         { account: proposal.args.account, nonce: proposal.args.nonce },
@@ -2077,19 +2084,15 @@ describe("proposal", () => {
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
 
       expect(removed).toStrictEqual([1, 1]);
-      expect(get.mock.calls.filter(([key]) => String(key).includes(bobAccount))).toStrictEqual([
-        [`deposit:${bobAccount}`],
-        [`offramp:${getAddress(proposal.address)}:${bobAccount}:${proposal.args.nonce}`],
-        [`deposit:${bobAccount}`],
-      ]);
+      expect(select).toHaveBeenCalledOnce();
       expect(getOfframp).toHaveBeenCalledOnce();
     });
 
     it("executes a withdraw to another receiver without reading manteca", async () => {
-      await redis.set(
-        `deposit:${bobAccount}`,
-        JSON.stringify({ address: getAddress(padHex("0xfee", { size: 20 })), synthetic: "offramp-123" }),
-      );
+      await database
+        .update(transactions)
+        .set({ payload: { type: "offramp", address: getAddress(padHex("0xfee", { size: 20 })), at: 0, expireAt: 0 } })
+        .where(eq(transactions.id, "offramp-123"));
       const getOfframp = vi.spyOn(manteca, "getOfframp");
       const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
       const removals = waitForProposalRemovals([{ account: proposal.args.account, nonce: proposal.args.nonce }]);
@@ -2099,18 +2102,6 @@ describe("proposal", () => {
 
       expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(removed).toStrictEqual([1]);
-      expect(getOfframp).not.toHaveBeenCalled();
-    });
-
-    it("executes when the deposit key is not an offramp", async () => {
-      await redis.set(`deposit:${bobAccount}`, deposit);
-      const getOfframp = vi.spyOn(manteca, "getOfframp");
-      const executions = waitForSuccessfulProposalExecutions([proposal.args.nonce]);
-
-      const [, receipts] = await Promise.all([postOfframp(proposal), executions]);
-      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 1, 26_666);
-
-      expect(hasExpectedTransfers(receipts, [{ receiver: deposit, amount: proposal.args.amount }])).toBe(true);
       expect(getOfframp).not.toHaveBeenCalled();
     });
 
@@ -2149,7 +2140,8 @@ describe("proposal", () => {
         account,
         factory,
       });
-      await redis.set(`deposit:${account}`, JSON.stringify({ address: deposit, synthetic: "offramp-123" }));
+      await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
+      await quote("offramp-123", 0, account);
       return { account, manager };
     }
 
@@ -2165,6 +2157,13 @@ describe("proposal", () => {
       };
     }
 
+    function quote(id: string, at: number, credentialId = "bob", expireAt = at) {
+      quoted.push(id);
+      return database
+        .insert(transactions)
+        .values({ id, credentialId, hashes: [], payload: { type: "offramp", address: deposit, at, expireAt } });
+    }
+
     const order = { stageType: "ORDER", side: "SELL", asset: "USDC", against: "ARS", assetAmount: "3.00000000" };
 
     function live(): InferOutput<typeof OfframpSynthetic> {
@@ -2172,7 +2171,8 @@ describe("proposal", () => {
         externalId: "offramp-123",
         userExternalId: bobAccount.slice(2),
         status: "ACTIVE",
-        expireAt: new Date(Date.now() + 31_000).toISOString(),
+        details: {},
+        expireAt: new Date(Date.now() + 5 * 60_000).toISOString(),
         stages: { "1": { stageType: "DEPOSIT" }, "2": order },
       };
     }
@@ -11059,4 +11059,24 @@ function mockCredit(respond: () => Promise<Response>) {
 
 function payEvent(account: string, data?: object) {
   return JSON.stringify({ account, data });
+}
+
+function claim(id: string, holder: string) {
+  return database
+    .update(transactions)
+    .set({ payload: sql`jsonb_set(${transactions.payload}, '{claim}', to_jsonb(${holder}::text))` })
+    .where(eq(transactions.id, id));
+}
+
+async function claimOf(id: string) {
+  const row = await database.query.transactions.findFirst({ where: eq(transactions.id, id) });
+  return parse(object({ claim: optional(string()) }), row?.payload).claim;
+}
+
+function failing(error: Error): never {
+  const rejected = () => Promise.reject(error);
+  const query = Object.assign(rejected(), { returning: rejected });
+  query.catch(() => undefined);
+  const filter = { where: () => query };
+  return { set: () => filter, from: () => ({ innerJoin: () => filter }) } as never;
 }
