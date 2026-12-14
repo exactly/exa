@@ -11,7 +11,7 @@ import { testClient } from "hono/testing";
 import assert from "node:assert";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parse, safeParse, type InferOutput } from "valibot";
+import { parse, safeParse, ValiError, type InferOutput } from "valibot";
 import {
   concatHex,
   createWalletClient,
@@ -64,7 +64,8 @@ import database, { cards, credentials, transactions } from "../../database";
 import authenticate from "../../middleware/auth";
 import { signIssuerOp } from "../../utils/panda";
 import publicClient from "../../utils/publicClient";
-import { encodeNonceKey } from "../../utils/ramps/manteca";
+import createManteca, { encodeNonceKey } from "../../utils/ramps/manteca";
+import redis from "../../utils/redis";
 import Statement from "../../utils/Statement";
 import wallet from "../../utils/wallet";
 import anvilClient from "../anvilClient";
@@ -89,7 +90,8 @@ function removeUndefined(object: unknown): unknown {
   return result;
 }
 
-const appClient = testClient(route({ auth: authenticate(""), database }));
+const manteca = createManteca("manteca", "https://manteca.test");
+const appClient = testClient(route({ auth: authenticate(""), database, manteca, redis }));
 const account = deriveAddress(exaAccountFactoryAddress, {
   x: padHex(privateKeyToAddress(padHex("0xb0b"))),
   y: zeroHash,
@@ -2811,6 +2813,387 @@ describe.concurrent("authenticated", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual([]);
       expect(captureException).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("offramp", { concurrent: false }, () => {
+    const owner = createWalletClient({ chain, transport: http(), account: privateKeyToAccount(generatePrivateKey()) });
+    const cashier = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner.account.address), y: zeroHash });
+    const address = padHex("0x0ff", { size: 20 });
+    const other = padHex("0x0fe", { size: 20 });
+    const sends: { amount: number; id: string; receiver: Hex; timestamp: string; transactionHash: Hex }[] = [];
+    const binding = (nonce: number, synthetic: string) =>
+      redis.set(
+        `offramp:${proposalManagerAddress}:${cashier}:${nonce}`,
+        JSON.stringify({ address, synthetic, at: 1 }),
+        "EX",
+        60,
+      );
+    const synthetic = {
+      externalId: "offramp-completed",
+      userExternalId: cashier.slice(2).toLowerCase(),
+      status: "COMPLETED" as const,
+      details: {},
+      stages: {
+        "1": { stageType: "DEPOSIT" },
+        "2": { stageType: "ORDER", side: "SELL", asset: "USDC", against: "ARS", assetAmount: "1", price: "1394.48" },
+        "3": {
+          stageType: "WITHDRAW",
+          asset: "ARS",
+          amount: "1394.48",
+          destination: { address: "2850590940090418135201" },
+        },
+      },
+    } satisfies Awaited<ReturnType<typeof manteca.getOfframp>>;
+    const plain = (index: number) => {
+      const { id, amount, receiver, timestamp, transactionHash } = sends[index] ?? {};
+      return { id, type: "sent", currency: "USDC", amount, usdAmount: amount, receiver, transactionHash, timestamp };
+    };
+    async function list() {
+      const response = await appClient.index.$get(
+        { query: { include: "sent" } },
+        { headers: { "test-credential-id": owner.account.address } },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    }
+
+    beforeAll(async () => {
+      const keeper = wallet(privateKeyToAccount(padHex("0x69")));
+      const lender = createWalletClient({
+        chain,
+        transport: http(),
+        account: privateKeyToAccount(generatePrivateKey()),
+      });
+      await Promise.all([
+        anvilClient.setBalance({ address: owner.account.address, value: 10n ** 24n }),
+        anvilClient.setBalance({ address: lender.account.address, value: 10n ** 24n }),
+        database.insert(credentials).values({
+          id: owner.account.address,
+          publicKey: new Uint8Array(),
+          account: cashier,
+          factory: exaAccountFactoryAddress,
+        }),
+      ]);
+      await anvilClient.waitForTransactionReceipt({
+        hash: await owner.writeContract({
+          address: exaAccountFactoryAddress,
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner.account.address), y: 0n }]],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: usdcAddress,
+          abi: parseAbi(["function mint(address, uint256)"]),
+          functionName: "mint",
+          args: [lender.account.address, 10_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: usdcAddress,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [marketUSDCAddress, 10_000_000n],
+        }),
+      });
+      await anvilClient.waitForTransactionReceipt({
+        hash: await lender.writeContract({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          functionName: "deposit",
+          args: [10_000_000n, cashier],
+          gas: 1_000_000n,
+        }),
+      });
+      for (const [nonce, [amount, receiver]] of [
+        [1_000_000n, address],
+        [2_000_000n, address],
+        [3_000_000n, other],
+      ].entries()) {
+        const proposal = await anvilClient.waitForTransactionReceipt({
+          hash: await owner.writeContract({
+            address: cashier,
+            abi: upgradeableModularAccountAbi,
+            functionName: "executeBatch",
+            gas: 1_000_000n,
+            args: [
+              [
+                {
+                  target: cashier,
+                  value: 0n,
+                  data: encodeFunctionData({
+                    abi: exaPluginAbi,
+                    functionName: "propose",
+                    args: [
+                      marketUSDCAddress,
+                      amount as bigint,
+                      ProposalType.Withdraw,
+                      encodeAbiParameters([{ type: "address" }], [receiver as Hex]),
+                    ],
+                  }),
+                },
+              ],
+            ],
+          }),
+        });
+        assert.equal(proposal.status, "success");
+        await anvilClient.mine({ blocks: 1, interval: deploy.proposalManager.delay[anvil.id] });
+        const receipt = await keeper.exaSend(
+          { name: "execute proposal", op: "exa.execute" },
+          { address: cashier, abi: exaPluginAbi, functionName: "executeProposal", args: [BigInt(nonce)] },
+        );
+        const [withdraw] = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt?.logs ?? [] });
+        assert.ok(withdraw);
+        const { timestamp } = await anvilClient.getBlock({ blockNumber: withdraw.blockNumber });
+        sends.push({
+          id: `${chain.id}:${withdraw.blockNumber}:${withdraw.transactionIndex}:${withdraw.logIndex}`,
+          amount: Number(amount) / 1e6,
+          receiver: receiver as Hex,
+          timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+          transactionHash: withdraw.transactionHash,
+        });
+      }
+    });
+
+    afterEach(() =>
+      redis.del(
+        `deposits:${cashier}`,
+        ...[0, 1, 2].map((nonce) => `offramp:${proposalManagerAddress}:${cashier}:${nonce}`),
+      ),
+    );
+
+    it("returns the cash-out of each withdraw to a manteca deposit address", async () => {
+      await Promise.all([
+        redis.sadd(`deposits:${cashier}`, address),
+        binding(0, "offramp-completed"),
+        binding(1, "offramp-cancelled"),
+      ]);
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockImplementation((id) =>
+        Promise.resolve(
+          id === "offramp-completed"
+            ? synthetic
+            : {
+                ...synthetic,
+                externalId: id,
+                status: "CANCELLED" as const,
+                stages: {
+                  ...synthetic.stages,
+                  "2": { ...synthetic.stages["2"], price: "0" },
+                  "3": { ...synthetic.stages["3"], amount: null },
+                },
+              },
+        ),
+      );
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        {
+          ...plain(1),
+          offramp: { status: "CANCELLED", currency: "ARS" },
+        },
+        {
+          ...plain(0),
+          offramp: {
+            status: "COMPLETED",
+            currency: "ARS",
+            amount: 1394.48,
+            quote: 1394.48,
+            destination: "2850590940090418135201",
+          },
+        },
+      ]);
+      expect(getOfframp.mock.calls).toStrictEqual([["offramp-completed"], ["offramp-cancelled"]]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reads a synthetic bound to two withdraws once", async () => {
+      await Promise.all([
+        redis.sadd(`deposits:${cashier}`, address),
+        binding(0, "offramp-completed"),
+        binding(1, "offramp-completed"),
+      ]);
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        stages: {
+          ...synthetic.stages,
+          "3": { stageType: "TRANSFER", asset: "ARS", amount: "1", destination: { address: "0" } },
+        },
+      });
+
+      const offramp = { status: "COMPLETED", currency: "ARS", quote: 1394.48 };
+      await expect(list()).resolves.toStrictEqual([plain(2), { ...plain(1), offramp }, { ...plain(0), offramp }]);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-completed");
+    });
+
+    it.each([
+      ["of another user", { ...synthetic, userExternalId: "0" }],
+      ["without a user", { ...synthetic, userExternalId: undefined }],
+      ["of another id", { ...synthetic, externalId: "offramp-other" }],
+      ["not found", null],
+    ])("returns a plain withdraw for a synthetic %s", async (_, found) => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(0, "offramp-completed")]);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue(found);
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("doesn't wait for a stalled synthetic read", async () => {
+      await Promise.all([
+        redis.sadd(`deposits:${cashier}`, address),
+        binding(0, "offramp-completed"),
+        binding(1, "offramp-stalled"),
+      ]);
+      vi.spyOn(manteca, "getOfframp").mockImplementation((id) =>
+        id === "offramp-completed" ? Promise.resolve(synthetic) : new Promise(() => undefined),
+      );
+
+      const start = Date.now();
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        {
+          ...plain(0),
+          offramp: {
+            status: "COMPLETED",
+            currency: "ARS",
+            amount: 1394.48,
+            quote: 1394.48,
+            destination: "2850590940090418135201",
+          },
+        },
+      ]);
+      expect(Date.now() - start).toBeLessThan(5000);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("leaves out a quote that isn't finite", async () => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(0, "offramp-completed")]);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        stages: { ...synthetic.stages, "2": { ...synthetic.stages["2"], price: "1e309" }, "3": undefined },
+      });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { status: "COMPLETED", currency: "ARS" } },
+      ]);
+    });
+
+    it("skips the cash-outs on a statement pdf", async () => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(0, "offramp-completed")]);
+      const smembers = vi.spyOn(redis, "smembers");
+      const getOfframp = vi.spyOn(manteca, "getOfframp").mockResolvedValue(synthetic);
+
+      const response = await appClient.index.$get(
+        { query: { maturity: "2419200" } },
+        { headers: { "test-credential-id": owner.account.address, accept: "application/pdf" } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(smembers).not.toHaveBeenCalled();
+      expect(getOfframp).not.toHaveBeenCalled();
+    });
+
+    it("reads the quote from the synthetic details", async () => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(0, "offramp-completed")]);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        details: { ...synthetic.details, price: "1390.5" },
+        stages: { ...synthetic.stages, "2": { ...synthetic.stages["2"], price: undefined }, "3": undefined },
+      });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        plain(1),
+        { ...plain(0), offramp: { status: "COMPLETED", currency: "ARS", quote: 1390.5 } },
+      ]);
+    });
+
+    it("reports a payout it can't read and keeps the cash-out", async () => {
+      await Promise.all([
+        redis.sadd(`deposits:${cashier}`, address),
+        binding(0, "offramp-completed"),
+        binding(1, "offramp-completed"),
+      ]);
+      vi.spyOn(manteca, "getOfframp").mockResolvedValue({
+        ...synthetic,
+        stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW", amount: null } },
+      });
+
+      const offramp = { status: "COMPLETED", currency: "ARS", quote: 1394.48 };
+      await expect(list()).resolves.toStrictEqual([plain(2), { ...plain(1), offramp }, { ...plain(0), offramp }]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ValiError), {
+        level: "error",
+        contexts: { offramp: { id: "offramp-completed" } },
+      });
+    });
+
+    it("returns a plain withdraw once its binding expires", async () => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(1, "offramp-completed")]);
+      const getOfframp = vi
+        .spyOn(manteca, "getOfframp")
+        .mockResolvedValue({ ...synthetic, stages: { ...synthetic.stages, "3": undefined } });
+
+      await expect(list()).resolves.toStrictEqual([
+        plain(2),
+        { ...plain(1), offramp: { status: "COMPLETED", currency: "ARS", quote: 1394.48 } },
+        plain(0),
+      ]);
+      expect(getOfframp).toHaveBeenCalledExactlyOnceWith("offramp-completed");
+    });
+
+    it("returns a plain withdraw when the synthetic read fails", async () => {
+      await Promise.all([redis.sadd(`deposits:${cashier}`, address), binding(0, "offramp-completed")]);
+      vi.spyOn(manteca, "getOfframp").mockRejectedValue(new Error("manteca down"));
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca down"), { level: "warning" });
+    });
+
+    it("returns plain withdraws when the bindings read fails", async () => {
+      await redis.sadd(`deposits:${cashier}`, address);
+      vi.spyOn(redis, "mget").mockRejectedValueOnce(new Error("redis down"));
+      const getOfframp = vi.spyOn(manteca, "getOfframp");
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(getOfframp).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("redis down"), { level: "error" });
+    });
+
+    it("returns plain withdraws when the deposit addresses read fails", async () => {
+      vi.spyOn(redis, "smembers").mockRejectedValueOnce(new Error("redis down"));
+      const mget = vi.spyOn(redis, "mget");
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(mget).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("redis down"), { level: "error" });
+    });
+
+    it("reads nothing more for an account that never cashed out", async () => {
+      const mget = vi.spyOn(redis, "mget");
+      const getOfframp = vi.spyOn(manteca, "getOfframp");
+
+      await expect(list()).resolves.toStrictEqual([plain(2), plain(1), plain(0)]);
+      expect(mget).not.toHaveBeenCalled();
+      expect(getOfframp).not.toHaveBeenCalled();
+    });
+
+    it("reads no deposit addresses without sent activity", async () => {
+      const smembers = vi.spyOn(redis, "smembers");
+
+      const response = await appClient.index.$get(
+        { query: { include: "pay" } },
+        { headers: { "test-credential-id": owner.account.address } },
+      );
+
+      expect(response.status).toBe(200);
+      expect(smembers).not.toHaveBeenCalled();
     });
   });
 

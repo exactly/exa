@@ -1335,10 +1335,20 @@ export const OfframpSynthetic = object({
           price: optional(unknown()),
         }),
       ),
+      "3": optional(unknown()),
     }),
     {},
   ),
 });
+
+export const OfframpPayout = nullish(
+  object({
+    stageType: string(),
+    amount: optional(Amount),
+    asset: optional(string()),
+    destination: optional(object({ address: string() })),
+  }),
+);
 
 export function offrampExpiry(synthetic: InferOutput<typeof OfframpSynthetic>) {
   return synthetic.expireAt ?? synthetic.stages["1"]?.expireAt;

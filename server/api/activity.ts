@@ -6,6 +6,7 @@ import { and, arrayOverlaps, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { accepts } from "hono/accepts";
 import { describeRoute, resolver } from "hono-openapi";
+import { setTimeout } from "node:timers/promises";
 import {
   array,
   bigint,
@@ -27,6 +28,7 @@ import {
   object,
   optional,
   parse,
+  parseJson,
   picklist,
   pipe,
   safeParse,
@@ -34,6 +36,7 @@ import {
   transform,
   undefined_,
   union,
+  ValiError,
   variant,
   type InferInput,
   type InferOutput,
@@ -73,7 +76,7 @@ import { cards, credentials, transactions } from "../database/schema";
 import { collectors as cryptomateCollectors } from "../utils/cryptomate";
 import { declineKey, declineMessage, markup, collectors as pandaCollectors } from "../utils/panda";
 import publicClient from "../utils/publicClient";
-import { decodeNonceKey, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
+import { decodeNonceKey, OfframpPayout, syntheticStatuses, withdrawStatuses } from "../utils/ramps/manteca";
 import Statement from "../utils/Statement";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import vValidator from "../utils/validator";
@@ -81,13 +84,25 @@ import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
+import type createManteca from "../utils/ramps/manteca";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { Redis } from "ioredis";
 
 const ActivityTypes = picklist(["card", "pay", "received", "repay", "sent"]);
 
 const collectors = new Set([...cryptomateCollectors, ...pandaCollectors].map((a) => a.toLowerCase() as Hex));
 
-export default function route({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
+export default function route({
+  auth,
+  database,
+  manteca,
+  redis,
+}: {
+  auth: Auth;
+  database: NodePgDatabase<typeof schema>;
+  manteca: ReturnType<typeof createManteca>;
+  redis: Redis;
+}) {
   return new Hono().get(
     "/",
     auth,
@@ -97,6 +112,8 @@ export default function route({ auth, database }: { auth: Auth; database: NodePg
 Get the card purchases, deposits, repays and withdraws of the authenticated user, newest first.
 
 \`include\` limits the activity to the given types. With \`maturity\`, card purchases and repays are limited to that maturity, and the response is a pdf statement when the request accepts \`application/pdf\`. When the request accepts \`text/csv\`, the response is the card purchases as csv, without declined ones. Send the IANA time zone of the device in the \`time-zone\` header to date statements and csv rows in it: statement purchases, payments and the period by day, the statement due date with its time and zone, and csv rows by second. Without it, or with a time zone the server doesn't know, they are in UTC.
+
+A withdraw to the user's manteca deposit address carries its cash-out in \`offramp\` for 30 days after the proposal runs. After that, or when manteca doesn't answer within ${String(offrampDeadline / 1000)} seconds, it is a plain sent item.
       `,
       tags: ["Activity"],
       security: [{ credentialAuth: [] }],
@@ -208,6 +225,13 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
       if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
       const account = parse(Address, credential.account);
       setUser({ id: account });
+      const addresses =
+        ignore("sent") || pdf
+          ? Promise.resolve([])
+          : redis.smembers(`deposits:${account}`).catch((error: unknown) => {
+              captureException(error, { level: "error" });
+              return [];
+            });
 
       const [markets, plugins] = await Promise.all([
         publicClient
@@ -431,7 +455,7 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
                     }
                   }),
                 );
-                return withdraw
+                const logs = withdraw
                   .map((log) => {
                     const receiver = log.args.receiver.toLowerCase() as Hex;
                     if (!collectors.has(receiver) && !plugins.has(receiver) && receiver !== account.toLowerCase()) {
@@ -449,12 +473,93 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
                       } satisfies Log<bigint, number, false, undefined, true, typeof marketAbi, "Withdraw">;
                     }
                   })
-                  .filter((log) => !!log)
-                  .map((log) =>
-                    parse(WithdrawActivity, { ...log, market: market(log.address) } satisfies InferInput<
+                  .filter((log) => !!log);
+                const receivers = await addresses.then((values) => new Set(values.map((value) => value.toLowerCase())));
+                const bindings = logs.flatMap((log) => {
+                  const nonce = executions.get(log.transactionHash)?.findLast(({ logIndex }) => logIndex < log.logIndex)
+                    ?.args.nonce;
+                  return nonce !== undefined &&
+                    log.address.toLowerCase() === marketUSDCAddress.toLowerCase() &&
+                    receivers.has(log.args.receiver.toLowerCase())
+                    ? [{ log, key: `offramp:${proposalManagerAddress}:${account}:${nonce - 1n}` }]
+                    : [];
+                });
+                const offramps = new Map<string, ReturnType<typeof manteca.getOfframp>>();
+                const deadline = setTimeout(offrampDeadline, null, { ref: false });
+                const synthetics =
+                  bindings.length === 0
+                    ? []
+                    : await redis
+                        .mget(bindings.map(({ key }) => key))
+                        .then((values) =>
+                          values.map((value) => {
+                            const deposit = safeParse(Binding, value);
+                            if (!deposit.success) return Promise.resolve(null);
+                            const { synthetic: id } = deposit.output;
+                            const read =
+                              offramps.get(id) ??
+                              Promise.race([
+                                manteca.getOfframp(id).then(
+                                  (synthetic) =>
+                                    synthetic?.externalId === id &&
+                                    synthetic.userExternalId?.toLowerCase() === account.slice(2).toLowerCase()
+                                      ? synthetic
+                                      : null,
+                                  (error: unknown) => {
+                                    captureException(error, { level: "warning" });
+                                    return null;
+                                  },
+                                ),
+                                deadline,
+                              ]);
+                            offramps.set(id, read);
+                            return read;
+                          }),
+                        )
+                        .then((reads) => Promise.all(reads))
+                        .catch((error: unknown) => {
+                          captureException(error, { level: "error" });
+                          return [];
+                        });
+                const reported = new Set<string | undefined>();
+                const payouts = (synthetic: NonNullable<Awaited<ReturnType<typeof manteca.getOfframp>>>) => {
+                  const payout = safeParse(OfframpPayout, synthetic.stages["3"]);
+                  if (payout.success) return payout.output?.stageType === "WITHDRAW" ? payout.output : undefined;
+                  if (!reported.has(synthetic.externalId)) {
+                    reported.add(synthetic.externalId);
+                    captureException(new ValiError(payout.issues), {
+                      level: "error",
+                      contexts: { offramp: { id: synthetic.externalId } },
+                    });
+                  }
+                };
+                const found = new Map(
+                  bindings.map(({ log }, index) => [`${log.transactionHash}:${log.logIndex}`, synthetics[index]]),
+                );
+                return logs.map((log) => {
+                  const synthetic = found.get(`${log.transactionHash}:${log.logIndex}`);
+                  const payout = synthetic?.status === "COMPLETED" ? payouts(synthetic) : undefined;
+                  const price = [synthetic?.stages["2"]?.price, synthetic?.details.price].find(
+                    (quoted): quoted is string => typeof quoted === "string",
+                  );
+                  return {
+                    ...parse(WithdrawActivity, { ...log, market: market(log.address) } satisfies InferInput<
                       typeof WithdrawActivity
                     >),
-                  );
+                    ...(synthetic && {
+                      offramp: {
+                        status: synthetic.status,
+                        currency: "ARS" as const,
+                        amount: payout?.asset === "ARS" && payout.amount ? Number(payout.amount) : undefined,
+                        quote:
+                          price !== undefined && Number.isFinite(Number(price)) && Number(price) > 0
+                            ? Number(price)
+                            : undefined,
+                        destination: payout?.destination?.address,
+                      },
+                    }),
+                  };
+                });
               }),
             ),
         ignore("card")
@@ -881,6 +986,10 @@ Get the card purchases, deposits, repays and withdraws of the authenticated user
   );
 }
 
+const Binding = pipe(string(), parseJson(), object({ synthetic: string() }));
+
+const offrampDeadline = 1500;
+
 const Borrow = object({ maturity: bigint(), assets: bigint(), fee: bigint() });
 
 const Merchant = object({
@@ -967,7 +1076,20 @@ const Activity = array(
     }),
     object({ ...Onchain, type: literal("received") }),
     object({ ...Onchain, type: literal("repay"), positionAmount: number() }),
-    object({ ...Onchain, type: literal("sent"), receiver: Address }),
+    object({
+      ...Onchain,
+      type: literal("sent"),
+      receiver: Address,
+      offramp: optional(
+        object({
+          status: picklist(syntheticStatuses),
+          currency: literal("ARS"),
+          amount: optional(number()),
+          quote: optional(number()),
+          destination: optional(string()),
+        }),
+      ),
+    }),
   ]),
 );
 

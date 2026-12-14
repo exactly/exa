@@ -10305,7 +10305,7 @@ async function payOnchain(
 
 const read = (id: Hex) => database.query.transactions.findFirst({ where: eq(transactions.id, id) });
 async function list(credentialId: string, include: ("pay" | "sent")[] = ["pay", "sent"]) {
-  const response = await testClient(activity({ auth: authenticate(""), database })).index.$get(
+  const response = await testClient(activity({ auth: authenticate(""), database, manteca, redis })).index.$get(
     { query: { include } },
     { headers: { "test-credential-id": credentialId } },
   );

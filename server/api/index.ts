@@ -107,7 +107,7 @@ export default function api({
         walletExtension,
       }),
     )
-    .route("/activity", activity({ auth, database }))
+    .route("/activity", activity({ auth, database, manteca, redis }))
     .route("/events", events({ auth, database }))
     .route("/card", card({ auth, credit, database, panda, pax, persona, redis, sardine, segment, walletExtension }))
     .route("/kyc", kyc({ auth, business, database, panda, persona, redis }))

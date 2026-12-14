@@ -2601,15 +2601,49 @@ describe("manteca utils", () => {
           id: "1",
           type: "RAMP_OPERATION",
           details: { price: "1400", depositAddress: padHex("0xdeb051", { size: 20 }) },
-          stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW" } },
+          stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW", legalEntity: "WALLET_ARG" } },
         }),
       );
 
       await expect(manteca.getOfframp("offramp-123")).resolves.toStrictEqual({
         ...synthetic,
         details: { price: "1400", depositAddress: padHex("0xdeb051", { size: 20 }) },
+        stages: { ...synthetic.stages, "3": { stageType: "WITHDRAW", legalEntity: "WALLET_ARG" } },
       });
       expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://manteca.test/crypto/v2/synthetics/offramp-123");
+    });
+
+    it("keeps the payout of a synthetic as sent", async () => {
+      const payout = {
+        stageType: "WITHDRAW",
+        asset: "ARS",
+        amount: "4128.09",
+        destination: { address: "2850590940090418135201", network: "BANK_TRANSFER" },
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ status: "COMPLETED", stages: { "3": payout } }),
+      );
+
+      await expect(manteca.getOfframp("offramp-123")).resolves.toStrictEqual({
+        status: "COMPLETED",
+        details: {},
+        stages: { "3": payout },
+      });
+    });
+
+    it.each([
+      ["a pending payout", { stageType: "WITHDRAW", amount: null }],
+      ["a zero payout", { stageType: "WITHDRAW", amount: "0" }],
+    ])("reads a synthetic with %s", async (_, payout) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ status: "ACTIVE", stages: { "3": payout } }),
+      );
+
+      await expect(manteca.getOfframp("offramp-123")).resolves.toStrictEqual({
+        status: "ACTIVE",
+        details: {},
+        stages: { "3": payout },
+      });
     });
 
     it("reads a synthetic without stages", async () => {
