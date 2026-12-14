@@ -20,6 +20,7 @@ import createDebug from "debug";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { v5 } from "uuid";
 import {
@@ -935,7 +936,10 @@ export default function hook({
           if (payload.data.status === "CANCELLED") {
             captureException(new Error("order cancelled"), { level: "error", contexts: { details: { account } } });
             await manteca
-              .convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, { skipEmpty: true })
+              .convertBalanceToUsdc(payload.data.userNumberId, payload.data.against, {
+                skipEmpty: true,
+                ...(payload.data.externalId?.startsWith(recover) && { externalId: `${recover}${randomUUID()}` }),
+              })
               .catch(async (error: unknown) =>
                 hold(error, account, onesignal, "order", { id: payload.data.id, asset: payload.data.against }),
               );

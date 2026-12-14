@@ -250,6 +250,34 @@ describe("ramp api", () => {
       await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", last));
     });
 
+    it.each([
+      ["the conversion fails", () => vi.spyOn(manteca, "convertFiat").mockRejectedValue(new Error("convert"))],
+      ["the offramp lookup fails", () => vi.spyOn(redis, "exists").mockRejectedValueOnce(new Error("convert"))],
+    ])("reports and still answers when %s", async (_, fail) => {
+      await redis.set(`deposit:${account}`, JSON.stringify({ address: account, synthetic: "offramp-1" }));
+      onTestFinished(async () => {
+        await redis.del(`deposit:${account}`);
+      });
+      vi.spyOn(manteca, "convertFiat").mockResolvedValue();
+      fail();
+      vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
+        onActive?.("456");
+        return Promise.resolve({ onramp: { currencies: ["ARS"] }, status: "ACTIVE" });
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_AVAILABLE",
+      });
+
+      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+
+      expect(response.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("convert"), { level: "error" }),
+      );
+    });
+
     it("passes the business account type without a bridge customer", async () => {
       await setBridgeCredential({ bridgeId: null, salt: business });
       const mantecaSpy = vi.spyOn(manteca, "getProvider");
