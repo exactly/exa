@@ -92,6 +92,7 @@ import {
   encodeNonceKey,
   findOperation,
   isSender,
+  lastOfframp,
   licenseWins,
   offrampAmount,
   offrampExpiry,
@@ -207,9 +208,8 @@ export default function route({
             ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca
                 .getProvider(account, countryCode, (userNumberId) => {
-                  redis
-                    .get(`deposit:${account}`)
-                    .then((pending) => manteca.convertFiat(userNumberId, pending))
+                  lastOfframp(database, credentialId)
+                    .then(async (last) => manteca.convertFiat(userNumberId, last))
                     .catch((error: unknown) => captureException(error, { level: "error" }));
                 })
                 .catch((error: unknown) => {
