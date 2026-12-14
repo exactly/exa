@@ -1029,7 +1029,7 @@ export default function manteca(key: string, url: string) {
       retry?: boolean;
     },
   ) {
-    if (parseUnits(amount, 18) <= 0n) return;
+    if (parseUnits(amount, 18) <= 0n) return false;
     const userBalances = await balances(userNumberId);
     const assetBalance =
       (legalEntity
@@ -1037,7 +1037,8 @@ export default function manteca(key: string, url: string) {
         : userBalances.balance[asset as keyof typeof userBalances.balance]) ?? "0";
     const short = parseUnits(assetBalance, 18) < parseUnits(amount, 18);
     if (short) {
-      if (await getWithdraw(externalId)) return;
+      const existing = await getWithdraw(externalId);
+      if (existing) return existing.status !== "CANCELLED";
       captureException(new Error(retry ? "manteca withdraw above balance" : "manteca leftover not returned"), {
         level: retry ? "warning" : "error",
         fingerprint: [
@@ -1047,7 +1048,7 @@ export default function manteca(key: string, url: string) {
         tags: { legalEntity: legalEntity ?? "total" },
         contexts: { withdraw: { externalId, asset, legalEntity, amount, balance: assetBalance } },
       });
-      if (!retry) return;
+      if (!retry) return false;
       if (!cap || parseUnits(assetBalance, 18) * 100n < parseUnits(amount, 18) * 99n) {
         throw new Error("manteca balance short");
       }
@@ -1058,19 +1059,27 @@ export default function manteca(key: string, url: string) {
       throw new Error("not supported chain id");
     }
 
-    await withdrawOrder({
+    return await withdrawOrder({
       externalId,
       userAnyId: userNumberId,
       legalEntity,
       asset,
       amount: short ? assetBalance : amount,
       destination: { address, network: network ?? "OPTIMISM" },
-    }).catch((error: unknown) => {
-      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("WITHDRAW_EXISTS")) {
-        return;
-      }
-      throw error;
-    });
+    }).then(
+      () => true,
+      async (error: unknown) => {
+        if (
+          error instanceof ServiceError &&
+          typeof error.cause === "string" &&
+          error.cause.includes("WITHDRAW_EXISTS")
+        ) {
+          const existing = await getWithdraw(externalId);
+          return existing !== null && existing.status !== "CANCELLED";
+        }
+        throw error;
+      },
+    );
   }
   async function withdrawOrder(withdraw: InferInput<typeof Withdraw>) {
     return await request(WithdrawResponse, "/crypto/v2/withdraws", {}, withdraw, "POST", 10_000);
@@ -1272,7 +1281,7 @@ export function payFailure(
   return payFailures.find((failure) => failure === code);
 }
 
-const Amount = pipe(
+export const Amount = pipe(
   string(),
   regex(/^(?:\d+|\d*\.\d+)$/),
   check((value) => Number.isFinite(Number(value)) && Number(value) > 0),
@@ -1368,6 +1377,8 @@ export const RampSyntheticResponse = object({
     object({
       stageType: string(),
       legalEntity: nullish(string()),
+      amount: nullish(string()),
+      asset: nullish(string()),
       assetToRefund: nullish(string()),
       amountToRefund: nullish(string()),
       internalRefund: nullish(boolean()),
