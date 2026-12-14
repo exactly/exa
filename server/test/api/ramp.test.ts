@@ -224,24 +224,22 @@ describe("ramp api", () => {
       });
     });
 
-    it.each([
-      ["ACTIVE", [["456", null]]],
-      ["ONBOARDING", []],
-    ] as const)("converts fiat left in manteca when a %s user reads the ramp", async (status, calls) => {
-      vi.spyOn(manteca, "getProvider").mockResolvedValue({ onramp: { currencies: ["ARS"] }, status });
+    it("converts fiat left in manteca when the provider finds an active user", async () => {
+      vi.spyOn(manteca, "getProvider").mockImplementation((_account, _country, onActive) => {
+        onActive?.("456");
+        return Promise.resolve({ onramp: { currencies: ["ARS"] }, status: "ACTIVE" });
+      });
       vi.spyOn(bridge, "getProvider").mockResolvedValue({
         onramp: { currencies: [] },
         offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
-      vi.spyOn(manteca, "getUser").mockResolvedValue({ numberId: "456" } as never);
       const convert = vi.spyOn(manteca, "convertFiat").mockResolvedValue();
 
       const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
 
       expect(response.status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(convert.mock.calls).toStrictEqual(calls);
+      await vi.waitFor(() => expect(convert).toHaveBeenCalledExactlyOnceWith("456", null));
     });
 
     it("passes the business account type without a bridge customer", async () => {
