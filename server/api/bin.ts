@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Hono } from "hono";
 import { Redis } from "ioredis";
 
-import api from ".";
+import api, { web } from ".";
 import * as schema from "../database/schema";
 import supervise, { disabled, own } from "../supervise";
 import { drain, listen } from "../utils/events";
@@ -95,7 +95,7 @@ supervise(
       });
       return own(
         {
-          app: new Hono().route("/api", app),
+          app: web(new Hono().route("/api", app)),
           drain,
           ready: Promise.all([ready, events.ready, credit.ready(), pay.ready(), subscribe.ready()]),
         },

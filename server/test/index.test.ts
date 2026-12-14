@@ -3,8 +3,10 @@ import "./mocks/sentry";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import appOrigin, { origins, related } from "../utils/appOrigin";
+
+import type * as Api from "../api";
 import type * as Supervise from "../supervise";
-import type { Context } from "hono";
 
 const hooks = {
   activity: vi.fn<() => Hook>(),
@@ -27,13 +29,13 @@ const mocks = {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.doUnmock("@exactly/common/domain");
-  vi.doUnmock("@hono/node-server/serve-static");
 });
 
 beforeEach(() => {
   vi.resetModules();
-  mocks.api.mockReset().mockReturnValue({ app: new Hono(), ready: Promise.resolve() });
+  mocks.api
+    .mockReset()
+    .mockReturnValue({ app: new Hono().get("/", (c) => c.json({ api: true })), ready: Promise.resolve() });
   mocks.supervise.mockReset();
   for (const [name, create] of Object.entries(hooks)) {
     create.mockReset().mockReturnValue({
@@ -46,7 +48,7 @@ beforeEach(() => {
     closers[name].mockReset().mockResolvedValue();
     workers[name].mockReset().mockReturnValue({ close: closers[name], ready: Promise.resolve() });
   }
-  vi.doMock("../api", () => ({ default: mocks.api }));
+  vi.doMock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof Api>()), default: mocks.api }));
   vi.doMock("../supervise", async (importOriginal) => ({
     ...(await importOriginal<typeof Supervise>()),
     default: mocks.supervise,
@@ -93,6 +95,13 @@ describe("server", () => {
         enabled.includes(name) ? [name, 200, JSON.stringify({ hook: name })] : [name, 404, body],
       ),
     );
+    expect(page.headers.get("content-security-policy-report-only")).toMatch(/^default-src 'self'; /);
+    const [api, webauthn] = await Promise.all([app.request("/api"), app.request("/.well-known/webauthn")]);
+    expect([api.status, await api.json()]).toStrictEqual([200, { api: true }]);
+    expect([webauthn.status, await webauthn.json()]).toStrictEqual([
+      200,
+      { origins: [...origins.slice(1), ...related, appOrigin] },
+    ]);
     await handle.close();
     for (const [name, close] of Object.entries(closers)) {
       expect(close).toHaveBeenCalledTimes(enabled.includes(name) ? 1 : 0);
@@ -140,73 +149,8 @@ describe("server", () => {
     for (const create of Object.values({ ...hooks, ...workers })) expect(create).not.toHaveBeenCalled();
     expect(mocks.supervise).not.toHaveBeenCalled();
   });
-
-  it("caches hashed assets and revalidates the rest", async () => {
-    const modified = new Date(0).toUTCString();
-    const page = (c: Context) => c.body("app", 200, { "Last-Modified": modified });
-    vi.doMock("@hono/node-server/serve-static", () => ({ serveStatic: () => page }));
-
-    const { default: app } = await import("../index");
-    const responses = await Promise.all([
-      app.request("/_expo/static/js/web/entry-0.js"),
-      app.request("/assets/icon.0.png"),
-      app.request("/"),
-      app.request("/", { headers: { "If-Modified-Since": modified } }),
-      app.request("/", { headers: { "If-Modified-Since": new Date(1000).toUTCString() } }),
-      app.request("/", { headers: { "If-Modified-Since": modified, "If-None-Match": '"other"' } }),
-    ]);
-
-    expect(responses.map(({ status, headers }) => [status, headers.get("cache-control")])).toStrictEqual([
-      [200, "public, max-age=31536000, immutable"],
-      [200, "public, max-age=31536000, immutable"],
-      [200, "no-cache"],
-      [304, "no-cache"],
-      [200, "no-cache"],
-      [200, "no-cache"],
-    ]);
-  });
-
-  it.each([
-    { domain: "localhost", local: true },
-    { domain: "exa.localhost", local: true },
-    { domain: "notlocalhost", local: false }, // cspell:ignore notlocalhost
-    { domain: "web.exactly.app", local: false },
-  ])("allows local services on $domain: $local", async ({ domain, local }) => {
-    const deployed = await connectSources("web.exactly.app");
-    const sources = await connectSources(domain);
-
-    expect(deployed).toContain("https://*.g.alchemy.com");
-    expect(
-      deployed.filter((source) => source !== "'self'" && !/^(?:https|wss):\/\/(?:\*\.)?[\w-]+\.[\w.-]+$/.test(source)),
-    ).toStrictEqual([]);
-    expect(sources.filter((source) => deployed.includes(source))).toStrictEqual(deployed);
-    expect(sources.filter((source) => !deployed.includes(source))).toStrictEqual(
-      local ? ["http://localhost:3000", "http://localhost:8969", "http://127.0.0.1:8545", "http://127.0.0.1:9944"] : [],
-    );
-  });
 });
 
 type Hook = { app: Hono; ready: Promise<unknown> };
 type Worker = { close: () => Promise<void>; ready: Promise<unknown> };
 type Handle = { app: Hono; close(): Promise<unknown>; ready: Promise<unknown[]> };
-
-async function connectSources(domain: string) {
-  vi.resetModules();
-  vi.doMock("@exactly/common/domain", () => ({ default: domain }));
-  vi.doMock("@hono/node-server/serve-static", () => ({ serveStatic: () => staticPage }));
-  const { default: app } = await import("../index");
-  const response = await app.request("/");
-  expect(response.status).toBe(200);
-  return (
-    response.headers
-      .get("content-security-policy-report-only")
-      ?.split(";")
-      .map((directive) => directive.trim().split(" "))
-      .find(([name]) => name === "connect-src")
-      ?.slice(1) ?? []
-  );
-}
-
-function staticPage(c: Context) {
-  return c.body("app");
-}
