@@ -40,6 +40,7 @@ import reportError from "../../utils/reportError";
 import { setCardStatus, type CardDetails } from "../../utils/server";
 import useCardInstallments from "../../utils/useCardInstallments";
 import AnimatedView from "../shared/AnimatedView";
+import Animation from "../shared/Animation";
 import Switch from "../shared/Switch";
 import Text from "../shared/Text";
 
@@ -182,7 +183,12 @@ export default function CardStatus({
                     transform="enter:scale(0.7) exit:scale(0.7)"
                     opacity="1 enter:0 exit:0"
                   >
-                    <Snowflake size={48} strokeWidth={2} color="white" />
+                    <Animation
+                      name="freeze"
+                      width="s10"
+                      height="s10"
+                      fallback={<Snowflake size={48} strokeWidth={2} color="white" />}
+                    />
                   </View>
                 )}
               </AnimatePresence>
