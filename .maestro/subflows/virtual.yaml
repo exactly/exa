@@ -1,0 +1,22 @@
+appId: ${APP_ID ?? "app.exactly"}
+---
+- runFlow: { file: scrollTo.yaml, env: { element: Create account, center: true } }
+- tapOn: Create account
+- assertVisible: From any account in your name
+- tapOn: Reals
+- assertVisible: Turn BRL transfers to onchain USDC
+- tapOn: Continue
+- assertVisible: Open your Manteca virtual account
+- tapOn: Accept and continue
+- extendedWaitUntil: { visible: BRL Account details, timeout: 30000 }
+- tapOn: Show QR Code
+- assertVisible: Deposit with PIX
+- tapOn: Close
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- evalScript: ${output.before = output.balance}
+- assertTrue: '${http.post("http://localhost:3000/e2e/manteca/deposit?amount=5400", { body: output.account }).ok}'
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- assertTrue: ${output.balance - output.before === 1000}
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: tapAria.yaml, env: { aria: Back } }
