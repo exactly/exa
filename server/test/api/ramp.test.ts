@@ -244,7 +244,7 @@ describe("ramp api", () => {
     });
 
     it.each([
-      ["ACTIVE", [["456"]]],
+      ["ACTIVE", [["456", null]]],
       ["ONBOARDING", []],
     ] as const)("converts fiat left in manteca when a %s user reads the ramp", async (status, calls) => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({

@@ -247,7 +247,7 @@ export default function route({
         if (mantecaProvider.status === "ACTIVE") {
           manteca
             .getUser(account)
-            .then((user) => user && manteca.convertFiat(user.numberId))
+            .then(async (user) => user && manteca.convertFiat(user.numberId, await redis.get(`deposit:${account}`)))
             .catch((error: unknown) => captureException(error, { level: "error" }));
         }
 
