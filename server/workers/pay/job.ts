@@ -29,6 +29,7 @@ export type Job = {
   synthetic?: string;
   timestamp: number;
   toppedUp?: boolean;
+  toppedUpAt?: number;
   withdraws?: { assets: string; receiver: Address }[];
 };
 

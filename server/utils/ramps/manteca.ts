@@ -787,11 +787,14 @@ export default function manteca(key: string, url: string) {
     }
     await balances(user)
       .then(({ balances: { [entity]: { USDC: balance = "0" } = {} } }) => {
-        // TODO size the refund cash with the team
-        if (parseUnits(balance, 6) < 1_000_000_000n) {
-          captureException(new Error("pay refund balance low"), {
-            level: "warning",
-            contexts: { refund: { balance, userOpHash, withdraw: withdraw.id } },
+        const value = parseUnits(balance, 6);
+        if (value < 500_000_000n) {
+          const level = value < 250_000_000n ? "error" : "warning";
+          captureException(new Error("pay reserve low"), {
+            level,
+            fingerprint: ["pay-reserve-low", entity, level],
+            tags: { entity },
+            contexts: { reserve: { balance, userOpHash, withdraw: withdraw.id } },
           });
         }
       })

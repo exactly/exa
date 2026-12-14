@@ -97,7 +97,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
       let throttled = false;
       let manual = false;
       if (refunded) {
-        if (job.data.toppedUp) return job.data.manual ? "manual" : "refunded";
+        if (job.data.toppedUp) return await executed();
         const refund = await manteca.getRefund(userOpHash).catch(async (error: unknown) => {
           const report = `pay refund status unavailable: ${kind(error)}`;
           if (!job.data.reported?.includes(report)) {
@@ -124,7 +124,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         if (refund.status === "CANCELLED") throw new UnrecoverableError("pay refund cancelled");
         await topUp(parseUnits(refund.amount, 6), data.output.currency);
         if (job.data.toppedUp === false) return later("pay top up not sent");
-        return job.data.manual ? "manual" : "refunded";
+        return await executed();
       }
       const settlement = await settled(await manteca.getSynthetic(userOpHash));
       if (settlement) return settlement;
@@ -319,6 +319,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
       }
       if (job.data.refunded && job.data.toppedUp === false) return later("pay top up not sent");
+      if (job.data.refunded && job.data.toppedUp) return await executed();
       if (manual) return "manual";
       if (job.data.refunded) return "refunded";
       return data.output.withdraws?.length ? "manual" : "unpaid";
@@ -329,7 +330,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
           () => {
             span.setAttribute("pay.toppedUp", true);
             logger.info("pay top up sent", { ...attributes, "pay.amount": formatUnits(value, 6) });
-            return job.updateData({ ...job.data, toppedUp: true });
+            return job.updateData({ ...job.data, toppedUp: true, toppedUpAt: Date.now() });
           },
           async (error: unknown) => {
             await job.updateData({ ...job.data, toppedUp: false });
@@ -347,6 +348,31 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
             await job.updateData({ ...job.data, reported: [...(job.data.reported ?? []), report] });
           },
         );
+      }
+
+      async function executed() {
+        const sentAt = job.data.toppedUpAt ?? job.timestamp;
+        return manteca.getTopUp(userOpHash).then(
+          (sent) => {
+            if (sent?.status === "EXECUTED") return job.data.manual ? "manual" : "refunded";
+            if (sent?.status === "CANCELLED") return "manual";
+            return pending(sent?.status ?? "not found", sent?.id);
+          },
+          (error: unknown) => pending("unavailable", undefined, error),
+        );
+
+        function pending(status: string, withdraw?: string, cause?: unknown) {
+          if (Date.now() < sentAt + stuck) return later("pay top up pending", sentAt + stuck);
+          captureException(new Error("pay top up stuck", cause === undefined ? undefined : { cause }), {
+            level: "error",
+            fingerprint: ["pay-top-up-stuck"],
+            tags: { userOpHash },
+            contexts: {
+              refund: { account, userOpHash, status, toppedUpAt: new Date(sentAt).toISOString(), withdraw },
+            },
+          });
+          return "manual" as const;
+        }
       }
 
       async function settled(current: Awaited<ReturnType<typeof manteca.getSynthetic>>) {
@@ -370,10 +396,10 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         return later("pay synthetic pending");
       }
 
-      async function later(reason: string): Promise<never> {
+      async function later(reason: string, at?: number): Promise<never> {
         span.setAttribute("pay.wait", reason);
-        if (expired()) throw new UnrecoverableError(reason);
-        await job.moveToDelayed(Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
+        if (at === undefined && expired()) throw new UnrecoverableError(reason);
+        await job.moveToDelayed(at ?? Date.now() + (throttled ? 10_000 + Math.random() * 20_000 : 600_000), token);
         throw new DelayedError();
       }
 
@@ -383,6 +409,8 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
     },
   });
 }
+
+const stuck = 8 * 60 * 60_000;
 
 function started({ data }: BullJob<Job>) {
   const locked = Date.parse(data.lockedAt ?? "");

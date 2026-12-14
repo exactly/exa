@@ -6425,7 +6425,7 @@ describe("pay", () => {
         id: "6b11ac455a21fdb97b156746",
         numberId: "100073431",
         amount: "2.449218",
-        status: "PENDING",
+        status: "EXECUTED",
       });
       vi.spyOn(manteca, "getRefund").mockResolvedValue(withdraw);
       vi.spyOn(manteca, "topUp").mockResolvedValue();
@@ -7619,7 +7619,7 @@ describe("pay", () => {
       await run();
 
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
-      expect(getTopUp).toHaveBeenCalledExactlyOnceWith(opHash);
+      expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(refundPayment).toHaveBeenCalledTimes(4);
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
@@ -7755,9 +7755,16 @@ describe("pay", () => {
       expect(getTopUp).toHaveBeenCalledTimes(2);
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([missing]);
 
+      getTopUp.mockResolvedValue({
+        id: "6b11ac455a21fdb97b156746",
+        numberId: "100073431",
+        amount: "2.449218",
+        status: "EXECUTED",
+      });
       await run();
 
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      expect(getTopUp).toHaveBeenCalledTimes(3);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
         missing,
@@ -9498,11 +9505,228 @@ describe("pay", () => {
       expect(core.captureException).not.toHaveBeenCalled();
     });
 
+    it("reads a pending top-up again 8 hours after it was sent and ends refunded once it executed", async () => {
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const sent = { id: "6b11ac455a21fdb97b156746", numberId: "100073431", amount: "2.449218" };
+      const getTopUp = vi
+        .spyOn(manteca, "getTopUp")
+        .mockResolvedValueOnce({ ...sent, status: "PENDING" })
+        .mockResolvedValue({ ...sent, status: "EXECUTED" });
+
+      await appClient.index.$post(withLogs([payment]));
+      const first = await retry();
+      const toppedUpAt = first?.data.toppedUpAt ?? Number.NaN;
+
+      expect(toppedUpAt).toBe(Date.now());
+      expect(first?.delay).toBe(8 * 60 * 60_000);
+      expect(getTopUp).toHaveBeenCalledExactlyOnceWith(opHash);
+
+      vi.setSystemTime(toppedUpAt + 8 * 60 * 60_000);
+      const watch = watchSpans();
+      await run();
+
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "refunded",
+      });
+      expect(vi.mocked(getTopUp).mock.calls).toStrictEqual([[opHash], [opHash]]);
+      expect(refundPayment).toHaveBeenCalledOnce();
+      expect(manteca.topUp).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["pending", { id: "6b11ac455a21fdb97b156746", numberId: "100073431", amount: "2.449218", status: "PENDING" }],
+      ["missing", null],
+    ] as const)("reports a top-up still %s after 8 hours as stuck and ends manual", async (_, sent) => {
+      const getTopUp = vi.spyOn(manteca, "getTopUp").mockResolvedValue(sent);
+
+      const checked = delayed();
+      await pay.enqueue(
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          refunded: true,
+          timestamp,
+          toppedUp: true,
+          toppedUpAt: Date.now(),
+        },
+        opHash,
+        0,
+      );
+      await checked;
+      const job = await checks.getJob(opHash);
+      const toppedUpAt = job?.data.toppedUpAt ?? Number.NaN;
+
+      expect(toppedUpAt).toBe(Date.now());
+      expect(captureException).not.toHaveBeenCalled();
+
+      vi.setSystemTime(toppedUpAt + 8 * 60 * 60_000);
+      const watch = watchSpans();
+      await run();
+
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "manual",
+      });
+      expect(getTopUp).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay top up stuck"), {
+        level: "error",
+        fingerprint: ["pay-top-up-stuck"],
+        tags: { userOpHash: opHash },
+        contexts: {
+          refund: {
+            account: payer,
+            userOpHash: opHash,
+            status: sent?.status ?? "not found",
+            toppedUpAt: new Date(toppedUpAt).toISOString(),
+            withdraw: sent?.id,
+          },
+        },
+      });
+      expect(manteca.topUp).not.toHaveBeenCalled();
+    });
+
+    it("checks a top-up sent before its send time was stored 8 hours after the check was queued", async () => {
+      vi.spyOn(manteca, "getTopUp").mockResolvedValue({
+        id: "6b11ac455a21fdb97b156746",
+        numberId: "100073431",
+        amount: "2.449218",
+        status: "PENDING",
+      });
+
+      const checked = delayed();
+      await pay.enqueue(
+        { account: payer, code: recorded, expireAt: null, refunded: true, timestamp, toppedUp: true },
+        opHash,
+        0,
+      );
+      await checked;
+      const job = await checks.getJob(opHash);
+
+      expect(job?.data.toppedUpAt).toBeUndefined();
+      expect(job?.delay).toBe((job?.timestamp ?? Number.NaN) + 8 * 60 * 60_000 - Date.now());
+      expect(manteca.getTopUp).toHaveBeenCalledExactlyOnceWith(opHash);
+      expect(manteca.topUp).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("ends a refunded check whose top-up was cancelled as manual without reporting it again", async () => {
+      const getTopUp = vi.spyOn(manteca, "getTopUp").mockResolvedValue({
+        id: "6b11ac455a21fdb97b156746",
+        numberId: "100073431",
+        amount: "2.449218",
+        status: "CANCELLED",
+      });
+
+      const watch = watchSpans();
+      const done = finished(results, opHash);
+      await pay.enqueue(
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          refunded: true,
+          timestamp,
+          toppedUp: true,
+          toppedUpAt: Date.now(),
+        },
+        opHash,
+        0,
+      );
+      await done;
+
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "manual",
+      });
+      expect(getTopUp).toHaveBeenCalledExactlyOnceWith(opHash);
+      expect(captureEvent).not.toHaveBeenCalled();
+      expect(captureException).not.toHaveBeenCalled();
+      expect(manteca.topUp).not.toHaveBeenCalled();
+    });
+
+    it("reports a top-up whose status stays unavailable as stuck after 8 hours, past the 7 days of the check", async () => {
+      const unavailable = new Error("manteca down");
+      const getTopUp = vi.spyOn(manteca, "getTopUp").mockRejectedValue(unavailable);
+
+      const checked = delayed();
+      await pay.enqueue(
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          refunded: true,
+          timestamp: timestamp - 8 * 24 * 60 * 60,
+          toppedUp: true,
+          toppedUpAt: Date.now(),
+        },
+        opHash,
+        0,
+      );
+      await checked;
+      const job = await checks.getJob(opHash);
+      const toppedUpAt = job?.data.toppedUpAt ?? Number.NaN;
+
+      expect(job?.delay).toBe(8 * 60 * 60_000);
+      expect(job?.data.reported).toBeUndefined();
+      expect(captureException).not.toHaveBeenCalled();
+
+      vi.setSystemTime(toppedUpAt + 8 * 60 * 60_000);
+      const watch = watchSpans();
+      await run();
+
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "manual",
+      });
+      expect(getTopUp).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay top up stuck", { cause: unavailable }), {
+        level: "error",
+        fingerprint: ["pay-top-up-stuck"],
+        tags: { userOpHash: opHash },
+        contexts: {
+          refund: {
+            account: payer,
+            userOpHash: opHash,
+            status: "unavailable",
+            toppedUpAt: new Date(toppedUpAt).toISOString(),
+            withdraw: undefined,
+          },
+        },
+      });
+    });
+
     it("ends a topped up refund left for manual reconciliation as manual", async () => {
       const watch = watchSpans();
       const done = finished(results, opHash);
       await pay.enqueue(
-        { account: payer, code: recorded, expireAt: null, manual: true, refunded: true, timestamp, toppedUp: true },
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          manual: true,
+          refunded: true,
+          timestamp,
+          toppedUp: true,
+          toppedUpAt: Date.now(),
+        },
         opHash,
         0,
       );
@@ -9741,7 +9965,15 @@ describe("pay", () => {
 
       const done = finished(results, opHash);
       await pay.enqueue(
-        { account: payer, code: recorded, expireAt: null, refunded: true, timestamp, toppedUp: true },
+        {
+          account: payer,
+          code: recorded,
+          expireAt: null,
+          refunded: true,
+          timestamp,
+          toppedUp: true,
+          toppedUpAt: Date.now(),
+        },
         opHash,
         0,
       );
