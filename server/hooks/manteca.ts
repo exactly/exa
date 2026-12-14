@@ -1058,7 +1058,10 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
-          manteca.convertFiat(user.id).catch((error: unknown) => captureException(error, { level: "error" }));
+          redis
+            .get(`deposit:${account}`)
+            .then((pending) => manteca.convertFiat(user.id, pending))
+            .catch((error: unknown) => captureException(error, { level: "error" }));
           const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);
           segment.track({
             messageId: id,
