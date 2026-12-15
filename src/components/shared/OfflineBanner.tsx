@@ -1,9 +1,9 @@
 import React, { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessibilityInfo } from "react-native";
-import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
+import { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
-import { XStack, YStack } from "tamagui";
+import { XStack } from "tamagui";
 
 import { onlineManager, useQuery } from "@tanstack/react-query";
 
@@ -31,12 +31,17 @@ export default function OfflineBanner({ children }: { children: ReactNode }) {
     if (online) queryClient.setQueryData(["banner"], 0);
     else AccessibilityInfo.announceForAccessibility(text);
   }, [online, text]);
+  const offset = useSharedValue(0);
+  const target = online ? 0 : height;
+  useEffect(() => {
+    offset.value = withTiming(target);
+  }, [offset, target]);
+  /* istanbul ignore next */
+  const spacer = useAnimatedStyle(() => ({ height: offset.value }));
   return (
     <View flex={1}>
-      {!online && <YStack height={height} />}
-      <AnimatedView layout={LinearTransition} flex={1}>
-        {children}
-      </AnimatedView>
+      <AnimatedView style={spacer} />
+      <View flex={1}>{children}</View>
       {!online && (
         <AnimatedView
           entering={FadeIn}
