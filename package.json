@@ -56,6 +56,7 @@
     "@sentry/browser": "^10.46.0",
     "@sentry/core": "catalog:",
     "@sentry/react-native": "^8.6.0",
+    "@shopify/flash-list": "^2.3.3",
     "@simplewebauthn/browser": "^13.3.0",
     "@tamagui/animations-reanimated": "catalog:",
     "@tamagui/core": "catalog:",
