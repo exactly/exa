@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Square, XStack, YStack } from "tamagui";
 
 import TransactionDetails from "./TransactionDetails";
-import { ArrowUpFromLine } from "../../../generated/icons/ArrowUpFromLine";
+import { CircleDollarSign } from "../../../generated/icons/CircleDollarSign";
 import AssetLogo from "../../shared/AssetLogo";
 import Text from "../../shared/Text";
 
@@ -21,7 +21,7 @@ export default function RepayActivity({ item }: { item: Extract<ActivityItem, { 
       <YStack gap="s7" paddingBottom="s9">
         <XStack justifyContent="center" alignItems="center">
           <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
-            <ArrowUpFromLine size={48} color="interactiveOnBaseErrorSoft" strokeWidth={2} />
+            <CircleDollarSign size={48} color="interactiveOnBaseErrorSoft" strokeWidth={2} />
           </Square>
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
