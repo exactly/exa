@@ -2700,6 +2700,7 @@ describe("manteca hook", () => {
         userNumberId: "100114168",
         destination: payer,
         status: "EXECUTED",
+        networkId: padHex("0xee", { size: 32 }),
         updatedAt: at,
         ...data,
       },
@@ -2898,7 +2899,15 @@ describe("manteca hook", () => {
           expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay transaction not found"), {
             level: "warning",
             tags: { userOpHash: id },
-            contexts: { refund: { userOpHash: id, refund: "EXECUTED", withdraw: "withdraw", amount: "5.925629" } },
+            contexts: {
+              refund: {
+                userOpHash: id,
+                refund: "EXECUTED",
+                withdraw: "withdraw",
+                amount: "5.925629",
+                hash: padHex("0xee", { size: 32 }),
+              },
+            },
           }),
       ],
       [
@@ -4541,7 +4550,20 @@ describe("manteca hook", () => {
           ]),
         },
       });
-      expect(captureException).not.toHaveBeenCalled();
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        status === "EXECUTED"
+          ? [
+              [
+                new Error("pay refund hash missing"),
+                {
+                  level: "warning",
+                  tags: { userOpHash: id },
+                  contexts: { refund: { userOpHash: id, withdraw: "withdraw", networkId: undefined } },
+                },
+              ],
+            ]
+          : [],
+      );
       expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
         updated(id, "CANCELLED"),
         ...(status === "CANCELLED"
@@ -4557,6 +4579,86 @@ describe("manteca hook", () => {
             ]
           : []),
       ]);
+    });
+
+    it("records the transaction hash of an executed company refund", async () => {
+      const id = padHex("0xc4", { size: 32 });
+      await seed(id);
+
+      await post({
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          id: "withdraw",
+          externalId: `refund-${id}`,
+          asset: "USDC",
+          amount: "1.0",
+          status: "EXECUTED",
+          networkId: padHex("0xab", { size: 32 }),
+        },
+      });
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: appended([
+            { refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", hash: padHex("0xab", { size: 32 }) },
+          ]),
+        },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["its transaction hash", "0xc1", padHex("0xAB", { size: 32 }), { hash: padHex("0xab", { size: 32 }) }],
+      ["no transaction hash for a network id that isn't one", "0xc2", "100012359", {}],
+      ["no transaction hash without a network id", "0xc3", null, {}],
+    ] as const)("records an executed refund with %s", async (_, key, networkId, recorded) => {
+      const id = padHex(key, { size: 32 });
+      await seed(id);
+
+      await post({
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          id: "withdraw",
+          externalId: `refund-${id}`,
+          asset: "USDC",
+          amount: "1.0",
+          status: "EXECUTED",
+          userExternalId: "Exactly-argentina",
+          userNumberId: "100114168",
+          destination: account,
+          networkId,
+        },
+      });
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: appended([{ refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", ...recorded }]),
+        },
+      });
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        "hash" in recorded
+          ? []
+          : [
+              [
+                new Error("pay refund hash missing"),
+                {
+                  level: "warning",
+                  tags: { userOpHash: id },
+                  contexts: { refund: { userOpHash: id, withdraw: "withdraw", networkId } },
+                },
+              ],
+            ],
+      );
     });
 
     it.each([
@@ -4690,7 +4792,7 @@ describe("manteca hook", () => {
       vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
       vi.spyOn(database, "update").mockReturnValueOnce({
-        set: () => ({ where: () => Promise.reject(new Error("database down")) }),
+        set: () => ({ where: () => ({ returning: () => Promise.reject(new Error("database down")) }) }),
       } as never);
 
       await send(id, "CANCELLED", 500);

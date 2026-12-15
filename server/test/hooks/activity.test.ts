@@ -3,7 +3,7 @@ import sendPushNotificationMock from "../mocks/onesignal";
 import sardineCustomer from "../mocks/sardine";
 import "../mocks/sentry";
 
-import { captureException, setUser } from "@sentry/node";
+import { captureException, logger, setUser } from "@sentry/node";
 import { Queue } from "bullmq";
 import { testClient } from "hono/testing";
 import { Redis } from "ioredis";
@@ -19,6 +19,7 @@ import {
   hexToBigInt,
   hexToBytes,
   http,
+  keccak256,
   numberToHex,
   padHex,
   parseAbi,
@@ -27,6 +28,7 @@ import {
   zeroHash,
   type Address,
   type Hash,
+  type Hex,
   type PrivateKeyAccount,
   type TransactionReceipt,
 } from "viem";
@@ -55,7 +57,7 @@ import ProposalType from "@exactly/common/ProposalType";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import deploy from "@exactly/plugin/deploy.json";
 
-import database, { credentials } from "../../database";
+import database, { credentials, transactions } from "../../database";
 import activity from "../../hooks/activity";
 import t, { f } from "../../i18n";
 import createAlchemy, { activityChain, activityName, type Webhook } from "../../utils/alchemy";
@@ -1145,6 +1147,151 @@ describe("address activity", () => {
     expect(response.status).toBe(200);
   });
 
+  describe("with a pay refund", () => {
+    let hash: Hash;
+    let id: Hash;
+    const amount = Object.fromEntries(Object.entries(f(5)).map(([language, value]) => [language, `${value} USDC`]));
+
+    function record(bodies: object[], credentialId = account) {
+      return database.insert(transactions).values({ id, credentialId, hashes: [], payload: { type: "pay", bodies } });
+    }
+
+    function refunded(
+      contents = t("{{amount}} refunded from your payment to {{merchant}}", { amount, merchant: "Café Tortoni" }),
+    ) {
+      return {
+        userId: account,
+        headings: t("Refund received"),
+        contents,
+        idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
+      };
+    }
+
+    beforeEach(() => {
+      hash = keccak256(account);
+      id = keccak256(hash);
+    });
+
+    it("notifies an executed refund of the transfer with the merchant of the payment", async () => {
+      await record([
+        { paymentRecipientName: "Café Tortoni " },
+        { refund: "PENDING", withdraw: "withdraw", amount: "5" },
+        { refund: "EXECUTED", withdraw: "withdraw", amount: "5", hash },
+      ]);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(refunded());
+      expect(logger.info).toHaveBeenCalledWith("pay refund lookup", {
+        "pay.refund.lookup": "found",
+        "pay.refund.hash": hash,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies the refund again when the transfer is delivered again", async () => {
+      await record([{ paymentRecipientName: "Café Tortoni" }, { refund: "EXECUTED", amount: "5", hash }]);
+
+      await appClient.index.$post(refund(account, hash));
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 1);
+      expect(sendPushNotificationMock.mock.calls).toStrictEqual([[refunded()], [refunded()]]);
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies the refund without a merchant when the payment has none", async () => {
+      await record([{ paymentRecipientName: " " }, { refund: "EXECUTED", amount: "5", hash }]);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(
+        refunded(t("{{amount}} refunded from a payment", { amount })),
+      );
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it.each([
+      ["a refund of the same amount without its hash", () => [{ refund: "PENDING", amount: "5" }]],
+      ["a refund of another transfer", () => [{ refund: "EXECUTED", amount: "5", hash: keccak256(id) }]],
+      ["a pending refund with the hash", () => [{ refund: "PENDING", amount: "5", hash }]],
+      ["a payment without a refund", () => [{ status: "CANCELLED" }]],
+    ])("notifies funds received for %s", async (_, bodies) => {
+      await record(bodies());
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(logger.info).toHaveBeenCalledWith("pay refund lookup", {
+        "pay.refund.lookup": "not found",
+        "pay.refund.hash": hash,
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received for a refund of another credential", async () => {
+      const other = deriveAddress(exaAccountFactoryAddress, { x: padHex(account), y: zeroHash });
+      await database.insert(credentials).values({
+        id: other,
+        publicKey: new Uint8Array(hexToBytes(account)),
+        account: other,
+        factory: exaAccountFactoryAddress,
+        salt: zeroAddress,
+      });
+      await record([{ refund: "EXECUTED", amount: "5", hash }], other);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("doesn't look up transfers on another chain", async () => {
+      await record([{ refund: "EXECUTED", amount: "5", hash }]);
+      const network = activityChain("OPT_MAINNET");
+      if (!network) throw new Error("missing OPT_MAINNET");
+      mockLifiTokens({ [network.id]: [{ address: usdcAddress }] });
+      const { json } = refund(account, hash);
+
+      const response = await appClient.index.$post({
+        ...activityPayload,
+        json: { ...json, webhookId: "OPT_MAINNET", event: { ...json.event, network: "OPT_MAINNET" } },
+      });
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
+        userId: account,
+        headings: t("Funds received"),
+        contents: t("{{amount}} received", { amount }),
+        idempotencyKey: v5(`https://exact.ly/activity/${network.id}/${hash}/0x3/${account}`, v5.URL),
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
+
+    it("notifies funds received when the lookup fails", async () => {
+      const error = new Error("database down");
+      vi.spyOn(database.query.transactions, "findFirst").mockRejectedValueOnce(error);
+
+      const response = await appClient.index.$post(refund(account, hash));
+
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length > 0);
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(received(account, hash, amount));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+      expect(response.status).toBe(200);
+    });
+  });
+
   describe("lifi token filter", () => {
     const optMainnet = activityChain("OPT_MAINNET");
     if (!optMainnet) throw new Error("missing OPT_MAINNET");
@@ -1691,6 +1838,40 @@ function notification(receipt: TransactionReceipt, account: Address) {
       `https://exact.ly/activity/31337/${receipt.transactionHash}/${numberToHex(payout.logIndex)}/${account}`,
       v5.URL,
     ),
+  };
+}
+
+function refund(account: Address, hash: Hash, indexes: Hex[] = ["0x3"]) {
+  return {
+    ...activityPayload,
+    json: {
+      ...activityPayload.json,
+      event: {
+        ...activityPayload.json.event,
+        activity: indexes.map(
+          (logIndex) =>
+            ({
+              fromAddress: "0x6d37817d118f72f362cf01e64d9454bdd8e8e92f",
+              toAddress: account,
+              hash,
+              log: { logIndex },
+              value: 5,
+              asset: "USDC",
+              category: "token",
+              rawContract: { rawValue: "0x4c4b40", address: usdcAddress, decimals: 6 },
+            }) as const,
+        ),
+      },
+    },
+  };
+}
+
+function received(account: Address, hash: Hash, amount: Record<string, string> | string) {
+  return {
+    userId: account,
+    headings: t("Funds received"),
+    contents: t("{{amount}} received and instantly started earning yield", { amount }),
+    idempotencyKey: v5(`https://exact.ly/activity/31337/${hash}/0x3/${account}`, v5.URL),
   };
 }
 
