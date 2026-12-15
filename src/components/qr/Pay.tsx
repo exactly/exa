@@ -553,6 +553,12 @@ export default function Pay() {
   }
   if (lockError && !invalid && !pending) {
     const transient = !(lockError instanceof APIError) || lockError.code >= 500 || lockError.text === "missing amount";
+    const brazilian =
+      lockError instanceof APIError &&
+      lockError.text === "no document" &&
+      currency === "BRL" &&
+      !pay?.step &&
+      !checkingAvailability;
     return (
       <Status
         variant="error"
@@ -561,13 +567,15 @@ export default function Pay() {
           lockError instanceof APIError && (lockError.text === "no persona account" || lockError.text === "no document")
             ? lockError.text === "no document" && pay?.step === "cuit" && currency === "ARS" && device === "AR"
               ? t("Add your CUIT or CUIL to pay with QR")
-              : currency === "BRL" && device === "BR"
-                ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
-                : currency === "ARS" && device === "AR"
-                  ? t(
-                      "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
-                    )
-                  : t("Verify your identity to pay this QR code.")
+              : brazilian
+                ? t("Paying Pix QR codes with Brazilian documents isn’t available yet.")
+                : currency === "BRL" && device === "BR"
+                  ? t("Verify a national ID or passport not issued in Brazil to pay QR codes in Brazil.")
+                  : currency === "ARS" && device === "AR"
+                    ? t(
+                        "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
+                      )
+                    : t("Verify your identity to pay this QR code.")
             : lockError instanceof APIError && lockError.text === "payer rejected"
               ? t("The ID on your account can't pay this QR code.")
               : lockError instanceof APIError && lockError.text === "merchant blocked"
@@ -639,7 +647,7 @@ export default function Pay() {
               <ArrowRight />
             </Button.Icon>
           </Button>
-        ) : lockError instanceof APIError && lockError.text === "no document" ? (
+        ) : lockError instanceof APIError && lockError.text === "no document" && !brazilian ? (
           checkingAvailability && !pay?.step ? (
             <Button primary width="100%" disabled loading>
               <Button.Text>{t("Please wait...")}</Button.Text>
@@ -676,7 +684,7 @@ export default function Pay() {
               </Button.Icon>
             </Button>
           )
-        ) : lockError instanceof APIError && lockError.text === "invalid order size" ? null : (
+        ) : brazilian || (lockError instanceof APIError && lockError.text === "invalid order size") ? null : (
           <Button primary width="100%" onPress={scanAgain}>
             <Button.Text>{t("Scan again")}</Button.Text>
             <Button.Icon>
