@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import parsePay from "@exactly/common/pay";
 
 describe("pay", () => {
-  it("parses the currency, merchant and amount of an emv qr", () => {
+  it("parses the currency, merchant, country and amount of an emv qr", () => {
     expect(parsePay("000201530303254071500.505802AR5912Ricardo Fort6304F1C9")).toStrictEqual({
       currency: "ARS",
       currencyCode: "032",
       merchant: "Ricardo Fort",
+      country: "AR",
       amount: "1500.50",
       open: false,
     });
@@ -23,19 +24,21 @@ describe("pay", () => {
       currency: "BRL",
       currencyCode: "986",
       merchant: undefined,
+      country: "BR",
       amount: undefined,
       open: false,
     });
   });
 
   it.each([
-    ["an unknown currency", "00020153039995802XX6304B8E9", "999"],
-    ["no currency", "0002015802AR63041F34", undefined],
-  ])("parses a qr with %s without currency", (_, code, currencyCode) => {
+    ["an unknown currency", "00020153039995802XX6304B8E9", "999", "XX"],
+    ["no currency", "0002015802AR63041F34", undefined, "AR"],
+  ])("parses a qr with %s without currency", (_, code, currencyCode, country) => {
     expect(parsePay(code)).toStrictEqual({
       currency: undefined,
       currencyCode,
       merchant: undefined,
+      country,
       amount: undefined,
       open: true,
     });

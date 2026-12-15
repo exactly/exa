@@ -59,7 +59,7 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
             <RateRow
               key={currency}
               currency={currency}
-              name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
+              name={country(currency, language) ?? currency}
               rate={quotes?.rates[currency]}
               loading={isPending}
               separated={index > 0}
@@ -134,6 +134,14 @@ function RateRow({
       </XStack>
     </YStack>
   );
+}
+
+export function country(currency: string, language: string) {
+  return region(currency.slice(0, 2), language);
+}
+
+export function region(code: string, language: string) {
+  return getName(code, language.split("-")[0] ?? "en");
 }
 
 export function flag(currency: string) {
