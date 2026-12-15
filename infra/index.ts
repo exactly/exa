@@ -259,7 +259,11 @@ if (targets.api) {
             }).id,
           },
         ],
-        cdnPolicy: { cacheMode: "USE_ORIGIN_HEADERS", negativeCaching: false },
+        cdnPolicy: {
+          cacheKeyPolicy: { includeHost: true, includeProtocol: true, includeQueryString: true },
+          cacheMode: "USE_ORIGIN_HEADERS",
+          negativeCaching: false,
+        },
         compressionMode: "AUTOMATIC",
         enableCdn: true,
         loadBalancingScheme: "EXTERNAL_MANAGED",
