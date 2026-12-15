@@ -133,6 +133,7 @@ export default function CashOutAmount() {
               opacity={0}
               fontSize={probe}
               numberOfLines={1}
+              tabular
               onLayout={({ nativeEvent }) => {
                 setDigits(nativeEvent.layout.width);
               }}

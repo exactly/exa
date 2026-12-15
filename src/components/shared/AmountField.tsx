@@ -47,6 +47,7 @@ export default function AmountField({
         fontSize={probe}
         numberOfLines={1}
         maxFontSizeMultiplier={1}
+        tabular
         onLayout={({ nativeEvent }) => {
           setDigits(nativeEvent.layout.width);
         }}
