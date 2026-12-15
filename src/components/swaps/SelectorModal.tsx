@@ -260,52 +260,54 @@ export default function TokenSelectModal({
               )}
             </XStack>
             {chips.length > 0 && (
-              <ScrollView
-                horizontal
-                flexGrow={0}
-                flexShrink={0}
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-              >
-                <XStack gap="s3" alignItems="center" paddingHorizontal="s4">
-                  {chips.map((item) =>
-                    item === "stocks" ? (
+              <View flexShrink={0}>
+                <ScrollView
+                  horizontal
+                  flexGrow={0}
+                  flexShrink={0}
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <XStack gap="s3" alignItems="center" paddingHorizontal="s4">
+                    {chips.map((item) =>
+                      item === "stocks" ? (
+                        <Chip
+                          key={item}
+                          icon={<ChartNoAxesCombined size={16} color="uiNeutralPrimary" />}
+                          label={t("Stocks")}
+                          selected={filter === "stocks"}
+                          onPress={() => {
+                            setSelection(onStocks || filter === "stocks" ? undefined : "stocks");
+                            if (!onStocks) return;
+                            setSearchQuery("");
+                            onStocks();
+                          }}
+                        />
+                      ) : (
+                        <Chip
+                          key={item.id}
+                          icon={<ChainLogo chainId={item.id} size={16} />}
+                          label={item.name}
+                          selected={filter === item.id}
+                          onPress={() => {
+                            setSelection(filter === item.id ? undefined : item.id);
+                          }}
+                        />
+                      ),
+                    )}
+                    {networks.length > 1 && (
                       <Chip
-                        key={item}
-                        icon={<ChartNoAxesCombined size={16} color="uiNeutralPrimary" />}
-                        label={t("Stocks")}
-                        selected={filter === "stocks"}
+                        icon={<Ellipsis size={16} color="uiNeutralPrimary" />}
+                        label={t("More")}
+                        selected={false}
                         onPress={() => {
-                          setSelection(onStocks || filter === "stocks" ? undefined : "stocks");
-                          if (!onStocks) return;
-                          setSearchQuery("");
-                          onStocks();
+                          setPicking(true);
                         }}
                       />
-                    ) : (
-                      <Chip
-                        key={item.id}
-                        icon={<ChainLogo chainId={item.id} size={16} />}
-                        label={item.name}
-                        selected={filter === item.id}
-                        onPress={() => {
-                          setSelection(filter === item.id ? undefined : item.id);
-                        }}
-                      />
-                    ),
-                  )}
-                  {networks.length > 1 && (
-                    <Chip
-                      icon={<Ellipsis size={16} color="uiNeutralPrimary" />}
-                      label={t("More")}
-                      selected={false}
-                      onPress={() => {
-                        setPicking(true);
-                      }}
-                    />
-                  )}
-                </XStack>
-              </ScrollView>
+                    )}
+                  </XStack>
+                </ScrollView>
+              </View>
             )}
             <View flex={1} paddingHorizontal="s3">
               {isLoading ? (
