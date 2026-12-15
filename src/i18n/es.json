@@ -767,6 +767,8 @@
   "Try scanning it again. If the problem persists, contact support.": "Intenta escanearlo de nuevo. Si el problema persiste, contacta a soporte.",
   "Update price": "Actualizar precio",
   "We couldn't process this QR code": "No pudimos procesar este código QR",
+  "Paying QR codes isn't available where you are yet.": "Todavía no se pueden pagar códigos QR donde estás.",
+  "Paying QR codes from {{country}} isn't available yet.": "Todavía no se pueden pagar códigos QR de {{country}}.",
   "Paying QR codes from this country isn't available yet.": "Todavía no se pueden pagar códigos QR de este país.",
   "You don't have enough USDC for this payment.": "No tienes suficientes USDC para este pago.",
   "Payment details": "Detalles del pago",
