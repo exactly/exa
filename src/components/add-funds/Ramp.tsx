@@ -26,8 +26,9 @@ import { QrCode } from "../../generated/icons/QrCode";
 import { Repeat } from "../../generated/icons/Repeat";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { isValidCurrency, fees as rampFees } from "../../utils/currencies";
+import { newMessage } from "../../utils/intercom";
 import openShare from "../../utils/openShare";
-import queryClient from "../../utils/queryClient";
+import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -67,7 +68,12 @@ export default function Ramp() {
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
 
-  const { data, isPending, isError } = useQuery({
+  const {
+    data,
+    isPending,
+    isError,
+    error: quoteError,
+  } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
     queryFn: () =>
       getRampQuote(
@@ -78,8 +84,9 @@ export default function Ramp() {
             >[0]),
       ),
     enabled: !!typedCurrency && !!typedProvider,
-    refetchInterval: 30_000,
+    refetchInterval: (query) => (blocked(query.state.error) ? false : 30_000),
     staleTime: 10_000,
+    meta: { dropError: blocked },
   });
 
   const redirectURL = `${origin}/add-funds`;
@@ -93,13 +100,14 @@ export default function Ramp() {
     staleTime: 60_000,
   });
   const bridge = providers?.bridge;
+  const unavailable = typedProvider === "bridge" && (blocked(quoteError) || bridge?.status === "CONTACT_SUPPORT");
   const requirement = bridge && "futureRequirement" in bridge ? bridge.futureRequirement : undefined;
   const date = useMemo(
     () => requirement && parseISO(requirement.date).toLocaleDateString(language, { day: "numeric", month: "long" }),
     [requirement, language],
   );
 
-  const deposits = data?.depositInfo ?? [];
+  const deposits = unavailable ? [] : (data?.depositInfo ?? []);
   const quote = data?.quote;
   const deposit = deposits.at(0);
   const bridgeFees =
@@ -288,13 +296,23 @@ export default function Ramp() {
                     </Text>
                   </XStack>
                 )}
-                {isPending && !deposit && (
+                {isPending && !deposit && !unavailable && (
                   <YStack gap="s4" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
                     <Skeleton width="100%" height={40} />
                     <Skeleton width="100%" height={40} />
                   </YStack>
                 )}
-                {isError && !data && (
+                {unavailable && (
+                  <InfoAlert
+                    exiting={null}
+                    title={t("Bank deposits aren’t available for your account.")}
+                    actionText={t("Contact support")}
+                    onPress={() => {
+                      newMessage(t("Bank deposits aren’t available for my account.")).catch(reportError);
+                    }}
+                  />
+                )}
+                {!unavailable && isError && !data && (
                   <InfoAlert exiting={null} title={t("Error loading account details. Please try again later.")} />
                 )}
                 {qrCode && (
@@ -593,4 +611,8 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
     default:
       return [];
   }
+}
+
+function blocked(error: unknown) {
+  return error instanceof APIError && error.text === "not available";
 }

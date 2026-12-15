@@ -21,7 +21,7 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { Wallet } from "../../generated/icons/Wallet";
 import fundingExit from "../../utils/fundingExit";
-import { presentArticle } from "../../utils/intercom";
+import { newMessage, presentArticle } from "../../utils/intercom";
 import queryClient, { type AuthMethod } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getKYCStatus, getRampProviders, origin } from "../../utils/server";
@@ -32,6 +32,7 @@ import ownerConfig from "../../utils/wagmi/owner";
 import Transfers from "../business/Transfers";
 import RampButton from "../ramp/RampButton";
 import IconButton from "../shared/IconButton";
+import InfoAlert from "../shared/InfoAlert";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
 import Text from "../shared/Text";
@@ -99,12 +100,13 @@ export default function AddFunds() {
 
   const hasFiat =
     providers &&
-    Object.values(providers).some(
-      (p) =>
-        p.onramp.currencies.some((item) => typeof item === "string") ||
-        ("kycCurrencies" in p && !!p.kycCurrencies?.onramp.length) ||
-        ("reviewCurrencies" in p && !!p.reviewCurrencies?.onramp.length),
-    );
+    (providers.bridge.status === "CONTACT_SUPPORT" ||
+      Object.values(providers).some(
+        (p) =>
+          p.onramp.currencies.some((item) => typeof item === "string") ||
+          ("kycCurrencies" in p && !!p.kycCurrencies?.onramp.length) ||
+          ("reviewCurrencies" in p && !!p.reviewCurrencies?.onramp.length),
+      ));
   if (type === "crypto") return <Redirect href="/add-funds/assets" />;
   return (
     <SafeView fullScreen backgroundColor="backgroundMild">
@@ -197,6 +199,22 @@ export default function AddFunds() {
                 {(["manteca", "bridge"] as const).map((key) => {
                   const provider = providers[key];
                   if (provider.status === "NOT_AVAILABLE") return null;
+                  if (key === "bridge" && provider.status === "CONTACT_SUPPORT") {
+                    return (
+                      <YStack key={key} gap="s3_5">
+                        <Text footnote color="uiNeutralSecondary">
+                          {t("From any account")}
+                        </Text>
+                        <InfoAlert
+                          title={t("Bank deposits aren’t available for your account.")}
+                          actionText={t("Contact support")}
+                          onPress={() => {
+                            newMessage(t("Bank deposits aren’t available for my account.")).catch(reportError);
+                          }}
+                        />
+                      </YStack>
+                    );
+                  }
                   const fiatCurrencies = provider.onramp.currencies.filter((item) => typeof item === "string");
                   const kycCurrencies = "kycCurrencies" in provider ? (provider.kycCurrencies?.onramp ?? []) : [];
                   const reviewCurrencies =
