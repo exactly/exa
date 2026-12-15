@@ -5,6 +5,9 @@ import { styled, Text as TamaguiText } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
+export const tabular: FontVariant[] =
+  Platform.OS === "web" ? ["tabular-nums"] : ["stylistic-one", "stylistic-two", "stylistic-three", "tabular-nums"];
+
 const StyledText = styled(TamaguiText, {
   fontFamily: "body",
   fontVariant: ["stylistic-one", "stylistic-two", "stylistic-three"],
@@ -30,6 +33,7 @@ const StyledText = styled(TamaguiText, {
     pill: { true: { fontWeight: "bold", paddingHorizontal: "s2", paddingVertical: "s1", borderRadius: "r2" } },
     strikeThrough: { true: { textDecorationLine: "line-through" } },
     mono: { true: { fontFamily: "mono", fontVariant: [] as FontVariant[] } },
+    tabular: { true: { fontVariant: tabular } },
   } as const,
 });
 
