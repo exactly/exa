@@ -79,7 +79,7 @@ export default function ActivityDetails() {
       <Back />
       {item.type === "card" && <CardActivity item={item} />}
       {item.type === "pay" && <PayActivity item={item} />}
-      {item.type === "received" && <ReceivedActivity item={item} />}
+      {item.type === "received" && <ReceivedActivity item={item} activity={activity} />}
       {item.type === "repay" && <RepayActivity item={item} />}
       {item.type === "sent" && <SentActivity item={item} />}
       {item.type === "panda" &&

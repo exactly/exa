@@ -31,7 +31,7 @@ export function ensName(input: string) {
 }
 
 const alchemyURL = alchemyChains.get(mainnet.id)?.rpcUrls.alchemy.http[0];
-const client = createPublicClient({
+export const client = createPublicClient({
   chain: mainnet,
   transport: alchemyURL && alchemyAPIKey ? fallback([http(`${alchemyURL}/${alchemyAPIKey}`), http()]) : http(),
 });
