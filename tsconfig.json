@@ -16,6 +16,7 @@
     "noUncheckedIndexedAccess": true,
     "paths": {
       "expo-font/plugin/build/withFonts": ["./node_modules/expo-font/plugin/build/withFonts.d.ts"],
+      "number-flow-react-native": ["./node_modules/number-flow-react-native/lib/typescript/index.d.ts"],
       "@intercom/intercom-react-native/lib/typescript/module/expo-plugins/@types": [
         "./node_modules/@intercom/intercom-react-native/lib/typescript/module/expo-plugins/@types.d.ts"
       ]
