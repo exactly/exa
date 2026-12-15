@@ -25,9 +25,9 @@ import {
 } from "viem";
 import { useSendCalls } from "wagmi";
 
-import chain, { marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketAbi, marketUSDCAddress, previewerAbi, previewerAddress } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
-import { WAD, withdrawLimit } from "@exactly/lib";
+import { borrowLimit, WAD, withdrawLimit } from "@exactly/lib";
 
 import RateSheet, { availabilityOptions, flag, format, quotesOptions } from "./RateSheet";
 import Status from "./Status";
@@ -72,8 +72,9 @@ export default function Pay() {
   } = useTranslation();
   const router = useRouter();
   const accessoryId = useId();
-  const { qr } = useLocalSearchParams();
+  const { qr, mode } = useLocalSearchParams();
   const code = typeof qr === "string" ? qr : "";
+  const credit = mode === "credit";
   const scanned = useMemo(() => parsePay(code), [code]);
   const [amount, setAmount] = useState("");
   const [submitted, setSubmitted] = useState<string>();
@@ -83,8 +84,12 @@ export default function Pay() {
   const [sending, setSending] = useState(false);
 
   const { address: account } = useAccount({ config: exa });
-  const { markets, queryKey: marketsQueryKey } = useMarkets();
-  const available = markets ? withdrawLimit(markets, marketUSDCAddress) : 0n;
+  const { markets, firstMaturity, queryKey: marketsQueryKey } = useMarkets();
+  const available = markets
+    ? credit
+      ? borrowLimit(markets, marketUSDCAddress)
+      : withdrawLimit(markets, marketUSDCAddress)
+    : 0n;
   const timeZone = useTimeZone();
   const { data: pay } = useQuery(availabilityOptions(timeZone));
   const { data: quotes } = useQuery(quotesOptions(pay?.currencies));
@@ -156,6 +161,11 @@ export default function Pay() {
           }))
       )
         throw new UnconfirmedError("payment already sent");
+      const call =
+        prepared?.call ??
+        (await payCall(owed(target), receiver, sender).catch((error: unknown) => {
+          throw new UnsentError("payment quote failed", { cause: error });
+        }));
       const deadline = Date.parse(target.expireAt) - 30_000;
       const signs: [number, number][] = [];
       const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
@@ -163,7 +173,7 @@ export default function Pay() {
         try {
           return await mutateSendCalls({
             chainId: chain.id,
-            calls: [withdraw(owed(target), receiver, sender)],
+            calls: [call],
             capabilities: {
               nonceKey,
               deadline,
@@ -329,7 +339,7 @@ export default function Pay() {
   }
 
   function prepareKeyOf(target?: Extract<Lock, { code: string }>) {
-    return ["ramp", "pay", "prepare", account, target?.code, target?.amount, target?.expireAt] as const;
+    return ["ramp", "pay", "prepare", account, credit, target?.code, target?.amount, target?.expireAt] as const;
   }
   async function prepare(): Promise<Prepared> {
     if (!valid || !assets || !account) throw new Error("payment not ready");
@@ -339,13 +349,20 @@ export default function Pay() {
       isUsable(previous.operation, await queryClient.fetchQuery(baseFeeOptions).catch(() => null), Date.now() + 30_000)
     )
       return previous;
-    const [paid, operation] = await traced("prepare", { nonce: locked.nonceKey }, () =>
+    const [paid, [call, operation]] = await traced("prepare", { nonce: locked.nonceKey }, () =>
       Promise.all([
         sent(account, locked.nonceKey).catch(() => undefined),
-        prepareCalls(exa, chain.id, [withdraw(assets, locked.receiver, account)], locked.nonceKey),
+        payCall(assets, locked.receiver, account).then(
+          async (built) => [built, await prepareCalls(exa, chain.id, [built], locked.nonceKey)] as const,
+        ),
       ]),
     );
-    return { paid, operation };
+    return { paid, operation, call };
+  }
+  function payCall(total: bigint, receiver: Address, owner: Address) {
+    return credit
+      ? borrow(total, BigInt(firstMaturity), receiver, owner)
+      : Promise.resolve(withdraw(total, receiver, owner));
   }
   useQuery({
     queryKey: prepareKeyOf(locked),
@@ -1127,7 +1144,11 @@ class UnconfirmedError extends Error {}
 class ExpiredError extends Error {}
 class UnsentError extends Error {}
 
-type Prepared = { operation: Awaited<ReturnType<typeof prepareCalls>>; paid: boolean | undefined };
+type Prepared = {
+  call: { data: Hex; to: Address };
+  operation: Awaited<ReturnType<typeof prepareCalls>>;
+  paid: boolean | undefined;
+};
 
 async function sent(sender: Address, nonceKey: Hex) {
   const { address, abi } = getEntryPoint(chain);
@@ -1197,3 +1218,20 @@ function withdraw(assets: bigint, receiver: Address, owner: Address) {
 }
 
 const probe = 12;
+
+async function borrow(assets: bigint, maturity: bigint, receiver: Address, borrower: Address) {
+  const { assets: repay } = await publicClient.readContract({
+    address: previewerAddress,
+    abi: previewerAbi,
+    functionName: "previewBorrowAtMaturity",
+    args: [marketUSDCAddress, maturity, assets],
+  });
+  return {
+    to: marketUSDCAddress,
+    data: encodeFunctionData({
+      abi: marketAbi,
+      functionName: "borrowAtMaturity",
+      args: [maturity, assets, repay + (repay - assets + 1n) / 2n, receiver, borrower],
+    }),
+  };
+}
