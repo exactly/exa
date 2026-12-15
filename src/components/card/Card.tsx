@@ -347,15 +347,8 @@ export default function Card() {
   } = useMutation({
     mutationKey: ["card", "create"],
     retry: (failureCount, error) => {
-      if (
-        !(error instanceof APIError) ||
-        error.code === 409 ||
-        error.code === 504 ||
-        error.text === "already created" ||
-        isUnavailable(error)
-      ) {
+      if (!(error instanceof APIError) || error.code === 409 || error.code === 504 || isUnavailable(error))
         return false;
-      }
       if (error.text !== "kyc not approved" && error.text !== "no panda") return true;
       const state = queryClient.getQueryState<KYCStatus>(["kyc", "panda"]);
       const issuer = state?.status === "success" ? state.data : undefined;
@@ -396,13 +389,6 @@ export default function Card() {
         return;
       }
       traceRef.current?.setAttribute("card.reason", error.text);
-      if (error.text === "already created") {
-        traceRef.current?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
-        queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
-        await queryClient.refetchQueries({ queryKey: ["card", "details"] });
-        await queryClient.setQueryData(["card-details-open"], true);
-        return;
-      }
       if (isUnavailable(error) || error.text === "no panda") {
         traceRef.current
           ?.setAttribute("card.exit", error.text === "no panda" ? "no panda" : "offboarded")
@@ -412,6 +398,16 @@ export default function Card() {
         return;
       }
       if (error.text === "card limit reached") {
+        const { data: card } = await startSpan(
+          { name: "card.details", op: "card.details", parentSpan: traceRef.current },
+          () => refetchCard(),
+        );
+        if (card) {
+          traceRef.current?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
+          queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
+          queryClient.setQueryData(["card-details-open"], true);
+          return;
+        }
         traceRef.current
           ?.setAttribute("card.exit", "card limit")
           .setStatus({ code: 2, message: "resource_exhausted" })
