@@ -279,6 +279,7 @@ export default function manteca(key: string, url: string) {
     return await minimum.response.then((cached) => cached?.value);
   }
   async function getPayCountries() {
+    if (supportedChains[chain.id] !== "OPTIMISM") return [];
     if (!principals || Date.now() >= principals.expiry) {
       const entry: NonNullable<typeof principals> = {
         expiry: Date.now() + 10 * 60_000,

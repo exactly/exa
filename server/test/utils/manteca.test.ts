@@ -3766,6 +3766,14 @@ describe("manteca utils", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("returns no countries off optimism", async () => {
+      chainMock.id = base.id;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+      await expect(createManteca("manteca", "https://manteca.test").getPayCountries()).resolves.toStrictEqual([]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
     it("fetches the countries again after ten minutes", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(0);
