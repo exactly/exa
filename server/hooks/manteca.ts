@@ -147,6 +147,7 @@ const Payload = variant("event", [
       updatedAt: optional(unknown()),
       userNumberId: string(),
       destination: Address,
+      networkId: nullish(string()),
     }),
   }),
   object({
@@ -162,6 +163,7 @@ const Payload = variant("event", [
           transform(() => undefined),
         ),
       ),
+      networkId: nullish(string()),
       status: picklist(withdrawStatuses),
       updatedAt: optional(unknown()),
     }),
@@ -806,7 +808,13 @@ export default function hook({
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
         const userOpHash = payload.data.externalId.slice("refund-".length);
-        const body = { refund: payload.data.status, withdraw: payload.data.id, amount: payload.data.amount };
+        const hash = "networkId" in payload.data ? payload.data.networkId?.toLowerCase() : undefined;
+        const body = {
+          refund: payload.data.status,
+          withdraw: payload.data.id,
+          amount: payload.data.amount,
+          ...(hash && isHash(hash) && { hash }),
+        };
         const saved = await append(database, userOpHash, "refund", body);
         if (!saved && payload.data.status !== "CANCELLED" && (await paying(c))) {
           return c.json({ code: "no transaction" }, 503);
@@ -827,6 +835,19 @@ export default function hook({
           });
         }
         if (payload.data.status === "EXECUTED") {
+          if (saved === "stored" && !body.hash) {
+            captureException(new Error("pay refund hash missing"), {
+              level: "warning",
+              tags: { userOpHash },
+              contexts: {
+                refund: {
+                  userOpHash,
+                  withdraw: payload.data.id,
+                  networkId: "networkId" in payload.data ? payload.data.networkId : undefined,
+                },
+              },
+            });
+          }
           trackPayment(
             checks.get(c),
             payload.data.externalId.slice("refund-".length),
@@ -1186,10 +1207,10 @@ async function append(
   database: NodePgDatabase<typeof schema>,
   externalId: string | undefined,
   key: "refund" | "refundedAt" | "status",
-  body: { amount?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
+  body: { amount?: string; hash?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
 ) {
   const userOpHash = externalId?.toLowerCase();
-  if (!userOpHash || !isHash(userOpHash)) return true;
+  if (!userOpHash || !isHash(userOpHash)) return "kept";
   if (
     !(await database.query.transactions.findFirst({ columns: { id: true }, where: eq(transactions.id, userOpHash) }))
   ) {
@@ -1201,7 +1222,7 @@ async function append(
     return false;
   }
   const bodies = sql`jsonb_array_elements(${transactions.payload}->'bodies') WITH ORDINALITY AS entry(body, position)`; // cspell:ignore ORDINALITY
-  await database
+  const stored = await database
     .update(transactions)
     .set(extend(body))
     .where(
@@ -1211,8 +1232,9 @@ async function append(
         sql`NOT EXISTS (SELECT 1 FROM ${bodies} WHERE body->>${key}::text IN ('CANCELLED', 'COMPLETED', 'EXECUTED'))`,
         sql`${body[key]}::text IS DISTINCT FROM (SELECT body->>${key}::text FROM ${bodies} WHERE body->>${key}::text IS NOT NULL ORDER BY position DESC LIMIT 1)`,
       ),
-    );
-  return true;
+    )
+    .returning({ id: transactions.id });
+  return stored.length > 0 ? "stored" : "kept";
 }
 
 function occurred(value: unknown) {
