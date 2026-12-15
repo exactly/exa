@@ -3975,6 +3975,21 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
+        it("returns 400 before the lock for a brazilian id and a pix qr", async () => {
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+          const response = await appClient.pay.$post(
+            { json: { pay: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL", country: "AR" });
+          expect(lockPayment).not.toHaveBeenCalled();
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
         it("returns 400 for a destination in a country where pay is not live", async () => {
           vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR"]);
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
