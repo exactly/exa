@@ -218,6 +218,7 @@ function retryUnlessOffboarded(failureCount: number, error: unknown) {
 
 async function getCard(sessionid?: string) {
   await auth();
+  const credentialId = queryClient.getQueryData<Credential>(["credential"])?.credentialId;
   const response = await api.card.$get({ header: sessionid ? { sessionid } : {} });
   if (!response.ok) {
     const { code } = await response.json();
@@ -227,6 +228,9 @@ async function getCard(sessionid?: string) {
   }
   const card = await response.json();
   if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
+  if (queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
+    queryClient.setQueryData(["user", "name"], card.displayName.split(" ")[0]);
+  }
   return card;
 }
 queryClient.setQueryDefaults(["card", "details"], {

@@ -25,8 +25,6 @@ import usePendingOperations from "../../utils/usePendingOperations";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
-import type { CardDetails } from "../../utils/server";
-
 export default function ProfileHeader() {
   const { t } = useTranslation();
   const { address } = useAccount();
@@ -40,9 +38,9 @@ export default function ProfileHeader() {
     proposals: { isFetching: pendingProposalsFetching },
   } = usePendingOperations();
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
-  const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
+  const { data: name } = useQuery<null | string>({ queryKey: ["user", "name"] });
   const [hour, setHour] = useState(() => new Date().getHours());
-  const first = hidden ? undefined : card?.displayName?.split(" ")[0];
+  const first = hidden ? undefined : name;
   const greeting = first
     ? t("Hi, {{name}}", { name: first.charAt(0).toUpperCase() + first.slice(1).toLowerCase() })
     : [t("Good evening!"), t("Good morning!"), t("Good afternoon!"), t("Good evening!")][

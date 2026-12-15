@@ -374,6 +374,13 @@ queryClient.setQueryDefaults(["user", "country"], {
   gcTime: Infinity,
   queryFn: () => queryClient.getQueryData(["user", "country"]),
 });
+queryClient.setQueryDefaults(["user", "name"], {
+  initialData: null,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: () => queryClient.getQueryData(["user", "name"]),
+});
 queryClient.setQueryDefaults(["settings", "rollover-intro-shown"], {
   initialData: false,
   retry: false,
