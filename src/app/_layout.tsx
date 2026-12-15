@@ -52,6 +52,7 @@ import SplineSansRegular from "../assets/fonts/SplineSans-Regular.otf";
 import SplineSansSemiBold from "../assets/fonts/SplineSans-SemiBold.otf";
 import SplineSansMonoMedium from "../assets/fonts/SplineSansMono-Medium.otf";
 import AppIcon from "../assets/icon.png";
+import LaunchContext from "../components/context/LaunchContext";
 import ThemeProvider, { isBaseTheme } from "../components/context/ThemeProvider";
 import Error from "../components/shared/Error";
 import { handlesBack } from "../components/shared/IconButton";
@@ -508,7 +509,7 @@ function Navigator() {
       });
   }, [ready, isMiniApp]);
   return (
-    <>
+    <LaunchContext value={launched || Platform.OS === "web"}>
       <YStack flex={1} collapsable={false} opacity={launched || Platform.OS === "web" ? 1 : 0}>
         <OfflineBanner>
           <Stack screenOptions={{ headerShown: false }}>
@@ -523,7 +524,7 @@ function Navigator() {
       </YStack>
       <WalletSwitchSheet />
       {Platform.OS !== "web" && <Splash isReady={launched} />}
-    </>
+    </LaunchContext>
   );
 }
 
