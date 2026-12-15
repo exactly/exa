@@ -1,5 +1,32 @@
 # @exactly/mobile
 
+## 1.2.89
+
+### Patch Changes
+
+- [#2602](https://github.com/exactly/exa/pull/2602) [`6731377`](https://github.com/exactly/exa/commit/67313776bde3ceef4c26bac971b534aa400c4f2d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 wait for pending request on repay
+
+- [#2603](https://github.com/exactly/exa/pull/2603) [`3f692b5`](https://github.com/exactly/exa/commit/3f692b5ab8dd226741041cca9d6c700953b8cca8) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix cut swap network chips on web
+
+- [#2594](https://github.com/exactly/exa/pull/2594) [`97f9f91`](https://github.com/exactly/exa/commit/97f9f91cfc690339578965ca57ae5a2024486b95) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 explain disabled bank deposits
+
+- [#2566](https://github.com/exactly/exa/pull/2566) [`07adcfe`](https://github.com/exactly/exa/commit/07adcfe9e22a0db8599b391e3d9570b5d15b0c8c) Thanks [@franm91](https://github.com/franm91)! - 🚸 link business help articles
+
+- [#2566](https://github.com/exactly/exa/pull/2566) [`a826133`](https://github.com/exactly/exa/commit/a826133667d4671ae9541e22f312a40f1ac0f9ef) Thanks [@franm91](https://github.com/franm91)! - 🌐 open help collections in app language
+
+- [#2605](https://github.com/exactly/exa/pull/2605) [`8f82de7`](https://github.com/exactly/exa/commit/8f82de72870dcc00472d3e72362e0ef4e1859b20) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ show sender on received activity
+
+- [#2607](https://github.com/exactly/exa/pull/2607) [`bd1f36b`](https://github.com/exactly/exa/commit/bd1f36bb03781acbd1d19ecbeba9bfb5afd10a9c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 show verification dialog on android passkey data error
+
+- [#2603](https://github.com/exactly/exa/pull/2603) [`0ea1de4`](https://github.com/exactly/exa/commit/0ea1de438f34900d693e181bd921277576970b7a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ migrate long lists to flash-list
+
+- [#2597](https://github.com/exactly/exa/pull/2597) [`2877678`](https://github.com/exactly/exa/commit/2877678183e8c4df9048a6196d8ffa81eebd1342) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ♻️ centralize activity icons
+
+- [#2608](https://github.com/exactly/exa/pull/2608) [`0d7db0a`](https://github.com/exactly/exa/commit/0d7db0ae08b32d69614fd0b5c0704d074b3dd1c8) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 keep greeting name across restarts
+
+- Updated dependencies [[`ce9cce1`](https://github.com/exactly/exa/commit/ce9cce1e6a11acaf1c5e0e08bbc8a84b20f3c070), [`d2d7378`](https://github.com/exactly/exa/commit/d2d7378d42f382ea83f0760989f1db5faa090025), [`4fd6c6d`](https://github.com/exactly/exa/commit/4fd6c6d0c885064c12d75d060f0be69f78d8b4d7)]:
+  - @exactly/server@0.23.1
+
 ## 1.2.88
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @exactly/server
 
+## 0.23.1
+
+### Patch Changes
+
+- [#2613](https://github.com/exactly/exa/pull/2613) [`ce9cce1`](https://github.com/exactly/exa/commit/ce9cce1e6a11acaf1c5e0e08bbc8a84b20f3c070) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 👔 skip empty manteca deposit conversion
+
+- [#2612](https://github.com/exactly/exa/pull/2612) [`d2d7378`](https://github.com/exactly/exa/commit/d2d7378d42f382ea83f0760989f1db5faa090025) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🦺 reject malformed persona webhook signatures
+
+- [#2594](https://github.com/exactly/exa/pull/2594) [`4fd6c6d`](https://github.com/exactly/exa/commit/4fd6c6d0c885064c12d75d060f0be69f78d8b4d7) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 route disabled deposits to support
+
 ## 0.23.0
 
 ### Minor Changes
