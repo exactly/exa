@@ -262,6 +262,7 @@
           "generate:version"
         ],
         "outputs": [
+          "{projectRoot}/.expo/types",
           "{projectRoot}/expo-env.d.ts"
         ]
       },
