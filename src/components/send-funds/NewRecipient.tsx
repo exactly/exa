@@ -7,7 +7,7 @@ import { toast } from "@tamagui/toast";
 import { getTokens, ScrollView, XStack, YStack } from "tamagui";
 
 import { getPixKeyType, isCNPJ, isCPF, PixKeyType } from "@pix.js/qrcode";
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 
 import {
@@ -48,7 +48,7 @@ import { isPixKey, parseBRCode, pixAccount, taxDocument } from "../../utils/pix"
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, createExternalAccount, type ErrorCode } from "../../utils/server";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -68,12 +68,8 @@ export default function NewRecipient() {
   const [openSelect, setOpenSelect] = useState<string | undefined>();
   const [openInfo, setOpenInfo] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const restored = useDraft(
+  const restored = useRestore<{ amount?: string; values: Record<string, string> }>(
     `send-funds/new-recipient/${String(currency)}`,
-    (): { amount?: string; values: Record<string, string> } => ({
-      amount,
-      values: form.state.values,
-    }),
   );
   const [amount, setAmount] = useState(restored?.amount);
 
@@ -145,14 +141,20 @@ export default function NewRecipient() {
       createMutation.mutate(payload as Parameters<typeof createExternalAccount>[0]);
     },
   });
+  useDraft(`send-funds/new-recipient/${String(currency)}`, (): { amount?: string; values: Record<string, string> } => ({
+    amount,
+    values: form.state.values,
+  }));
   function clear(path: string) {
     form.resetField(path);
     form.setFieldValue(path, defaultValues[path] ?? "", { dontUpdateMeta: true, dontValidate: true }); // cspell:ignore dont
   }
 
-  const currentOwnerType = useStore(form.store, ({ values }) => values.accountOwnerType ?? "");
-  const currentVariant = useStore(form.store, ({ values }) => (variantField ? (values[variantField.path] ?? "") : ""));
-  const currentCountry = useStore(form.store, ({ values }) => values.address_country ?? "");
+  const currentOwnerType = useSelector(form.store, ({ values }) => values.accountOwnerType ?? "");
+  const currentVariant = useSelector(form.store, ({ values }) =>
+    variantField ? (values[variantField.path] ?? "") : "",
+  );
+  const currentCountry = useSelector(form.store, ({ values }) => values.address_country ?? "");
 
   const visibleFields = build ? build({ ownerType: currentOwnerType, variant: currentVariant }) : [];
   const steps = getSteps(visibleFields);
@@ -160,15 +162,14 @@ export default function NewRecipient() {
   const totalSteps = steps.length;
   const isLastStep = step === totalSteps;
 
-  const canContinue = useStore(form.store, ({ values, fieldMeta }) => {
+  const canContinue = useSelector(form.store, ({ values, fieldMeta }) => {
     if (!currentStep) return false;
     return currentStep.fields.every((field) => {
       const value = values[field.path];
       if (!field.optional && !value) return false;
       if (value && validator(field)({ value })) return false;
       const meta = fieldMeta[field.path];
-      if (meta?.errors.some((error) => !!error)) return false;
-      return true;
+      return !meta?.errors.some(Boolean);
     });
   });
 

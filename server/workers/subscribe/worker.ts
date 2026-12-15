@@ -93,10 +93,12 @@ export default function worker({
               await request(() => alchemy.addWebhookAddresses(hook.id, accounts.slice(index, index + 500)));
             total = await count(hook);
           }
-          if (!hook.is_active && total > 0) {
-            await request(() => alchemy.setWebhookActive(hook.id, true));
-            hook.is_active = true;
+          if (hook.is_active || !(total > 0)) {
+            return;
           }
+
+          await request(() => alchemy.setWebhookActive(hook.id, true));
+          hook.is_active = true;
         },
         "activity webhook reconciliation failed",
       );
@@ -106,10 +108,12 @@ export default function worker({
         await webhooks.then(({ own, peers }) => [...own, ...peers]),
         async (hook) => {
           await alchemy.addWebhookAddresses(hook.id, [job.data.account]);
-          if (!hook.is_active) {
-            await alchemy.setWebhookActive(hook.id, true);
-            hook.is_active = true;
+          if (hook.is_active) {
+            return;
           }
+
+          await alchemy.setWebhookActive(hook.id, true);
+          hook.is_active = true;
         },
         "account subscription failed",
       );

@@ -105,7 +105,10 @@ export default function BenefitSheet({ benefit, open, onClose }: BenefitSheetPro
               onPress={() => {
                 const { url, external } = benefit;
                 if (!url) return;
-                openBrowser(url.replace("{language}", language.split("-")[0] ?? "en"), { external }).catch(reportError);
+                openBrowser(
+                  url.replace("{language}", () => language.split("-", 1)[0] ?? "en"),
+                  { external },
+                ).catch(reportError);
               }}
             >
               <Button.Text emphasized subHeadline color="interactiveOnBaseBrandDefault">

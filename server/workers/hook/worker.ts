@@ -218,28 +218,29 @@ export default function worker({
               return [];
             } catch (error) {
               if (error instanceof Error) {
-                if (error.message === "WebhookFailed") {
-                  debugWebhook("%j", error.cause);
-                } else {
-                  debugWebhook("%j", { error: error.message, payload: outbound.output });
-                }
+                debugWebhook(
+                  "%j",
+                  error.message === "WebhookFailed" ? error.cause : { error: error.message, payload: outbound.output },
+                );
               }
               return [{ key, error }];
             }
           }),
       ).then((results) => results.flat());
-      if (failures.length > 0) {
-        await job.updateData({
-          ...job.data,
-          delivered: Object.keys(config.output.webhooks).filter(
-            (key) => !failures.some((failure) => failure.key === key),
-          ),
-        });
-        throw new AggregateError(
-          failures.map(({ error }) => error),
-          "webhook failed",
-        );
+      if (failures.length === 0) {
+        return;
       }
+
+      await job.updateData({
+        ...job.data,
+        delivered: Object.keys(config.output.webhooks).filter((key) =>
+          failures.every((failure) => failure.key !== key),
+        ),
+      });
+      throw new AggregateError(
+        failures.map(({ error }) => error),
+        "webhook failed",
+      );
     },
   });
 }

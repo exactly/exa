@@ -92,7 +92,7 @@ export default function AmountSelector({
           />
         </YStack>
         <XStack gap="s4" justifyContent="center" flexWrap="wrap" alignItems="center">
-          {Array.from({ length: 4 }).map((_, index) => {
+          {Array.from({ length: 4 }, (_, index) => {
             const percentage = index === 0 ? 5 : index * 25;
             const amount = (borrowAvailable * BigInt(percentage)) / 100n;
             const selected = value > 0n && value === amount;

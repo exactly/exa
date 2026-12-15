@@ -40,13 +40,13 @@ auditConfig:
     - GHSA-w5hq-g745-h8pq
 autoInstallPeers: false
 catalog:
-  "@aa-sdk/core": &aaSDK ^4.86.1
+  "@aa-sdk/core": &aaSDK ^4.88.5
   "@account-kit/infra": *aaSDK
   "@account-kit/smart-contracts": *aaSDK
-  eslint: &eslint ^9.39.4
-  "@eslint/js": *eslint
+  eslint: ^10.17.0
+  "@eslint/js": ^10.0.1
   "@hono/node-server": ^2.1.7
-  nx: &nx ^23.2.1
+  nx: &nx ^24.1.1
   "@nx/esbuild": *nx
   "@nx/eslint": *nx
   "@nx/eslint-plugin": *nx
@@ -54,7 +54,7 @@ catalog:
   "@sentry/core": &sentry ^11.25.0
   "@sentry/node": *sentry
   "@sentry/profiling-node": *sentry
-  tamagui: &tamagui ^3.2.0
+  tamagui: &tamagui ^3.3.3
   "@tamagui/animations-reanimated": *tamagui
   "@tamagui/cli": *tamagui
   "@tamagui/core": *tamagui
@@ -62,22 +62,22 @@ catalog:
   "@tamagui/native": *tamagui
   "@tamagui/toast": *tamagui
   "@tamagui/web": *tamagui
-  "@wagmi/core": ^3.6.6
+  "@wagmi/core": ^3.6.10
   comlink: ^4.4.2
-  hono: ^4.13.18
-  i18next: ^26.7.2
+  hono: ^5.0.3
+  i18next: ^27.2.13
   ioredis: ^5.11.1
-  ox: ^0.14.67
+  ox: ^1.10.4
   react: &react "19.3.0"
   react-dom: *react
   typescript: ^6.0.3
   valibot: ^1.6.0
-  viem: ^2.58.8
-  wagmi: ^3.7.8
+  viem: ^2.58.13
+  wagmi: ^3.7.12
 ignoreWorkspaceRootCheck: true
 includeWorkspaceRoot: true
 minimumReleaseAge: 1440
-minimumReleaseAgeExclude: ["@wagmi/core@3.6.6", prool@0.2.17, wagmi@3.7.8]
+minimumReleaseAgeExclude: [prool@0.2.17]
 optimisticRepeatInstall: false
 overrides:
   "@astrojs/starlight>satteri@0.10": ^0.11.7 # cspell:ignore astrojs satteri
@@ -110,6 +110,7 @@ overrides:
   d3-color@1: ^3.1.0
   esbuild@0.18.20: ^0.25.0
   esbuild@0.27.7: ^0.28.1
+  eslint-config-universe>eslint-plugin-n: ^18.6.0
   fast-uri@3.1.5: ^3.1.7
   fastify@<5.12.5: ^5.12.7
   fflate@0.8.2: ^0.8.3
@@ -126,6 +127,7 @@ overrides:
   katex@0.16.47: ^0.18.2
   lodash-es@4: ^4.18.0
   markdown-it@14: ^14.3.1
+  minimatch@11.0.8: ^11.0.13
   nanoid@3.3.11: ^3.3.12
   node-forge@1: ^1.4.4
   picomatch@4: ^4.0.4 # cspell:ignore picomatch
@@ -172,6 +174,9 @@ overrides:
   hardhat-deploy-ethers: npm:@favware/skip-dependency@1.2.2
   modular-account>modular-account-libs: "-"
   solidity-coverage: npm:@favware/skip-dependency@1.2.2
+packageExtensions:
+  eslint-plugin-security:
+    peerDependencies: { eslint: "*" }
 packages:
   - "."
   - common
@@ -181,23 +186,25 @@ packages:
   - server
   - .maestro
 patchedDependencies:
-  "@lifi/sdk": patches/@lifi__sdk.patch
   "@pimlico/alto": patches/@pimlico__alto.patch
   "@tamagui/sheet": patches/@tamagui__sheet.patch
   "@tamagui/web": patches/@tamagui__web.patch
   embedded-postgres: patches/embedded-postgres.patch
   eslint-config-universe: patches/eslint-config-universe.patch
+  eslint-plugin-react@7.37.5: patches/eslint-plugin-react@7.37.5.patch
   expo-modules-autolinking: patches/expo-modules-autolinking.patch
-  hono@4.13.18: patches/hono@4.13.18.patch
+  hono-openapi@1.6.0: patches/hono-openapi@1.6.0.patch
+  hono@5.0.3: patches/hono@5.0.3.patch
   nx: patches/nx.patch
   prool@0.2.17: patches/prool@0.2.17.patch
   react-native-wagmi-charts: patches/react-native-wagmi-charts.patch
-  viem@2.58.8: patches/viem@2.58.8.patch
+  viem@2.58.13: patches/viem@2.58.13.patch
   whatwg-fetch@3.6.20: patches/whatwg-fetch@3.6.20.patch
 peerDependencyRules:
   allowedVersions:
     "@hono/mcp>hono-rate-limiter": "0.5"
     abitype>zod: "3"
+    hono-openapi>hono: "5"
     rollup-plugin-import-trace>vite: "8" # cspell:ignore rollup
 publicHoistPattern:
   - "@babel/runtime"
@@ -212,18 +219,16 @@ publicHoistPattern:
   - zxing-wasm
 update:
   ignoreDeps:
-    - "@eslint/js"
+    - "@babel/core"
+    - "@babel/preset-env"
     - "@expo/fingerprint"
+    - "@react-native-async-storage/async-storage"
     - "@expo/metro-runtime"
     - "@hono/valibot-validator"
-    - "@lifi/sdk"
     - "@openzeppelin/contracts-v4"
     - "@openzeppelin/contracts-upgradeable-v4"
-    - "@react-native-async-storage/async-storage"
-    - "@types/react"
     - account-abstraction
     - babel-preset-expo
-    - eslint
     - expo
     - expo-application
     - expo-asset
@@ -252,7 +257,6 @@ update:
     - react-dom
     - react-native
     - react-native-gesture-handler
-    - react-native-quick-crypto
     - react-native-reanimated
     - react-native-safe-area-context
     - react-native-screens

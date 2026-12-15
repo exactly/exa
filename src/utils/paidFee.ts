@@ -16,7 +16,7 @@ export default async function paidFee(
   if (!account) return;
   const [operationTopic] = encodeEventTopics({ abi: entryPoint06Abi, eventName: "UserOperationEvent" });
   const operation = logs
-    .filter(({ topics: [topic] }) => topic === operationTopic)
+    .filter(({ topics }) => topics[0] === operationTopic)
     .map(({ data, topics }) =>
       decodeEventLog({
         abi: entryPoint06Abi,
@@ -31,7 +31,7 @@ export default async function paidFee(
   if (paymaster === zeroAddress) {
     const currency = alchemyChains.get(chainId)?.nativeCurrency;
     if (!currency) return;
-    const chains = await queryClient.ensureQueryData(lifiChainsOptions).catch(() => undefined);
+    const chains = await queryClient.query({ ...lifiChainsOptions, staleTime: "static" }).catch(() => undefined);
     const price = chains?.find(({ id }) => id === chainId)?.nativeToken.priceUSD;
     return { amount: Number(formatUnits(actualGasCost, currency.decimals)), symbol: currency.symbol, price };
   }
@@ -51,7 +51,7 @@ export default async function paidFee(
   }
   const transfer = [...charged].find(([, value]) => value > 0n);
   if (!transfer) return null;
-  const tokens = await queryClient.ensureQueryData(lifiTokensOptions).catch(() => undefined);
+  const tokens = await queryClient.query({ ...lifiTokensOptions, staleTime: "static" }).catch(() => undefined);
   const token = tokens?.find(
     ({ address, chainId: id }) => (id as number) === chainId && isAddressEqual(address as Address, transfer[0]),
   );

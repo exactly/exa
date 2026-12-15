@@ -135,8 +135,7 @@ const ButtonText = (properties: ComponentPropsWithoutRef<typeof Text>) => {
     if (secondary) return "interactiveOnBaseBrandSoft";
     if (danger) return "interactiveOnBaseErrorDefault";
     if (dangerSecondary) return "interactiveOnBaseErrorSoft";
-    if (outlined) return "interactiveBaseBrandDefault";
-    if (transparent) return "interactiveBaseBrandDefault";
+    if (outlined || transparent) return "interactiveBaseBrandDefault";
   }, [disabled, primary, secondary, danger, dangerSecondary, outlined, transparent]);
   return (
     <Text
@@ -166,11 +165,13 @@ const ButtonIcon = (properties: { children: React.ReactElement<ComponentPropsWit
     if (secondary) return "interactiveOnBaseBrandSoft";
     if (danger) return "interactiveOnBaseErrorDefault";
     if (dangerSecondary) return "interactiveOnBaseErrorSoft";
-    if (outlined) return "interactiveBaseBrandDefault";
-    if (transparent) return "interactiveBaseBrandDefault";
+    if (outlined || transparent) return "interactiveBaseBrandDefault";
   }, [primary, secondary, disabled, danger, dangerSecondary, outlined, transparent]);
-  if (loading) return <Spinner width={size} height={size} color={color} />;
-  return <IconComponent {...iconProperties} size={size} strokeWidth={strokeWidth} color={color} />;
+  return loading ? (
+    <Spinner width={size} height={size} color={color} />
+  ) : (
+    <IconComponent {...iconProperties} size={size} strokeWidth={strokeWidth} color={color} />
+  );
 };
 
 const ButtonColumnFrame = styled(YStack, {

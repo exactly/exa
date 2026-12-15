@@ -92,14 +92,12 @@ export function own<Result extends object>(
   return {
     ...result,
     close: () =>
-      (closing ??= Promise.resolve()
-        .then(() => result.close?.())
-        .finally(() =>
-          Promise.allSettled(closers.map((close) => Promise.resolve().then(close))).then((results) => {
-            const failure = results.find((outcome) => outcome.status === "rejected");
-            if (failure?.status === "rejected") throw failure.reason;
-          }),
-        )),
+      (closing ??= Promise.try(() => result.close?.()).finally(() =>
+        Promise.allSettled(closers.map((close) => Promise.try(close))).then((results) => {
+          const failure = results.find((outcome) => outcome.status === "rejected");
+          if (failure?.status === "rejected") throw failure.reason;
+        }),
+      )),
   };
 }
 

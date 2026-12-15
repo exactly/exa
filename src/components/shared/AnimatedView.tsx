@@ -1,4 +1,5 @@
-import React, { type ComponentProps, type ComponentPropsWithoutRef } from "react";
+import type React from "react";
+import type { ComponentProps, ComponentPropsWithoutRef } from "react";
 import { Platform } from "react-native";
 import Animated from "react-native-reanimated";
 

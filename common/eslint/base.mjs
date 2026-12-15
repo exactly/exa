@@ -3,7 +3,7 @@ import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
 import nx from "@nx/eslint-plugin";
 import { defineConfig, globalIgnores } from "eslint/config";
 import { flatConfigs as importPlugin } from "eslint-plugin-import";
-import jsdoc from "eslint-plugin-jsdoc";
+import { configs as jsdoc } from "eslint-plugin-jsdoc";
 import perfectionist from "eslint-plugin-perfectionist";
 import { Alphabet } from "eslint-plugin-perfectionist/alphabet";
 import prettier from "eslint-plugin-prettier/recommended";
@@ -22,9 +22,7 @@ export default defineConfig([
   importPlugin.typescript,
   unicorn.configs.recommended,
   nx.configs["flat/base"],
-  // @ts-expect-error bad config types
   nx.configs["flat/javascript"],
-  // @ts-expect-error bad config types
   nx.configs["flat/typescript"],
   regexp["flat/recommended"],
   comments.recommended,
@@ -102,11 +100,37 @@ export default defineConfig([
       "unicorn/no-null": "off", // part of multiple apis
       "unicorn/no-useless-undefined": ["error", { checkArrowFunctionBody: false }], // @typescript-eslint/no-empty-function
       "unicorn/number-literal-case": "off", // incompatible with prettier
-      "unicorn/prevent-abbreviations": [
+      "unicorn/name-replacements": [
         "error",
-        { allowList: { args: true, db: true, e2e: true, env: true, params: true, Ref: true, ref: true, utils: true } },
+        {
+          allowList: { args: true, db: true, e2e: true, env: true, params: true, Ref: true, ref: true, utils: true },
+          replacements: { application: false },
+        },
       ],
       "unicorn/switch-case-braces": ["error", "avoid"], // consistently avoid braces
+      "unicorn/consistent-boolean-name": "off",
+      "unicorn/max-nested-calls": "off",
+      "unicorn/no-asterisk-prefix-in-documentation-comments": "off", // jsdoc
+      "unicorn/no-computed-property-existence-check": "off",
+      "unicorn/no-declarations-before-early-exit": "off", // hooks run before early returns
+      "unicorn/no-magic-escape-sequences": "off",
+      "unicorn/no-non-function-verb-prefix": "off",
+      "unicorn/no-return-array-push": "off",
+      "unicorn/no-top-level-assignment-in-function": "off",
+      "unicorn/no-unnecessary-array-flat-map": "off",
+      "unicorn/no-unreadable-for-of-expression": "off",
+      "unicorn/no-unsafe-property-key": "off", // numeric record keys
+      "unicorn/prefer-await": "off",
+      "unicorn/prefer-iterator-helpers": "off", // unsupported in react-native
+      "unicorn/prefer-includes-over-repeated-comparisons": "off", // no type narrowing
+      "unicorn/prefer-iterator-to-array": "off", // unsupported in react-native
+      "unicorn/prefer-options-parameter": "off",
+      "unicorn/prefer-simple-condition-first": "off",
+      "unicorn/prefer-promise-with-resolvers": "off", // @typescript-eslint/no-invalid-void-type
+      "unicorn/prefer-then-catch": "off",
+      "unicorn/prefer-unicode-code-point-escapes": "off", // security/detect-unsafe-regex
+      "unicorn/require-array-sort-compare": "off",
+      "unicorn/single-line-block-comment-style": "off", // jsdoc
     },
     plugins: {
       perfectionist,
@@ -117,7 +141,7 @@ export default defineConfig([
             create: (context) => ({
               CallExpression(node) {
                 if (node.callee.type !== "MemberExpression" || node.callee.property.name !== "toString") return; // eslint-disable-line @typescript-eslint/no-unsafe-member-access
-                if (node.callee.optional || node.callee.computed || node.arguments.length > 0) return; // eslint-disable-line @typescript-eslint/no-unsafe-member-access
+                if (node.callee.optional || node.callee.computed || node.arguments.length > 0) return; // eslint-disable-line @typescript-eslint/no-unsafe-member-access, unicorn/prefer-combined-guards
                 context.report({
                   node,
                   message: "Use `String(value)` instead of `value.toString()`.",
@@ -140,13 +164,12 @@ export default defineConfig([
   },
   {
     files: ["**/*.js", "**/*.cjs", "**/*.mjs", "**/*.jsx"],
-    ...jsdoc.configs["flat/recommended"],
+    ...jsdoc["flat/recommended"],
     rules: {
-      ...jsdoc.configs["flat/recommended"].rules,
+      ...jsdoc["flat/recommended"].rules,
       "jsdoc/require-param-description": "off",
       "jsdoc/require-returns": "off",
     },
   },
-  // @ts-expect-error bad config types
   { files: ["**/*.ts", "**/*.cts", "**/*.mts", "**/*.tsx"], plugins: { tsdoc }, rules: { "tsdoc/syntax": "error" } },
 ]);

@@ -2,7 +2,7 @@ import { captureException, setContext, setUser, withScope } from "@sentry/node";
 import { Mutex } from "async-mutex";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { describeRoute, resolver } from "hono-openapi";
 import {
   any,
@@ -424,7 +424,8 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
                     nonce,
                   }),
                 );
-              } else if (include("webauthn")) {
+              }
+              if (include("webauthn")) {
                 return `I authorize the account ${account} to be linked with the card ending in ${lastFour} for my user (${credential.pandaId})`;
               }
             })(),
@@ -470,7 +471,8 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
             } satisfies InferOutput<typeof CardResponse>,
             200,
           );
-        } else return c.json({ code: "no card" }, 404);
+        }
+        return c.json({ code: "no card" }, 404);
       },
     )
     .get(
@@ -520,13 +522,17 @@ This endpoint only accepts Wallet Extension bearer access. It does not accept \`
           },
         },
       }),
-      createMiddleware<{
+      defineMiddleware<{
         Variables: { walletExtension: NonNullable<Awaited<ReturnType<(typeof walletExtension)["verify"]>>> };
       }>(async (c, next) => {
         const authorization = c.req.header("authorization");
-        if (!authorization) return c.json({ code: "unauthorized" }, 401);
-        if (!/^Bearer \S+$/i.test(authorization)) return c.json({ code: "unauthorized" }, 401);
-        if (c.req.header("cookie") || c.req.header("sessionid")) return c.json({ code: "unauthorized" }, 401);
+        if (
+          !authorization ||
+          !/^Bearer \S+$/i.test(authorization) ||
+          c.req.header("cookie") ||
+          c.req.header("sessionid")
+        )
+          return c.json({ code: "unauthorized" }, 401);
         const verified = await walletExtension.verify(authorization.slice("Bearer ".length));
         if (!verified) return c.json({ code: "unauthorized" }, 401);
         c.set("walletExtension", verified);
@@ -1017,8 +1023,7 @@ async function encryptPIN(pin: string) {
                 const statement = `I authorize the account ${account} to be linked with the card ending in ${card.lastFour} for my user (${credential.pandaId})`;
                 switch (patch.method) {
                   case "siwe": {
-                    const verified = await Promise.resolve()
-                      .then(() => parseSiweMessage(patch.message))
+                    const verified = await Promise.try(() => parseSiweMessage(patch.message))
                       .then((m) => {
                         if (
                           m.statement !== statement ||

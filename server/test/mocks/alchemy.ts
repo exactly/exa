@@ -55,12 +55,12 @@ vi.mock(import("../../utils/alchemy"), async (importOriginal) => {
       webhook_url: `${appOrigin}/hooks/block`,
     },
   ]);
-  createWebhook.mockImplementation(({ name, network, webhook_type, webhook_url }) =>
+  createWebhook.mockImplementation(({ name, network = chain.alchemyNetwork, webhook_type, webhook_url }) =>
     Promise.resolve({
       id: "mock-webhook-id",
       is_active: true,
       name,
-      network: network ?? chain.alchemyNetwork,
+      network,
       signing_key: "mock-signing-key",
       webhook_type,
       webhook_url,

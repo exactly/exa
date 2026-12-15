@@ -53,15 +53,18 @@ module.exports = function config() {
         }
         if (platform === "web" && [fork, router].some((root) => context.originModulePath.startsWith(root))) {
           const resolution = context.resolveRequest(
-            { ...context, originModulePath: context.originModulePath.replace(fork, router) },
+            { ...context, originModulePath: context.originModulePath.replace(fork, () => router) },
             moduleName,
             platform,
           );
           if (resolution.type !== "sourceFile" || !resolution.filePath.startsWith(router)) return resolution;
-          const filePath = resolution.filePath.replace(router, fork);
+          const filePath = resolution.filePath.replace(router, () => fork);
           return existsSync(filePath) ? { type: "sourceFile", filePath } : resolution;
         }
         if (platform !== "web" && moduleName === "node:worker_threads") return { type: "empty" };
+        if (platform !== "web" && moduleName.startsWith("node:")) {
+          return context.resolveRequest(context, moduleName.slice("node:".length), platform);
+        }
         if (platform !== "web" && /^(?:viem|ox)\//.test(moduleName)) {
           return context.resolveRequest(
             { ...context, mainFields: ["react-native", "browser", "module", "main"] },

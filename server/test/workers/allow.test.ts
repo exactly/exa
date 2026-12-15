@@ -3,7 +3,7 @@ import "../mocks/wallet";
 
 import { KeyManagementServiceClient } from "@google-cloud/kms";
 import { captureException, continueTrace, spanToTraceHeader, startSpan, withScope } from "@sentry/node";
-import { Queue, QueueEvents, type Job, type JobsOptions } from "bullmq";
+import { Job, Queue, QueueEvents, type JobsOptions } from "bullmq";
 import { eq, inArray } from "drizzle-orm";
 import { parse } from "valibot";
 import {
@@ -116,7 +116,7 @@ let worker: Awaited<ReturnType<typeof allowWorker>>;
 async function jobFinished(current: Address, options?: JobsOptions, data?: Partial<Allow>) {
   const result = finished(events, current);
   const trace = data?.sentryTrace ?? startSpan({ name: "test" }, (span) => spanToTraceHeader(span));
-  traces.add(trace.split("-")[0] ?? "");
+  traces.add(trace.split("-", 1)[0] ?? "");
   const job = await queue.add(
     "allow",
     { ...request, account: current, sentryTrace: trace, ...data },
@@ -273,7 +273,7 @@ function spyBackfill() {
   const { addBulk } = Queue.prototype; // eslint-disable-line @typescript-eslint/unbound-method
   const spy = vi.spyOn(Queue.prototype, "addBulk").mockImplementation(function (this: Queue, jobs) {
     const batches = jobs.filter(({ name }) => name === "allow");
-    for (const { data } of batches as { data: Batch }[]) traces.add(data.sentryTrace?.split("-")[0] ?? "");
+    for (const { data } of batches as { data: Batch }[]) traces.add(data.sentryTrace?.split("-", 1)[0] ?? "");
     settled.push(...batches.map(({ opts }) => finished(events, String(opts?.jobId))));
     return addBulk.call(this, jobs);
   });
@@ -447,8 +447,8 @@ describe("allow backfill", () => {
     await database
       .insert(organizations)
       .values({ id: "allow-partner", name: "partner", slug: "allow-partner", createdAt: new Date(), role: "kyc" });
-    await database.insert(credentials).values([
-      ...accounts.map((current) => ({
+    await database.insert(credentials).values(
+      accounts.map((current) => ({
         id: `allow-${current}`,
         account: current,
         factory: current === orphan ? padHex("0xfac", { size: 20 }) : factory,
@@ -456,7 +456,7 @@ describe("allow backfill", () => {
         pandaId: current === pending ? null : `panda-${current}`,
         source: current === partner ? "allow-partner" : current === sourced ? "allow-client" : null,
       })),
-    ]);
+    );
   });
 
   afterAll(async () => {
@@ -769,17 +769,13 @@ describe("allow worker", () => {
     ]);
     expect(startSpan).toHaveBeenCalledWith(
       {
-        forceTransaction: true,
         name: "firewall.allow",
         op: "exa.firewall",
         attributes: { account: current, chainId: moonbeamDev.id },
       },
       expect.any(Function),
     );
-    expect(startSpan).toHaveBeenCalledWith(
-      expect.objectContaining({ forceTransaction: true, name: "allow worker" }),
-      expect.any(Function),
-    );
+    expect(startSpan).toHaveBeenCalledWith(expect.objectContaining({ name: "allow worker" }), expect.any(Function));
     expect(startSpan).toHaveBeenCalledWith(
       expect.objectContaining({ name: "allow", op: "queue.process" }),
       expect.any(Function),
@@ -1149,13 +1145,11 @@ describe("allow worker", () => {
   it("skips intermediate failed events with default attempts", () => {
     const error = new Error("failed event error");
     const before = recorded.length;
+    const job = new Job<Allow>(worker.queue, "allow", request);
+    job.opts = {};
+    job.attemptsMade = 9;
 
-    worker.queue.emit(
-      "failed",
-      { attemptsMade: 9, data: { account }, name: "allow", opts: {} } as Job,
-      error,
-      "active",
-    );
+    worker.queue.emit("failed", job, error, "active");
 
     expect(recorded.slice(before)).toStrictEqual([]);
   });

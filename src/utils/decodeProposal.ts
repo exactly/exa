@@ -12,7 +12,8 @@ export default function decodeProposal(
   manager: Address | undefined,
 ) {
   return receipt.logs
-    .flatMap(({ address: proposalManager, data, topics: [signature, ...rest] }) => {
+    .flatMap(({ address: proposalManager, data, topics }) => {
+      const [signature, ...rest] = topics;
       if (signature !== topic || !manager || !isAddressEqual(proposalManager, manager)) return [];
       try {
         return [

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { zeroAddress } from "viem";
@@ -19,13 +19,15 @@ export default function useMarkets(
   const result = useQuery({ ...options, ...query });
   const markets = result.data?.markets;
   const supportedAssets = useMemo(() => {
-    if (!markets) return [];
     return markets
-      .filter(({ isFrozen, nonCollateral }) => !isFrozen && !nonCollateral)
-      .map(({ symbol }) => (symbol === "exaWETH" ? "ETH" : symbol.slice(3)))
-      .filter((symbol) => symbol !== "DAI");
+      ? markets
+          .filter(({ isFrozen, nonCollateral }) => !isFrozen && !nonCollateral)
+          .map(({ symbol }) => (symbol === "exaWETH" ? "ETH" : symbol.slice(3)))
+          .filter((symbol) => symbol !== "DAI")
+      : [];
   }, [markets]);
-  const timestamp = result.data?.timestamp ?? BigInt(Math.floor(Date.now() / 1000)); // eslint-disable-line @eslint-react/purity -- fallback until onchain timestamp loads
+  const [mounted] = useState(() => BigInt(Math.floor(Date.now() / 1000)));
+  const timestamp = result.data?.timestamp ?? mounted;
   const now = Number(timestamp);
   const nextMaturity = now - (now % MATURITY_INTERVAL) + MATURITY_INTERVAL;
   return {

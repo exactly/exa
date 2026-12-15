@@ -26,6 +26,7 @@ import type { ErrorCode, ExaAPI } from "../../api";
 import type { ServeStaticOptions } from "@hono/node-server/serve-static";
 import type { Context, Env, Next, Schema } from "hono";
 import type { hc, InferResponseType } from "hono/client";
+import type { HonoBase } from "hono/hono-base";
 import type { SuccessStatusCode } from "hono/utils/http-status";
 
 vi.mock("../../utils/wallet", () => ({ default: vi.fn() }));
@@ -69,7 +70,7 @@ afterEach(() => {
 
 beforeAll(() => {
   vi.resetModules();
-  for (const name of Object.keys(env)) vi.stubEnv(name, undefined); // eslint-disable-line unicorn/no-useless-undefined
+  for (const name of Object.keys(env)) vi.stubEnv(name, undefined);
 });
 
 describe("api", () => {
@@ -215,7 +216,7 @@ describe("api", () => {
           intercom: undefined as never,
           manteca: undefined as never,
           panda: undefined as never,
-          pax: undefined as never,
+          pax: undefined,
           persona: undefined as never,
           pay: undefined as never,
           redis: undefined as never,
@@ -360,7 +361,7 @@ describe("api", () => {
       intercom: undefined as never,
       manteca: undefined as never,
       panda: undefined as never,
-      pax: undefined as never,
+      pax: undefined,
       persona: undefined as never,
       pay: undefined as never,
       redis: undefined as never,
@@ -603,7 +604,7 @@ async function home(host: string) {
   return response;
 }
 
-async function site(routes = new Hono()) {
+async function site(routes: HonoBase = new Hono()) {
   const { web } = await import("../../api");
   return web(routes);
 }

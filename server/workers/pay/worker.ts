@@ -219,10 +219,7 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
         });
         return "reverted";
       }
-      if (
-        !isAddressEqual(operation.sender, account) ||
-        decodeNonceKey(BigInt(operation.nonce)) !== code // eslint-disable-line @typescript-eslint/no-unnecessary-type-conversion -- viem keeps the rpc hex
-      ) {
+      if (!isAddressEqual(operation.sender, account) || decodeNonceKey(operation.nonce) !== code) {
         captureException(new Error("pay refund operation mismatch"), {
           level: "error",
           contexts: { refund: { account, code, userOpHash } },
@@ -295,18 +292,20 @@ export default function worker({ bullmq, manteca }: { bullmq: Redis; manteca: Re
                           reported: [...(job.data.reported ?? []), "pay top up not found"],
                         });
                       }
-                      if (sent?.status === "CANCELLED") {
-                        captureEvent({
-                          message: "pay top up cancelled",
-                          level: "error",
-                          tags: { userOpHash },
-                          contexts: { refund: { account, userOpHash, withdraw: sent.id, amount: sent.amount } },
-                        });
-                        await job.updateData({
-                          ...job.data,
-                          reported: [...(job.data.reported ?? []), "pay top up cancelled"],
-                        });
+                      if (sent?.status !== "CANCELLED") {
+                        return;
                       }
+
+                      captureEvent({
+                        message: "pay top up cancelled",
+                        level: "error",
+                        tags: { userOpHash },
+                        contexts: { refund: { account, userOpHash, withdraw: sent.id, amount: sent.amount } },
+                      });
+                      await job.updateData({
+                        ...job.data,
+                        reported: [...(job.data.reported ?? []), "pay top up cancelled"],
+                      });
                     },
                     async (error_: unknown) => {
                       const report = `pay top up status unavailable: ${kind(error_)}`;

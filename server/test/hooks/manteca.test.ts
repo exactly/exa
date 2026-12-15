@@ -3613,7 +3613,7 @@ describe("manteca hook", () => {
       merchant: { name: "Ricardo Fort", country: "AR" },
       amount: 4128.09,
       currency: "ARS",
-      usdAmount: 5.925_629_8,
+      usdAmount: 5.9256298,
     });
 
     function expectTracked(event: string, path: string, expected: object) {
@@ -3698,7 +3698,7 @@ describe("manteca hook", () => {
         partial: false,
         reason,
         type: "automatic",
-        usdAmount: 5.925_629,
+        usdAmount: 5.925629,
       });
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -4191,15 +4191,15 @@ describe("manteca hook", () => {
         });
       });
 
-      it.each(cases)("rethrows a non-error rejection of the %s conversion", async (kind, payload) => {
+      it.each(cases)("fails the delivery on a non-error rejection of the %s conversion", async (kind, payload) => {
         vi.spyOn(manteca, "convertBalanceToUsdc").mockRejectedValue("manteca down");
 
-        await expect(
-          appClient.index.$post({
-            header: { "md-webhook-signature": createSignature(payload) },
-            json: payload as never,
-          }),
-        ).rejects.toBe("manteca down");
+        const response = await appClient.index.$post({
+          header: { "md-webhook-signature": createSignature(payload) },
+          json: payload as never,
+        });
+
+        expect(response.status).toBe(500);
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
         expect(captureEvent).not.toHaveBeenCalled();
         expect(vi.mocked(captureException).mock.calls).toStrictEqual(
@@ -4480,7 +4480,7 @@ describe("manteca hook", () => {
           amount: expect.closeTo(1_234_567.89), // eslint-disable-line @typescript-eslint/no-unsafe-assignment
           provider: "manteca",
           source: null,
-          usdcAmount: 1234.567_89,
+          usdcAmount: 1234.56789,
         },
       });
       expect(sardineCustomer).toHaveBeenCalledOnce();
@@ -6657,7 +6657,7 @@ describe("manteca hook", () => {
       const spans: ReturnType<typeof spanToJSON>[] = [];
       const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
       onTestFinished(() => off?.());
-      vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+      vi.mocked(getClient).mockReturnValueOnce(undefined);
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
         data: { ...fiatWithdraw, externalId: "offramp-123", status: "EXECUTED", userExternalId },
@@ -6974,12 +6974,13 @@ function refundPayment(paymentExternalId: string, refundedAt: string, code?: num
 
 async function seed(id: Hex) {
   const { request } = publicClient;
-  vi.spyOn(publicClient, "request").mockImplementation(((query: { method: string; params?: unknown }, options) =>
+  vi.spyOn(publicClient, "request").mockImplementation((query: { method: string; params?: unknown }, options) =>
     query.method === "eth_getUserOperationReceipt" &&
     Array.isArray(query.params) &&
     String(query.params[0]).toLowerCase() === id
       ? Promise.resolve(null)
-      : request(query as never, options)) as typeof request);
+      : request(query as never, options),
+  );
   await database
     .insert(transactions)
     .values({ id, credentialId: "manteca-test", hashes: [id], payload: { type: "pay", bodies: [] } });

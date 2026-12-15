@@ -26,8 +26,8 @@ export default function queue(bullmq: Redis) {
         if (await job.isDelayed()) throw error;
       });
     },
-    promote: ({ account, assets, chainId }: Pick<Job, "account" | "assets" | "chainId">) =>
-      instance.promote([chainId, account, ...(assets ?? [])].join("-")),
+    promote: ({ account, assets = [], chainId }: Pick<Job, "account" | "assets" | "chainId">) =>
+      instance.promote([chainId, account, ...assets].join("-")),
     async backfill(jobs: Omit<Job, "sentryBaggage" | "sentryTrace">[]) {
       await instance.bulk(
         jobs.map(({ account, assets, chainId, factory, origin, publicKey, salt, source }) => ({

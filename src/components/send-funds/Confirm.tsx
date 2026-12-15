@@ -1,4 +1,5 @@
-import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { AccessibilityInfo, Alert, Platform, StyleSheet } from "react-native";
 import {
@@ -63,6 +64,7 @@ import {
   balancesOptions,
   classify,
   getRouteFrom,
+  isChainType,
   lifiChainsOptions,
   lifiTokensOptions,
   quoteValidity,
@@ -155,10 +157,16 @@ export default function Confirm() {
   const payNetworkOptions = networkOptions(address, payChain);
   const { data: payMarkets } = useQuery({ ...payNetworkOptions, select: ({ markets }) => markets });
   const { data: manager } = useQuery({ ...payNetworkOptions, select: ({ proposalManager }) => proposalManager });
-  const market = payMarkets?.find((candidate) => candidate.market === pay);
+  const { data: market } = useQuery({
+    ...payNetworkOptions,
+    select: ({ markets }) => markets?.find((candidate) => candidate.market === pay),
+  });
   const [paid, setPaid] = useState<NonNullable<typeof balances>[number][number]>();
-  const external =
-    paid ?? balances?.[payChain]?.find((token) => token.address.toLowerCase() === pay?.toLowerCase()) ?? null;
+  const { data: held } = useQuery({
+    ...balancesOptions(address),
+    select: (data) => data[payChain]?.find((token) => token.address.toLowerCase() === pay?.toLowerCase()),
+  });
+  const external = paid ?? held ?? null;
   const paySymbol = market ? (market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3)) : external?.symbol;
   const payDecimals = market?.decimals ?? external?.decimals ?? 18;
   const payUnderlying = market?.asset ?? external?.address;
@@ -207,9 +215,7 @@ export default function Confirm() {
       };
     }
     const token = tokens?.find(
-      (item) =>
-        item.chainId === (destinationChain as typeof item.chainId) &&
-        item.address.toLowerCase() === toToken.toLowerCase(),
+      (item) => (item.chainId as number) === destinationChain && item.address.toLowerCase() === toToken.toLowerCase(),
     );
     if (token) {
       return {
@@ -391,7 +397,7 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
+      const networks = await queryClient.query({ ...lifiChainsOptions, staleTime: "static" });
       const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
       if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
       const diamond = getAddress(diamondAddress);
@@ -630,7 +636,7 @@ export default function Confirm() {
       if (!resume) {
         sentRef.current = {
           amount: destinationAmount,
-          at: Date.now(),
+          at: Date.now(), // eslint-disable-line react-hooks/purity -- runs on mutate, not on render
           paid: external ?? undefined,
           route: routed ? route : undefined,
         };
@@ -707,7 +713,7 @@ export default function Confirm() {
   const [hint, setHint] = useState<string>();
 
   function retry() {
-    hold.value = 0;
+    hold.set(0);
     if (submitted) {
       send(true);
       return;
@@ -729,16 +735,20 @@ export default function Confirm() {
   function cancel(message?: string) {
     setArmed(false);
     setHolding(false);
-    if (!pressRef.current.phase) return;
+    if (abort(message) && message) setHint(message);
+  }
+
+  function abort(message?: string) {
+    if (!pressRef.current.phase) return false;
     pressRef.current.phase = undefined;
     cancelAnimation(hold);
-    hold.value = withTiming(0, { duration: 200 });
-    if (!message) return;
-    setHint(message);
+    hold.set(withTiming(0, { duration: 200 }));
+    if (!message) return true;
     AccessibilityInfo.announceForAccessibility(message);
     notificationAsync(NotificationFeedbackType.Error).catch(reportError);
     /* istanbul ignore next */
-    shake.value = withSequence(...[8, -8, 6, -6, 0].map((x) => withTiming(x, { duration: 50 })));
+    shake.set(withSequence(...[8, -8, 6, -6, 0].map((x) => withTiming(x, { duration: 50 }))));
+    return true;
   }
 
   /* istanbul ignore next */
@@ -748,48 +758,22 @@ export default function Confirm() {
   /* istanbul ignore next */
   const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.value }] }));
 
-  const sendReady = useMemo(() => {
-    if (
-      fromAmount <= 0n ||
-      !destination ||
-      insufficientGas ||
-      quoteExpired ||
-      isGateLoading ||
-      isResolving ||
-      blocked ||
-      unverified
-    ) {
-      return false;
-    }
-    const estimated = !!transferEstimate && !isTransferEstimateStale && networkCost !== undefined;
-    const gasReady = sponsored || estimated;
-    if (routed) return !!route && (market ? !!bridgePropose && gasReady : !!payUnderlying && estimated);
-    return market
-      ? !!proposeSimulation && gasReady
-      : !!external && estimated && (isNativeTransfer || !!erc20TransferSimulation);
-  }, [
-    blocked,
-    bridgePropose,
-    destination,
-    external,
-    fromAmount,
-    insufficientGas,
-    isGateLoading,
-    isNativeTransfer,
-    isResolving,
-    isTransferEstimateStale,
-    market,
-    networkCost,
-    payUnderlying,
-    proposeSimulation,
-    quoteExpired,
-    route,
-    routed,
-    sponsored,
-    erc20TransferSimulation,
-    transferEstimate,
-    unverified,
-  ]);
+  const estimated = !!transferEstimate && !isTransferEstimateStale && networkCost !== undefined;
+  const gasReady = sponsored || estimated;
+  const sendReady =
+    fromAmount > 0n &&
+    !!destination &&
+    !insufficientGas &&
+    !quoteExpired &&
+    !isGateLoading &&
+    !isResolving &&
+    !blocked &&
+    !unverified &&
+    (routed
+      ? !!route && (market ? !!bridgePropose && gasReady : !!payUnderlying && estimated)
+      : market
+        ? !!proposeSimulation && gasReady
+        : !!external && estimated && (isNativeTransfer || !!erc20TransferSimulation));
 
   const hash = receipt?.transactionHash;
   const proposal = useMemo(
@@ -900,7 +884,7 @@ export default function Confirm() {
         [
           {
             address: receiver,
-            chainType: typeof chainType === "string" ? (chainType as ChainType) : ChainType.EVM,
+            chainType: typeof chainType === "string" && isChainType(chainType) ? chainType : ChainType.EVM,
             ens,
             date: Date.now(),
           },
@@ -1010,12 +994,23 @@ export default function Confirm() {
         ? "balance"
         : undefined;
   useEffect(() => {
-    if (!prepareError) return;
-    if (expired()) return;
+    if (!prepareError || expired()) return;
     reportError(prepareError, { level: "warning" });
-    if (!routed || !tool || stalled || outage || estimateFailed) return;
-    setDenied((current) => (current.includes(tool) ? current : [...current, tool].slice(0, 3))); // eslint-disable-line @eslint-react/set-state-in-effect
-  }, [outage, prepareError, routed, stalled, tool, estimateFailed]);
+  }, [prepareError]);
+  const [deniedError, setDeniedError] = useState<Error>();
+  if (
+    prepareError &&
+    prepareError !== deniedError &&
+    !quoteExpired &&
+    routed &&
+    tool &&
+    !stalled &&
+    !outage &&
+    !estimateFailed
+  ) {
+    setDeniedError(prepareError);
+    setDenied((current) => (current.includes(tool) ? current : [...current, tool].slice(0, 3)));
+  }
   const failure =
     blocked && !isGateLoading
       ? "route"
@@ -1053,28 +1048,27 @@ export default function Confirm() {
   const sendable = sendReady && !failure && !shortfall;
   const sendableRef = useRef(sendable);
   const changed = t("Details changed. Review and hold again.");
-  const interrupt = useEffectEvent(() => cancel(changed));
+  const interrupted = !sendable && !submitted && !pending;
+  if (interrupted && (armed || holding) && hint !== changed) setHint(changed);
+  if (interrupted && armed) setArmed(false);
+  if (interrupted && holding) setHolding(false);
+  const interrupt = useEffectEvent(() => abort(changed));
   function confirm() {
     if (!sendable) return;
-    Alert.alert(
-      t("Send {{symbol}}?", { symbol: destination?.symbol ?? "" }),
-      t("This transaction can't be reversed."),
-      [
-        { text: t("Cancel"), style: "cancel" },
-        {
-          text: t("Send"),
-          onPress: () => {
-            if (sendableRef.current) send(false);
-          },
+    Alert.alert(t("Send {{symbol}}?", { symbol: destination.symbol }), t("This transaction can't be reversed."), [
+      { text: t("Cancel"), style: "cancel" },
+      {
+        text: t("Send"),
+        onPress: () => {
+          if (sendableRef.current) send(false);
         },
-      ],
-    );
+      },
+    ]);
   }
   useEffect(() => {
     sendableRef.current = sendable;
-    if (sendable || submitted || pending) return;
-    interrupt();
-  }, [pending, sendable, submitted]);
+    if (interrupted) interrupt();
+  }, [interrupted, sendable]);
 
   const focused = useIsFocused();
   useCover(focused && (pending || success || sendError));
@@ -1464,7 +1458,7 @@ export default function Confirm() {
                   }
                   overflow="hidden"
                   onLayout={({ nativeEvent }) => {
-                    size.value = nativeEvent.layout.width;
+                    size.set(nativeEvent.layout.width);
                   }}
                   {...(web
                     ? {
@@ -1488,12 +1482,14 @@ export default function Confirm() {
                           setHint(undefined);
                           impactAsync(ImpactFeedbackStyle.Light).catch(reportError);
                           /* istanbul ignore next */
-                          hold.value = withTiming(
-                            1,
-                            { duration: 1200, easing: Easing.linear, reduceMotion: ReduceMotion.Never },
-                            (finished) => {
-                              if (finished) scheduleOnRN(arm, id);
-                            },
+                          hold.set(
+                            withTiming(
+                              1,
+                              { duration: 1200, easing: Easing.linear, reduceMotion: ReduceMotion.Never },
+                              (finished) => {
+                                if (finished) scheduleOnRN(arm, id);
+                              },
+                            ),
                           );
                         },
                         onResponderRelease: () => {
@@ -1842,8 +1838,9 @@ const probe = 12;
 const wrapAbi = parseAbi(["event Deposit(address indexed dst, uint256 wad)"]);
 
 function emitted(logs: readonly { address: Hex; data: Hex; topics: readonly Hex[] }[], emitter: string | undefined) {
-  return logs.flatMap(({ address, data, topics: [signature, ...rest] }): Log[] =>
-    signature && address.toLowerCase() === emitter?.toLowerCase()
+  return logs.flatMap(({ address, data, topics }): Log[] => {
+    const [signature, ...rest] = topics;
+    return signature && address.toLowerCase() === emitter?.toLowerCase()
       ? [
           {
             address,
@@ -1857,7 +1854,7 @@ function emitted(logs: readonly { address: Hex; data: Hex; topics: readonly Hex[
             transactionIndex: null,
           },
         ]
-      : [],
-  );
+      : [];
+  });
 }
 const slop = 24;

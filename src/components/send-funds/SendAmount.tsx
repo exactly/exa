@@ -1,11 +1,12 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
 import { nonEmpty, pipe, string } from "valibot";
 import { formatUnits } from "viem";
@@ -29,7 +30,7 @@ import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote } from "../../utils/server";
 import useAsset from "../../utils/useAsset";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AmountInput from "../shared/AmountInput";
 import AssetLogo from "../shared/AssetLogo";
@@ -85,7 +86,7 @@ export default function SendAmount() {
   const availableInTargetCurrency = rate ? (available * rate) / WAD : 0n;
   const symbol = getSymbol(currencyString);
 
-  const restored = useDraft(`send-funds/send-amount/${contactString}`, (): string => amountValue);
+  const restored = useRestore<string>(`send-funds/send-amount/${contactString}`);
   const form = useForm({
     defaultValues: { amount: restored ?? (typeof scannedAmount === "string" ? scannedAmount : "") },
     onSubmit: ({ value }) => {
@@ -97,7 +98,8 @@ export default function SendAmount() {
   });
 
   const [focused, setFocused] = useState(false);
-  const amountValue = useStore(form.store, ({ values }) => values.amount);
+  const amountValue = useSelector(form.store, ({ values }) => values.amount);
+  useDraft(`send-funds/send-amount/${contactString}`, (): string => amountValue);
   const amountInTargetCurrency = parseAmount(amountValue);
   const usdcRequired = rate ? (amountInTargetCurrency * WAD + rate - 1n) / rate : 0n;
   const insufficient = usdcRequired > available;

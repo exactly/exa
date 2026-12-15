@@ -9,7 +9,7 @@ import type { ViewProperties } from "./View";
 export default function SafeView({ children, paddingTop, paddingBottom, ...rest }: ViewProperties) {
   const insets = useInsets();
   const pad = (inset: number, value: ViewProperties["paddingTop"]) =>
-    typeof value === "string" && value.split(" ")[0]?.includes(":") ? `${inset}px ${value}` : (value ?? inset);
+    typeof value === "string" && value.split(" ", 1)[0]?.includes(":") ? `${inset}px ${value}` : (value ?? inset);
 
   return (
     <View

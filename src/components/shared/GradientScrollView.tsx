@@ -1,4 +1,5 @@
-import React, { useMemo } from "react";
+import type React from "react";
+import { useMemo } from "react";
 
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -23,8 +24,9 @@ export default function GradientScrollView({
     const [mainColor, secondaryColor] = config.gradientColors;
     const main = theme[mainColor as keyof typeof theme];
     const secondary = theme[secondaryColor as keyof typeof theme];
-    if (!main || !secondary) return [theme.backgroundStrong.val, theme.backgroundSoft.val];
-    return [String(main.val), String(secondary.val)];
+    return main && secondary
+      ? [String(main.val), String(secondary.val)]
+      : [theme.backgroundStrong.val, theme.backgroundSoft.val];
   }, [theme, config.gradientColors]);
   return (
     <SafeView fullScreen backgroundColor={config.backgroundColor} paddingBottom="s0">

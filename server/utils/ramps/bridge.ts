@@ -110,7 +110,7 @@ export default function bridge(key: string, url: string) {
     );
     const link = new URL(response.url);
     if (redirectUri) link.searchParams.set("redirect_uri", redirectUri);
-    return String(link);
+    return link.href;
   }
   // eslint-disable-next-line unicorn/consistent-function-scoping
   function containsRequirement(node: unknown, targets: Set<string>): boolean {
@@ -119,8 +119,7 @@ export default function bridge(key: string, url: string) {
     const allOf = safeParse(object({ all_of: array(unknown()) }), node);
     if (allOf.success) return allOf.output.all_of.some((child) => containsRequirement(child, targets));
     const anyOf = safeParse(object({ any_of: array(unknown()) }), node);
-    if (anyOf.success) return anyOf.output.any_of.some((child) => containsRequirement(child, targets));
-    return false;
+    return anyOf.success && anyOf.output.any_of.some((child) => containsRequirement(child, targets));
   }
   async function createCustomer(customer: InferInput<typeof CreateCustomer>, idempotencyKey: string) {
     return await withRetry(() => request(NewCustomer, "/customers", {}, customer, "POST", 15_000, idempotencyKey), {
@@ -490,10 +489,11 @@ export default function bridge(key: string, url: string) {
     const next = bridgeUser.endorsements
       .flatMap((endorsement) => endorsement.future_requirements ?? [])
       .flatMap((requirement) => {
-        if (requirement.pending.length > 0) return [];
-        if (!requirement.effective_date) return [];
-        if (new Date(requirement.effective_date).getTime() - Date.now() > 30 * 24 * 60 * 60 * 1000) return [];
-        return [requirement.effective_date];
+        return requirement.pending.length > 0 ||
+          !requirement.effective_date ||
+          new Date(requirement.effective_date).getTime() - Date.now() > 30 * 24 * 60 * 60 * 1000
+          ? []
+          : [requirement.effective_date];
       })
       .toSorted((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
     if (!next) return;
@@ -1008,7 +1008,7 @@ export default function bridge(key: string, url: string) {
                 if (!params.redirectURL) return;
                 const redirect = new URL(params.redirectURL);
                 redirect.searchParams.set("provider", "bridge");
-                return String(redirect);
+                return redirect.href;
               })(),
               params.accountType,
             ),
@@ -1028,7 +1028,7 @@ export default function bridge(key: string, url: string) {
                   if (!params.redirectURL) return;
                   const redirect = new URL(params.redirectURL);
                   redirect.searchParams.set("provider", "bridge");
-                  return String(redirect);
+                  return redirect.href;
                 })(),
                 params.accountType,
               ),
@@ -1068,7 +1068,7 @@ export default function bridge(key: string, url: string) {
         if (!params.redirectURL) return;
         const redirect = new URL(params.redirectURL);
         redirect.searchParams.set("provider", "bridge");
-        return String(redirect);
+        return redirect.href;
       })();
       const onramp = [...new Set(approved.flatMap((endorsement) => fiat(endorsement, "onramp")))];
       const offramp = [...new Set(approved.flatMap((endorsement) => fiat(endorsement, "offramp")))];
@@ -1142,7 +1142,7 @@ export default function bridge(key: string, url: string) {
             if (!params.redirectURL) return;
             const redirect = new URL(params.redirectURL);
             redirect.searchParams.set("provider", "bridge");
-            return String(redirect);
+            return redirect.href;
           })(),
         ),
         onramp: {
@@ -1160,9 +1160,8 @@ export default function bridge(key: string, url: string) {
       };
     }
 
-    const {
-      data: [account],
-    } = await persona.getUnknownAccount(params.credentialId);
+    const { data: accounts } = await persona.getUnknownAccount(params.credentialId);
+    const [account] = accounts;
     if (!account) throw new Error("no persona account");
     if (account.attributes["country-code"] && denylist.has(account.attributes["country-code"])) {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
@@ -1179,7 +1178,7 @@ export default function bridge(key: string, url: string) {
     }
 
     const result = safeParse(BridgeAccount, account);
-    if (!result.success && !result.issues.every((issue) => isMissingOrNull(issue))) {
+    if (!result.success && result.issues.some((issue) => !isMissingOrNull(issue))) {
       throwInvalid(result.issues);
     }
     const countryCode = account.attributes["country-code"];
@@ -1203,7 +1202,7 @@ export default function bridge(key: string, url: string) {
           if (!params.redirectURL) return;
           const redirect = new URL(params.redirectURL);
           redirect.searchParams.set("provider", "bridge");
-          return String(redirect);
+          return redirect.href;
         })(),
       ),
       onramp: {
@@ -1313,8 +1312,7 @@ export default function bridge(key: string, url: string) {
     const list = safeParse(array(unknown()), node);
     if (list.success) return list.output.some((child) => hasIssue(child));
     const fields = safeParse(record(string(), unknown()), node);
-    if (fields.success) return Object.values(fields.output).some((child) => hasIssue(child));
-    return false;
+    return fields.success && Object.values(fields.output).some((child) => hasIssue(child));
   }
   async function listExternalAccounts(customerId: string) {
     const path = `/customers/${customerId}/external_accounts` as const;
@@ -1350,15 +1348,16 @@ export default function bridge(key: string, url: string) {
     }
     return accounts.flatMap((account) => {
       const currency = fiatByBridgeCurrency[account.currency];
-      if (!currency) return [];
-      if (!account.active) return [];
       if (
-        !templates.some(
+        !currency ||
+        !account.active ||
+        templates.every(
           ({ destination, source, state }) =>
-            destination.external_account_id === account.id &&
-            source.payment_rail === supportedChains[chain.id] &&
-            source.currency === "usdc" &&
-            state !== "canceled",
+            !(
+              destination.external_account_id === account.id &&
+              source.payment_rail === supportedChains[chain.id] &&
+              source.currency === "usdc"
+            ) || state === "canceled",
         )
       ) {
         return [];
@@ -1501,9 +1500,8 @@ export default function bridge(key: string, url: string) {
       case "consumer": {
         const personaAccount = await persona.getAccount(params.credentialId, "bridge").catch(async (error: unknown) => {
           if (error instanceof ValiError && error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) {
-            const {
-              data: [account],
-            } = await persona.getUnknownAccount(params.credentialId);
+            const { data: accounts } = await persona.getUnknownAccount(params.credentialId);
+            const [account] = accounts;
             const countryCode = account?.attributes["country-code"];
             if (countryCode && denylist.has(countryCode)) throw new Error("denylisted country");
             if (account?.attributes.fields?.bridge_enable?.value !== true) {
@@ -1537,9 +1535,17 @@ export default function bridge(key: string, url: string) {
         await screen();
 
         const endorsements: (typeof endorsementTypes)[number][] = ["base", "sepa"];
-        if (countryCode === "MX") endorsements.push("spei");
-        if (countryCode === "BR") endorsements.push("pix_offramp", "pix_onramp");
-        if (countryCode === "GB") endorsements.push("faster_payments");
+        switch (countryCode) {
+          case "MX":
+            endorsements.push("spei");
+            break;
+          case "BR":
+            endorsements.push("pix_offramp", "pix_onramp");
+            break;
+          case "GB":
+            endorsements.push("faster_payments");
+            break;
+        }
 
         const identityDocument = await persona.getDocument(validDocument.id_document_id.value);
         const frontDocumentURL = identityDocument.attributes["front-photo"]?.url;
@@ -2159,7 +2165,7 @@ const NewCustomer = object({ status: picklist(customerStatuses), id: string() })
 const ListedCustomer = object({
   id: string(),
   client_reference_id: nullish(string()),
-  status: fallback(optional(string()), undefined), // eslint-disable-line unicorn/no-useless-undefined
+  status: fallback(optional(string()), undefined),
 });
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars

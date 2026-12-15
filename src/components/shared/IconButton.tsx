@@ -1,8 +1,8 @@
 import type { ComponentPropsWithoutRef, ComponentType } from "react";
-import React, { useCallback, useRef } from "react";
+import React, { useEffect, useEffectEvent } from "react";
 import { BackHandler, Platform } from "react-native";
 
-import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 
 import { styled, View } from "tamagui";
 
@@ -50,22 +50,21 @@ export function handlesBack() {
 
 function HardwareBack({ onBack, local = false }: { local?: boolean; onBack: () => void }) {
   const router = useRouter();
-  const backRef = useRef(onBack);
-  backRef.current = onBack;
-  useFocusEffect(
-    useCallback(() => {
-      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-        if (!local && router.canGoBack()) return false;
-        backRef.current();
-        return true;
-      });
-      handlers += 1;
-      return () => {
-        handlers -= 1;
-        subscription.remove();
-      };
-    }, [local, router]),
-  );
+  const focused = useIsFocused();
+  const back = useEffectEvent(onBack);
+  useEffect(() => {
+    if (!focused) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!local && router.canGoBack()) return false;
+      back();
+      return true;
+    });
+    handlers += 1;
+    return () => {
+      handlers -= 1;
+      subscription.remove();
+    };
+  }, [focused, local, router]);
   return null;
 }
 

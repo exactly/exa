@@ -26,6 +26,7 @@ export default function events({ auth, database }: { auth: Auth; database: NodeP
     auth,
     describeRoute({
       summary: "Stream account events",
+      /* eslint-disable unicorn/no-incorrect-template-string-interpolation -- openapi path template */
       description: `
 Open a server-sent event stream for the authenticated user's account.
 
@@ -43,6 +44,7 @@ An event that carries data sends JSON with the new state in \`data\` and, for an
 
 Get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event. A comment line is sent every 30 seconds to keep idle connections open. The stream ends after four to five minutes, or earlier when the session expires. Send a \`client\` id that stays the same while the app runs and differs between apps and browser tabs: a newer stream with the same \`client\` may end the earlier one. Reconnect with backoff when the stream ends.
       `,
+      /* eslint-enable unicorn/no-incorrect-template-string-interpolation */
       tags: ["Events"],
       security: [{ credentialAuth: [] }],
       responses: {

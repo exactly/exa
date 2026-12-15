@@ -27,22 +27,24 @@ class LruMap<value = unknown> extends Map<string, value> {
   }
 }
 
-export function createNonceManager({ source }: CreateNonceManagerParameters): NonceManager & {
+type Manager = NonceManager & {
   hardReset: (parameters: { address: Address; chainId: number }) => void;
   info: (parameters: { address: Address; chainId: number }) => { delta: number | undefined; nonce: number | undefined };
-} {
+};
+
+export function createNonceManager({ source }: CreateNonceManagerParameters): Manager {
   const deltaMap = new Map<string, number>();
   const nonceMap = new LruMap<number>(8192);
   const promiseMap = new Map<string, Promise<number>>();
 
-  return {
+  const manager: Manager = {
     async consume({ address, chainId, client }) {
       return startSpan({ name: "consume nonce", op: "nonce.consume" }, async (span) => {
         const key = getKey({ address, chainId });
         span.setAttribute("exa.key", key);
-        const promise = this.get({ address, chainId, client });
+        const promise = manager.get({ address, chainId, client });
 
-        this.increment({ address, chainId });
+        manager.increment({ address, chainId });
         const nonce = await promise;
 
         await source.set({ address, chainId }, nonce);
@@ -82,7 +84,7 @@ export function createNonceManager({ source }: CreateNonceManagerParameters): No
               span.setAttribute("exa.nonce", nonce);
               return nonce;
             } finally {
-              this.reset({ address, chainId });
+              manager.reset({ address, chainId });
             }
           })();
           promiseMap.set(key, promise);
@@ -119,6 +121,7 @@ export function createNonceManager({ source }: CreateNonceManagerParameters): No
       return { delta: deltaMap.get(key), nonce: nonceMap.get(key) };
     },
   };
+  return manager;
 }
 
 export default createNonceManager({

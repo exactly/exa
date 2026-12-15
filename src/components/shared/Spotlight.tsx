@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, Platform, Pressable, StatusBar, StyleSheet, useWindowDimensions } from "react-native";
 import SVG, { Defs, Mask, Rect } from "react-native-svg";

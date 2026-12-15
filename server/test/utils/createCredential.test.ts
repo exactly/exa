@@ -44,7 +44,7 @@ describe("createCredential", () => {
 
     await vi.waitFor(() => expect(enqueue).toHaveBeenCalledOnce());
     expect(await Promise.race([response, Promise.resolve(pending)])).toBe(pending);
-    deferred.resolve(undefined); // eslint-disable-line unicorn/no-useless-undefined -- actually required
+    deferred.resolve(undefined);
 
     const result = await response;
     expect(result.status).toBe(200);

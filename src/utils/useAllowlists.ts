@@ -50,7 +50,7 @@ export default function useAllowlists() {
 
 export const chains = Object.keys(allowlists)
   .map(Number)
-  .filter((id) => Number.isInteger(id) && (id === chain.id || alchemyChains.get(id)?.smartAccount));
+  .filter((id) => Number.isSafeInteger(id) && (id === chain.id || alchemyChains.get(id)?.smartAccount));
 
 const snapshot = Object.entries(allowlists).map(
   ([id, targets]) => [Number(id), targets && new Set(targets.map((target) => target.toLowerCase()))] as const,

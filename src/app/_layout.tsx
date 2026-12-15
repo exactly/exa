@@ -1,7 +1,7 @@
 import "../utils/onesignal";
 import "../utils/subdivisions";
 
-import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useRef, useState } from "react";
+import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useEffectEvent, useRef, useState } from "react";
 import { initReactI18next } from "react-i18next";
 import { AppState, BackHandler, Image, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -78,7 +78,7 @@ configI18n(initReactI18next)
   .init({
     load: "currentOnly",
     fallbackLng: (code) => {
-      const [language, region] = code.split("-");
+      const [language, region] = code.split("-", 2);
       if (language === "es" && region && ["AR", "CR", "GT", "HN", "NI", "PY", "SV", "UY"].includes(region))
         return ["es-AR", "es", "en"];
       if (language === "es") return ["es", "en"];
@@ -88,7 +88,7 @@ configI18n(initReactI18next)
     keySeparator: false,
     nsSeparator: false,
     interpolation: { escapeValue: false },
-    react: { transDefaultProps: { tOptions: { interpolation: { escapeValue: true } }, shouldUnescape: true } },
+    react: { transDefaultProps: { tOptions: { interpolation: { escapeValue: true } } } },
     saveMissing: __DEV__ || e2e,
     missingKeyHandler: (languages, namespace, key) => {
       if (languages[0] !== "en") console.error("missing translation", languages.join(","), key); // eslint-disable-line no-console -- keys are the english copy
@@ -143,7 +143,7 @@ init({
   dsn:
     process.env.EXPO_PUBLIC_SENTRY_DSN ??
     (local
-      ? `http://spotlight@${Constants.expoConfig?.hostUri?.split(":")[0] ?? "localhost"}:8969/0`
+      ? `http://spotlight@${Constants.expoConfig?.hostUri?.split(":", 1)[0] ?? "localhost"}:8969/0`
       : "https://ac8875331e4cecd67dd0a7519a36dfeb@o1351734.ingest.us.sentry.io/4506186349674496"),
   environment: e2e
     ? "e2e"
@@ -172,10 +172,12 @@ init({
       preprocessEvent: (event) => {
         for (const { stacktrace } of event.exception?.values ?? []) {
           for (const frame of stacktrace?.frames ?? []) {
-            if (frame.filename?.endsWith("InternalBytecode.js")) {
-              frame.filename = "[native code]";
-              frame.in_app = false;
+            if (!frame.filename?.endsWith("InternalBytecode.js")) {
+              continue;
             }
+
+            frame.filename = "[native code]";
+            frame.in_app = false;
           }
         }
       },
@@ -206,14 +208,16 @@ init({
           }
         });
         client.on("beforeSendEvent", (event, { originalException } = {}) => {
-          if (
+          if (!(
             originalException instanceof globalThis.Error &&
             extensionErrors.has(originalException) &&
             event.exception?.values?.some(({ mechanism }) => mechanism?.handled === false)
-          ) {
-            event.level = "info";
-            event.tags = { ...event.tags, source: "extension" };
+          )) {
+            return;
           }
+
+          event.level = "info";
+          event.tags = { ...event.tags, source: "extension" };
         });
       },
     },
@@ -245,13 +249,12 @@ init({
       const exception = event.exception?.values?.[0];
       if (exception) exception.type = reason ?? "unknown";
     }
-    if (androidPasskey && Platform.OS === "android") {
-      return getEnrolledLevelAsync().then(
-        (lock) => ({ ...event, tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) } }),
-        () => event,
-      );
-    }
-    return event;
+    return androidPasskey && Platform.OS === "android"
+      ? getEnrolledLevelAsync().then(
+          (lock) => ({ ...event, tags: { ...event.tags, "passkey.lock": SecurityLevel[lock] ?? String(lock) } }),
+          () => event,
+        )
+      : event;
   },
   spotlight: (__DEV__ || e2e) && (!local || !!process.env.EXPO_PUBLIC_SENTRY_DSN),
 });
@@ -385,8 +388,8 @@ function Navigator() {
     if (!authenticated) {
       if (authenticatedRef.current) queryClient.removeQueries({ predicate: unused });
       authenticatedRef.current = false;
-      if (!signedRef.current && href.split(/[/#]/)[1])
-        queryClient.setQueryData<string>(["deeplink"], (previous) => previous ?? href);
+      if (!signedRef.current && href.split(/[/#]/, 2)[1])
+        queryClient.setQueryData<string>(["deeplink"], (previous = href) => previous);
       return;
     }
     const path = queryClient.getQueryData<string>(["deeplink"]);
@@ -420,12 +423,11 @@ function Navigator() {
     if (route && route !== href) router.replace(route as Href);
   }, [href, router]);
   const segments = useSegments();
-  const segmentsRef = useRef(segments);
-  segmentsRef.current = segments;
+  const currentSegments = useEffectEvent(() => segments);
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      const [group, child] = segmentsRef.current;
+      const [group, child] = currentSegments();
       if (handlesBack() || router.canGoBack() || group !== "(main)" || child === "(home)") return false;
       router.dismissTo("/(main)/(home)");
       return true;
@@ -450,7 +452,7 @@ function Navigator() {
                 getAddress: () => getConnection(exaConfig).address,
                 hasCard: () =>
                   queryClient
-                    .fetchQuery({ queryKey: ["card", "details"], staleTime: 3000, retry: false })
+                    .query({ queryKey: ["card", "details"], staleTime: 3000, retry: false })
                     .then((card) => !!card)
                     .catch((error: unknown) => (isOffboarded(error) ? false : undefined)),
               }),

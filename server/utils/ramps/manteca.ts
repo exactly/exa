@@ -73,8 +73,7 @@ export const reclaim = "reclaim-" as const;
 
 export default function manteca(key: string, url: string) {
   let company:
-    | undefined
-    | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof BankingResponse> }> };
+    undefined | { expiry: number; response: Promise<{ at: number; value: InferOutput<typeof BankingResponse> }> };
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   let principals: undefined | { expiry: number; response: Promise<string[]> };
   let live: undefined | { at: number; value: string[] };
@@ -357,14 +356,11 @@ export default function manteca(key: string, url: string) {
       "GET",
       10_000,
     ).catch((error: unknown) => {
-      if (
-        error instanceof ServiceError &&
+      return error instanceof ServiceError &&
         typeof error.cause === "string" &&
         error.cause.includes("WITHDRAW_DESTINATION")
-      ) {
-        return null;
-      }
-      return shapeless(error);
+        ? null
+        : shapeless(error);
     });
   }
   async function getLimits(userNumberId: string) {
@@ -479,22 +475,20 @@ export default function manteca(key: string, url: string) {
       return {
         onramp: {
           currencies: currenciesByExchange[exchange],
-          ...(exchangeLimits
-            ? {
-                limits: {
-                  monthly: {
-                    available: exchangeLimits.availableMonthlyLimit,
-                    limit: exchangeLimits.monthlyLimit,
-                    symbol: exchangeLimits.asset,
-                  },
-                  yearly: {
-                    available: exchangeLimits.availableYearlyLimit,
-                    limit: exchangeLimits.yearlyLimit,
-                    symbol: exchangeLimits.asset,
-                  },
-                },
-              }
-            : {}),
+          ...(exchangeLimits && {
+            limits: {
+              monthly: {
+                available: exchangeLimits.availableMonthlyLimit,
+                limit: exchangeLimits.monthlyLimit,
+                symbol: exchangeLimits.asset,
+              },
+              yearly: {
+                available: exchangeLimits.availableYearlyLimit,
+                limit: exchangeLimits.yearlyLimit,
+                symbol: exchangeLimits.asset,
+              },
+            },
+          }),
         },
         offramp: sellable,
         status: "ACTIVE" as const,
@@ -558,7 +552,7 @@ export default function manteca(key: string, url: string) {
       return { onramp: { currencies }, offramp: sellable, status: "NOT_STARTED" as const };
     }
     if (
-      !tasks.some((task) => task.status === "IN_PROGRESS") &&
+      tasks.every((task) => task.status !== "IN_PROGRESS") &&
       tasks.some((task) => task.required && task.status === "PENDING")
     ) {
       captureException(new Error("manteca onboarding stuck"), {
@@ -572,10 +566,9 @@ export default function manteca(key: string, url: string) {
   async function getOfframp(externalId: string) {
     return await request(OfframpSynthetic, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
       (error: unknown) => {
-        if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")) {
-          return null;
-        }
-        return shapeless(error);
+        return error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("SYNTHETIC_NF")
+          ? null
+          : shapeless(error);
       },
     );
   }
@@ -649,7 +642,8 @@ export default function manteca(key: string, url: string) {
     return await entry.response;
   }
   async function getSettlement(currency: string) {
-    const { [entityOf(currency)]: settlements } = await getSettlements();
+    const all = await getSettlements();
+    const settlements = all[entityOf(currency)];
     if (!settlements) throw new Error("missing settlement");
     return settlements[0];
   }
@@ -922,7 +916,7 @@ export default function manteca(key: string, url: string) {
     const network = supportedChains[chain.id];
     if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
-    const { [network]: lock } = await request(
+    const locks = await request(
       WithdrawLocks,
       "/crypto/v2/withdraw-locks",
       {},
@@ -930,6 +924,7 @@ export default function manteca(key: string, url: string) {
       "POST",
       10_000,
     );
+    const lock = locks[network];
     if (!lock) throw new Error("missing withdraw lock");
     const withdraw = await withdrawOrder({
       externalId: `refund-${userOpHash}`,
@@ -958,17 +953,17 @@ export default function manteca(key: string, url: string) {
       });
     }
     await balances(user)
-      .then(({ balances: { [entity]: { USDC: balance = "0" } = {} } }) => {
+      .then(({ balances: reserves }) => {
+        const balance = reserves[entity]?.USDC ?? "0";
         const value = parseUnits(balance, 6);
-        if (value < 500_000_000n) {
-          const level = value < 250_000_000n ? "error" : "warning";
-          captureException(new Error("pay reserve low"), {
-            level,
-            fingerprint: ["pay-reserve-low", entity, user, level],
-            tags: { entity, principal: user },
-            contexts: { reserve: { balance, userOpHash, withdraw: withdraw.id } },
-          });
-        }
+        if (value >= 500_000_000n) return;
+        const level = value < 250_000_000n ? "error" : "warning";
+        captureException(new Error("pay reserve low"), {
+          level,
+          fingerprint: ["pay-reserve-low", entity, user, level],
+          tags: { entity, principal: user },
+          contexts: { reserve: { balance, userOpHash, withdraw: withdraw.id } },
+        });
       })
       .catch((error: unknown) => {
         captureException(error, { level: "error", contexts: { refund: { userOpHash, withdraw: withdraw.id } } });
@@ -1523,7 +1518,7 @@ export function offrampOrder(synthetic: InferOutput<typeof OfframpSynthetic>) {
     order.asset !== "USDC" ||
     !is(Offramp.entries.against, order.against) ||
     !order.assetAmount ||
-    order.assetAmount.split(".")[1]?.slice(6).replaceAll("0", "")
+    order.assetAmount.split(".", 2)[1]?.slice(6).replaceAll("0", "")
   ) {
     return;
   }
@@ -1698,8 +1693,9 @@ export async function withLicenses(
   documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
   ...groups: (readonly string[])[]
 ) {
-  if (!licenseWins(documents, ...groups)) return documents;
-  return [...documents, ...(await licenseDocuments(persona, documents))];
+  return licenseWins(documents, ...groups)
+    ? [...documents, ...(await licenseDocuments(persona, documents))]
+    : documents;
 }
 
 export function licenseWins(
@@ -2079,6 +2075,7 @@ export async function pay(
   const personaAccount = account?.value;
   const { sender: payer } = lock;
   const documents = payerDocuments(personaAccount);
+  // eslint-disable-next-line unicorn/no-unnecessary-parameters -- keeps the narrowed sender
   const paidBy = (lockSender: NonNullable<typeof payer>, list: typeof documents) =>
     list.some(
       ({ value }) =>
@@ -2105,7 +2102,7 @@ export async function pay(
     }
     return { code: "invalid payment", cause: "payer" };
   }
-  const { [entityOf(lock.paymentAsset)]: receivers } = settlements;
+  const receivers = settlements[entityOf(lock.paymentAsset)];
   if (!receivers) throw new Error("not supported currency");
   const assets = withdraws
     .filter(({ args }) => receivers.some((receiver) => isAddressEqual(args.receiver, receiver)))
@@ -2196,7 +2193,7 @@ export function classify<const T extends string, const F extends string>(
 }
 
 export function encodeNonceKey(code: string) {
-  return concat([nonceKeyPrefix, `0x${parse(pipe(string(), uuid()), code).split("-").join("")}`]);
+  return concat([nonceKeyPrefix, `0x${parse(pipe(string(), uuid()), code).replaceAll("-", "")}`]);
 }
 
 export function decodeNonceKey(nonce: bigint) {

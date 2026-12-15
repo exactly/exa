@@ -51,8 +51,7 @@ export default function auth(database: NodePgDatabase<typeof schema>, secret: st
           if (chainId !== chain.id) return false;
           const parsedAddress = safeParse(Address, address);
           const parsedSignature = safeParse(Hex, signature);
-          if (!parsedAddress.success || !parsedSignature.success) return false;
-          if (!cacao) return false;
+          if (!parsedAddress.success || !parsedSignature.success || !cacao) return false;
           const siweMessage = parseSiweMessage(message);
           if (
             siweMessage.nonce !== cacao.p.nonce ||

@@ -8,7 +8,7 @@ import { toast } from "@tamagui/toast";
 import { AnimatePresence, getTokens, ScrollView, Spinner, XStack, YStack, type TamaguiElement } from "tamagui";
 
 import { ChainType } from "@lifi/sdk";
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 
@@ -34,7 +34,7 @@ import ensOptions, { ensName } from "../../utils/ensOptions";
 import { chainTypeOf, lifiChainsOptions, receiverSchema } from "../../utils/lifi";
 import queryClient, { migrateContacts } from "../../utils/queryClient";
 import useAccount from "../../utils/useAccount";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import Blocky from "../shared/Blocky";
 import ChainLogo from "../shared/ChainLogo";
@@ -47,6 +47,7 @@ import TextInput from "../shared/TextInput";
 import View from "../shared/View";
 
 export default function ReceiverSelection() {
+  type Contact = { address: string; chainType?: ChainType; date?: number; ens: string };
   const router = useRouter();
   const insets = useInsets();
   const {
@@ -66,9 +67,8 @@ export default function ReceiverSelection() {
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved", account] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent", account] });
   const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();
-  const scannedRef = useRef(
-    useDraft("send-funds/receiver/scan", (): undefined | { network: string; receiver: string } => scannedRef.current),
-  );
+  const scannedRef = useRef(useRestore<{ network: string; receiver: string }>("send-funds/receiver/scan"));
+  useDraft("send-funds/receiver/scan", () => scannedRef.current);
   const selectionRef = useRef(0);
 
   function setAdvanced(enabled: boolean) {
@@ -76,7 +76,7 @@ export default function ReceiverSelection() {
     toast.success(enabled ? t("Advanced mode enabled") : t("Advanced mode disabled"));
   }
 
-  const restored = useDraft("send-funds/receiver", (): string => value);
+  const restored = useRestore<string>("send-funds/receiver");
   const form = useForm({ defaultValues: { receiver: restored ?? "" } });
   useEffect(() => {
     if (typeof receiver !== "string") return;
@@ -85,7 +85,8 @@ export default function ReceiverSelection() {
     scannedRef.current = typeof network === "string" ? { network, receiver } : undefined;
     router.setParams({ receiver: undefined, network: undefined });
   }, [form, network, receiver, router]);
-  const value = useStore(form.store, ({ values }) => values.receiver);
+  const value = useSelector(form.store, ({ values }) => values.receiver);
+  useDraft("send-funds/receiver", (): string => value);
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), 300);
@@ -395,7 +396,7 @@ export default function ReceiverSelection() {
                                 if (contact.ens) {
                                   const current = ++selectionRef.current;
                                   queryClient
-                                    .fetchQuery(ensOptions(contact.ens, chain.id))
+                                    .query(ensOptions(contact.ens, chain.id))
                                     .then((address) => {
                                       if (current === selectionRef.current)
                                         submit(address ?? contact.address, type, contact.ens);
@@ -547,5 +548,3 @@ export default function ReceiverSelection() {
     </SafeView>
   );
 }
-
-type Contact = { address: string; chainType?: ChainType; date?: number; ens: string };

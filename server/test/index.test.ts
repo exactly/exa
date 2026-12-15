@@ -8,6 +8,7 @@ import appOrigin, { origins, related } from "../utils/appOrigin";
 import type * as Api from "../api";
 import type * as Supervise from "../supervise";
 import type * as Events from "../utils/events";
+import type { HonoBase } from "hono/hono-base";
 
 const hooks = {
   activity: vi.fn<() => Hook>(),
@@ -40,10 +41,9 @@ beforeEach(() => {
     .mockReturnValue({ app: new Hono().get("/", (c) => c.json({ api: true })), ready: Promise.resolve() });
   mocks.supervise.mockReset();
   for (const [name, create] of Object.entries(hooks)) {
-    create.mockReset().mockReturnValue({
-      app: new Hono().post("/", (c) => c.json({ hook: name })),
-      ready: Promise.resolve(),
-    });
+    const app = new Hono();
+    app.post("/", (c) => c.json({ hook: name }));
+    create.mockReset().mockReturnValue({ app, ready: Promise.resolve() });
     vi.doMock(`../hooks/${name}`, () => ({ default: create }));
   }
   for (const name of ["hook", "maturity", "pay"] as const) {
@@ -202,6 +202,6 @@ describe("server", () => {
   });
 });
 
-type Hook = { app: Hono; ready: Promise<unknown> };
+type Hook = { app: HonoBase; ready: Promise<unknown> };
 type Worker = { close: () => Promise<void>; ready: Promise<unknown> };
 type Handle = { app: Hono; close(): Promise<unknown>; ready: Promise<unknown[]> };

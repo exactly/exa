@@ -69,7 +69,7 @@ function processJob<T extends { sentryBaggage?: string; sentryTrace?: string }, 
   process: (span: Span) => Promise<R>,
 ) {
   function callback() {
-    return startSpan({ name: `${job.name} worker`, forceTransaction: true }, (parent) =>
+    return startSpan({ name: `${job.name} worker` }, (parent) =>
       startSpan(
         {
           name,
@@ -138,7 +138,7 @@ function createWorker() {
                 .findMany({ columns: { account: true }, orderBy: credentials.account })
                 .then((rows) => rows.map(({ account }) => parse(Address, account)));
               const chunks = await scanChunks(maturity, check.window, Math.ceil(registered.length / chunkSize) + 1);
-              const planned = new Set(chunks.flatMap((chunk) => chunk ?? []));
+              const planned = new Set(chunks.flatMap((chunk = []) => chunk));
               const next = chunks.findLastIndex(Boolean) + 1;
               const accounts = registered.filter((account) => !planned.has(account));
               const jobs = Array.from({ length: Math.ceil(accounts.length / chunkSize) }, (_, index) => ({
@@ -311,15 +311,17 @@ function createNotificationWorker() {
                   ),
                 );
                 for (const [index, result] of results.entries()) {
-                  if (result.status === "rejected") {
-                    const account = batch[index];
-                    if (!account) continue;
-                    failedAccounts.push(account);
-                    captureException(result.reason, {
-                      level: "error",
-                      extra: { account, kind: "notification", maturity: reminder.maturity, window: reminder.window },
-                    });
+                  if (result.status !== "rejected") {
+                    continue;
                   }
+
+                  const account = batch[index];
+                  if (!account) continue;
+                  failedAccounts.push(account);
+                  captureException(result.reason, {
+                    level: "error",
+                    extra: { account, kind: "notification", maturity: reminder.maturity, window: reminder.window },
+                  });
                 }
               }
               if (failedAccounts.length > 0) {

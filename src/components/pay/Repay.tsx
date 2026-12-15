@@ -37,7 +37,7 @@ import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
 import useCover from "../../utils/useCover";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useNetwork from "../../utils/useNetwork";
 import usePortfolio from "../../utils/usePortfolio";
@@ -79,16 +79,16 @@ export default function Repay() {
     return parsed.success ? { address: parsed.output, external: externalQuery === "true" } : { external: true };
   }, [assetQuery, externalQuery]);
   const selectedAsset = useMemo(() => {
-    if (manuallySelectedAsset.address) return manuallySelectedAsset;
-    if (!assets[0]) return manuallySelectedAsset;
+    if (manuallySelectedAsset.address || !assets[0]) return manuallySelectedAsset;
     const { type } = assets[0];
     return {
-      address: type === "external" ? parse(Address, assets[0].address) : parse(Address, assets[0].market),
+      address: parse(Address, type === "external" ? assets[0].address : assets[0].market),
       external: type === "external",
     };
   }, [manuallySelectedAsset, assets]);
-  const restored = useDraft(`pay/${String(maturityQuery)}`, (): bigint | undefined => selectedRepayAssets);
+  const restored = useRestore<bigint | undefined>(`pay/${String(maturityQuery)}`);
   const [selectedRepayAssets, setSelectedRepayAssets] = useState(restored);
+  useDraft(`pay/${String(maturityQuery)}`, (): bigint | undefined => selectedRepayAssets);
   const {
     markets,
     externalAsset,
@@ -431,8 +431,7 @@ export default function Repay() {
     onMutate({ amount }) {
       setEnableSimulations(false);
       setFee(undefined);
-      if (!repayMarket) return;
-      if (!amount) return;
+      if (!repayMarket || !amount) return;
       setDisplayValues({
         amount: Number(amount) / 10 ** repayMarket.decimals,
         asset: selectedAsset.address,
@@ -482,8 +481,7 @@ export default function Repay() {
     onMutate() {
       setEnableSimulations(false);
       setFee(undefined);
-      if (!externalAsset) return;
-      if (!route?.fromAmount) return;
+      if (!externalAsset || !route?.fromAmount) return;
       setDisplayValues({
         amount: Number(route.fromAmount) / 10 ** externalAsset.decimals,
         asset: selectedAsset.address,
@@ -531,11 +529,10 @@ export default function Repay() {
       !route?.tool ||
       !(simulationError instanceof ContractFunctionExecutionError) ||
       !(simulationError.cause instanceof ContractFunctionRevertedError) ||
-      simulationError.cause.data?.errorName === "MarketFrozen"
-    ) {
+      simulationError.cause.data?.errorName === "MarketFrozen" ||
+      expired()
+    )
       return;
-    }
-    if (expired()) return;
     addDeniedExchange(route.tool);
   }, [addDeniedExchange, queued, route?.tool, simulationError]);
 

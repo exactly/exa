@@ -176,7 +176,6 @@ export default function Status() {
     dataUpdatedAt: linkUpdatedAt,
     isFetching: fetchingLink,
     isStale: staleLink,
-    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
   } = useQuery({
     queryKey: ["ramp", "liveness", "manteca"],
     queryFn: async ({ signal }) => {
@@ -229,21 +228,20 @@ export default function Status() {
     );
 
   useEffect(() => {
-    if ((isOnboarding || isPending) && providerStatus === "ACTIVE" && currency) {
-      if ((offramp || (!isCrypto && typedProvider === "bridge")) && !bridgeAvailable) return;
-      const root = traceRef.current;
-      root?.setAttribute("ramp.state", "active").setStatus({ code: 1 }).end();
-      if (offramp) {
-        router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
-      } else if (isCrypto) {
-        router.replace({
-          pathname: "/add-funds/add-crypto",
-          params: { provider: typedProvider, currency, network },
-        });
-      } else {
-        if (root) queryClient.setQueryData(["ramp", "trace", typedProvider, "onramp"], root);
-        router.replace({ pathname: "/add-funds/ramp", params: { currency, provider: typedProvider } });
-      }
+    if (!(isOnboarding || isPending) || providerStatus !== "ACTIVE" || !currency) return;
+    if ((offramp || (!isCrypto && typedProvider === "bridge")) && !bridgeAvailable) return;
+    const root = traceRef.current;
+    root?.setAttribute("ramp.state", "active").setStatus({ code: 1 }).end();
+    if (offramp) {
+      router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
+    } else if (isCrypto) {
+      router.replace({
+        pathname: "/add-funds/add-crypto",
+        params: { provider: typedProvider, currency, network },
+      });
+    } else {
+      if (root) queryClient.setQueryData(["ramp", "trace", typedProvider, "onramp"], root);
+      router.replace({ pathname: "/add-funds/ramp", params: { currency, provider: typedProvider } });
     }
   }, [
     isOnboarding,

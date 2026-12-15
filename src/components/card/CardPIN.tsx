@@ -121,8 +121,7 @@ function Countdown({ pin, error, onRetry }: { error: unknown; onRetry: () => voi
     <YStack gap="s4">
       {!error && pin ? (
         <XStack flexWrap="wrap" justifyContent="center" gap="s5">
-          {Array.from({ length: pin.length }).map((_, index) => (
-            // eslint-disable-next-line @eslint-react/no-array-index-key
+          {Array.from({ length: pin.length }, (_, index) => (
             <Text fontSize={48} mono maxFontSizeMultiplier={1} key={index}>
               {displayPIN ? pin[index] : "*"}
             </Text>

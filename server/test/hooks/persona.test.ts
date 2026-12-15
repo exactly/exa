@@ -208,7 +208,7 @@ describe("with reference", () => {
               },
             },
           },
-        } as never,
+        },
       });
 
       expect(response.status).toBe(200);
@@ -1669,8 +1669,8 @@ describe("business representative", () => {
   });
 
   it.each([
-    ["name", { name: "   " }, "authUserName"],
-    ["last name", { lastName: "   " }, "authUserLastName"],
+    ["name", { name: " ".repeat(3) }, "authUserName"],
+    ["last name", { lastName: " ".repeat(3) }, "authUserLastName"],
   ])("rejects a blank authorized user %s", async (_, override, field) => {
     const response = await appClient.index.$post({
       header: { "persona-signature": "t=1,v1=sha256" },
@@ -2199,9 +2199,9 @@ function representativePayload({
                 authUserEmail: { type: "string", value: email },
                 authUserLastName: { type: "string", value: lastName },
                 authUserName: { type: "string", value: name },
-                ...(weeklyCardLimit === undefined
-                  ? {}
-                  : { weeklyCardLimit: { type: "number", value: weeklyCardLimit } }),
+                ...(weeklyCardLimit !== undefined && {
+                  weeklyCardLimit: { type: "number", value: weeklyCardLimit },
+                }),
               },
             },
             relationships: { inquiryTemplate: { data: { id: BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE } } },
@@ -2328,7 +2328,7 @@ const personaPayload = {
                 autofillCancels: 0,
                 autofillStarts: 0,
                 devtoolsOpen: false,
-                completionTime: 402.488_082_249,
+                completionTime: 402.488082249,
                 hesitationPercentage: null,
                 behaviorThreatLevel: "low",
               },

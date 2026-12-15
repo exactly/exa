@@ -17,9 +17,7 @@ export default function revertReason(
         : String(error)
       : fallback === "string"
         ? String(error)
-        : fallback === "unknown"
+        : fallback === "unknown" || !(error instanceof Error)
           ? "unknown"
-          : error instanceof Error
-            ? error.name
-            : "unknown";
+          : error.name;
 }

@@ -292,7 +292,7 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toStrictEqual({
         manteca: { provider: "manteca", off: { currencies: ["ARS"] }, status: "ACTIVE" },
       });
-      expect(mantecaSpy).toHaveBeenCalledExactlyOnceWith(account, undefined); // eslint-disable-line unicorn/no-useless-undefined
+      expect(mantecaSpy).toHaveBeenCalledExactlyOnceWith(account, undefined);
       expect(bridgeSpy).not.toHaveBeenCalled();
     });
 
@@ -768,7 +768,7 @@ describe("ramp api", () => {
           pair === "USDC_ARS"
             ? Promise.resolve({ buy: "1650.10", sell: "1607.89" })
             : pair === "USDC_BRL"
-              ? Promise.resolve(undefined) // eslint-disable-line unicorn/no-useless-undefined
+              ? Promise.resolve(undefined)
               : Promise.reject(new Error("unexpected")),
         );
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
@@ -846,14 +846,11 @@ describe("ramp api", () => {
         vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
         vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
           Promise.resolve(
-            (typeof url === "string" ? url : url instanceof URL ? url.href : url.url).endsWith("USDC_CLP")
-              ? Response.json({
-                  ticker: "USDC_CLP",
-                  timestamp: "2024-01-01T00:00:00Z",
-                  buy: "1650.10",
-                  sell: "1607.89",
-                })
-              : Response.json({ ticker: "USDC_MXN", timestamp: "2024-01-01T00:00:00Z", buy: "5.52", sell: "5.41" }),
+            Response.json(
+              (typeof url === "string" ? url : url instanceof URL ? url.href : url.url).endsWith("USDC_CLP")
+                ? { ticker: "USDC_CLP", timestamp: "2024-01-01T00:00:00Z", buy: "1650.10", sell: "1607.89" }
+                : { ticker: "USDC_MXN", timestamp: "2024-01-01T00:00:00Z", buy: "5.52", sell: "5.41" },
+            ),
           ),
         );
         await appClient.quote.$get({ query: { provider: "manteca", currency: "CLP", direction: "pay" } });
@@ -886,20 +883,21 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("rethrows a non-error rejection when no live pay currency has a quote", async () => {
+      it("fails on a non-error rejection when no live pay currency has a quote", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
         vi.spyOn(manteca, "getQuote").mockRejectedValueOnce("unexpected");
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
-        await expect(app.request("/quote")).rejects.toBe("unexpected");
+        const response = await app.request("/quote");
+
+        expect(response.status).toBe(500);
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 503 when no live pay currency has a quote", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
-        vi.spyOn(manteca, "getQuote").mockImplementation(
-          (pair) =>
-            pair === "USDC_ARS" ? Promise.resolve(undefined) : Promise.reject(new Error("not supported currency")), // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(manteca, "getQuote").mockImplementation((pair) =>
+          pair === "USDC_ARS" ? Promise.resolve(undefined) : Promise.reject(new Error("not supported currency")),
         );
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
@@ -950,7 +948,7 @@ describe("ramp api", () => {
       });
 
       it("returns 503 when the offramp quote fails", async () => {
-        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined);
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
@@ -1094,19 +1092,21 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
-      it("rethrows a pay quote rejection that isn't an error", async () => {
+      it("fails on a pay quote rejection that isn't an error", async () => {
         const getQuote = vi.spyOn(manteca, "getQuote").mockRejectedValueOnce("unexpected");
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
-        await expect(
-          appClient.quote.$get({ query: { provider: "manteca", currency: "ARS", direction: "pay" } }),
-        ).rejects.toBe("unexpected");
+        const response = await appClient.quote.$get({
+          query: { provider: "manteca", currency: "ARS", direction: "pay" },
+        });
+
+        expect(response.status).toBe(500);
         expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 503 when the pay quote fails", async () => {
-        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue(undefined);
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
@@ -1179,7 +1179,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 if bridge customer not found", async () => {
-        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
 
         const response = await appClient.quote.$get(
           { query: { provider: "bridge", currency: "USD" } },
@@ -1638,7 +1638,7 @@ describe("ramp api", () => {
         });
 
         it("returns 400 when bridge customer not found", async () => {
-          vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
 
           const response = await appClient.quote.$get(
             {
@@ -1966,9 +1966,12 @@ describe("ramp api", () => {
       it("does not treat a non-error onboarding rejection as an expected refusal", async () => {
         vi.spyOn(manteca, "onboarding").mockRejectedValueOnce("manteca user inactive");
 
-        await expect(
-          appClient.index.$post({ json: { provider: "manteca" } }, { headers: { "test-credential-id": "ramp-test" } }),
-        ).rejects.toBe("manteca user inactive");
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
         expect(captureException).toHaveBeenCalledExactlyOnceWith("manteca user inactive", {
           level: "error",
           contexts: { credential: { account, bridgeId: null, salt: zeroAddress, source: null } },
@@ -1978,7 +1981,7 @@ describe("ramp api", () => {
       it("returns 400 with new inquiry for invalid legal id when no existing inquiry", async () => {
         const error = new Error("invalid legal id");
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
-        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
             id: "inq_abc123",
@@ -2072,7 +2075,7 @@ describe("ramp api", () => {
       it("returns 400 with the pending manteca inquiry for missing fields", async () => {
         vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(MANTECA_TEMPLATE_EXTRA_FIELDS);
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
             id: "inq_fields",
@@ -2149,7 +2152,7 @@ describe("ramp api", () => {
 
       it("returns pending for missing fields once persona needs no manteca inquiry", async () => {
         vi.spyOn(manteca, "onboarding").mockRejectedValue(new Error("missing fields"));
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined);
         const getLatestInquiry = vi.spyOn(persona, "getLatestInquiry");
 
         const response = await appClient.index.$post(
@@ -2276,7 +2279,7 @@ describe("ramp api", () => {
       it("returns 400 for no document error when no id class inquiry exists", async () => {
         const error = new Error("no document", { cause: { country: "AR", idClasses: [] } });
         vi.spyOn(manteca, "onboarding").mockRejectedValue(error);
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "getAccount");
 
         const response = await appClient.index.$post(
@@ -2576,12 +2579,15 @@ describe("ramp api", () => {
         expect(createInquiry).not.toHaveBeenCalled();
       });
 
-      it("rethrows a non-error manteca rejection", async () => {
+      it("fails on a non-error manteca rejection", async () => {
         vi.spyOn(manteca, "onboarding").mockRejectedValue("unexpected manteca failure");
 
-        await expect(
-          appClient.index.$post({ json: { provider: "manteca" } }, { headers: { "test-credential-id": "ramp-test" } }),
-        ).rejects.toBe("unexpected manteca failure");
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
         expect(captureException).toHaveBeenCalledExactlyOnceWith("unexpected manteca failure", {
           level: "error",
           contexts: { credential: { account, bridgeId: null, salt: zeroAddress, source: null } },
@@ -2713,7 +2719,7 @@ describe("ramp api", () => {
       });
 
       it("passes existing bridgeId as customerId", async () => {
-        vi.spyOn(bridge, "onboarding").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(bridge, "onboarding").mockResolvedValue(undefined);
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
@@ -2908,15 +2914,15 @@ describe("ramp api", () => {
         expect(persona.resumeInquiry).not.toHaveBeenCalled();
       });
 
-      it("rethrows a non-error bridge rejection", async () => {
+      it("fails on a non-error bridge rejection", async () => {
         vi.spyOn(bridge, "onboarding").mockRejectedValue("unexpected bridge failure");
 
-        await expect(
-          appClient.index.$post(
-            { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
-            { headers: { "test-credential-id": "ramp-bridge" } },
-          ),
-        ).rejects.toBe("unexpected bridge failure");
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(500);
         expect(captureException).toHaveBeenCalledExactlyOnceWith("unexpected bridge failure", {
           level: "error",
           contexts: {
@@ -2931,7 +2937,7 @@ describe("ramp api", () => {
 
       it("returns 400 with new inquiry for invalid address when no existing inquiry", async () => {
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("invalid address"));
-        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
             id: "inq_addr_new",
@@ -3205,7 +3211,7 @@ describe("ramp api", () => {
 
       it("returns 400 with new id class inquiry for no document when none exists", async () => {
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("no document"));
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "getFailedInquiries");
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
@@ -3429,7 +3435,7 @@ describe("ramp api", () => {
 
       it("returns 400 with new basic inquiry for missing fields when none exists", async () => {
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue(undefined);
         vi.spyOn(persona, "createInquiry").mockResolvedValue({
           data: {
             id: "inq_basic_first",
@@ -3519,7 +3525,7 @@ describe("ramp api", () => {
       it("onboards with the same terms after pending basic inquiry is approved", async () => {
         vi.spyOn(bridge, "onboarding")
           .mockRejectedValueOnce(new Error("missing fields"))
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce({
           id: "inq_basic_done",
           type: "inquiry" as const,
@@ -3610,37 +3616,49 @@ describe("ramp api", () => {
         .where(and(like(transactions.credentialId, "ramp-%"), sql`${transactions.payload}->>'type' = 'offramp'`)),
     );
 
-    function stored(row = externalId) {
-      return database.query.transactions.findFirst({ where: eq(transactions.id, row) });
+    function stored() {
+      return database.query.transactions.findFirst({ where: eq(transactions.id, externalId) });
     }
 
-    function quote(row: string, at: number, claim?: string, expiry = new Date(expireAt).getTime()) {
+    function quote(row: string, claim?: string, expiry = new Date(expireAt).getTime()) {
       return database.insert(transactions).values({
         id: row,
         credentialId: "ramp-test",
         hashes: [],
-        payload: { type: "offramp", address, at, expireAt: expiry, ...(claim && { claim }) },
+        payload: { type: "offramp", address, at: 1, expireAt: expiry, ...(claim && { claim }) },
       });
     }
 
+    type Options = {
+      crypto?: null | Record<string, string>;
+      destination?: Awaited<ReturnType<typeof manteca.getDestination>>;
+      fields?: null | object;
+      group?: string;
+      live?: (typeof synthetic)[];
+      minimum?: null | string;
+      own?: null | typeof synthetic;
+      user?: Awaited<ReturnType<typeof manteca.getUser>>;
+      wallet?: null | Record<string, string>;
+    };
+
     function prepare({
-      user = mantecaUser as Awaited<ReturnType<typeof manteca.getUser>>,
-      minimum = "0.1" as null | string,
+      user = mantecaUser,
+      minimum = "0.1",
       destination = {
         exchange: "ARGENTINA",
         asset: "ARS",
         destination: cbu,
-        recipientName: "PEREZ JUAN CARLOS" as string | undefined,
-        recipientLegalId: "20*******89" as string | undefined,
+        recipientName: "PEREZ JUAN CARLOS",
+        recipientLegalId: "20*******89",
         accountType: "CBU",
-      } as Awaited<ReturnType<typeof manteca.getDestination>>,
-      fields = person as null | object,
-      own = null as null | typeof synthetic,
-      live = [] as (typeof synthetic)[],
-      crypto = { USDC: "0" } as null | Record<string, string>,
+      },
+      fields = person,
+      own = null,
+      live = [],
+      crypto = { USDC: "0" },
       group = "CRYPTO_ARG",
-      wallet = { USDC: "0" } as null | Record<string, string>,
-    } = {}) {
+      wallet = { USDC: "0" },
+    }: Options = {}) {
       vi.spyOn(manteca, "balances").mockResolvedValueOnce(
         parse(BalancesResponse, {
           userId: "user123",
@@ -4116,7 +4134,7 @@ describe("ramp api", () => {
       ["a retry", "expires later", () => post({}, { own: synthetic }), 60_000, "offramp-other"],
       ["a new attempt", "expires with it and sorts after it", () => post(), 0, "offramp-~"],
     ])("returns 409 when %s answers an offramp while another one %s", async (_, __, send, later, other) => {
-      await quote(other, 1, undefined, new Date(expireAt).getTime() + later);
+      await quote(other, undefined, new Date(expireAt).getTime() + later);
       vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
 
       const response = await send();
@@ -4129,7 +4147,7 @@ describe("ramp api", () => {
       ["expires earlier", -60_000, "offramp-~"],
       ["expires with it and sorts before it", 0, "offramp-"],
     ])("answers an offramp while another one %s", async (_, earlier, other) => {
-      await quote(other, 1, undefined, new Date(expireAt).getTime() + earlier);
+      await quote(other, undefined, new Date(expireAt).getTime() + earlier);
       vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
 
       const response = await post();
@@ -4327,7 +4345,7 @@ describe("ramp api", () => {
       await expect(response.json()).resolves.toStrictEqual(offramp);
     });
 
-    it.each([
+    it.each<[string, Options]>([
       ["the destination is no longer valid", { destination: null }],
       ["the minimum rose above the amount", { minimum: "5" }],
       ["the persona account is gone", { fields: null }],
@@ -4340,7 +4358,7 @@ describe("ramp api", () => {
             destination: cbu,
             recipientName: "GOMEZ JUAN",
             recipientLegalId: "27*******01",
-          } as Awaited<ReturnType<typeof manteca.getDestination>>,
+          },
         },
       ],
     ])("returns the offramp of the same id when %s", async (_, options) => {
@@ -4430,7 +4448,7 @@ describe("ramp api", () => {
     });
 
     it("fails when the read of the latest block fails for a new attempt with an address to scan", async () => {
-      await quote("offramp-ramp-scan", 1, undefined, 1);
+      await quote("offramp-ramp-scan", undefined, 1);
       vi.spyOn(publicClient, "getBlock").mockRejectedValueOnce(new Error("unavailable"));
       const create = vi.spyOn(manteca, "createOfframp");
 
@@ -4525,7 +4543,7 @@ describe("ramp api", () => {
     });
 
     it("keeps the time of a concurrent retry that stored it first", async () => {
-      await quote(externalId, 1);
+      await quote(externalId);
       vi.spyOn(database.query.transactions, "findFirst").mockImplementationOnce(() => Promise.resolve() as never);
 
       const response = await post({ amount: "3" }, { own: synthetic, live: [synthetic] });
@@ -4541,7 +4559,7 @@ describe("ramp api", () => {
     });
 
     it("returns 409 when a withdraw already claimed the offramp of a retried id", async () => {
-      await quote(externalId, 1, "holder");
+      await quote(externalId, "holder");
 
       const response = await post({}, { own: synthetic, live: [synthetic] });
 
@@ -4559,7 +4577,7 @@ describe("ramp api", () => {
     });
 
     it("keeps the stored time of the same offramp on a retry", async () => {
-      await quote(externalId, 1);
+      await quote(externalId);
       const getBlock = vi.spyOn(publicClient, "getBlock");
 
       const response = await post({ amount: "3" }, { own: synthetic, live: [synthetic] });
@@ -4576,7 +4594,7 @@ describe("ramp api", () => {
     });
 
     it("stamps the retried offramp when only another one is stored", async () => {
-      await quote("offramp-other", 1, undefined, new Date(expireAt).getTime() - 60_000);
+      await quote("offramp-other", undefined, new Date(expireAt).getTime() - 60_000);
       const before = await anvilClient.getBlock({ blockTag: "latest" });
 
       const response = await post({ amount: "3" }, { own: synthetic, live: [synthetic] });
@@ -4633,7 +4651,7 @@ describe("ramp api", () => {
     ])("returns 409 while an offramp %s is live", async (_, change) => {
       const create = vi.spyOn(manteca, "createOfframp");
 
-      const response = await post({}, { live: [{ ...synthetic, ...change } as never] });
+      const response = await post({}, { live: [{ ...synthetic, ...change }] });
 
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toStrictEqual({ code: "offramp open" });
@@ -4702,7 +4720,7 @@ describe("ramp api", () => {
     });
 
     it("returns 409 while a live offramp already took its withdraw", async () => {
-      await quote("offramp-previous", 1, "holder");
+      await quote("offramp-previous", "holder");
       const create = vi.spyOn(manteca, "createOfframp");
 
       const response = await post(
@@ -5160,7 +5178,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code });
       });
 
-      it.each([
+      it.each<[string, { amount?: string; destination?: string }, Options, string]>([
         ["an amount below the minimum", { amount: "0.05" }, {}, "invalid order size"],
         ["an unknown destination", {}, { destination: null }, "invalid destination"],
         [
@@ -5293,7 +5311,7 @@ describe("ramp api", () => {
         ],
       ])("%s", async (_, json, options, code) => {
         const create = vi.spyOn(manteca, "createOfframp");
-        prepare(options as Parameters<typeof prepare>[0]);
+        prepare(options);
 
         const response = await appClient.off.$post(
           { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
@@ -5594,8 +5612,11 @@ describe("ramp api", () => {
 
     function lookup(
       {
-        user = mantecaUser as Awaited<ReturnType<typeof manteca.getUser>>,
-        found = destination as Awaited<ReturnType<typeof manteca.getDestination>>,
+        user = mantecaUser,
+        found = destination,
+      }: {
+        found?: Awaited<ReturnType<typeof manteca.getDestination>>;
+        user?: Awaited<ReturnType<typeof manteca.getUser>>;
       } = {},
       key = cbu,
     ) {
@@ -6168,7 +6189,7 @@ describe("ramp api", () => {
 
       it("is not available without a persona account", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined);
 
         const response = await appClient.pay.$get(
           {},
@@ -6327,7 +6348,7 @@ describe("ramp api", () => {
 
       it("returns 400 without a persona account", async () => {
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined);
         const updateTaxId = vi.spyOn(persona, "updateTaxId");
 
         const response = await appClient.pay.tax.$post(
@@ -6381,7 +6402,7 @@ describe("ramp api", () => {
       });
 
       it("creates the id class inquiry", async () => {
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "createInquiry").mockResolvedValueOnce({
           data: { id: "inq_pay", type: "inquiry", attributes: { status: "created", "reference-id": "ramp-test" } },
         });
@@ -6495,7 +6516,7 @@ describe("ramp api", () => {
 
       it("fails when the countries read fails", async () => {
         vi.spyOn(manteca, "getPayCountries").mockReset().mockRejectedValueOnce(new Error("manteca down"));
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined);
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
 
@@ -6508,7 +6529,7 @@ describe("ramp api", () => {
 
       it("fails when the account read fails", async () => {
         vi.spyOn(persona, "getAccount").mockReset().mockRejectedValueOnce(new Error("persona down"));
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined);
         const createInquiry = vi.spyOn(persona, "createInquiry");
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry");
 
@@ -6548,7 +6569,7 @@ describe("ramp api", () => {
 
       it("returns 400 for a business account", async () => {
         await setBridgeCredential({ salt: business });
-        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValueOnce(undefined);
         const createInquiry = vi.spyOn(persona, "createInquiry");
 
         const response = await appClient.pay.document.$post(
@@ -6646,9 +6667,11 @@ describe("ramp api", () => {
         const ended: Span[] = [];
         const off = getClient()?.on("spanEnd", (span) => ended.push(span));
 
-        const response = await appClient.pay.$post(
-          { json: { pay: "qr3", userOp: true } },
-          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        const response = await startSpan({ name: "POST /ramp/pay", op: "http.server" }, () =>
+          appClient.pay.$post(
+            { json: { pay: "qr3", userOp: true } },
+            { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+          ),
         );
         off?.();
 
@@ -6965,7 +6988,7 @@ describe("ramp api", () => {
       });
 
       it("answers not available to a user without persona account in a zone where pay is not live", async () => {
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined);
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
 
         const response = await appClient.pay.$post(
@@ -8177,7 +8200,7 @@ describe("ramp api", () => {
         });
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.05839416" });
-        vi.spyOn(manteca, "getMinimum").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue(undefined);
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
 
         const response = await appClient.pay.$post(
@@ -8287,7 +8310,7 @@ describe("ramp api", () => {
         onTestFinished(() => {
           vi.mocked(getActiveSpan).mockReset();
         });
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined);
         const lockPayment = vi.spyOn(manteca, "lockPayment");
 
         const response = await appClient.pay.$post(
@@ -9184,7 +9207,7 @@ describe("ramp api", () => {
       });
 
       it("returns the refund of a payment whose lock is not found", async () => {
-        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- unknown lock
+        const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(undefined);
         const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
         const getRefund = vi
           .spyOn(manteca, "getRefund")
@@ -9421,7 +9444,7 @@ describe("ramp api", () => {
     });
 
     it("returns 400 when bridge customer not found", async () => {
-      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
       const createSpy = vi.spyOn(bridge, "createExternalAccount");
 
       const response = await appClient["external-account"].$post(
@@ -9820,7 +9843,7 @@ describe("ramp api", () => {
     });
 
     it("returns 400 when bridge customer not found", async () => {
-      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
       const listSpy = vi.spyOn(bridge, "listExternalAccounts");
 
       const response = await appClient["external-account"].$get(
@@ -9886,7 +9909,7 @@ describe("ramp api", () => {
     });
 
     it("returns 400 when bridge customer not found", async () => {
-      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
       const updateSpy = vi.spyOn(bridge, "updateExternalAccount");
 
       const response = await appClient["external-account"][":id"].$patch(
@@ -10038,7 +10061,7 @@ describe("ramp api", () => {
     });
 
     it("returns 400 when bridge customer not found", async () => {
-      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
       const removeSpy = vi.spyOn(bridge, "removeExternalAccount");
 
       const response = await appClient["external-account"][":id"].$delete(

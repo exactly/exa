@@ -100,7 +100,7 @@ export default function Network() {
     t,
     native.map(({ name }) => name),
   );
-  const receiving = usable.length > 0 && receivable && !usable.some(({ id }) => id === chain.id) ? [chain] : [];
+  const receiving = usable.length > 0 && receivable && usable.every(({ id }) => id !== chain.id) ? [chain] : [];
   const listed = [...receiving, ...deployable];
   const settled = !isPending && [...cards].every((id) => id === chain.id || !loading.has(id));
   function navigate(chainId: number, symbol: string, variant?: "bridge" | "bridgeSwap" | "swap") {

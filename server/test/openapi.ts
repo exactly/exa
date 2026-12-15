@@ -83,7 +83,10 @@ function fits(schema: JSONSchema, value: unknown): boolean {
   if ("const" in schema && schema.const !== value) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
   const type = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
-  if (schema.type && ![schema.type].flat().some((name) => name === type || (name === "integer" && type === "number"))) {
+  if (
+    schema.type &&
+    [schema.type].flat().every((name) => !(name === type || (name === "integer" && type === "number")))
+  ) {
     return false;
   }
   const { items } = schema;

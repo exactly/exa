@@ -61,7 +61,7 @@ describe("webhook", () => {
       asResponse: true,
     });
     const ownerHeaders = new Headers();
-    ownerHeaders.set("cookie", `${adminResponse.headers.get("set-cookie")}`);
+    ownerHeaders.set("cookie", String(adminResponse.headers.get("set-cookie")));
 
     const integratorNonceResult = await auth.api.getSiweNonce({
       body: { walletAddress: integratorAccount.address, chainId: chain.id },
@@ -88,7 +88,7 @@ describe("webhook", () => {
       request: new Request(`https://${domain}`),
       asResponse: true,
     });
-    integratorHeaders.set("cookie", `${integratorResponse.headers.get("set-cookie")}`);
+    integratorHeaders.set("cookie", String(integratorResponse.headers.get("set-cookie")));
     const integrator = await auth.api.getSession({ headers: integratorHeaders });
     if (!integrator) throw new Error("integrator not found");
 
@@ -117,7 +117,7 @@ describe("webhook", () => {
       request: new Request(`https://${domain}`),
       asResponse: true,
     });
-    memberHeaders.set("cookie", `${memberResponse.headers.get("set-cookie")}`);
+    memberHeaders.set("cookie", String(memberResponse.headers.get("set-cookie")));
     const member = await auth.api.getSession({ headers: memberHeaders });
     if (!member) throw new Error("member not found");
 
@@ -572,7 +572,7 @@ describe("webhook", () => {
     describe("url validation", () => {
       describe("scheme", () => {
         it("rejects http", async () => {
-          const response = await postWithUrl("http://test.com");
+          const response = await postWithUrl("http://test.com"); // eslint-disable-line unicorn/prefer-https -- rejects plain http
           expect(response.status).toBe(400);
           await expect(response.json()).resolves.toStrictEqual({ code: "invalid url" });
         });

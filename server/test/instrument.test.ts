@@ -791,7 +791,7 @@ describe("instrument", () => {
   });
 
   it("groups reverts by their reason through the error type", () => {
-    const error = Object.assign(new Error('The contract function "propose" reverted.\nreason'), {
+    const error = new Error('The contract function "propose" reverted.\nreason', {
       cause: { data: { errorName: "InsufficientLiquidity" } },
     });
     const event = {
@@ -1108,7 +1108,7 @@ describe("instrument", () => {
     it("keeps exception values that are not strings", () => {
       const event = { exception: { values: [{ type: "Error", value: 404 }] } };
 
-      const result = describeCauses(event as never, { originalException: new Error("x") });
+      const result = describeCauses(event, { originalException: new Error("x") });
 
       expect(result.exception?.values).toStrictEqual([{ type: "Error", value: 404 }]);
     });

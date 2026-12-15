@@ -29,12 +29,12 @@ export async function session() {
   const pemFooter = "-----END PUBLIC KEY-----";
   const pemContents = pem.slice(pemHeader.length, pem.length - pemFooter.length - 1);
   const binaryDerString = window.atob(pemContents);
-  const buf = new ArrayBuffer(binaryDerString.length);
-  const bufView = new Uint8Array(buf);
+  const buffer = new ArrayBuffer(binaryDerString.length);
+  const bufferView = new Uint8Array(buffer);
   for (let index = 0, stringLength = binaryDerString.length; index < stringLength; index++) {
-    bufView[index] = binaryDerString.codePointAt(index)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+    bufferView[index] = binaryDerString.codePointAt(index)!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
   }
-  const binaryDer = buf;
+  const binaryDer = buffer;
 
   const rsaPublicKey = await window.crypto.subtle.importKey(
     "spki",
@@ -68,12 +68,12 @@ export async function decrypt(base64Secret: string, base64Iv: string, secretKey:
 
   if (Platform.OS !== "web") {
     const crypto = require("react-native-quick-crypto") as typeof Crypto; // eslint-disable-line unicorn/prefer-module
-    const secret = Buffer.from(base64Secret, "base64");
-    const iv = Buffer.from(base64Iv, "base64");
-    const decipher = crypto.createDecipheriv("aes-128-gcm", Buffer.from(secretKey, "hex"), iv);
+    const secret = crypto.Buffer.from(base64Secret, "base64");
+    const iv = crypto.Buffer.from(base64Iv, "base64");
+    const decipher = crypto.createDecipheriv("aes-128-gcm", crypto.Buffer.from(secretKey, "hex"), iv);
     decipher.setAutoPadding(false);
-    decipher.setAuthTag(secret.subarray(-16) as never); // bad buffer type
-    return Buffer.concat([decipher.update(secret.subarray(0, -16)), decipher.final()]).toString("utf8");
+    decipher.setAuthTag(secret.subarray(-16));
+    return crypto.Buffer.concat([decipher.update(secret.subarray(0, -16)), decipher.final()]).toString("utf8");
   }
 
   const secret = Uint8Array.from(window.atob(base64Secret), (c) => c.codePointAt(0)!); // eslint-disable-line @typescript-eslint/no-non-null-assertion
@@ -122,5 +122,5 @@ export async function encryptPIN(pin: string) {
 export async function decryptPIN(base64Secret: string, base64Iv: string, secretKey: string) {
   const data = await decrypt(base64Secret, base64Iv, secretKey);
   const length = data.slice(1, 2);
-  return data.slice(2, 2 + Number.parseInt(length, 10));
+  return data.slice(2, 2 + Math.trunc(Number(length)));
 }

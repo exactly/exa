@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PixelRatio, Pressable } from "react-native";
 
@@ -66,7 +67,7 @@ export default function AddCrypto() {
   const target = typeof targetParameter === "string" ? targetParameter : "";
   const parsed = Number(chainIdParameter);
   const receiveChainId =
-    typeof chainIdParameter === "string" && Number.isInteger(parsed) && parsed > 0 && parsed !== chain.id
+    typeof chainIdParameter === "string" && Number.isSafeInteger(parsed) && parsed > 0 && parsed !== chain.id
       ? parsed
       : undefined;
   const card = !!receiveChainId && chains.has(receiveChainId) && cardNetworks.has(receiveChainId);
@@ -75,8 +76,7 @@ export default function AddCrypto() {
 
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ["ramp", "quote", "bridge", currency, network],
-    queryFn: () =>
-      getRampQuote({ provider: "bridge", currency, network, direction: "on" } as Parameters<typeof getRampQuote>[0]),
+    queryFn: () => getRampQuote({ provider: "bridge", currency, network, direction: "on" }),
     enabled: isBridge,
     retry: false,
     staleTime: 10_000,

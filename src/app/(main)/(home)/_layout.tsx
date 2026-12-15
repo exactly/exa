@@ -84,7 +84,6 @@ export default function HomeLayout() {
   const { data: introSeen } = useQuery<boolean>({ queryKey: ["settings", "pay-intro-seen"] });
   const { data: payOpened } = useQuery<boolean>({ queryKey: ["settings", "pay-opened"] });
   const { data: prompting } = useQuery<boolean>({ queryKey: ["onesignal", "prompt"] });
-  const [intro, setIntro] = useState(false);
   const reduced = useReducedMotion();
   const theme = useTheme();
   const enter = useSharedValue(0);
@@ -98,41 +97,37 @@ export default function HomeLayout() {
   const attention = useSharedValue(0);
   const [button, setButton] = useState(0);
   const { pending } = usePendingOperations();
-  const { NavigationContent, state } = useTabsWithTriggers({
+  const navigator = useTabsWithTriggers({
     triggers: tabs.map(({ name, href }) => ({ type: "internal", name, href })),
   });
   const insets = useInsets();
   const [height, setHeight] = useState(0);
   const [width, setWidth] = useState(0);
-  const focused = tabs.findIndex(({ name }) => name === state.routes[state.index]?.name);
+  const focused = tabs.findIndex(({ name }) => name === navigator.state.routes[navigator.state.index]?.name);
   const introducing =
-    !business && pay?.available === true && (introSeen === false || intro) && prompting === false && focused === 0;
+    !business && pay?.available === true && introSeen === false && prompting === false && focused === 0;
   useFocusEffect(
     useCallback(() => {
       if (!introducing) return;
       const linear = (duration: number) => ({ duration, easing: Easing.linear });
-      setIntro(true);
-      queryClient.setQueryData(["settings", "pay-intro-seen"], true);
-      enter.value = withDelay(900, withTiming(1, linear(500)));
-      badge.value = withDelay(
-        1050,
-        withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450)))),
-      );
-      swap.value = withDelay(2800, withTiming(1, linear(450)));
-      reveal.value = withDelay(2800, withTiming(1, linear(570)));
-      leave.value = withDelay(7800, withTiming(1, linear(500)));
+      enter.set(withDelay(900, withTiming(1, linear(500))));
+      badge.set(withDelay(1050, withSequence(withTiming(1, linear(500)), withDelay(1250, withTiming(2, linear(450))))));
+      swap.set(withDelay(2800, withTiming(1, linear(450))));
+      reveal.set(withDelay(2800, withTiming(1, linear(570))));
+      leave.set(withDelay(7800, withTiming(1, linear(500))));
       if (!reduced) {
-        shimmer.value = withDelay(3500, withRepeat(withTiming(1, linear(3400)), -1));
-        nudge.value = withDelay(3800, withRepeat(withTiming(1, linear(1600)), -1));
+        shimmer.set(withDelay(3500, withRepeat(withTiming(1, linear(3400)), -1)));
+        nudge.set(withDelay(3800, withRepeat(withTiming(1, linear(1600)), -1)));
       }
-      const end = setTimeout(() => setIntro(false), 8300);
+      const seen = () => queryClient.setQueryData(["settings", "pay-intro-seen"], true);
+      const end = setTimeout(seen, 8300);
       return () => {
         clearTimeout(end);
         for (const value of [enter, badge, swap, reveal, leave, shimmer, nudge]) {
           cancelAnimation(value);
-          value.value = 0;
+          value.set(0);
         }
-        setIntro(false);
+        seen();
       };
     }, [introducing, reduced, enter, badge, swap, reveal, leave, shimmer, nudge]),
   );
@@ -140,21 +135,22 @@ export default function HomeLayout() {
   useFocusEffect(
     useCallback(() => {
       if (!ringing) return;
-      ring.value = withDelay(1500, withRepeat(withTiming(1, { duration: 2200, easing: Easing.linear }), -1));
+      ring.set(withDelay(1500, withRepeat(withTiming(1, { duration: 2200, easing: Easing.linear }), -1)));
       return () => {
         cancelAnimation(ring);
-        ring.value = 0;
+        ring.set(0);
       };
     }, [ringing, ring]),
   );
-  const attending = !business && pay?.available === true && payOpened === true && focused === 0 && !intro && !reduced;
+  const attending =
+    !business && pay?.available === true && payOpened === true && focused === 0 && !introducing && !reduced;
   useFocusEffect(
     useCallback(() => {
       if (!attending) return;
-      attention.value = withDelay(1500, withRepeat(withTiming(1, { duration: 10_000, easing: Easing.linear }), -1));
+      attention.set(withDelay(1500, withRepeat(withTiming(1, { duration: 10_000, easing: Easing.linear }), -1)));
       return () => {
         cancelAnimation(attention);
-        attention.value = 0;
+        attention.set(0);
       };
     }, [attending, attention]),
   );
@@ -268,7 +264,6 @@ export default function HomeLayout() {
   );
   function openPay() {
     selectionAsync().catch(reportError);
-    setIntro(false);
     queryClient.setQueryData(["settings", "pay-intro-seen"], true);
     queryClient.setQueryData(["settings", "pay-opened"], true);
     router.push(pay?.available ? "/qr" : "/qr/setup");
@@ -281,7 +276,7 @@ export default function HomeLayout() {
           <meta name="description" content="Exactly what finance should be today" />
         </Head>
       )}
-      <NavigationContent>
+      <navigator.NavigationContent>
         <View flex={1}>
           <TabBarContext value={height}>
             <TabSlot style={{ flex: 1 }} />
@@ -351,7 +346,7 @@ export default function HomeLayout() {
                     ))}
                   </XStack>
                 </AnimatedView>
-                {intro && (
+                {introducing && (
                   <AnimatedView
                     role="button"
                     tabIndex={0}
@@ -418,7 +413,7 @@ export default function HomeLayout() {
                         </Text>
                       </AnimatedView>
                       <AnimatedView style={flagsStyle}>
-                        <Text footnote>{pay?.currencies.map((currency) => flag(currency)).join("")}</Text>
+                        <Text footnote>{pay.currencies.map((currency) => flag(currency)).join("")}</Text>
                       </AnimatedView>
                       <AnimatedView style={arrowStyle}>
                         <ArrowRight size={20} color="interactiveBaseBrandDefault" />
@@ -490,7 +485,7 @@ export default function HomeLayout() {
             </XStack>
           </YStack>
         </View>
-      </NavigationContent>
+      </navigator.NavigationContent>
     </>
   );
 }

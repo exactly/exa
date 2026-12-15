@@ -55,32 +55,30 @@ export default function worker({
         auto = true;
       }
       span.setAttribute("exa.autoCredit", auto);
-      if (auto) {
-        const credential = await database.query.credentials.findFirst({
-          where: eq(credentials.account, job.data.account),
-          columns: {},
-          with: {
-            cards: {
-              columns: { id: true, mode: true },
-              where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
-            },
+      if (!auto) return;
+      const credential = await database.query.credentials.findFirst({
+        where: eq(credentials.account, job.data.account),
+        columns: {},
+        with: {
+          cards: {
+            columns: { id: true, mode: true },
+            where: and(inArray(cards.status, ["ACTIVE", "FROZEN"]), eq(cards.tenant, isBase ? "BASE" : "OP")),
           },
-        });
-        const card = credential?.cards[0];
-        span.setAttribute("exa.card", card?.id);
-        if (card?.mode === 0) {
-          await database.update(cards).set({ mode: 1 }).where(eq(cards.id, card.id));
-          span.setAttribute("exa.mode", 1);
-          await onesignal
-            .sendPushNotification({
-              userId: job.data.account,
-              headings: t("Credit mode activated"),
-              contents: t("Your card is now in credit mode"),
-              idempotencyKey: v5(`https://exact.ly/credit/${job.id}/${job.timestamp}`, v5.URL),
-            })
-            .catch((error: unknown) => captureException(error));
-        }
-      }
+        },
+      });
+      const card = credential?.cards[0];
+      span.setAttribute("exa.card", card?.id);
+      if (card?.mode !== 0) return;
+      await database.update(cards).set({ mode: 1 }).where(eq(cards.id, card.id));
+      span.setAttribute("exa.mode", 1);
+      await onesignal
+        .sendPushNotification({
+          userId: job.data.account,
+          headings: t("Credit mode activated"),
+          contents: t("Your card is now in credit mode"),
+          idempotencyKey: v5(`https://exact.ly/credit/${job.id}/${job.timestamp}`, v5.URL),
+        })
+        .catch((error: unknown) => captureException(error));
     },
   });
 }

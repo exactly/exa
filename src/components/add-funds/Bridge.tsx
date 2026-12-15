@@ -77,7 +77,7 @@ import useAllowlists from "../../utils/useAllowlists";
 import { fail, track } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDeployments from "../../utils/useDeployments";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useKYC from "../../utils/useKYC";
 import usePortfolio from "../../utils/usePortfolio";
 import useReserve from "../../utils/useReserve";
@@ -134,8 +134,7 @@ export default function Bridge() {
   const selectedSource = useMemo(() => {
     if (!params.sourceChain || !params.sourceToken) return;
     const chainId = Number(params.sourceChain);
-    if (!Number.isInteger(chainId) || chainId <= 0) return;
-    if (!isAddress(params.sourceToken)) return;
+    if (!Number.isSafeInteger(chainId) || chainId <= 0 || !isAddress(params.sourceToken)) return;
     return { chain: chainId, address: params.sourceToken.toLowerCase() };
   }, [params.sourceChain, params.sourceToken]);
   function setSelectedSource({ chain: chainId, address }: { address: string; chain: number }) {
@@ -144,7 +143,7 @@ export default function Bridge() {
   }
   const selectedDestination = useMemo(() => {
     const chainId = Number(params.destinationChain);
-    if (!params.destinationToken || !params.destinationSource || !Number.isInteger(chainId) || chainId <= 0) return;
+    if (!params.destinationToken || !params.destinationSource || !Number.isSafeInteger(chainId) || chainId <= 0) return;
     return { address: params.destinationToken, chain: chainId, source: params.destinationSource };
   }, [params.destinationChain, params.destinationToken, params.destinationSource]);
   function setSelectedDestination({
@@ -158,11 +157,14 @@ export default function Bridge() {
   }) {
     router.setParams({ destinationChain: String(chainId), destinationToken: address, destinationSource: source });
   }
-  const restored = useDraft(
+  const restored = useRestore<{ amount: bigint; source?: { address: string; chain: number }; whole: boolean }>(
+    "add-funds/bridge",
+  );
+  const [requested, setRequested] = useState(restored ?? { amount: 0n, whole: false });
+  useDraft(
     "add-funds/bridge",
     (): { amount: bigint; source?: { address: string; chain: number }; whole: boolean } => requested,
   );
-  const [requested, setRequested] = useState(restored ?? { amount: 0n, whole: false });
 
   const [bridgeStatus, setBridgeStatus] = useState<string | undefined>();
   const [refreshed, setRefreshed] = useState<string>();
@@ -640,15 +642,17 @@ export default function Bridge() {
     .filter(({ type }) => type !== "APPROVE" || approvalRequired)
     .reduce((sum, { amountUSD }) => sum + Number(amountUSD), 0);
 
-  const nativeGasReserve = useMemo(() => {
-    if (!quote?.estimate.gasCosts || !nativeAddress) return 0n;
-    const estimatedNativeGas = quote.estimate.gasCosts
-      .filter(
-        ({ type, token }) => (type !== "APPROVE" || approvalRequired) && token.address.toLowerCase() === nativeAddress,
-      )
-      .reduce((sum, { amount }) => sum + BigInt(amount), 0n);
-    return (estimatedNativeGas * gasReserveBuffer) / 100n;
-  }, [approvalRequired, quote, nativeAddress]);
+  const nativeGasReserve =
+    quote?.estimate.gasCosts && nativeAddress
+      ? (quote.estimate.gasCosts
+          .filter(
+            ({ type, token }) =>
+              (type !== "APPROVE" || approvalRequired) && token.address.toLowerCase() === nativeAddress,
+          )
+          .reduce((sum, { amount }) => sum + BigInt(amount), 0n) *
+          gasReserveBuffer) /
+        100n
+      : 0n;
   const nativeBalance =
     source && nativeAddress
       ? (bridge?.balancesByChain[source.chain]?.find((item) => item.token.address.toLowerCase() === nativeAddress)
@@ -664,11 +668,10 @@ export default function Bridge() {
     if (!relayed || nativeGasReserve === 0n || !sourceChain || !sourceToken) return 0n;
     const nativeUsd = parseAmount(sourceChain.nativeToken.priceUSD, 18);
     const tokenUsd = parseAmount(sourceToken.priceUSD, 18);
-    if (nativeUsd <= 0n || tokenUsd <= 0n) return 0n;
-    return (
-      (nativeGasReserve * nativeUsd * 10n ** BigInt(sourceToken.decimals)) /
-      (tokenUsd * 10n ** BigInt(sourceChain.nativeToken.decimals))
-    );
+    return nativeUsd <= 0n || tokenUsd <= 0n
+      ? 0n
+      : (nativeGasReserve * nativeUsd * 10n ** BigInt(sourceToken.decimals)) /
+          (tokenUsd * 10n ** BigInt(sourceChain.nativeToken.decimals));
   }, [relayed, nativeGasReserve, sourceChain, sourceToken]);
 
   const reserveInSource = !!sourceToken && erc20GasReserve > 0n;
@@ -928,7 +931,7 @@ export default function Bridge() {
         accounts.map((item) =>
           queryClient
             .cancelQueries({ queryKey: balancesOptions(item).queryKey })
-            .then(() => queryClient.fetchQuery({ ...balancesOptions(item), staleTime: 0 }))
+            .then(() => queryClient.query({ ...balancesOptions(item), staleTime: 0 }))
             .catch(reportError),
         ),
       ).catch(reportError);

@@ -97,7 +97,7 @@ export type RpcSchema = [
       | [
           transaction: RpcTransactionRequest,
           block: BlockNumber | BlockTag,
-          { blockOverrides?: RpcBlockOverrides; stateOverrides?: RpcStateOverride; txIndex?: number } & (
+          options: { blockOverrides?: RpcBlockOverrides; stateOverrides?: RpcStateOverride; txIndex?: number } & (
             | { tracer: "callTracer"; tracerConfig: { onlyTopCall?: boolean; withLog?: boolean } }
             | { tracer: "prestateTracer"; tracerConfig: { diffMode?: boolean } }
           ),

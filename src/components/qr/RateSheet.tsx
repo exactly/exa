@@ -59,7 +59,7 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
             <RateRow
               key={currency}
               currency={currency}
-              name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
+              name={getName(currency.slice(0, 2), language.split("-", 1)[0] ?? "en") ?? currency}
               rate={quotes?.rates[currency]}
               loading={isPending}
               separated={index > 0}

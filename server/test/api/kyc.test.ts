@@ -90,10 +90,10 @@ describe("authenticated", () => {
     describe("getting kyc", () => {
       it("is the default scope", async () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "bob" } });
 
@@ -188,7 +188,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "basic" } },
@@ -205,7 +205,7 @@ describe("authenticated", () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
           .mockResolvedValueOnce(PANDA_TEMPLATE);
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "basic" } },
@@ -457,10 +457,10 @@ describe("authenticated", () => {
     describe("posting kyc", () => {
       it("is the default scope", async () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         await appClient.index.$post(
           { json: {} },
@@ -474,7 +474,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$post(
           { json: { scope: "basic" } },
@@ -542,7 +542,7 @@ describe("authenticated", () => {
 
         const sessionToken = "persona-session-token";
 
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
           ...resumeTemplate,
           meta: { ...resumeTemplate.meta, "session-token": sessionToken },
@@ -722,7 +722,7 @@ describe("authenticated", () => {
           Array.from({ length: attempts }, () =>
             appClient.index
               .$post({ json: { scope: "basic" } }, { headers: { "test-credential-id": "bob" } })
-              .then(async (response) => ({ status: response.status, body: (await response.json()) as unknown }))
+              .then(async (response) => ({ status: response.status, body: await response.json() }))
               .finally(() => {
                 if (++settled === attempts - 1) created();
               }),
@@ -891,7 +891,7 @@ describe("authenticated", () => {
         });
 
         vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
-        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
         const getFailedInquiries = vi.spyOn(persona, "getFailedInquiries");
         const resumeInquiry = vi
           .spyOn(persona, "resumeInquiry")
@@ -905,7 +905,7 @@ describe("authenticated", () => {
           Array.from({ length: attempts }, () =>
             appClient.index
               .$post({ json: { scope: "basic" } }, { headers: { "test-credential-id": "bob" } })
-              .then(async (response) => ({ status: response.status, body: (await response.json()) as unknown }))
+              .then(async (response) => ({ status: response.status, body: await response.json() }))
               .finally(() => {
                 if (++settled === attempts - 1) created();
               }),
@@ -1032,7 +1032,7 @@ describe("authenticated", () => {
         .set({ pandaId: null, factory: exaAccountFactoryAddress })
         .where(eq(credentials.id, "bob"));
       const readContract = vi.spyOn(publicClient, "readContract");
-      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
@@ -1051,7 +1051,7 @@ describe("authenticated", () => {
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
       const readContract = vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([]);
-      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
@@ -1070,7 +1070,7 @@ describe("authenticated", () => {
         .set({ pandaId: null, factory: legacyFactory })
         .where(eq(credentials.id, "bob"));
       const readContract = vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([exaPluginAddress]);
-      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
@@ -1097,7 +1097,7 @@ describe("authenticated", () => {
             attributes: { ...personaTemplate.attributes, status: "approved" },
           });
         }
-        return Promise.resolve(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        return Promise.resolve(undefined);
       });
 
       const response = await appClient.index.$get(
@@ -1160,9 +1160,9 @@ describe("authenticated", () => {
             attributes: { ...personaTemplate.attributes, status: "pending" },
           });
         }
-        return Promise.resolve(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        return Promise.resolve(undefined);
       });
-      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
@@ -1181,8 +1181,8 @@ describe("authenticated", () => {
         .where(eq(credentials.id, "bob"));
       vi.spyOn(publicClient, "readContract").mockResolvedValueOnce([legacyPlugin]);
       const getInquiry = vi.spyOn(persona, "getInquiry");
-      getInquiry.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+      getInquiry.mockResolvedValue(undefined);
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValueOnce(undefined);
 
       const response = await appClient.index.$get(
         { query: { scope: "basic" } },
@@ -1201,7 +1201,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "manteca" } },
@@ -1217,7 +1217,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const unknownAccount = { data: [mantecaAccount] };
         vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce(unknownAccount);
-        const evaluateAccount = vi.spyOn(persona, "evaluateAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const evaluateAccount = vi.spyOn(persona, "evaluateAccount").mockResolvedValueOnce(undefined);
         const getAccount = vi.spyOn(persona, "getAccount");
 
         const response = await appClient.index.$get(
@@ -1251,7 +1251,7 @@ describe("authenticated", () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
           .mockResolvedValueOnce(MANTECA_TEMPLATE_EXTRA_FIELDS);
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "manteca" } },
@@ -1269,7 +1269,7 @@ describe("authenticated", () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
           .mockResolvedValueOnce(MANTECA_TEMPLATE_WITH_ID_CLASS);
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "manteca" } },
@@ -1352,7 +1352,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$post(
           { json: { scope: "manteca" } },
@@ -1372,7 +1372,7 @@ describe("authenticated", () => {
 
         const sessionToken = "manteca-session-token";
 
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
           ...resumeTemplate,
           meta: { ...resumeTemplate.meta, "session-token": sessionToken },
@@ -1409,7 +1409,7 @@ describe("authenticated", () => {
 
         const sessionToken = "manteca-id-session-token";
 
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
           ...resumeTemplate,
           meta: { ...resumeTemplate.meta, "session-token": sessionToken },
@@ -1525,7 +1525,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "bridge" } },
@@ -1572,7 +1572,7 @@ describe("authenticated", () => {
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
           .mockResolvedValueOnce(PANDA_TEMPLATE);
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$get(
           { query: { scope: "bridge" } },
@@ -1655,7 +1655,7 @@ describe("authenticated", () => {
         await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, "bob"));
         const getPendingInquiryTemplate = vi
           .spyOn(persona, "getPendingInquiryTemplate")
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await appClient.index.$post(
           { json: { scope: "bridge" } },
@@ -1687,7 +1687,7 @@ describe("authenticated", () => {
 
         const sessionToken = "bridge-session-token";
 
-        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(undefined);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce({
           ...resumeTemplate,
           meta: { ...resumeTemplate.meta, "session-token": sessionToken },
@@ -2357,7 +2357,7 @@ describe("authenticated", () => {
 
     describe("getting kyc", () => {
       it("returns not started when the company application is missing", async () => {
-        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
 
         const response = await getStatus("panda-business");
 
@@ -2528,7 +2528,7 @@ describe("authenticated", () => {
           applicationStatus: "approved",
           applicationReason: "",
         });
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
 
         const response = await getStatus("panda-business");
 
@@ -2589,7 +2589,7 @@ describe("authenticated", () => {
         const getInquiry = vi
           .spyOn(persona, "getInquiry")
           .mockResolvedValueOnce(personaTemplate)
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
 
         const response = await getStatus("panda-business");
 
@@ -2690,7 +2690,7 @@ describe("authenticated", () => {
     describe("posting kyc", () => {
       it("creates the company application for a business credential", async () => {
         mockProfile();
-        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
@@ -2717,7 +2717,7 @@ describe("authenticated", () => {
         [{ "do-connecting-ip": "127.0.0.1", "x-forwarded-for": "203.0.113.7" }],
       ])("reads the client ip from %j", async (header) => {
         mockProfile();
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
@@ -2738,7 +2738,7 @@ describe("authenticated", () => {
         [{ "x-forwarded-for": "203.0.113.7" }],
       ])("returns bad request without a valid client ip from %j", async (header) => {
         mockProfile();
-        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
         const response = await submit("panda-business", header);
@@ -2785,7 +2785,7 @@ describe("authenticated", () => {
           applicationStatus: "approved",
           applicationReason: "",
         });
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
@@ -2793,11 +2793,7 @@ describe("authenticated", () => {
 
         expect(response.status).toBe(200);
         expect(getInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
-        expect(createInquiry).toHaveBeenCalledExactlyOnceWith(
-          businessId,
-          PANDA_BUSINESS_CHECKBOX_TEMPLATE,
-          undefined, // eslint-disable-line unicorn/no-useless-undefined
-        );
+        expect(createInquiry).toHaveBeenCalledExactlyOnceWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE, undefined);
         expect(resumeInquiry).toHaveBeenCalledWith(inquiry.data.id);
         await expect(response.json()).resolves.toStrictEqual({
           inquiryId: inquiry.data.id,
@@ -2882,7 +2878,7 @@ describe("authenticated", () => {
         const getInquiry = vi
           .spyOn(persona, "getInquiry")
           .mockResolvedValueOnce(personaTemplate)
-          .mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          .mockResolvedValueOnce(undefined);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValueOnce(inquiry);
         const resumeInquiry = vi.spyOn(persona, "resumeInquiry").mockResolvedValueOnce(resumeTemplate);
 
@@ -2895,7 +2891,7 @@ describe("authenticated", () => {
         expect(createInquiry).toHaveBeenCalledExactlyOnceWith(
           businessId,
           BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
-          undefined, // eslint-disable-line unicorn/no-useless-undefined
+          undefined,
         );
         expect(resumeInquiry).toHaveBeenCalledWith(inquiry.data.id);
         await expect(response.json()).resolves.toStrictEqual({
@@ -3004,7 +3000,7 @@ describe("authenticated", () => {
       it("prefers an account field over an inquiry field", async () => {
         mockInquiry({ fields: { "company-description": "Inquiry software" } });
         mockAccount();
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
@@ -3020,7 +3016,7 @@ describe("authenticated", () => {
         async (value) => {
           mockInquiry({ fields: { "company-description": "Inquiry software" } });
           mockAccount({ fields: { ...businessFields, company_description: value } });
-          vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+          vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
           const createCompanyApplication = vi
             .spyOn(panda, "createCompanyApplication")
             .mockResolvedValue(pendingApplication);
@@ -3038,7 +3034,7 @@ describe("authenticated", () => {
       it("returns processing when the account and inquiry fields are blank", async () => {
         mockInquiry({ fields: { "company-description": " " } });
         mockAccount({ fields: { ...businessFields, company_description: "" } });
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
@@ -3056,7 +3052,7 @@ describe("authenticated", () => {
         mockAccount({
           fields: Object.fromEntries(Object.entries(businessFields).filter(([field]) => !field.startsWith("ubo_"))),
         });
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
@@ -3070,8 +3066,8 @@ describe("authenticated", () => {
       });
 
       it("returns not started without a business inquiry", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
@@ -3086,7 +3082,7 @@ describe("authenticated", () => {
       });
 
       it("returns bad request when the business inquiry does not match the credential", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry({ referenceId: "other-reference-id" });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
@@ -3109,7 +3105,7 @@ describe("authenticated", () => {
         ["completed", "processing", "business inquiry is not complete"],
         ["needs_review", "processing", "business inquiry is not complete"],
       ] as const)("returns a %s business inquiry as %s", async (status, code, message) => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry({ status });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
@@ -3121,9 +3117,9 @@ describe("authenticated", () => {
       });
 
       it("returns not started without a business account", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
-        const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValue(undefined);
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
 
         const response = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
@@ -3138,7 +3134,7 @@ describe("authenticated", () => {
       });
 
       it("returns processing for a business account without fields", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
         vi.spyOn(persona, "getAccount").mockResolvedValue({
           id: "account-id",
@@ -3158,7 +3154,7 @@ describe("authenticated", () => {
       });
 
       it("returns processing when the business account does not match the credential", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
         mockAccount({ referenceId: "other-reference-id" });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
@@ -3174,7 +3170,7 @@ describe("authenticated", () => {
       });
 
       it.each([["business_name"], ["ubo_email_1"]] as const)("returns processing without %s", async (name) => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
         mockAccount({ fields: { ...businessFields, [name]: "" } });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
@@ -3190,7 +3186,7 @@ describe("authenticated", () => {
       });
 
       it("returns bad request for a business field with the wrong type", async () => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
         mockAccount({ fields: { ...businessFields, business_name: 123 } });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
@@ -3209,7 +3205,7 @@ describe("authenticated", () => {
         ["a padded business name", { ...businessFields, business_name: " Account Acme " }, company],
         ["a null line2", { ...businessFields, street_2: null }, company],
         ["an empty line2", { ...businessFields, street_2: "" }, company],
-        ["a blank line2", { ...businessFields, street_2: "   " }, company],
+        ["a blank line2", { ...businessFields, street_2: " ".repeat(3) }, company],
         [
           "a line2",
           { ...businessFields, street_2: "Suite 2" },
@@ -3219,7 +3215,7 @@ describe("authenticated", () => {
       ])("creates the company application from %s", async (_, fields, expected) => {
         mockInquiry();
         mockAccount({ fields });
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
@@ -3323,7 +3319,7 @@ describe("authenticated", () => {
             country_code_6: "US",
           },
         });
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const createCompanyApplication = vi
           .spyOn(panda, "createCompanyApplication")
           .mockResolvedValue(pendingApplication);
@@ -3366,7 +3362,7 @@ describe("authenticated", () => {
           "invalid business Persona fields",
         ],
       ])("rejects %s", async (_, fields, code, message) => {
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         mockInquiry();
         mockAccount({ fields });
         const createCompanyApplication = vi.spyOn(panda, "createCompanyApplication");
@@ -3380,7 +3376,7 @@ describe("authenticated", () => {
 
       it("returns bad request when panda rejects the company application", async () => {
         mockProfile();
-        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         vi.spyOn(panda, "createCompanyApplication").mockRejectedValueOnce(
           new ServiceError("Panda", 400, '{"message":"invalid company"}', undefined, "invalid company"),
         );
@@ -3403,7 +3399,7 @@ describe("authenticated", () => {
           .mockResolvedValue(BUSINESS_TEMPLATE);
         vi.spyOn(persona, "resumeInquiry").mockResolvedValue(resumeTemplate);
         const createInquiry = vi.spyOn(persona, "createInquiry").mockResolvedValue(inquiry);
-        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(undefined);
 
         const businessNotStarted = await getStatus("business");
         expect(businessNotStarted.status).toBe(400);
@@ -3438,7 +3434,7 @@ describe("authenticated", () => {
           legacy: "kyc not approved",
         });
 
-        getPendingInquiryTemplate.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        getPendingInquiryTemplate.mockResolvedValue(undefined);
         getInquiry.mockResolvedValue({
           ...personaTemplate,
           attributes: { ...personaTemplate.attributes, status: "approved" },
@@ -3447,7 +3443,7 @@ describe("authenticated", () => {
         expect(businessApproved.status).toBe(200);
         await expect(businessApproved.json()).resolves.toStrictEqual({ code: "ok", legacy: "ok" });
 
-        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication").mockResolvedValue(undefined);
         const pandaNotStarted = await getStatus("panda-business");
         expect(pandaNotStarted.status).toBe(400);
         await expect(pandaNotStarted.json()).resolves.toStrictEqual({ code: "not started" });
@@ -3491,26 +3487,22 @@ describe("authenticated", () => {
           applicationStatus: "approved",
           applicationReason: "",
         });
-        getInquiry.mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        getInquiry.mockResolvedValue(undefined);
         const checkboxNotStarted = await getStatus("panda-business");
         expect(checkboxNotStarted.status).toBe(400);
         expect(getInquiry).toHaveBeenLastCalledWith(businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         await expect(checkboxNotStarted.json()).resolves.toStrictEqual({ code: "terms" });
 
-        getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined);
         const representativeNotStarted = await getStatus("panda-business");
         expect(representativeNotStarted.status).toBe(400);
         expect(getInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
         await expect(representativeNotStarted.json()).resolves.toStrictEqual({ code: "representative" });
 
-        getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        getInquiry.mockResolvedValueOnce(personaTemplate).mockResolvedValueOnce(undefined);
         const representativeTokens = await submit("panda-business", { "do-connecting-ip": "127.0.0.1" });
         expect(representativeTokens.status).toBe(200);
-        expect(createInquiry).toHaveBeenLastCalledWith(
-          businessId,
-          BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE,
-          undefined, // eslint-disable-line unicorn/no-useless-undefined
-        );
+        expect(createInquiry).toHaveBeenLastCalledWith(businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, undefined);
         await expect(representativeTokens.json()).resolves.toStrictEqual({
           inquiryId: resumeTemplate.data.id,
           sessionToken: resumeTemplate.meta["session-token"],
@@ -3709,19 +3701,9 @@ describe("authenticated", () => {
           };
 
           await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () =>
-              Promise.resolve(
-                new TextEncoder().encode(
-                  JSON.stringify({
-                    id: "pandaId",
-                    applicationStatus: "approved",
-                  }),
-                ).buffer,
-              ),
-          } as Response);
+          const mockFetch = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
           const response = await appClient.application.$post(
             { json: { ...applicationPayload, verify } },
@@ -3770,14 +3752,9 @@ describe("authenticated", () => {
           const verify = { message, signature, walletAddress: owner.address, chainId: chain.id };
 
           await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () =>
-              Promise.resolve(
-                new TextEncoder().encode(JSON.stringify({ id: "pandaId", applicationStatus: "approved" })).buffer,
-              ),
-          } as Response);
+          const mockFetch = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
           const response = await appClient.application.$post(
             { json: { ...payload, verify } },
@@ -4064,19 +4041,9 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
             };
 
             await database.update(credentials).set({ pandaId: null }).where(eq(credentials.id, account));
-            const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-              ok: true,
-              status: 200,
-              arrayBuffer: () =>
-                Promise.resolve(
-                  new TextEncoder().encode(
-                    JSON.stringify({
-                      id: "pandaId",
-                      applicationStatus: "approved",
-                    }),
-                  ).buffer,
-                ),
-            } as Response);
+            const mockFetch = vi
+              .spyOn(globalThis, "fetch")
+              .mockResolvedValueOnce(Response.json({ id: "pandaId", applicationStatus: "approved" }));
 
             const response = await appClient.application.$post(
               {
@@ -4336,11 +4303,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       describe("update", () => {
         it("returns ok when kyc is started", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () => Promise.resolve(new TextEncoder().encode("{}").buffer),
-          } as Response);
+          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("{}"));
 
           const response = await appClient.application.$patch(
             { json: { firstName: "john-updated" } },
@@ -4363,11 +4326,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
         it("accepts postal code updates with hyphens and spaces", async () => {
           await database.update(credentials).set({ pandaId: "pandaId" }).where(eq(credentials.id, account));
-          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: () => Promise.resolve(new TextEncoder().encode("{}").buffer),
-          } as Response);
+          const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("{}"));
 
           const json = {
             address: {
@@ -4554,7 +4513,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
       });
 
       it("returns ok once the business inquiry is approved", async () => {
-        const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined);
         const getInquiry = vi.spyOn(persona, "getInquiry");
 
         const response = await appClient.index.$get(
@@ -4603,7 +4562,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
         ],
         ["omits the user country without company country", personaAccount(), businessInquiry(), null],
       ])("%s", async (_, account, inquiry, country) => {
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined);
         const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValue(account);
         const getInquiry = vi.spyOn(persona, "getInquiry").mockResolvedValue(inquiry);
 
@@ -4622,7 +4581,7 @@ S2kN/NOykbyVL4lgtUzf0IfkwpCHWOrrpQA4yKk3kQRAenP7rOZThdiNNzz4U2BE
 
       it("omits the user country when the business profile lookup fails", async () => {
         const error = new Error("network error");
-        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(undefined);
         vi.spyOn(persona, "getAccount").mockResolvedValue(personaAccount({ country_code_2: "US" }));
         vi.spyOn(persona, "getInquiry").mockRejectedValue(error);
 

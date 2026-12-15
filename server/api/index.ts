@@ -45,6 +45,7 @@ import type createPay from "../workers/pay/queue";
 import type createSubscribe from "../workers/subscribe/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Env, Schema } from "hono";
+import type { HonoBase } from "hono/hono-base";
 import type { SuccessStatusCode } from "hono/utils/http-status";
 import type { Redis } from "ioredis";
 
@@ -130,7 +131,7 @@ export default function api({
   return { app, ready: Promise.resolve() };
 }
 
-export function web(routes: Hono) {
+export function web(routes: HonoBase) {
   const app = new Hono();
   app.use(trimTrailingSlash());
   app.route("/", routes);

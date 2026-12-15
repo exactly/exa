@@ -38,7 +38,7 @@ export default function DeclinedActivity({ item }: { item: PandaActivity }) {
     [
       item.merchant.city,
       item.merchant.state,
-      item.merchant.country && getName(item.merchant.country, language.split("-")[0] ?? "en"),
+      item.merchant.country && getName(item.merchant.country, language.split("-", 1)[0] ?? "en"),
     ]
       .filter((field) => field && field !== "null")
       .join(", ")

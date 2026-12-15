@@ -74,7 +74,7 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             assert({
               ...options,
               rpId: stored ? (stored.rpId ?? domain) : options.rpId,
-              extensions: options.extensions as Record<string, unknown> | undefined,
+              extensions: options.extensions,
             }),
             "Passkey Get",
             options.timeout,
@@ -247,11 +247,10 @@ function deadline(signal?: AbortSignal) {
 async function traceRequest<T>(
   parent: Span | undefined,
   name: string,
-  op: string,
   run: (headers?: Record<string, string>) => Promise<T>,
 ) {
   if (!parent) return run();
-  const span = startInactiveSpan({ name, op, parentSpan: parent });
+  const span = startInactiveSpan({ name, op: "http.client", parentSpan: parent });
   const { "sentry-trace": trace, baggage } = getTraceData({ span });
   try {
     const result = await run(trace ? { "sentry-trace": trace, ...(baggage && { baggage }) } : undefined);
@@ -291,7 +290,7 @@ async function getCard(sessionid?: string) {
   const card = await response.json();
   if (queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
     if (card.mode > 0) queryClient.setQueryData(["settings", "installments"], card.mode);
-    queryClient.setQueryData(["user", "name"], card.displayName.split(" ")[0]);
+    queryClient.setQueryData(["user", "name"], card.displayName.split(" ", 1)[0]);
   }
   return card;
 }
@@ -412,10 +411,9 @@ export async function setCardPIN(pin: string) {
   await auth();
   const json = await encryptPIN(pin);
   const response = await api.card.$patch({ json });
-  if (!response.ok) {
-    const { code } = await response.json();
-    throw new APIError("PATCH", response, code);
-  }
+  if (response.ok) return;
+  const { code } = await response.json();
+  throw new APIError("PATCH", response, code);
 }
 
 export async function getKYCTokens(
@@ -444,7 +442,7 @@ export async function getKYCStatus(
     scope,
     countryCode: includeCountryCode ? "true" : undefined,
   };
-  const response = await traceRequest(parent, `GET ${api.kyc.$url().href}`, "http.client", (headers) =>
+  const response = await traceRequest(parent, `GET ${api.kyc.$url().href}`, (headers) =>
     api.kyc.$get({ query }, { headers }),
   );
   if (!response.ok) {
@@ -619,7 +617,7 @@ async function register(hints?: string[]) {
       : await Promise.resolve({
           ...options,
           ...(hints && { hints }),
-          extensions: options.extensions as Record<string, unknown> | undefined,
+          extensions: options.extensions,
         })
           .then((request) =>
             settled(create(request), "Passkey Create", options.timeout).catch((error: unknown) => {
@@ -691,7 +689,7 @@ async function getActivity(
     return new Uint8Array(await response.arrayBuffer());
   }
   const activity = await parseResponse(response);
-  if (typeof activity === "string" || activity instanceof Uint8Array) throw new Error("bad activity response");
+  if (typeof activity === "string" || activity instanceof Uint8Array) throw new TypeError("bad activity response");
   return activity;
 }
 queryClient.setQueryDefaults(["activity"], {
@@ -721,7 +719,7 @@ export async function auth() {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
   await (authenticating = queryClient
-    .fetchQuery({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
+    .query({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
     .finally(() => {
       authenticating = undefined;
     }));
@@ -767,9 +765,8 @@ export async function getBridgeLink(
   options: { queryFn: () => Promise<RampProviders>; queryKey: readonly unknown[]; staleTime?: number },
   pick: (bridge: RampProviders["bridge"]) => string | undefined,
 ) {
-  const link = await queryClient.fetchQuery({ staleTime: 30_000, ...options }).then((data) => pick(data.bridge));
-  if (link !== "") return link;
-  return queryClient.fetchQuery({ ...options, staleTime: 0 }).then((data) => pick(data.bridge));
+  const link = await queryClient.query({ staleTime: 30_000, ...options }).then((data) => pick(data.bridge));
+  return link === "" ? queryClient.query({ ...options, staleTime: 0 }).then((data) => pick(data.bridge)) : link;
 }
 
 export async function getPayAvailability() {
@@ -807,7 +804,7 @@ export async function getRampQuote(
   parent?: Span,
 ) {
   await auth();
-  const response = await traceRequest(parent, `GET ${api.ramp.quote.$url().href}`, "http.client", (headers) =>
+  const response = await traceRequest(parent, `GET ${api.ramp.quote.$url().href}`, (headers) =>
     api.ramp.quote.$get({ query }, { headers }),
   );
   if (!response.ok) {
@@ -823,7 +820,7 @@ export async function getRampQuote(
 
 export async function lockPayment(pay: string, amount?: string, parent?: Span) {
   await auth();
-  const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, "http.client", (headers) =>
+  const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, (headers) =>
     api.ramp.pay.$post({ json: { pay, amount, userOp: true } }, { headers }),
   );
   if (response.status === 200) return response.json();
@@ -838,7 +835,7 @@ export async function lockPayment(pay: string, amount?: string, parent?: Span) {
 }
 
 export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayAvailability>>["currencies"]) {
-  const response = await traceRequest(undefined, `GET ${api.ramp.quote.$url().href}`, "http.client", (headers) =>
+  const response = await traceRequest(undefined, `GET ${api.ramp.quote.$url().href}`, (headers) =>
     api.ramp.quote.$get({ query: {} }, { headers }),
   );
   if (!response.ok) {
@@ -861,11 +858,8 @@ export async function getPayQuotes(currencies: Awaited<ReturnType<typeof getPayA
 export async function getPayment(userOpHash: Hex, parent?: Span) {
   await auth();
   const route = api.ramp.pay[":userOpHash"];
-  const response = await traceRequest(
-    parent,
-    `GET ${route.$url({ param: { userOpHash } }).href}`,
-    "http.client",
-    (headers) => route.$get({ param: { userOpHash } }, { headers }),
+  const response = await traceRequest(parent, `GET ${route.$url({ param: { userOpHash } }).href}`, (headers) =>
+    route.$get({ param: { userOpHash } }, { headers }),
   );
   if (response.status === 404) {
     const { code } = await response.json();
@@ -885,7 +879,7 @@ export async function startRampOnboarding(
 ) {
   await auth();
   if (signal?.aborted) throw new Error("cancelled");
-  const response = await traceRequest(parent, `POST ${api.ramp.$url().href}`, "http.client", (headers) =>
+  const response = await traceRequest(parent, `POST ${api.ramp.$url().href}`, (headers) =>
     api.ramp.$post({ json: onboarding }, { headers, init: { signal } }),
   );
   if (!response.ok) {

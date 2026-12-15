@@ -64,11 +64,11 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
     }
     const result = await (parent
       ? startSpan({ name: "wallet.receipt", op: "wallet.receipt", parentSpan: parent }, async (span) => {
-          const outcome = await queryClient.fetchQuery(statusOptions(id));
+          const outcome = await queryClient.query(statusOptions(id));
           if (outcome.status !== "success") span.setStatus({ code: 2, message: "internal_error" });
           return outcome;
         })
-      : queryClient.fetchQuery(statusOptions(id)));
+      : queryClient.query(statusOptions(id)));
     if (result.status !== "success") {
       onFailure?.(id);
       throw new Error("failed to send");

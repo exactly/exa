@@ -42,8 +42,7 @@ function PaginationComponent({
 
   /* istanbul ignore next */
   const rFillStyle = useAnimatedStyle(() => {
-    if (!progress) return { width: "0%", backgroundColor: activeColor };
-    if (isScrolling?.value) return { width: "0%", backgroundColor: activeColor };
+    if (!progress || isScrolling?.value) return { width: "0%", backgroundColor: activeColor };
 
     const distance = calculateDistance(scrollOffset.value, index, length);
     const isSettled = distance < 0.05;
@@ -83,9 +82,9 @@ function Pagination({
   const theme = useTheme();
   return (
     <XStack alignItems="center" justifyContent="center" gap="s2">
-      {Array.from({ length }).map((_, index) => (
+      {Array.from({ length }, (_, index) => (
         <PaginationComponent
-          key={index} // eslint-disable-line @eslint-react/no-array-index-key
+          key={index}
           index={index}
           length={length}
           scrollOffset={scrollOffset}

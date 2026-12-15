@@ -859,7 +859,7 @@ describe("bridge hook", () => {
     vi.spyOn(
       Reflect.getPrototypeOf(database.query.credentials) as typeof database.query.credentials,
       "findFirst",
-    ).mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    ).mockResolvedValueOnce(undefined);
     vi.spyOn(bridge, "getCustomer").mockResolvedValue({
       id: "conflict-bridge-id",
       email: "conflict@example.com",
@@ -1058,7 +1058,7 @@ describe("bridge hook", () => {
   });
 
   it("captures sentry exception when status_transitioned credential not found and customer not in bridge", async () => {
-    vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined);
     const payload = {
       ...statusTransitioned,
       event_object: { ...statusTransitioned.event_object, id: "unknown-customer" },
@@ -2084,7 +2084,7 @@ describe("bridge hook", () => {
     const spans: ReturnType<typeof spanToJSON>[] = [];
     const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
     onTestFinished(() => off?.());
-    vi.mocked(getClient).mockReturnValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined -- typed mock
+    vi.mocked(getClient).mockReturnValueOnce(undefined);
 
     const response = await appClient.index.$post({
       header: { "x-webhook-signature": createSignature(drain) },

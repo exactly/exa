@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState, Linking, Platform, StyleSheet } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useIsFocused } from "expo-router";
 
 import { getTokens, useWindowDimensions, XStack, YStack } from "tamagui";
 
@@ -37,10 +38,17 @@ export default function Scanner({
 }) {
   const { top, bottom } = useInsets();
   const windowSize = useWindowDimensions();
-  const [layout, setLayout] = useState<{ height: number; width: number }>();
-  const { height, width } = layout ?? windowSize;
+  const [layout, setLayout] = useState<{ height: number; width: number }>(windowSize);
+  const { height, width } = layout;
 
-  const [active, setActive] = useState(true);
+  const focused = useIsFocused();
+  const [scanned, setScanned] = useState(false);
+  const [wasFocused, setWasFocused] = useState(focused);
+  if (focused !== wasFocused) {
+    setWasFocused(focused);
+    if (focused) setScanned(false);
+  }
+  const active = focused && !scanned;
   const [torch, setTorch] = useState(false);
   const hole = Math.min(width, height) * (288 / 390);
   const corners = hole * (340 / 288);
@@ -88,10 +96,6 @@ export default function Scanner({
     useCallback(() => {
       lastRef.current = undefined;
       handledRef.current = false;
-      setActive(true);
-      return () => {
-        setActive(false);
-      };
     }, []),
   );
 
@@ -139,7 +143,7 @@ export default function Scanner({
                   lastRef.current = data;
                   if (!onScan(data)) return;
                   handledRef.current = true;
-                  setActive(false);
+                  setScanned(true);
                 }
               : undefined
           }

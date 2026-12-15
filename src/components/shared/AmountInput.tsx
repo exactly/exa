@@ -22,7 +22,7 @@ export default function AmountInput({
       {...properties}
       autoComplete="off"
       inputMode="decimal"
-      value={value.replace(".", separator)}
+      value={value.replace(".", () => separator)}
       onSelectionChange={({ nativeEvent: { selection } }) => {
         endRef.current = selection.end;
       }}
@@ -34,8 +34,8 @@ export default function AmountInput({
             ? raw.replace(/^0+(?=\d)/, "")
             : raw;
         if (!/^\d*(?:\.\d*)?$/.test(next)) return;
-        const fraction = next.split(".")[1]?.length ?? 0;
-        if (fraction > decimals && fraction > (value.split(".")[1]?.length ?? 0)) return;
+        const fraction = next.split(".", 2)[1]?.length ?? 0;
+        if (fraction > decimals && fraction > (value.split(".", 2)[1]?.length ?? 0)) return;
         onChangeText(next === "." ? "0." : next);
       }}
     />

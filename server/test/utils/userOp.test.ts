@@ -208,10 +208,9 @@ describe("build user op", () => {
   it("rethrows a shortfall check that fails for another reason", async () => {
     const failure = new Error("auditor unavailable");
     const readContract = publicClient.readContract.bind(publicClient);
-    vi.spyOn(publicClient, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
-      parameters.functionName === "checkShortfall"
-        ? Promise.reject(failure)
-        : readContract(parameters)) as typeof publicClient.readContract);
+    vi.spyOn(publicClient, "readContract").mockImplementation((parameters: Parameters<typeof readContract>[0]) =>
+      parameters.functionName === "checkShortfall" ? Promise.reject(failure) : readContract(parameters),
+    );
 
     await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
@@ -290,7 +289,7 @@ function mockRequest(results: Record<string, unknown>) {
         : Promise.resolve(results[arguments_.method])
       : original(arguments_ as never),
   );
-  vi.spyOn(publicClient, "request").mockImplementation(request as never);
+  vi.spyOn(publicClient, "request").mockImplementation(request);
   return request;
 }
 

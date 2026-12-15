@@ -222,8 +222,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         publicClient
           .readContract({ address: exaPreviewerAddress, functionName: "markets", abi: exaPreviewerAbi })
           .then((p) => new Map<Hex, (typeof p)[number]>(p.map((m) => [m.market.toLowerCase() as Hex, m]))),
-        !ignore("repay") || !ignore("sent") || !ignore("pay") || !ignore("received")
-          ? publicClient
+        ignore("repay") && ignore("sent") && ignore("pay") && ignore("received")
+          ? Promise.resolve(forbid(new Set<Hex>()))
+          : publicClient
               .getContractEvents({
                 abi: upgradeableModularAccountAbi,
                 eventName: "PluginInstalled",
@@ -232,8 +233,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 fromBlock: 0n,
                 strict: true,
               })
-              .then((logs) => new Set(logs.map(({ args }) => args.plugin.toLowerCase() as Hex)))
-          : Promise.resolve(forbid(new Set<Hex>())),
+              .then((logs) => new Set(logs.map(({ args }) => args.plugin.toLowerCase() as Hex))),
       ]);
 
       const market = (address: Hex) => {
@@ -243,8 +243,9 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       };
 
       const repayPromise =
-        !ignore("repay") || !ignore("received")
-          ? publicClient.getContractEvents({
+        ignore("repay") && ignore("received")
+          ? Promise.resolve(forbid([]))
+          : publicClient.getContractEvents({
               abi: marketAbi,
               eventName: "RepayAtMaturity",
               address: [...markets.keys()],
@@ -252,8 +253,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
               toBlock: "latest",
               fromBlock: 0n,
               strict: true,
-            })
-          : Promise.resolve(forbid([]));
+            });
 
       const [deposits, repays, withdraws, borrows, userOperations] = await Promise.all([
         ignore("received")
@@ -278,8 +278,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 ),
               repayPromise,
             ]).then(([deposit, repay]) =>
-              deposit.filter(
-                ({ transactionHash }) => !repay.some(({ transactionHash: repayHash }) => repayHash === transactionHash),
+              deposit.filter(({ transactionHash }) =>
+                repay.every(({ transactionHash: repayHash }) => repayHash !== transactionHash),
               ),
             ),
         ignore("repay")
@@ -357,7 +357,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                   return [
                     ...events
                       .filter(({ address, topics }) => {
-                        const [signature, from, , holder] = String(topics).split(",");
+                        const [signature, from, , holder] = String(topics).split(",", 4);
                         return `${address.toLowerCase()}:${signature}:${from}:${holder}` === withdrawal;
                       })
                       .map(() => current),
@@ -458,17 +458,16 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                     if (!collectors.has(receiver) && !plugins.has(receiver) && receiver !== account.toLowerCase()) {
                       return log;
                     }
-                    if (log.address.toLowerCase() === marketWETHAddress.toLowerCase() && plugins.has(receiver)) {
-                      const resolution = resolved.get(`${log.transactionHash}:${log.logIndex}`);
-                      if (!resolution) return;
-                      return {
-                        ...log,
-                        args: {
-                          ...log.args,
-                          receiver: typeof resolution === "string" ? resolution : decodeWithdraw(resolution.args.data),
-                        },
-                      } satisfies Log<bigint, number, false, undefined, true, typeof marketAbi, "Withdraw">;
-                    }
+                    if (log.address.toLowerCase() !== marketWETHAddress.toLowerCase() || !plugins.has(receiver)) return;
+                    const resolution = resolved.get(`${log.transactionHash}:${log.logIndex}`);
+                    if (!resolution) return;
+                    return {
+                      ...log,
+                      args: {
+                        ...log.args,
+                        receiver: typeof resolution === "string" ? resolution : decodeWithdraw(resolution.args.data),
+                      },
+                    } satisfies Log<bigint, number, false, undefined, true, typeof marketAbi, "Withdraw">;
                   })
                   .filter((log) => !!log)
                   .map((log) => {
@@ -682,8 +681,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
                 const sorted = raw.toSorted((a, b) => Number(a.maturity) - Number(b.maturity));
                 const installments = sorted.flatMap((event, n) => {
                   const installment = borrow.installments[n];
-                  if (Number(event.maturity) !== maturity || !installment) return [];
-                  return [installment];
+                  return Number(event.maturity) === maturity && installment ? [installment] : [];
                 });
                 if (installments.length === 0) continue;
                 const usdAmount = raw.reduce(
@@ -737,15 +735,17 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
             if (cryptomate.success) {
               if (maturity === undefined || pdf) return { ...cryptomate.output, cardId, lastFour };
               if (!borrow) return;
-              if (borrow.events.length <= 1) return { ...cryptomate.output, cardId, lastFour };
-              if (!("borrow" in cryptomate.output) || !("installments" in cryptomate.output.borrow))
+              if (
+                borrow.events.length <= 1 ||
+                !("borrow" in cryptomate.output) ||
+                !("installments" in cryptomate.output.borrow)
+              )
                 return { ...cryptomate.output, cardId, lastFour };
               const { borrow: outputBorrow } = cryptomate.output;
               const sortedEvents = borrow.events.toSorted((a, b) => Number(a.maturity) - Number(b.maturity));
               const installments = sortedEvents.flatMap((event, n) => {
                 const installment = outputBorrow.installments[n];
-                if (Number(event.maturity) !== maturity || !installment) return [];
-                return [installment];
+                return Number(event.maturity) === maturity && installment ? [installment] : [];
               });
               if (installments.length === 0) return;
               const usdAmount = borrow.events.reduce(
@@ -851,7 +851,7 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           maturity,
           cards: purchases
             .filter(({ id }) => purchasesByCard.has(id))
-            .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) // eslint-disable-line unicorn/prefer-simple-sort-comparator -- string ids
             .map(({ id, lastFour }) => ({
               id,
               lastFour,
@@ -1108,7 +1108,7 @@ export const PandaActivity = pipe(
                 (declinedReason === "" ? "transaction declined" : declinedReason) ??
                 "transaction declined",
             }),
-            forceCapture: body?.action === "completed" && !bodies.some((b) => b.action === "created"),
+            forceCapture: body?.action === "completed" && bodies.every((b) => b.action !== "created"),
             type,
             hash,
             events: borrow?.events,
@@ -1279,8 +1279,9 @@ function transformCard(activity: InferOutput<typeof CardActivity>) {
     const usdAmount =
       (function () {
         if (activity.action === "completed") {
-          if (activity.forceCapture) return activity.body.spend.amount;
-          return activity.body.spend.amount - (activity.body.spend.authorizedAmount ?? 0);
+          return activity.forceCapture
+            ? activity.body.spend.amount
+            : activity.body.spend.amount - (activity.body.spend.authorizedAmount ?? 0);
         }
         return activity.body.spend.authorizationUpdateAmount ?? activity.body.spend.amount;
       })() / 100;
@@ -1477,8 +1478,7 @@ function forbid<T extends object>(value: T) {
 const collator = new Intl.Collator(undefined, { numeric: true });
 
 function text(value?: null | string) {
-  if (!value) return "";
-  return value.replaceAll(/(^|[\t\n\r",;])(?=[\t\r+=@-])/g, "$1'");
+  return value ? value.replaceAll(/(^|[\t\n\r",;])(?=[\t\r+=@-])/g, "$1'") : "";
 }
 
 export type CreditActivity = InferOutput<typeof CreditActivity>;

@@ -112,13 +112,12 @@ export default function persona(key: string, url: string) {
         },
       },
       "PATCH",
-      10_000,
     );
   }
   function createInquiry(
     referenceId: string,
     templateId: string,
-    redirectURI?: string,
+    redirectURI: string = appOrigin,
     fields?: { "name-first": string; "name-last": string },
     idempotencyKey?: string,
   ) {
@@ -129,7 +128,7 @@ export default function persona(key: string, url: string) {
         data: {
           attributes: {
             "inquiry-template-id": templateId,
-            "redirect-uri": `${redirectURI ?? appOrigin}/card`,
+            "redirect-uri": `${redirectURI}/card`,
             note: domain,
             ...(fields && { fields }),
           },
@@ -137,7 +136,6 @@ export default function persona(key: string, url: string) {
         meta: { "auto-create-account": true, "auto-create-account-reference-id": referenceId },
       },
       "POST",
-      10_000,
       idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey },
     );
   }
@@ -161,7 +159,6 @@ export default function persona(key: string, url: string) {
           `/inquiries?page[size]=1&filter[account-id]=${account.id}&filter[inquiry-template-id]=${BUSINESS_TEMPLATE}&filter[status]=approved`,
           undefined,
           "GET",
-          10_000,
         );
         return data[0] ? undefined : BUSINESS_TEMPLATE;
       }
@@ -249,7 +246,6 @@ export default function persona(key: string, url: string) {
       `/accounts?page[size]=1&filter[reference-id]=${referenceId}`,
       undefined,
       "GET",
-      10_000,
     );
   }
   async function getCardLimitStatus(referenceId: string, account?: UnknownAccountOutput) {
@@ -264,8 +260,7 @@ export default function persona(key: string, url: string) {
     if ((await evaluateAccount(unknownAccount, "cardLimit")) !== CARD_LIMIT_TEMPLATE)
       return { status: "noTemplate" as const };
     const inquiry = await getInquiry(referenceId, CARD_LIMIT_TEMPLATE);
-    if (!inquiry) return { status: "noInquiry" as const };
-    return { status: inquiry.attributes.status, id: inquiry.id };
+    return inquiry ? { status: inquiry.attributes.status, id: inquiry.id } : { status: "noInquiry" as const };
   }
   async function getDocument(documentId: string) {
     const { data } = await request(
@@ -273,7 +268,6 @@ export default function persona(key: string, url: string) {
       `/document/government-ids/${encodeURIComponent(documentId)}`,
       undefined,
       "GET",
-      10_000,
     );
     return data;
   }
@@ -291,8 +285,7 @@ export default function persona(key: string, url: string) {
     country: string,
   ): Promise<InferOutput<typeof IdentityDocument> | undefined> {
     const allowedIds = getAllowedMantecaIds(country);
-    if (!allowedIds) return undefined;
-    return getValidDocumentForManteca(documents, allowedIds);
+    return allowedIds ? getValidDocumentForManteca(documents, allowedIds) : undefined;
   }
   async function getFailedInquiries(referenceId: string, templateId: string, size: number) {
     const { data } = await request(
@@ -300,7 +293,6 @@ export default function persona(key: string, url: string) {
       `/inquiries?page[size]=${size}&filter[reference-id]=${referenceId}&filter[inquiry-template-id]=${templateId}&filter[status]=failed`,
       undefined,
       "GET",
-      10_000,
     );
     return data;
   }
@@ -310,10 +302,8 @@ export default function persona(key: string, url: string) {
       `/inquiries?page[size]=1&filter[reference-id]=${referenceId}&filter[inquiry-template-id]=${templateId}&filter[status]=approved`,
       undefined,
       "GET",
-      10_000,
     );
-    if (approvedInquiries[0]) return approvedInquiries[0];
-    return getLatestInquiry(referenceId, templateId);
+    return approvedInquiries[0] ?? getLatestInquiry(referenceId, templateId);
   }
   async function getLatestInquiry(referenceId: string, templateId: string) {
     const { data: inquiries } = await request(
@@ -321,7 +311,6 @@ export default function persona(key: string, url: string) {
       `/inquiries?page[size]=1&filter[reference-id]=${referenceId}&filter[inquiry-template-id]=${templateId}`,
       undefined,
       "GET",
-      10_000,
     );
     return inquiries[0];
   }
@@ -331,7 +320,6 @@ export default function persona(key: string, url: string) {
       `/inquiries/${inquiryId}`,
       undefined,
       "GET",
-      10_000,
     );
   }
   async function getPendingInquiryTemplate(referenceId: string, scope: AccountScope) {
@@ -339,13 +327,7 @@ export default function persona(key: string, url: string) {
     return evaluateAccount(unknownAccount, scope);
   }
   function getUnknownAccount(referenceId: string) {
-    return request(
-      UnknownAccount,
-      `/accounts?page[size]=1&filter[reference-id]=${referenceId}`,
-      undefined,
-      "GET",
-      10_000,
-    );
+    return request(UnknownAccount, `/accounts?page[size]=1&filter[reference-id]=${referenceId}`, undefined, "GET");
   }
   async function getValidDocumentForManteca(
     documents: InferOutput<typeof AccountBasicFields>["documents"]["value"],
@@ -370,7 +352,6 @@ export default function persona(key: string, url: string) {
     path: `/${string}`,
     body?: unknown,
     method: "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
-    timeout = 10_000,
     headers: Record<string, string> = {},
   ) {
     const response = await fetch(`${url}${path}`, {
@@ -383,7 +364,7 @@ export default function persona(key: string, url: string) {
         "persona-version": PERSONA_API_VERSION,
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new ServiceError("Persona", response.status, await response.text());
     const result = safeParse(schema, await response.json());
@@ -391,7 +372,7 @@ export default function persona(key: string, url: string) {
     return result.output;
   }
   function resumeInquiry(inquiryId: string) {
-    return request(ResumeInquiryResponse, `/inquiries/${inquiryId}/resume`, undefined, "POST", 10_000);
+    return request(ResumeInquiryResponse, `/inquiries/${inquiryId}/resume`, undefined, "POST");
   }
   async function searchAccounts(email: string) {
     const { data } = await request(
@@ -399,7 +380,6 @@ export default function persona(key: string, url: string) {
       "/accounts/search",
       { query: { attribute: "fields.email_address", operator: "eq", value: email } },
       "POST",
-      10_000,
     );
     return data;
   }
@@ -414,7 +394,6 @@ export default function persona(key: string, url: string) {
       `/accounts/${accountId}`,
       { data: { attributes: { fields: { tin } } } },
       "PATCH",
-      10_000,
     );
     if (data.attributes.fields.tin.value !== tin) throw new Error("tax id not stored");
     return data;
@@ -427,7 +406,6 @@ export default function persona(key: string, url: string) {
       `/accounts/${account.id}`,
       { data: { attributes: { fields: { card_limit_usd: limitUsd } } } },
       "PATCH",
-      10_000,
     );
   }
 }
@@ -604,7 +582,7 @@ const CardLimitAccount = object({
             ),
           }),
         ),
-        undefined, // eslint-disable-line unicorn/no-useless-undefined
+        undefined,
       ),
     }),
   }),
@@ -675,11 +653,11 @@ export function headerValidator(secret = getWebhookSecret()) {
   return vValidator("header", object({ "persona-signature": string() }), async (r, c) => {
     if (!r.success) return c.text("bad request", 400);
     const body = await c.req.text();
-    const t = r.output["persona-signature"].split(",")[0]?.split("=")[1];
+    const t = r.output["persona-signature"].split(",", 1)[0]?.split("=", 2)[1];
     const hmac = Buffer.from(createHmac("sha256", secret).update(`${t}.${body}`).digest("hex"));
     const isVerified = r.output["persona-signature"]
       .split(" ")
-      .map((pair) => pair.split("v1=")[1])
+      .map((pair) => pair.split("v1=", 2)[1])
       .filter((s) => s !== undefined)
       .some((signature) => {
         const received = Buffer.from(signature);

@@ -40,7 +40,7 @@ if (receiver) {
   }
 }
 if (repay) {
-  if (!transfers({ from: account }).some(({ address }) => symbol(address) === repay))
+  if (transfers({ from: account }).every(({ address }) => symbol(address) !== repay))
     throw new Error(`no ${repay} spent`);
   const [repaid] = parseEventLogs({ abi: marketAbi, eventName: "RepayAtMaturity", args: { borrower: account }, logs });
   if (!repaid) throw new Error("no repay");

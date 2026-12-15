@@ -76,7 +76,7 @@ export default function Maturity() {
                   {t("Select first due date")}
                 </Text>
                 <YStack gap="s3">
-                  {Array.from({ length: maxInstallments }).map((_, index) => {
+                  {Array.from({ length: maxInstallments }, (_, index) => {
                     const option = firstMaturity + index * MATURITY_INTERVAL;
                     const selected = option === Number(maturity);
                     const invalid = index + installments > maxInstallments;

@@ -62,7 +62,7 @@ export default function worker({
             scope.setUser({ id: job.data.account });
             recheck(
               job.data,
-              noBalance ? [job.data.poked, job.data.assets].flatMap((list) => list ?? []) : job.data.poked,
+              noBalance ? [job.data.poked, job.data.assets].flatMap((list = []) => list) : job.data.poked,
             );
           }
           captureException(error, {
@@ -257,7 +257,7 @@ export default function worker({
     if (!assets || !chain?.smartAccount) return;
     continueTrace({ sentryTrace: data.sentryTrace, baggage: data.sentryBaggage }, () => {
       const pending: Promise<unknown> = startSpan(
-        { name: "poke recheck", op: "exa.recheck", attributes: { account: data.account }, forceTransaction: true },
+        { name: "poke recheck", op: "exa.recheck", attributes: { account: data.account } },
         async () => {
           const client = chain.id === exaChain.id ? publicClient : createWallet(poker, chain);
           const balances = await Promise.all(

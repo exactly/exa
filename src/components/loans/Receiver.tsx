@@ -7,7 +7,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, XStack, YStack } from "tamagui";
 
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { parse, safeParse } from "valibot";
 
 import chain from "@exactly/common/generated/chain";
@@ -24,7 +24,7 @@ import Loan from "../../utils/Loan";
 import reportError from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
 import useAsset from "../../utils/useAsset";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -47,7 +47,7 @@ export default function Receiver() {
   const external =
     params.external === undefined ? preset !== undefined && preset !== address : params.external === "true";
 
-  const restored = useDraft("loan/receiver", (): string => receiver);
+  const restored = useRestore<string>("loan/receiver");
   const form = useForm({
     defaultValues: { receiver: restored ?? preset ?? "" },
     onSubmit: ({ value }) => {
@@ -69,8 +69,9 @@ export default function Receiver() {
     },
   });
 
-  const receiver = useStore(form.store, (state) => state.values.receiver);
-  const isValid = useStore(form.store, (state) => state.isValid);
+  const receiver = useSelector(form.store, (state) => state.values.receiver);
+  useDraft("loan/receiver", (): string => receiver);
+  const isValid = useSelector(form.store, (state) => state.isValid);
 
   if (!market || !amount || !installments || !maturity || (markets && !asset)) return <Redirect href="/loan" />;
   if (preset !== undefined && !address && (isConnecting || isReconnecting)) {

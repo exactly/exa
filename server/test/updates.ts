@@ -49,7 +49,7 @@ export default function updates(root: string) {
     let promise = bundles.get(key);
     if (!promise) {
       promise = exported(domain, platform).then(({ release, source }) => {
-        const data = new TextEncoder().encode(source.replaceAll(release, marker(release, n)));
+        const data = new TextEncoder().encode(source.replaceAll(release, () => marker(release, n)));
         const id = crypto.randomUUID();
         updateIds.set(id, n);
         return { data, hash: sha256(data), id };

@@ -87,7 +87,7 @@ export default function Card() {
   const [freezeConfirmOpen, setFreezeConfirmOpen] = useState(false);
   const [signal, setSignal] = useState(0);
 
-  const { data: cardDetailsOpen } = useQuery<boolean>({ queryKey: ["card-details-open"] });
+  const { data: cardDetailsOpen = false } = useQuery<boolean>({ queryKey: ["card-details-open"] });
   const [spendingLimitsOpen, setSpendingLimitsOpen] = useState(false);
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
   const { data: localCurrencyTipDismissed } = useQuery<boolean>({ queryKey: ["settings", "local-currency-tip"] });
@@ -174,7 +174,7 @@ export default function Card() {
         }
       }
       try {
-        const data = await queryClient.fetchQuery<CardSecrets>({
+        const data = await queryClient.query<CardSecrets>({
           queryKey: ["card", "secrets", cardDetails?.cardId],
           staleTime: 0,
           retry: false,
@@ -195,7 +195,7 @@ export default function Card() {
         }
       }
       const status = await queryClient
-        .fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 })
+        .query<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 })
         .catch((error: unknown) => {
           reportError(error);
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
@@ -607,7 +607,7 @@ export default function Card() {
           </View>
         </ScrollView>
         <CardDetails
-          open={cardDetailsOpen ?? false}
+          open={cardDetailsOpen}
           onClose={() => {
             queryClient.setQueryData(["card-details-open"], false);
           }}

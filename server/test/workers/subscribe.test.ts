@@ -334,7 +334,7 @@ describe("subscribe worker", () => {
       ["optimism", [account]],
     ]);
     expect(vi.mocked(startSpan)).toHaveBeenCalledWith(
-      expect.objectContaining({ forceTransaction: true, name: "subscribe worker" }),
+      expect.objectContaining({ name: "subscribe worker" }),
       expect.any(Function),
     );
     expect(vi.mocked(startSpan)).toHaveBeenCalledWith(
@@ -622,7 +622,7 @@ function gate(alchemy: ReturnType<typeof api>, ...owned: Address[]) {
     release = resolve;
   });
   alchemy.addWebhookAddresses.mockImplementation(async (_, addresses) => {
-    if (!addresses.every((current) => owned.includes(current))) await held;
+    if (addresses.some((current) => !owned.includes(current))) await held;
   });
 }
 

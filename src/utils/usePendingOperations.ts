@@ -45,7 +45,7 @@ export default function usePendingOperations() {
     combine: useCallback(
       <T extends { chainId: number; nonce: bigint; proposalManager: Address }>(results: UseQueryResult<T[]>[]) => ({
         data: results
-          .flatMap(({ data }) => data ?? [])
+          .flatMap(({ data = [] }) => data)
           .filter(
             ({ chainId, nonce, proposalManager }) =>
               !bridges?.some(
@@ -68,7 +68,7 @@ export default function usePendingOperations() {
   >({
     filters: { mutationKey: ["bridge", "execute"], exact: true, status: "pending" },
     select: ({ state, mutationId }) => {
-      return { ...state, id: mutationId, variables: state.variables as { at: number; route: RouteFrom } };
+      return { ...state, id: mutationId, variables: state.variables };
     },
   });
 
@@ -92,8 +92,7 @@ export default function usePendingOperations() {
               : decodeCrossRepayAtMaturity(data);
           return decoded.maturity === maturity;
         }
-        if (type === (ProposalType.RollDebt as number)) return decodeRollDebt(data).repayMaturity === maturity;
-        return false;
+        return type === (ProposalType.RollDebt as number) && decodeRollDebt(data).repayMaturity === maturity;
       });
     },
     [proposals.data],

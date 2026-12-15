@@ -1,4 +1,5 @@
-import React, { useMemo } from "react";
+import type React from "react";
+import { useMemo } from "react";
 import QRCode, { useQRCodeData } from "react-native-qrcode-styled";
 import { Path } from "react-native-svg";
 

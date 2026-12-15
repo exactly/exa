@@ -364,8 +364,8 @@ export default function TokenSelectModal({
 function SkeletonItems() {
   return (
     <YStack>
-      {Array.from({ length: 8 }).map((_, index) => (
-        <TokenSkeletonItem key={index} /> // eslint-disable-line @eslint-react/no-array-index-key
+      {Array.from({ length: 8 }, (_, index) => (
+        <TokenSkeletonItem key={index} />
       ))}
     </YStack>
   );

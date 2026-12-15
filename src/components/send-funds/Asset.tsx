@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
@@ -34,7 +35,7 @@ import useAllowlists from "../../utils/useAllowlists";
 import useDeployments from "../../utils/useDeployments";
 import { useNetworkMarkets, useWithdrawableDeposits } from "../../utils/useDeposits";
 import useDestinations from "../../utils/useDestinations";
-import useDraft from "../../utils/useDraft";
+import useDraft, { useRestore } from "../../utils/useDraft";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import usePortfolio, { type PortfolioAsset } from "../../utils/usePortfolio";
@@ -60,8 +61,9 @@ export default function AssetSelection() {
     i18n: { language },
   } = useTranslation();
   const { receiver, ens, chainType, network, filter: selected } = useLocalSearchParams();
-  const restored = useDraft("send-funds/asset", (): string => query);
+  const restored = useRestore<string>("send-funds/asset");
   const [query, setQuery] = useState(restored ?? "");
+  useDraft("send-funds/asset", (): string => query);
   const locked = typeof network === "string" ? Number(network) : undefined;
   const filter = locked ?? (selected === "stocks" ? selected : selected ? Number(selected) : undefined);
   function setFilter(value?: "stocks" | number) {
@@ -187,7 +189,7 @@ export default function AssetSelection() {
     (id: number) => {
       if (typeof chainType !== "string") return true;
       const known = chains?.find((item) => item.id === id);
-      return known ? known.chainType === (chainType as ChainType) : chainType === (ChainType.EVM as string);
+      return known ? (known.chainType as string) === chainType : chainType === (ChainType.EVM as string);
     },
     [chainType, chains],
   );
@@ -292,8 +294,7 @@ export default function AssetSelection() {
       .sort(
         (a, b) =>
           a.rank - b.rank ||
-          Number(b.token.chainId === (chain.id as typeof b.token.chainId)) -
-            Number(a.token.chainId === (chain.id as typeof a.token.chainId)) ||
+          Number((b.token.chainId as number) === chain.id) - Number((a.token.chainId as number) === chain.id) ||
           (names.get(a.token.chainId) ?? "").localeCompare(names.get(b.token.chainId) ?? ""),
       )
       .slice(0, 20)
@@ -577,12 +578,10 @@ export default function AssetSelection() {
                                 : asset.market === marketWETH(chainId)
                                   ? zeroAddress
                                   : asset.asset,
-                            ...(advanced
-                              ? {}
-                              : {
-                                  asset: asset.type === "external" ? asset.address : asset.market,
-                                  fromChain: String(chainId),
-                                }),
+                            ...(!advanced && {
+                              asset: asset.type === "external" ? asset.address : asset.market,
+                              fromChain: String(chainId),
+                            }),
                           },
                         });
                       }}

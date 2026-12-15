@@ -52,16 +52,18 @@ export default function HTML({ children }: { children: ReactNode }) {
               }
             }
 
-            ${isBase
-              ? css`
-                  :root:not([data-tenant]) {
-                    color-scheme: light;
-                    --loader-background: #ffffff;
-                    --loader-track: rgba(0, 0, 255, 0.25);
-                    --loader-active: #0000ff;
-                  }
-                `
-              : ""}
+            ${
+              isBase
+                ? css`
+                    :root:not([data-tenant]) {
+                      color-scheme: light;
+                      --loader-background: #ffffff;
+                      --loader-track: rgba(0, 0, 255, 0.25);
+                      --loader-active: #0000ff;
+                    }
+                  `
+                : ""
+            }
             /* #endregion */
 
             /* #region layout */
@@ -156,7 +158,7 @@ export default function HTML({ children }: { children: ReactNode }) {
           `}
         </style>
         {isBase && (
-          // eslint-disable-next-line @eslint-react/dom/no-dangerously-set-innerhtml -- cspell:ignore innerhtml
+          // eslint-disable-next-line @eslint-react/dom-no-dangerously-set-innerhtml -- cspell:ignore innerhtml
           <script dangerouslySetInnerHTML={{ __html: tenantScript }} />
         )}
         {headNodes}

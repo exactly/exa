@@ -78,7 +78,7 @@ describe("rpc fingerprint", () => {
   ])("leaves reverts of %i %s %s to revert reasons", async (code, message, data) => {
     vi.spyOn(globalThis, "fetch").mockImplementation(() =>
       Promise.resolve(
-        Response.json({ jsonrpc: "2.0", id: 0, error: { code, message, ...(data === undefined ? {} : { data }) } }),
+        Response.json({ jsonrpc: "2.0", id: 0, error: { code, message, ...(data !== undefined && { data }) } }),
       ),
     );
 

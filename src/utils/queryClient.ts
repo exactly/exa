@@ -95,8 +95,8 @@ export const persister = createAsyncStoragePersister({
 });
 const failing = new WeakSet<Query<unknown, unknown>>();
 const queryClient = new (class extends QueryClient {
-  override fetchQuery: QueryClient["fetchQuery"] = (options) =>
-    super.fetchQuery({ retry: this.getQueryDefaults(options.queryKey).retry ?? false, ...options });
+  override query: QueryClient["query"] = (options) =>
+    super.query({ retry: this.getQueryDefaults(options.queryKey).retry ?? false, ...options });
 })({
   queryCache: new QueryCache({
     onSuccess: (_, query) => {
@@ -170,10 +170,10 @@ const dehydrateOptions = {
       "update",
       "zxing",
     ].includes(queryKey[0] as string) &&
-    !(queryKey[0] === "card" && queryKey[1] !== "details") &&
-    !(queryKey[0] === "kyc" && queryKey[1] !== "status") &&
+    (queryKey[0] !== "card" || queryKey[1] === "details") &&
+    (queryKey[0] !== "kyc" || queryKey[1] === "status") &&
     !(queryKey[0] === "onesignal" && queryKey[1] === "prompt") &&
-    !(queryKey[0] === "lifi" && queryKey[1] !== "balances") &&
+    (queryKey[0] !== "lifi" || queryKey[1] === "balances") &&
     !(
       queryKey[0] === "ramp" &&
       (queryKey[1] === "kyc-tokens" ||
@@ -196,11 +196,16 @@ if (typeof window !== "undefined") {
 }
 
 export function persist() {
-  if (!restored) return Promise.resolve();
-  return base.setItem(
-    key,
-    serializeClient({ timestamp: Date.now(), buster: release, clientState: dehydrate(queryClient, dehydrateOptions) }),
-  );
+  return restored
+    ? base.setItem(
+        key,
+        serializeClient({
+          timestamp: Date.now(),
+          buster: release,
+          clientState: dehydrate(queryClient, dehydrateOptions),
+        }),
+      )
+    : Promise.resolve();
 }
 
 export function migrateContacts(account: string | undefined) {
@@ -582,7 +587,7 @@ function setCache(name: string, value: string) {
     return AsyncStorage.setItem(name, value);
   }
   const chunks: [string, string][] = [];
-  for (let start = 0; start < value.length; ) {
+  for (let start = 0; start < value.length;) {
     const end = start + limit - ((value.codePointAt(start + limit - 1) ?? 0) > 0xff_ff ? 1 : 0);
     chunks.push([`${name}.${chunks.length}`, value.slice(start, end)]);
     start = end;

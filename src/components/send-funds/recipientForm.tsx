@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentPropsWithoutRef, ComponentType } from "react";
-import React from "react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 
 import { getStringAsync } from "expo-clipboard";
@@ -173,8 +173,9 @@ export function nest(flat: Record<string, string>): Record<string, unknown> {
 }
 
 export function labelFor(field: FieldConfig, value: string): string {
-  if (field.kind === "country") return countryLabels[value] ?? value;
-  return field.options?.find((o) => o.value === value)?.label ?? value;
+  return field.kind === "country"
+    ? (countryLabels[value] ?? value)
+    : (field.options?.find((o) => o.value === value)?.label ?? value);
 }
 
 export function optionsFor(field: FieldConfig, country: string): { label: string; value: string }[] {
@@ -276,7 +277,7 @@ export function TextField({
 export function SelectField({
   placeholder,
   value,
-  displayValue,
+  displayValue = value,
   onPress,
   disabled,
 }: {
@@ -301,7 +302,7 @@ export function SelectField({
       aria-disabled={disabled}
     >
       <Text flex={1} padding="s3" color={value ? "uiNeutralPrimary" : "uiNeutralPlaceholder"}>
-        {(displayValue ?? value) || placeholder}
+        {displayValue || placeholder}
       </Text>
       <View
         backgroundColor="interactiveBaseBrandSoftDefault"

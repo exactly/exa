@@ -73,8 +73,9 @@ export function check() {
 }
 
 export function settle() {
-  if (!checking && !latestContext.isStartupProcedureRunning) return Promise.resolve();
-  return Promise.race([checking ?? attempt, downloaded, new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
+  return checking || latestContext.isStartupProcedureRunning
+    ? Promise.race([checking ?? attempt, downloaded, new Promise<void>((resolve) => setTimeout(resolve, 3000))])
+    : Promise.resolve();
 }
 
 export function cover({ native = false } = {}) {

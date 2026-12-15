@@ -397,74 +397,80 @@ export default function hook({
             .catch((error: unknown) => captureException(error, { level: "error" }));
           return c.json({ code: "ok" }, 200);
         case "virtual_account.activity.created":
-          if (payload.event_object.type === "funds_received") {
-            const event = payload.event_object;
-            bridge
-              .getDepositEvents(event.deposit_id)
-              .then(
-                ({ data }) =>
-                  data.every(({ type }) => ["funds_scheduled", "funds_received", "in_review"].includes(type)),
-                (error: unknown) => {
-                  captureException(error, { level: "warning" });
-                  return true;
-                },
-              )
-              .then((pending) =>
-                pending
-                  ? onesignal.sendPushNotification({
-                      userId: account,
-                      headings: t("Funds received"),
-                      contents: t("We received your {{amount}} {{asset}} transfer.", {
-                        amount: f(event.amount),
-                        asset: event.currency.toUpperCase(),
-                      }),
-                      idempotencyKey: v5(`https://exact.ly/bridge-deposit/${event.deposit_id}`, v5.URL),
-                      topic: `bridge-deposit/${event.deposit_id}`,
-                    })
-                  : undefined,
-              )
-              .catch((error: unknown) => captureException(error, { level: "error" }));
-          }
-          if (payload.event_object.type === "payment_submitted") {
-            onesignal
-              .sendPushNotification({
-                userId: account,
-                headings: t("Deposited funds"),
-                contents: t("{{amount}} {{asset}} deposited", {
-                  amount: f(payload.event_object.receipt.initial_amount),
-                  asset: payload.event_object.currency.toUpperCase(),
+          switch (payload.event_object.type) {
+            case "funds_received": {
+              const event = payload.event_object;
+              bridge
+                .getDepositEvents(event.deposit_id)
+                .then(
+                  ({ data }) =>
+                    data.every(({ type }) => ["funds_scheduled", "funds_received", "in_review"].includes(type)),
+                  (error: unknown) => {
+                    captureException(error, { level: "warning" });
+                    return true;
+                  },
+                )
+                .then((pending) =>
+                  pending
+                    ? onesignal.sendPushNotification({
+                        userId: account,
+                        headings: t("Funds received"),
+                        contents: t("We received your {{amount}} {{asset}} transfer.", {
+                          amount: f(event.amount),
+                          asset: event.currency.toUpperCase(),
+                        }),
+                        idempotencyKey: v5(`https://exact.ly/bridge-deposit/${event.deposit_id}`, v5.URL),
+                        topic: `bridge-deposit/${event.deposit_id}`,
+                      })
+                    : undefined,
+                )
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+
+              break;
+            }
+            case "payment_submitted":
+              onesignal
+                .sendPushNotification({
+                  userId: account,
+                  headings: t("Deposited funds"),
+                  contents: t("{{amount}} {{asset}} deposited", {
+                    amount: f(payload.event_object.receipt.initial_amount),
+                    asset: payload.event_object.currency.toUpperCase(),
+                  }),
+                  idempotencyKey: v5(`https://exact.ly/bridge-virtual-account/${payload.event_object.id}`, v5.URL),
+                  topic: payload.event_object.deposit_id && `bridge-deposit/${payload.event_object.deposit_id}`,
+                })
+                .catch((error: unknown) => captureException(error, { level: "error" }));
+
+              break;
+            case "payment_processed":
+              await screen(
+                credential.id,
+                bridgeId,
+                ramp("bridge", "onramp", {
+                  account,
+                  credentialId: credential.id,
+                  id: payload.event_object.id,
+                  usdc: Number(payload.event_object.receipt.final_amount),
+                  fiat: {
+                    amount: Number(payload.event_object.receipt.initial_amount),
+                    currency: payload.event_object.currency,
+                  },
                 }),
-                idempotencyKey: v5(`https://exact.ly/bridge-virtual-account/${payload.event_object.id}`, v5.URL),
-                topic: payload.event_object.deposit_id && `bridge-deposit/${payload.event_object.deposit_id}`,
-              })
-              .catch((error: unknown) => captureException(error, { level: "error" }));
-          }
-          if (payload.event_object.type === "payment_processed") {
-            await screen(
-              credential.id,
-              bridgeId,
-              ramp("bridge", "onramp", {
-                account,
-                credentialId: credential.id,
-                id: payload.event_object.id,
-                usdc: Number(payload.event_object.receipt.final_amount),
-                fiat: {
-                  amount: Number(payload.event_object.receipt.initial_amount),
+              );
+              segment.track({
+                userId: account,
+                event: "Onramp",
+                properties: {
                   currency: payload.event_object.currency,
+                  amount: Number(payload.event_object.receipt.initial_amount),
+                  provider: "bridge",
+                  source: credential.source,
+                  usdcAmount: Number(payload.event_object.receipt.final_amount),
                 },
-              }),
-            );
-            segment.track({
-              userId: account,
-              event: "Onramp",
-              properties: {
-                currency: payload.event_object.currency,
-                amount: Number(payload.event_object.receipt.initial_amount),
-                provider: "bridge",
-                source: credential.source,
-                usdcAmount: Number(payload.event_object.receipt.final_amount),
-              },
-            });
+              });
+
+              break;
           }
           return c.json({ code: "ok" }, 200);
         case "liquidation_address.drain.updated.status_transitioned":
@@ -635,8 +641,8 @@ function headerValidator(webhookKey: string) {
     const match = /^t=(\d+),v0=(.+)$/.exec(signature);
     if (!match) return c.json({ code: "unauthorized" }, 401);
     const [, timestamp, base64Signature] = match;
-    if (!timestamp || !base64Signature) return c.json({ code: "unauthorized" }, 401);
-    if (Math.abs(Date.now() - Number(timestamp)) > 600_000) return c.json({ code: "unauthorized" }, 401);
+    if (!timestamp || !base64Signature || Math.abs(Date.now() - Number(timestamp)) > 600_000)
+      return c.json({ code: "unauthorized" }, 401);
     const body = Buffer.from(await c.req.arrayBuffer()).toString("utf8");
     const digest = createHash("sha256").update(`${timestamp}.${body}`).digest();
     const verifier = createVerify("RSA-SHA256");

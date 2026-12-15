@@ -240,7 +240,7 @@ describe("authenticated", () => {
     vi.resetAllMocks();
   });
   beforeEach(() => {
-    vi.spyOn(persona, "getAccount").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValue(undefined);
     vi.spyOn(panda, "getCards").mockResolvedValue([]);
   });
 
@@ -2140,7 +2140,7 @@ describe("authenticated", () => {
       },
     };
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined).mockResolvedValueOnce(mockAccount); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined).mockResolvedValueOnce(mockAccount);
     vi.spyOn(pax, "addCapita").mockResolvedValueOnce({});
     vi.spyOn(panda, "createCard").mockResolvedValueOnce({
       ...cardTemplate,
@@ -2215,7 +2215,7 @@ describe("authenticated", () => {
       productId: PLATINUM_PRODUCT_ID,
     });
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined);
     vi.spyOn(panda, "createCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, last4: "5555" });
 
     const response = await testClient(
@@ -2357,7 +2357,7 @@ describe("authenticated", () => {
       },
     };
     vi.spyOn(panda, "getApplicationStatus").mockResolvedValueOnce({ id: "pandaId", applicationStatus: "approved" });
-    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined).mockResolvedValueOnce(mockAccount); // eslint-disable-line unicorn/no-useless-undefined
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined).mockResolvedValueOnce(mockAccount);
     const error = new Error(message);
     vi.spyOn(pax, "addCapita").mockRejectedValueOnce(error);
     vi.spyOn(panda, "createCard").mockResolvedValueOnce({ ...cardTemplate, id: cardId, last4: "6666" });
@@ -2523,7 +2523,7 @@ describe("authenticated", () => {
       c.json({ code: "unexpected error", legacy: "unexpected error" }, 555 as UnofficialStatusCode),
     );
 
-    const response = await server.request("http://example.com/api/card?scope=provisioning", {
+    const response = await server.request("https://example.com/api/card?scope=provisioning", {
       headers: { sessionid: "fakeSession", "test-credential-id": "default" },
     });
 
@@ -3741,7 +3741,7 @@ describe("authenticated", () => {
         attributes: {
           "country-code": "EG",
           "name-first": "محمد", // cspell:ignore محمد
-          ...(last === undefined ? {} : { "name-last": last }),
+          ...(last !== undefined && { "name-last": last }),
           fields: { card_limit_usd: { value: 20_000 } },
         },
       });
@@ -4494,8 +4494,7 @@ async function bearer(credentialId = "wallet-extension") {
 const { captureException } = vi.hoisted(() => ({ captureException: vi.fn<typeof sentry.captureException>() }));
 vi.mock("@sentry/node", async (importOriginal) => {
   const module = await importOriginal();
-  if (typeof module !== "object" || module === null) return { captureException };
-  return { ...module, captureException };
+  return typeof module !== "object" || module === null ? { captureException } : { ...module, captureException };
 });
 
 vi.mock("../../utils/exceptionType", { spy: true });

@@ -11,13 +11,7 @@ const pax = createPax({ associateKey: "pax", key: "pax", url: "https://pax.test"
 
 describe("pax integration", () => {
   beforeEach(() => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve({}),
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-      text: () => Promise.resolve(""),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -67,11 +61,7 @@ describe("pax integration", () => {
     });
 
     it("should throw an error on API failure", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        text: () => Promise.resolve("Bad Request"),
-      } as Response);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("Bad Request", { status: 400 }));
 
       const rejection = pax.addCapita({
         firstName: "Juan",
@@ -107,11 +97,7 @@ describe("pax integration", () => {
     });
 
     it("chains the parse error of an invalid response", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        arrayBuffer: () => Promise.resolve(new TextEncoder().encode("<html>").buffer),
-      } as Response);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("<html>"));
 
       const rejection = pax.removeCapita("broken-id");
 
@@ -120,11 +106,7 @@ describe("pax integration", () => {
     });
 
     it("should throw on error", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        text: () => Promise.resolve("Not Found"),
-      } as Response);
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
 
       const rejection = pax.removeCapita("missing-id");
       await expect(rejection).rejects.toBeInstanceOf(ServiceError);

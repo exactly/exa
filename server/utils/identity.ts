@@ -60,13 +60,17 @@ export function cardName(...parameters: Parameters<typeof latinName>) {
   const initial = `${name.first.charAt(0)}. ${name.last}`;
   if (initial.length <= cardNameLimit) return initial;
   for (const separator of [/(?<=\s)/u, /(?<=[\s-])/u]) {
-    let out = "";
-    for (const part of initial.split(separator)) {
-      if (`${out}${part}`.trimEnd().replace(/-$/u, "").length > cardNameLimit) break;
-      out += part;
-    }
-    out = out.trimEnd().replace(/-$/u, "");
+    const out = truncate(initial, separator);
     if (out.includes(" ")) return out;
   }
   return initial.slice(0, cardNameLimit);
+}
+
+function truncate(name: string, separator: RegExp) {
+  let out = "";
+  for (const part of name.split(separator)) {
+    if (`${out}${part}`.trimEnd().replace(/-$/u, "").length > cardNameLimit) break;
+    out += part;
+  }
+  return out.trimEnd().replace(/-$/u, "");
 }

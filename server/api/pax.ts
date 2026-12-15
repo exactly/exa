@@ -57,8 +57,9 @@ export default function route({
       if (!credential) return c.json({ code: "no credential" }, 500);
 
       const account = safeParse(Address, credential.account);
-      if (!account.success) return c.json({ code: "invalid account" }, 500);
-      return c.json({ associateId: pax.deriveAssociateId(account.output) }, 200);
+      return account.success
+        ? c.json({ associateId: pax.deriveAssociateId(account.output) }, 200)
+        : c.json({ code: "invalid account" }, 500);
     },
   );
 }

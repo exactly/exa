@@ -102,7 +102,7 @@ type ActivityItemType =
   | { date: string; height: number; type: "header" }
   | { event: ActivityEvent; height: number; isLast: boolean; type: "event" };
 
-const ListHeader = memo(function ListHeader({ title }: { title: boolean }) {
+const ListHeader = memo(({ title }: { title: boolean }) => {
   const { t } = useTranslation();
   return (
     <View>
@@ -120,7 +120,7 @@ const ListHeader = memo(function ListHeader({ title }: { title: boolean }) {
 });
 ListHeader.displayName = "ListHeader";
 
-const HeaderRow = memo(function HeaderRow({ date, height }: { date: string; height: number }) {
+const HeaderRow = memo(({ date, height }: { date: string; height: number }) => {
   return (
     <View height={height} paddingHorizontal="s4" paddingVertical="s3" backgroundColor="backgroundSoft">
       <Text subHeadline color="uiNeutralSecondary">
@@ -136,8 +136,11 @@ function refresh() {
 }
 
 function renderItem({ item }: { item: ActivityItemType }) {
-  if (item.type === "header") return <HeaderRow date={item.date} height={item.height} />;
-  return <MemoizedActivityItem item={item.event} height={item.height} isLast={item.isLast} />;
+  return item.type === "header" ? (
+    <HeaderRow date={item.date} height={item.height} />
+  ) : (
+    <MemoizedActivityItem item={item.event} height={item.height} isLast={item.isLast} />
+  );
 }
 
 function getItemType(item: ActivityItemType) {

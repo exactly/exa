@@ -36,15 +36,15 @@ export default function sardine(key: string, url: string) {
   return { customer, feedback, risk };
 
   async function customer(data: InferInput<typeof CustomerRequest>, timeout = 10_000) {
-    return await request(CustomerResponse, "/v1/customers", {}, parse(CustomerRequest, data), "POST", timeout);
+    return await request(CustomerResponse, "/v1/customers", {}, parse(CustomerRequest, data), timeout);
   }
 
   async function feedback(data: InferInput<typeof FeedbackRequest>) {
-    return await request(FeedbackResponse, "/v1/feedbacks", {}, parse(FeedbackRequest, data), "POST", 10_000);
+    return await request(FeedbackResponse, "/v1/feedbacks", {}, parse(FeedbackRequest, data), 10_000);
   }
 
   async function risk(data: InferInput<typeof RiskRequest>) {
-    return await request(RiskResponse, "/v1/issuing/risks", {}, parse(RiskRequest, data), "POST", 10_000);
+    return await request(RiskResponse, "/v1/issuing/risks", {}, parse(RiskRequest, data), 10_000);
   }
 
   async function request<TInput, TOutput, TIssue extends BaseIssue<unknown>>(
@@ -52,11 +52,10 @@ export default function sardine(key: string, url: string) {
     path: `/${string}`,
     headers = {},
     body?: unknown,
-    method: "GET" | "PATCH" | "POST" | "PUT" = body === undefined ? "GET" : "POST",
     timeout = 10_000,
   ) {
     const response = await fetch(`${url}${path}`, {
-      method,
+      method: "POST",
       headers: {
         ...headers,
         Authorization: `Basic ${Buffer.from(key).toString("base64")}`,
@@ -78,7 +77,7 @@ export default function sardine(key: string, url: string) {
 export const SESSION_TTL = AUTH_EXPIRY / 1000;
 
 export function eventTime(value: unknown) {
-  const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
   return Number.isFinite(time) ? time : undefined;
 }
 
@@ -187,7 +186,7 @@ const networks = {
 } as const satisfies Record<string, InferOutput<typeof Network>>;
 
 export function cryptoNetwork(alchemyNetwork: string) {
-  const prefix = alchemyNetwork.split("_")[0];
+  const prefix = alchemyNetwork.split("_", 1)[0];
   return prefix && Object.hasOwn(networks, prefix) ? networks[prefix as keyof typeof networks] : undefined;
 }
 

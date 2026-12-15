@@ -43,8 +43,9 @@ export function transliterateName(
   const latinDocument = documentName && latin(documentName) ? documentName : undefined;
   if (input && cleanLatin(input)) {
     const folded = romanized(input);
-    if (latinDocument && bare(folded).toLowerCase() !== bare(latinDocument).toLowerCase()) return latinDocument;
-    return folded || undefined;
+    return latinDocument && bare(folded).toLowerCase() !== bare(latinDocument).toLowerCase()
+      ? latinDocument
+      : folded || undefined;
   }
   if (latinDocument) return latinDocument;
   return romanized(input) || (documentName ? romanized(documentName) : "") || undefined;
@@ -103,12 +104,12 @@ function romanize(text: string, country: string, kind: "address" | "name" | "sur
     .replaceAll(apostrophe, "'")
     .replaceAll(/[`´]/gu, "")
     .replaceAll(/(^|\s)'+|'+(?=\s|$)/gu, "$1");
-  if (kind !== "address" && /(?=\p{L})[^\u0020-\u007E\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/u.test(romanized))
-    return "";
-  return romanized
-    .replaceAll(/[^\u0020-\u007E\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/gu, "")
-    .replaceAll(/\s+/gu, " ")
-    .trim();
+  return kind !== "address" && /(?=\p{L})[^\u0020-\u007E\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/u.test(romanized)
+    ? ""
+    : romanized
+        .replaceAll(/[^\u0020-\u007E\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/gu, "")
+        .replaceAll(/\s+/gu, " ")
+        .trim();
 }
 
 function script(word: string, country: string, kind: "address" | "name" | "surname") {
@@ -151,7 +152,7 @@ function greek(word: string) {
     .replaceAll(/ου(?!\u0308)/gu, "ou")
     .replaceAll(/γ(?=[γξχ])/gu, "n")
     .replaceAll("\u0308", "")
-    .replaceAll(/[\u03B1-\u03C9]/gu, (char) => `${greekLetters[char]}`);
+    .replaceAll(/[\u03B1-\u03C9]/gu, (char) => String(greekLetters[char]));
   return /^\p{Lu}/u.test(word) ? `${out.charAt(0).toUpperCase()}${out.slice(1)}` : out;
 }
 
@@ -159,7 +160,7 @@ function brahmic(word: string, block: number) {
   const tokens = [
     ...Sanscript.t(
       word.replaceAll(/.[\u093C\u09BC\u0A3C\u0B3C]/gu, (pair) => nukta[pair] ?? pair.charAt(0)),
-      `${brahmicScripts[block]}`,
+      String(brahmicScripts[block]),
       "iast",
     ).matchAll(/[bcdgjkpt]h|[ḍṭ]h|[aāeiīoōuūṛ][iu]?[ḥṁṃ]?|./gu),
   ].map(([token]) => token);
@@ -190,7 +191,7 @@ function brahmic(word: string, block: number) {
       .replaceAll("c", "ch")
       .replaceAll("ṛ", "ri")
       .replaceAll(/[ṁṃ](?=[bmp])/gu, "m")
-      .replaceAll(/[ṁṃ](?=h)/gu, syncope.has(block) ? "ng" : "n")
+      .replaceAll(/[ṁṃ](?=h)/gu, () => (syncope.has(block) ? "ng" : "n"))
       .replaceAll(/[ṁṃ]/gu, "n"),
   );
 }
@@ -232,7 +233,7 @@ const nukta: Record<string, string> = {
 function tamil(word: string) {
   return anyAscii(
     Sanscript.t(word, "tamil", "iast")
-      .replaceAll(/[gjḍdb]h/gu, (stop) => `${tamilStops[stop]}`)
+      .replaceAll(/[gjḍdb]h/gu, (stop) => String(tamilStops[stop]))
       .replaceAll(
         /([aāeēiīoōuūṅñṇnm]?)([kcṭtp])(\2?)/gu,
         (match, before: string, stop: string, double: string, offset: number, text: string) => {
@@ -253,7 +254,7 @@ const tamilVoiced: Record<string, string> = { k: "g", c: "j", ṭ: "d", t: "d", 
 const tamilMedial: Record<string, string> = { k: "g", c: "s", ṭ: "d", t: "th", p: "b" };
 const tamilInitial: Record<string, string> = { k: "k", c: "s", ṭ: "t", t: "th", p: "p" };
 
-const vowel = (token?: string) => /^[aāeiīoōuūṛ]/u.test(token ?? "");
+const vowel = (token = "") => /^[aāeiīoōuūṛ]/u.test(token);
 
 const syncope = new Set([0x09_00, 0x09_80, 0x0a_00, 0x0a_80]);
 
@@ -367,7 +368,7 @@ function letters(text: string, from: Region) {
                 : "u";
           break;
         case "ي":
-          out = role === "consonant" ? "y" : !next && from === "egypt" ? "y" : "i";
+          out = role === "consonant" || (!next && from === "egypt") ? "y" : "i";
           break;
         case "ع":
           out = index === 0 || next === "consonant" ? "a" : "";
@@ -698,8 +699,7 @@ function wadeGiles(syllable: string) {
     syllable.replace(/^(zh|ch|sh|[b-df-hj-np-tw-z])?(.*)$/u, (_, initial: string | undefined, final: string) => {
       const velar = initial === "g" || initial === "k" || initial === "h";
       let tail = final;
-      if (final === "e" && velar) tail = "o";
-      else if (final === "uo" && !velar && initial !== "sh") tail = "o";
+      if ((final === "e" && velar) || (final === "uo" && !velar && initial !== "sh")) tail = "o";
       else if (final === "ui" && (initial === "g" || initial === "k")) tail = "uei";
       return `${wadeGilesInitials[initial ?? ""] ?? initial ?? ""}${tail
         .replace(/ong$/u, "ung")

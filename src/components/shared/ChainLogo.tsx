@@ -12,7 +12,7 @@ import Text from "./Text";
 import { lifiChainsOptions } from "../../utils/lifi";
 
 export default function ChainLogo({
-  chainId,
+  chainId = chain.id,
   size,
   borderRadius = "r_0",
   recycling,
@@ -22,7 +22,7 @@ export default function ChainLogo({
   recycling?: boolean;
   size: number;
 }) {
-  const targetChainId = chainId ?? chain.id;
+  const targetChainId = chainId;
   const { data } = useQuery({
     ...lifiChainsOptions,
     select: (chains) => chains.find((c) => c.id === targetChainId),
