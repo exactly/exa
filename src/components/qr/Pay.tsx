@@ -65,6 +65,7 @@ import AmountInput from "../shared/AmountInput";
 import AnimatedView from "../shared/AnimatedView";
 import Animation from "../shared/Animation";
 import AssetLogo from "../shared/AssetLogo";
+import Digits from "../shared/Digits";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
@@ -955,6 +956,7 @@ export default function Pay() {
                     opacity={0}
                     fontSize={probe}
                     numberOfLines={1}
+                    tabular
                     onLayout={({ nativeEvent }) => {
                       setDigits(nativeEvent.layout.width);
                     }}
@@ -1033,9 +1035,18 @@ export default function Pay() {
               <XStack gap="s2" alignItems="center">
                 <AssetLogo symbol="USDC" width={getTokens().iconSize.lg.val} height={getTokens().iconSize.lg.val} />
                 {open || valid || lockError ? (
-                  <Text subHeadline color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}>
-                    {`${valid ? "" : "≈ "}${display.usdc ?? `${(0).toFixed(2)} USDC`}`}
-                  </Text>
+                  <XStack>
+                    {!valid && (
+                      <Text subHeadline color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}>
+                        ≈{" "}
+                      </Text>
+                    )}
+                    <Digits
+                      subHeadline
+                      color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}
+                      text={display.usdc ?? `${(0).toFixed(2)} USDC`}
+                    />
+                  </XStack>
                 ) : (
                   <Skeleton width={getTokens().space.s10.val} height={getTokens().space.s4.val} />
                 )}

@@ -1,5 +1,6 @@
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { FadeIn, FadeOut } from "react-native-reanimated";
 
 import { useLocalSearchParams, useRouter } from "expo-router";
 
@@ -28,6 +29,7 @@ import useDeposits from "../../utils/useDeposits";
 import useInsets from "../../utils/useInsets";
 import usePortfolio from "../../utils/usePortfolio";
 import Amount from "../shared/Amount";
+import AnimatedView from "../shared/AnimatedView";
 import IconButton from "../shared/IconButton";
 import Rate from "../shared/Rate";
 import RefreshControl from "../shared/RefreshControl";
@@ -114,8 +116,9 @@ export default function Portfolio() {
               <Skeleton height={20} width={100} />
             </YStack>
           ) : (
-            <YStack key={tab} gap="s4_5" alignItems="center" transition="default" opacity="enter:0">
+            <YStack key="portfolio-balance" gap="s4_5" alignItems="center">
               <Amount
+                animated
                 amount={
                   {
                     all: Number(totalBalanceUSD) / 1e18,
@@ -125,12 +128,14 @@ export default function Portfolio() {
                 }
               />
               {tab !== "stocks" && averageRate !== undefined ? (
-                <Rate
-                  rate={averageRate}
-                  onPress={() => {
-                    presentArticle("12633694").catch(reportError);
-                  }}
-                />
+                <AnimatedView entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)}>
+                  <Rate
+                    rate={averageRate}
+                    onPress={() => {
+                      presentArticle("12633694").catch(reportError);
+                    }}
+                  />
+                </AnimatedView>
               ) : null}
             </YStack>
           )}

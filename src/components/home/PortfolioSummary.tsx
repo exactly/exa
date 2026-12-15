@@ -73,7 +73,7 @@ export default function PortfolioSummary({
       </XStack>
       <XStack justifyContent="space-between" alignItems="center" width="100%">
         <YStack>
-          {pending ? <Skeleton height={40} width={180} /> : <Amount amount={Number(totalBalanceUSD) / 1e18} />}
+          {pending ? <Skeleton height={40} width={180} /> : <Amount animated amount={Number(totalBalanceUSD) / 1e18} />}
           {country === "US" && processingBalance ? (
             <XStack
               borderWidth={1}
