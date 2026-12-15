@@ -84,4 +84,5 @@ env:
 - tapOn: Close
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
 - runFlow: ../subflows/assertBenefits.yaml
+- runFlow: ../subflows/offboard.yaml
 - runFlow: ../subflows/storeCoverage.yaml
