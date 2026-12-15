@@ -310,6 +310,7 @@ export default function Pay() {
   const price = rate && Number(rate) > 0 ? rate : undefined;
   const assets = valid ? owed(locked) : undefined;
   const estimate = price && amount ? (parseAmount(amount) * WAD) / parseAmount(price, 18) : undefined;
+  const small = open && !!estimate && typeof quotes?.min === "string" && estimate < parseAmount(quotes.min);
   const usdc = assets ?? estimate;
   const expireAt = valid ? Date.parse(locked.expireAt) : undefined;
   const remaining = expireAt === undefined ? undefined : Math.max(0, expireAt - 30_000 - now);
@@ -516,7 +517,7 @@ export default function Pay() {
   }
 
   const minimum =
-    lockError instanceof APIError && lockError.text === "invalid order size" && quotes?.min && price
+    (small || (lockError instanceof APIError && lockError.text === "invalid order size")) && quotes?.min && price
       ? money(Math.ceil(Number(quotes.min) * Number(price) * 100) / 100)
       : undefined;
   if (waiting) {
@@ -980,10 +981,8 @@ export default function Pay() {
               </Text>
             </XStack>
           )}
-          {submitted !== undefined &&
-            submitted === amount &&
-            !locking &&
-            (invalid || (!!lock && !lock.code)) &&
+          {(small ||
+            (submitted !== undefined && submitted === amount && !locking && (invalid || (!!lock && !lock.code)))) &&
             !insufficient && (
               <XStack gap="s2" alignItems="center">
                 <TriangleAlert size={16} color="uiErrorSecondary" />
@@ -1073,7 +1072,7 @@ export default function Pay() {
           <Button
             primary
             loading={sending || (entered && !markets) || (locking && (!open || submitted !== undefined))}
-            disabled={sending || locking || !open || !entered || !markets || !account}
+            disabled={sending || locking || !open || !entered || small || !markets || !account}
             onPress={() => {
               const value = amount;
               const quoted = estimate;
