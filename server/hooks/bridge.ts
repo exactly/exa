@@ -490,38 +490,24 @@ export default function hook({
         case "transfer.updated.status_transitioned": {
           if (!payload.event_object.destination.external_account_id) return c.json({ code: "ok" }, 200);
           const { id, state, destination, receipt } = payload.event_object;
-          const status =
-            state === "payment_processed"
-              ? "COMPLETED"
-              : (["canceled", "refunded", "returned", "undeliverable"] as string[]).includes(state)
-                ? "CANCELLED"
-                : "ACTIVE";
-          const paid = safeParse(Amount, receipt?.final_amount);
+          const { status, paid, record, hash } = offramp(state, destination.currency, receipt);
           if (status === "COMPLETED" && receipt && !paid.success) {
             captureException(new ValiError(paid.issues), {
               level: "error",
               contexts: { offramp: { id, provider: "bridge" } },
             });
           }
-          const record = {
-            type: "offramp",
-            provider: "bridge",
-            status,
-            currency: destination.currency.toUpperCase(),
-            ...(status === "COMPLETED" && paid.success && { amount: Number(paid.output) }),
-          };
           const merged = sql`${status === "COMPLETED" && !paid.success ? transactions.payload : sql`(${transactions.payload} - 'amount')`} || ${JSON.stringify(record)}::jsonb`;
           const ordered = sql`(${transactions.payload}->>'status' = 'ACTIVE' OR ${status} = 'CANCELLED' OR (${status} = 'COMPLETED' AND ${transactions.payload}->>'status' <> 'CANCELLED'))`;
-          const deposit = safeParse(Hash, receipt?.source_tx_hash);
-          if (deposit.success || status !== "ACTIVE") {
-            const hashes = deposit.success ? [deposit.output.toLowerCase()] : [];
+          if (hash || status !== "ACTIVE") {
+            const hashes = hash ? [hash] : [];
             await database
               .insert(transactions)
               .values({ id, credentialId: credential.id, hashes, payload: record })
               .onConflictDoUpdate({
                 target: transactions.id,
                 set: {
-                  ...(deposit.success && { hashes }),
+                  ...(hash && { hashes }),
                   payload: sql`CASE WHEN ${ordered} THEN ${merged} ELSE ${transactions.payload} END`,
                 },
                 setWhere: sql`${transactions.payload}->>'type' = 'offramp'`,
@@ -613,4 +599,31 @@ function headerValidator(webhookKey: string) {
       return c.json({ code: "unauthorized" }, 401);
     }
   });
+}
+
+export function offramp(
+  state: string,
+  currency: string,
+  receipt?: null | { final_amount?: null | string; source_tx_hash?: null | string },
+) {
+  const status =
+    state === "payment_processed"
+      ? "COMPLETED"
+      : ["canceled", "refunded", "returned", "undeliverable"].includes(state)
+        ? "CANCELLED"
+        : "ACTIVE";
+  const paid = safeParse(Amount, receipt?.final_amount);
+  const deposit = safeParse(Hash, receipt?.source_tx_hash);
+  return {
+    status,
+    paid,
+    hash: deposit.success ? deposit.output.toLowerCase() : undefined,
+    record: {
+      type: "offramp",
+      provider: "bridge",
+      status,
+      currency: currency.toUpperCase(),
+      ...(status === "COMPLETED" && paid.success && { amount: Number(paid.output) }),
+    },
+  };
 }
