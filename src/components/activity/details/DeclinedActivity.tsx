@@ -5,7 +5,7 @@ import { Pressable } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 
 import { toast } from "@tamagui/toast";
-import { Separator, Square, View, XStack, YStack } from "tamagui";
+import { Separator, View, XStack, YStack } from "tamagui";
 
 import { format } from "date-fns";
 import { getName, registerLocale } from "i18n-iso-countries/index";
@@ -19,9 +19,8 @@ import shortenHex from "@exactly/common/shortenHex";
 import { AlertTriangle } from "../../../generated/icons/AlertTriangle";
 import { Copy } from "../../../generated/icons/Copy";
 import reportError from "../../../utils/reportError";
-import Image from "../../shared/Image";
 import Text from "../../shared/Text";
-import CategoryIcon from "../CategoryIcon";
+import ActivityIcon from "../ActivityIcon";
 
 import type { PandaActivity } from "@exactly/server/api/activity";
 
@@ -49,13 +48,7 @@ export default function DeclinedActivity({ item }: { item: PandaActivity }) {
     <>
       <YStack gap="s7" paddingBottom="s7">
         <XStack justifyContent="center" alignItems="center">
-          <Square borderRadius="r4" backgroundColor={item.merchant.icon ? "white" : "backgroundStrong"} size="s10">
-            {item.merchant.icon ? (
-              <Image source={{ uri: item.merchant.icon }} width={52} height={52} contentFit="contain" />
-            ) : (
-              <CategoryIcon mcc={item.merchant.mcc} size={48} color="uiNeutralPrimary" strokeWidth={2} />
-            )}
-          </Square>
+          <ActivityIcon item={item} variant="details" />
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
           <Text body color="uiErrorSecondary">

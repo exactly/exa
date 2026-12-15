@@ -2,22 +2,19 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { Square, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
 import PaymentDetails from "./PaymentDetails";
 import PurchaseDetails from "./PurchaseDetails";
 import TransactionDetails from "./TransactionDetails";
-import { ClockAlert } from "../../../generated/icons/ClockAlert";
-import { Import } from "../../../generated/icons/Import";
 import { Info } from "../../../generated/icons/Info";
 import isProcessing from "../../../utils/isProcessing";
 import overcharge from "../../../utils/overcharge";
 import LocalCurrencySheet from "../../home/LocalCurrencySheet";
-import Image from "../../shared/Image";
 import Text from "../../shared/Text";
-import CategoryIcon from "../CategoryIcon";
+import ActivityIcon from "../ActivityIcon";
 
 import type { CreditActivity, DebitActivity, InstallmentsActivity, PandaActivity } from "@exactly/server/api/activity";
 
@@ -42,19 +39,7 @@ export default function CardActivity({
     <>
       <YStack gap="s7" paddingBottom="s9">
         <XStack justifyContent="center" alignItems="center">
-          <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
-            {refund ? (
-              <Import size={48} color="uiSuccessSecondary" strokeWidth={2} />
-            ) : processing ? (
-              <ClockAlert size={48} color="interactiveOnBaseWarningSoft" strokeWidth={2} />
-            ) : item.merchant.icon ? (
-              <Square size="s10" borderRadius="r4" backgroundColor="white">
-                <Image source={{ uri: item.merchant.icon }} width={52} height={52} contentFit="contain" />
-              </Square>
-            ) : (
-              <CategoryIcon mcc={item.merchant.mcc} size={48} color="uiNeutralPrimary" strokeWidth={2} />
-            )}
-          </Square>
+          <ActivityIcon item={item} processing={processing} refund={refund} variant="details" />
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
           <Text

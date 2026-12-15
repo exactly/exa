@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { router } from "expo-router";
 
-import { getTokens, Square, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -13,19 +13,10 @@ import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 import { titleCase } from "title-case";
 
-import CategoryIcon from "./CategoryIcon";
-import PayIcon from "./PayIcon";
+import ActivityIcon from "./ActivityIcon";
 import payState from "./payState";
-import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
-import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
-import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
-import { ClockAlert } from "../../generated/icons/ClockAlert";
-import { Import } from "../../generated/icons/Import";
-import { ShoppingCart } from "../../generated/icons/ShoppingCart";
-import { SquareDashed } from "../../generated/icons/SquareDashed";
 import isProcessing from "../../utils/isProcessing";
 import overcharge from "../../utils/overcharge";
-import Image from "../shared/Image";
 import Text from "../shared/Text";
 
 import type { ActivityItem as Item } from "../../utils/queryClient";
@@ -80,16 +71,7 @@ export default function ActivityItem({
       backgroundColor="backgroundMild"
       {...stackProps}
     >
-      <YStack
-        width="s7"
-        height="s7"
-        backgroundColor="backgroundStrong"
-        borderRadius="r3"
-        justifyContent="center"
-        alignItems="center"
-      >
-        {getActivityIcon(item, processing, refund)}
-      </YStack>
+      <ActivityIcon item={item} pay={pay} processing={processing} refund={refund} variant="row" />
       <YStack flex={1} gap="s2">
         <XStack justifyContent="space-between" alignItems="center" gap="s4">
           <YStack gap="s2" flexShrink={1}>
@@ -172,33 +154,6 @@ export default function ActivityItem({
       </YStack>
     </XStack>
   );
-}
-
-function getActivityIcon(item: Item, processing: boolean, refund: boolean) {
-  switch (item.type) {
-    case "pay":
-      return <PayIcon state={payState(item)} size={getTokens().iconSize.lg.val} />;
-    case "card":
-      return <ShoppingCart color="uiNeutralPrimary" />;
-    case "received":
-      return <ArrowDownToLine color="interactiveOnBaseSuccessSoft" />;
-    case "sent":
-      return <ArrowUpFromLine color="interactiveOnBaseErrorSoft" />;
-    case "repay":
-      return <CircleDollarSign color="interactiveOnBaseErrorSoft" />;
-    case "panda":
-      if (refund) return <Import color="uiSuccessSecondary" />;
-      if (processing) return <ClockAlert color="interactiveOnBaseWarningSoft" />;
-      if (item.merchant.icon)
-        return (
-          <Square size="s7" borderRadius="r3" backgroundColor="white">
-            <Image source={{ uri: item.merchant.icon }} width={26} height={26} contentFit="contain" />
-          </Square>
-        );
-      return <CategoryIcon mcc={item.merchant.mcc} color="uiNeutralPrimary" />;
-    default:
-      return <SquareDashed color="uiNeutralPrimary" />;
-  }
 }
 
 function getActivityTitle(item: Item, t: TFunction) {

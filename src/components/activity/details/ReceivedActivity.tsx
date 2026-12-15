@@ -1,12 +1,12 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
-import { Square, XStack, YStack } from "tamagui";
+import { XStack, YStack } from "tamagui";
 
 import TransactionDetails from "./TransactionDetails";
-import { ArrowDownToLine } from "../../../generated/icons/ArrowDownToLine";
 import AssetLogo from "../../shared/AssetLogo";
 import Text from "../../shared/Text";
+import ActivityIcon from "../ActivityIcon";
 
 import type { ActivityItem } from "../../../utils/queryClient";
 
@@ -20,9 +20,7 @@ export default function ReceivedActivity({ item }: { item: Extract<ActivityItem,
     <>
       <YStack gap="s7" paddingBottom="s9">
         <XStack justifyContent="center" alignItems="center">
-          <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
-            <ArrowDownToLine size={48} color="interactiveOnBaseSuccessSoft" strokeWidth={2} />
-          </Square>
+          <ActivityIcon item={item} variant="details" />
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
           <Text secondary body>

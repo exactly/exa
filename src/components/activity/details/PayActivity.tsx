@@ -5,7 +5,7 @@ import { Pressable } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 
 import { toast } from "@tamagui/toast";
-import { getTokens, Separator, Square, XStack, YStack } from "tamagui";
+import { getTokens, Separator, XStack, YStack } from "tamagui";
 
 import { format } from "date-fns";
 
@@ -16,7 +16,7 @@ import { Copy } from "../../../generated/icons/Copy";
 import { QrCode } from "../../../generated/icons/QrCode";
 import reportError from "../../../utils/reportError";
 import Text from "../../shared/Text";
-import PayIcon from "../PayIcon";
+import ActivityIcon from "../ActivityIcon";
 import payState from "../payState";
 
 import type { ActivityItem } from "../../../utils/queryClient";
@@ -32,9 +32,7 @@ export default function PayActivity({ item }: { item: Extract<ActivityItem, { ty
     <>
       <YStack gap="s7" paddingBottom="s9">
         <XStack justifyContent="center" alignItems="center">
-          <Square borderRadius="r4" backgroundColor="backgroundStrong" size="s10">
-            <PayIcon state={state} size={getTokens().iconSize.xxl.val} />
-          </Square>
+          <ActivityIcon item={item} pay={state} variant="details" />
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
           <Text

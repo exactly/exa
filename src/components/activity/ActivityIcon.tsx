@@ -1,0 +1,67 @@
+import React from "react";
+
+import { getTokens, Square } from "tamagui";
+
+import CategoryIcon from "./CategoryIcon";
+import PayIcon from "./PayIcon";
+import { ArrowDownToLine } from "../../generated/icons/ArrowDownToLine";
+import { ArrowUpFromLine } from "../../generated/icons/ArrowUpFromLine";
+import { CircleDollarSign } from "../../generated/icons/CircleDollarSign";
+import { ClockAlert } from "../../generated/icons/ClockAlert";
+import { Import } from "../../generated/icons/Import";
+import { ShoppingCart } from "../../generated/icons/ShoppingCart";
+import { SquareDashed } from "../../generated/icons/SquareDashed";
+import Image from "../shared/Image";
+
+import type payState from "./payState";
+import type { ActivityItem } from "../../utils/queryClient";
+
+export default function ActivityIcon({
+  item,
+  pay,
+  processing = false,
+  refund = false,
+  variant,
+}: {
+  item: Pick<ActivityItem, "type"> & {
+    merchant?: { icon?: string | undefined; mcc?: string | undefined; name: string };
+  };
+  pay?: ReturnType<typeof payState>;
+  processing?: boolean;
+  refund?: boolean;
+  variant: keyof typeof variants;
+}) {
+  const size = variants[variant];
+  const card = item.type === "panda" || (item.type === "card" && variant === "details");
+  const uri = card && !refund && !processing ? item.merchant?.icon : undefined;
+  return (
+    <Square size={size.frame} borderRadius={size.radius} backgroundColor={uri ? "white" : "backgroundStrong"}>
+      {pay ? (
+        <PayIcon state={pay} size={getTokens().iconSize[size.pay].val} />
+      ) : uri ? (
+        <Image source={{ uri }} width={size.logo} height={size.logo} contentFit="contain" />
+      ) : refund ? (
+        <Import {...size.icon} color="uiSuccessSecondary" />
+      ) : processing ? (
+        <ClockAlert {...size.icon} color="interactiveOnBaseWarningSoft" />
+      ) : card ? (
+        <CategoryIcon {...size.icon} mcc={item.merchant?.mcc} color="uiNeutralPrimary" />
+      ) : item.type === "card" ? (
+        <ShoppingCart {...size.icon} color="uiNeutralPrimary" />
+      ) : item.type === "received" ? (
+        <ArrowDownToLine {...size.icon} color="interactiveOnBaseSuccessSoft" />
+      ) : item.type === "sent" ? (
+        <ArrowUpFromLine {...size.icon} color="interactiveOnBaseErrorSoft" />
+      ) : item.type === "repay" ? (
+        <CircleDollarSign {...size.icon} color="interactiveOnBaseErrorSoft" />
+      ) : (
+        <SquareDashed {...size.icon} color="uiNeutralPrimary" />
+      )}
+    </Square>
+  );
+}
+
+const variants = {
+  row: { frame: "s7", radius: "r3", logo: 26, pay: "lg", icon: {} },
+  details: { frame: "s10", radius: "r4", logo: 52, pay: "xxl", icon: { size: 48, strokeWidth: 2 } },
+} as const;
