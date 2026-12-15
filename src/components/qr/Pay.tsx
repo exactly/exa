@@ -278,6 +278,15 @@ export default function Pay() {
         ? Math.max(1, Date.parse(data.expireAt) - 30_000 - Date.now())
         : false,
   });
+  const step = pay?.step;
+  const stepRef = useRef(step);
+  useEffect(() => {
+    const previous = stepRef.current;
+    stepRef.current = step;
+    if (previous && !step && lockError instanceof APIError && lockError.text === "no document") {
+      refresh().catch(reportError);
+    }
+  }, [step, lockError, refresh]);
 
   const { data: destination } = useQuery<Lock>({
     queryKey: ["ramp", "pay", "destination", code],
@@ -631,7 +640,7 @@ export default function Pay() {
             </Button.Icon>
           </Button>
         ) : lockError instanceof APIError && lockError.text === "no document" ? (
-          checkingAvailability ? (
+          checkingAvailability && !pay?.step ? (
             <Button primary width="100%" disabled loading>
               <Button.Text>{t("Please wait...")}</Button.Text>
               <Button.Icon>
