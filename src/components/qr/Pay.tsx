@@ -616,6 +616,11 @@ export default function Pay() {
   }
   if (lockError && !invalid && !pending && payment.isIdle) {
     const transient = !(lockError instanceof APIError) || lockError.code >= 500 || lockError.text === "missing amount";
+    const brazilian =
+      lockError instanceof APIError &&
+      lockError.text === "payer rejected" &&
+      currency === "BRL" &&
+      "asset" in lockError;
     return (
       <Status
         variant="error"
@@ -631,32 +636,34 @@ export default function Pay() {
                       "Verify a national ID from any country, or a passport not issued in Argentina, to pay QR codes in Argentina.",
                     )
                   : t("Verify your identity to pay this QR code.")
-            : lockError instanceof APIError && lockError.text === "payer rejected"
-              ? t("The ID on your account can't pay this QR code.")
-              : lockError instanceof APIError && lockError.text === "merchant blocked"
-                ? t("This merchant can't receive payments. Pay another way.")
-                : lockError instanceof APIError && lockError.text === "amount too high"
-                  ? t("This QR code is for more than the maximum payment.")
-                  : lockError instanceof APIError && lockError.text === "pay unavailable"
-                    ? t("Payments are paused for a moment. Try again in a few minutes.")
-                    : lockError instanceof APIError &&
-                        (lockError.text === "unsupported currency" || lockError.text === "not available")
-                      ? t("Paying QR codes from this country isn't available yet.")
-                      : lockError instanceof APIError && lockError.text === "invalid order size"
-                        ? minimum
-                          ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
-                          : t("This QR code is for less than the minimum payment.")
-                        : lockError instanceof APIError && lockError.text === "missing amount"
-                          ? t("The cashier hasn't entered the amount yet.")
-                          : lockError instanceof APIError && lockError.text === "expired pay"
-                            ? t("This QR code expired. Ask the merchant for a new one.")
-                            : lockError instanceof APIError && lockError.text === "invalid pay"
-                              ? t("If the merchant is still entering the amount, wait a few seconds and scan again.")
-                              : lockError instanceof APIError && lockError.text === "bad pay"
-                                ? t("This QR code isn't supported yet. Try another one.")
-                                : transient
-                                  ? t("Try again in a moment")
-                                  : t("Try scanning it again. If the problem persists, contact support.")
+            : brazilian
+              ? t("Paying PIX QR codes with Brazilian documents isn’t available yet.")
+              : lockError instanceof APIError && lockError.text === "payer rejected"
+                ? t("The ID on your account can't pay this QR code.")
+                : lockError instanceof APIError && lockError.text === "merchant blocked"
+                  ? t("This merchant can't receive payments. Pay another way.")
+                  : lockError instanceof APIError && lockError.text === "amount too high"
+                    ? t("This QR code is for more than the maximum payment.")
+                    : lockError instanceof APIError && lockError.text === "pay unavailable"
+                      ? t("Payments are paused for a moment. Try again in a few minutes.")
+                      : lockError instanceof APIError &&
+                          (lockError.text === "unsupported currency" || lockError.text === "not available")
+                        ? t("Paying QR codes from this country isn't available yet.")
+                        : lockError instanceof APIError && lockError.text === "invalid order size"
+                          ? minimum
+                            ? t("The minimum payment is {{amount}}, and this QR code is for less.", { amount: minimum })
+                            : t("This QR code is for less than the minimum payment.")
+                          : lockError instanceof APIError && lockError.text === "missing amount"
+                            ? t("The cashier hasn't entered the amount yet.")
+                            : lockError instanceof APIError && lockError.text === "expired pay"
+                              ? t("This QR code expired. Ask the merchant for a new one.")
+                              : lockError instanceof APIError && lockError.text === "invalid pay"
+                                ? t("If the merchant is still entering the amount, wait a few seconds and scan again.")
+                                : lockError instanceof APIError && lockError.text === "bad pay"
+                                  ? t("This QR code isn't supported yet. Try another one.")
+                                  : transient
+                                    ? t("Try again in a moment")
+                                    : t("Try scanning it again. If the problem persists, contact support.")
         }
         onClose={close}
       >
@@ -739,6 +746,19 @@ export default function Pay() {
               </Button.Icon>
             </Button>
           )
+        ) : brazilian ? (
+          <Button
+            primary
+            width="100%"
+            onPress={() => {
+              present().catch(reportError);
+            }}
+          >
+            <Button.Text>{t("Contact support")}</Button.Text>
+            <Button.Icon>
+              <Headset />
+            </Button.Icon>
+          </Button>
         ) : lockError instanceof APIError && lockError.text === "invalid order size" ? null : (
           <Button primary width="100%" onPress={scanAgain}>
             <Button.Text>{t("Scan again")}</Button.Text>
