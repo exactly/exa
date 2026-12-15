@@ -1302,5 +1302,6 @@
   "We couldn’t add this CUIT or CUIL. Contact support so we can check what happened.": "No pudimos agregar este CUIT o CUIL. Contacta a soporte para que revisemos qué pasó.",
   "We couldn’t verify your document. Contact support so we can check what happened.": "No pudimos verificar tu documento. Contacta a soporte para que revisemos qué pasó.",
   "Bank deposits aren’t available for your account.": "Los depósitos bancarios no están disponibles para tu cuenta.",
-  "Bank deposits aren’t available for my account.": "Los depósitos bancarios no están disponibles para mi cuenta."
+  "Bank deposits aren’t available for my account.": "Los depósitos bancarios no están disponibles para mi cuenta.",
+  "Paying PIX QR codes with Brazilian documents isn’t available yet.": "Todavía no se pueden pagar QR de PIX con documentos de Brasil."
 }
