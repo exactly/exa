@@ -68,6 +68,8 @@ import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
+import type { EventData } from "@exactly/server/api"; // eslint-disable-line @nx/enforce-module-boundaries
+
 export default function Pay() {
   const {
     t,
@@ -401,7 +403,18 @@ export default function Pay() {
     enabled: !!hash,
     initialData: payment.isPending ? null : undefined,
     staleTime: ({ state }) => (state.data === null ? Infinity : 0),
-    meta: { events: ["pay"] },
+    meta: {
+      events: ["pay"],
+      receive: {
+        pay: ({ userOpHash, ...received }: EventData["pay"], current?: Awaited<ReturnType<typeof getPayment>>) =>
+          userOpHash.toLowerCase() !== hash?.toLowerCase() ||
+          current?.status === "REFUNDED" ||
+          current?.status === "FAILED" ||
+          (current?.status === "COMPLETED" && received.status !== "REFUNDING" && received.status !== "REFUNDED")
+            ? current
+            : received,
+      },
+    },
   });
   const settled =
     tracked && synthetic && (terminal.has(synthetic.status) || (synthetic.status === "NOT_FOUND" && lapsed(now)))
