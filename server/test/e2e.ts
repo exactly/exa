@@ -58,6 +58,7 @@ import {
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
   PANDA_TEMPLATE,
 } from "../utils/persona";
+import publicClient from "../utils/publicClient";
 import createSardine from "../utils/sardine";
 import createSegment from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
