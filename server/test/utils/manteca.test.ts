@@ -19,6 +19,7 @@ import createManteca, {
   licenseDocuments,
   payCountry,
   payDocument,
+  payerAddress,
   payerDocuments,
   payFailure,
   payStep,
@@ -61,6 +62,13 @@ const manteca = {
   ...ramp,
   onboarding: (account: Parameters<typeof ramp.onboarding>[0], credentialId: string) =>
     ramp.onboarding(account, credentialId, persona),
+};
+
+const home = {
+  street: "AV. SIEMPRE VIVA 742", // cspell:ignore siempre
+  locality: "CABA",
+  province: "BUENOS AIRES",
+  postalCode: "1425",
 };
 
 async function check(instance = createManteca("manteca", "https://manteca.test")) {
@@ -2160,7 +2168,13 @@ describe("manteca utils", () => {
         creationTime: "2026-02-21T15:25:00.000Z",
       };
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(lock));
-      const sender = { legalIdNationality: "ARGENTINA", legalId: "12345678", name: "JANE", surname: "DOE" };
+      const sender = {
+        legalIdNationality: "ARGENTINA",
+        legalId: "12345678",
+        name: "JANE",
+        surname: "DOE",
+        address: home,
+      };
 
       await expect(manteca.lockPayment({ paymentDestination: "qr3", against: "USDC", sender })).resolves.toStrictEqual({
         ...lock,
@@ -2206,7 +2220,7 @@ describe("manteca utils", () => {
           paymentDestination: "qr3",
           amount: "0",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(captureException).not.toHaveBeenCalled();
@@ -2228,7 +2242,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
@@ -2261,7 +2275,7 @@ describe("manteca utils", () => {
             paymentDestination,
             amount,
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
           }),
         ).rejects.toThrow(new Error(code));
         expect(setAttributes).toHaveBeenCalledExactlyOnceWith(
@@ -2277,7 +2291,7 @@ describe("manteca utils", () => {
           manteca.lockPayment({
             paymentDestination: "00020101021153030325802AR6304E01B",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+            sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
           }),
         ).rejects.toThrow(new Error("missing amount"));
         expect(captureException).not.toHaveBeenCalled();
@@ -2299,7 +2313,7 @@ describe("manteca utils", () => {
           paymentDestination: "qr3",
           amount: "1000",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error(code));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": internalStatus });
@@ -2326,7 +2340,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("invalid pay"));
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
@@ -2345,7 +2359,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toBeInstanceOf(ServiceError);
       expect(captureException).not.toHaveBeenCalled();
@@ -2359,7 +2373,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("not supported currency"));
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
@@ -2385,7 +2399,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(new Error("payer rejected"));
       expect(setAttributes).toHaveBeenCalledExactlyOnceWith({ "pay.rejection": rejection });
@@ -2415,7 +2429,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).resolves.toStrictEqual(echoed);
       expect(captureException).not.toHaveBeenCalled();
@@ -2431,7 +2445,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow(type);
     });
@@ -2444,7 +2458,7 @@ describe("manteca utils", () => {
         manteca.lockPayment({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE" },
+          sender: { legalIdNationality: "AR", legalId: "12345678", name: "JANE", surname: "DOE", address: home },
         }),
       ).rejects.toThrow("not supported chain id");
 
@@ -2479,7 +2493,7 @@ describe("manteca utils", () => {
       manteca.lockPayment({
         paymentDestination: "qr3manualamount", // cspell:ignore manualamount
         against: "USDC",
-        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Juan", surname: "Perez" },
+        sender: { legalIdNationality: "AR", legalId: "30123456", name: "Juan", surname: "Perez", address: home },
       }),
     ).resolves.toStrictEqual({
       code: "",
@@ -5057,3 +5071,36 @@ function withDocuments(documents: ReturnType<typeof document>[], tin?: null | st
 function fetchURL(input: Parameters<typeof fetch>[0]) {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 }
+
+function line(street_1: string, street_2: null | string = null) {
+  return payerAddress({
+    street_1: { value: street_1 },
+    street_2: { value: street_2 },
+    city: { value: "São Paulo" },
+    subdivision: { value: "SP" },
+    postal_code: { value: "01310-100" },
+    country_code: { value: "BR" },
+  });
+}
+
+describe("payer address", () => {
+  it("sends the street lines as persona has them", () => {
+    expect(line(" Av. Paulista, 1000 ", " apto 12 ")).toStrictEqual({
+      // cspell:ignore paulista apto
+      street: "Av. Paulista, 1000",
+      apartment: "apto 12",
+      locality: "São Paulo",
+      province: "SP",
+      postalCode: "01310-100",
+    });
+  });
+
+  it("leaves out an empty second line", () => {
+    expect(line("Av. Paulista, 1000", " ")).toStrictEqual({
+      street: "Av. Paulista, 1000",
+      locality: "São Paulo",
+      province: "SP",
+      postalCode: "01310-100",
+    });
+  });
+});

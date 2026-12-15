@@ -60,7 +60,7 @@ import publicClient from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
-import type { AccountOutput, IdentityDocument } from "../persona";
+import type { AccountBasicFields, AccountOutput, IdentityDocument } from "../persona";
 
 export const name = "manteca" as const;
 export const offramp = "offramp-" as const;
@@ -1209,7 +1209,21 @@ export const PaymentLock = object({
   paymentDestination: string(),
   amount: optional(string()),
   against: optional(string()),
-  sender: object({ legalIdNationality: string(), legalId: string(), name: string(), surname: string() }),
+  sender: object({
+    legalIdNationality: string(),
+    legalId: string(),
+    name: string(),
+    surname: string(),
+    address: optional(
+      object({
+        street: string(),
+        apartment: optional(string()),
+        locality: string(),
+        province: string(),
+        postalCode: string(),
+      }),
+    ),
+  }),
 });
 
 export const PaymentLockResponse = object({
@@ -1469,6 +1483,17 @@ const Principals = new Map(
     countryCode,
   ]),
 );
+export function payerAddress({
+  street_1: { value: street },
+  street_2: { value: unit },
+  city: { value: locality },
+  subdivision: { value: province },
+  postal_code: { value: postalCode },
+}: InferOutput<typeof AccountBasicFields>["address"]["value"]) {
+  const apartment = unit?.trim();
+  return { street: street.trim(), ...(apartment ? { apartment } : {}), locality, province, postalCode };
+}
+
 export function payDocument(
   documents: readonly { value: InferOutput<typeof IdentityDocument> }[],
   countries: readonly string[] | string,
