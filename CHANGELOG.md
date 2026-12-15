@@ -1,5 +1,18 @@
 # @exactly/mobile
 
+## 1.2.87
+
+### Patch Changes
+
+- [#2457](https://github.com/exactly/exa/pull/2457) [`6a3feaf`](https://github.com/exactly/exa/commit/6a3feafbadbc33e53b435d8f9a022b5943cb6629) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 reload updates from any screen
+
+- [#2570](https://github.com/exactly/exa/pull/2570) [`54513b8`](https://github.com/exactly/exa/commit/54513b8aeaa6012a34f91d2117923fc61d385649) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 send local builds to spotlight
+
+- [#2564](https://github.com/exactly/exa/pull/2564) [`7d78fb7`](https://github.com/exactly/exa/commit/7d78fb7f66fddf4b3fdd4f3a12b83ee711771ae8) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 💄 align qr logo to module grid
+
+- Updated dependencies [[`44c4db6`](https://github.com/exactly/exa/commit/44c4db666b188e69196e92b335ac025a1309001f), [`2238632`](https://github.com/exactly/exa/commit/2238632dd788477857ca4ddad3b02ec67128c871), [`4866ba2`](https://github.com/exactly/exa/commit/4866ba2cc315e529b2b2474361cedc61a3cf4fa3), [`81ea9fb`](https://github.com/exactly/exa/commit/81ea9fbc863c614909c2214a446f5c1239e7ea5c), [`026c104`](https://github.com/exactly/exa/commit/026c104b8b98d0d42d800415aa0522f37c44600e), [`a7f0799`](https://github.com/exactly/exa/commit/a7f0799a30b3b2843ece197b99d8cadd1bf4451e), [`96dd9b2`](https://github.com/exactly/exa/commit/96dd9b263ab399867786751c3186fe6d4373131a)]:
+  - @exactly/server@0.22.0
+
 ## 1.2.86
 
 ### Patch Changes

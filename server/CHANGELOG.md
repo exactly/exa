@@ -1,5 +1,25 @@
 # @exactly/server
 
+## 0.22.0
+
+### Minor Changes
+
+- [`4866ba2`](https://github.com/exactly/exa/commit/4866ba2cc315e529b2b2474361cedc61a3cf4fa3) Thanks [@pikonha](https://github.com/pikonha)! - ✨ return manteca offramp leftover
+
+- [#2504](https://github.com/exactly/exa/pull/2504) [`026c104`](https://github.com/exactly/exa/commit/026c104b8b98d0d42d800415aa0522f37c44600e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ send pay status in events
+
+### Patch Changes
+
+- [#2552](https://github.com/exactly/exa/pull/2552) [`44c4db6`](https://github.com/exactly/exa/commit/44c4db666b188e69196e92b335ac025a1309001f) Thanks [@pikonha](https://github.com/pikonha)! - 📈 alert on low reserve and stuck top-ups
+
+- [`2238632`](https://github.com/exactly/exa/commit/2238632dd788477857ca4ddad3b02ec67128c871) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 skip malformed proposal logs
+
+- [`81ea9fb`](https://github.com/exactly/exa/commit/81ea9fbc863c614909c2214a446f5c1239e7ea5c) Thanks [@pikonha](https://github.com/pikonha)! - 👔 withdraw within legal entity balance
+
+- [#2555](https://github.com/exactly/exa/pull/2555) [`a7f0799`](https://github.com/exactly/exa/commit/a7f0799a30b3b2843ece197b99d8cadd1bf4451e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ skip receipt lookup for completed pay
+
+- [#2549](https://github.com/exactly/exa/pull/2549) [`96dd9b2`](https://github.com/exactly/exa/commit/96dd9b263ab399867786751c3186fe6d4373131a) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 handle every manteca pay error
+
 ## 0.21.2
 
 ### Patch Changes
