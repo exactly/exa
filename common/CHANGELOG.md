@@ -1,14 +1,14 @@
 # @exactly/common
 
-## 0.1.1
+## 0.0.39
 
 ### Patch Changes
 
 - [#2585](https://github.com/exactly/exa/pull/2585) [`d8b1e72`](https://github.com/exactly/exa/commit/d8b1e72bb0148b9adebc7a8fc1b200bfe718a16d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ expose pay currency code
 
-## 0.1.0
+## 0.0.38
 
-### Minor Changes
+### Patch Changes
 
 - [#2523](https://github.com/exactly/exa/pull/2523) [`03c91d0`](https://github.com/exactly/exa/commit/03c91d01cf13568f0693b50b5bac3a0aeab1bb7b) Thanks [@pikonha](https://github.com/pikonha)! - ✨ flag open amount on pay codes
 

@@ -52,7 +52,7 @@
 
 - Updated dependencies [[`d5f2df5`](https://github.com/exactly/exa/commit/d5f2df552ad671f6be5185e9723850b756d2f8b3), [`5ccdb69`](https://github.com/exactly/exa/commit/5ccdb690183271e0b6392c8f1a343b5ca78c1d81), [`07744b6`](https://github.com/exactly/exa/commit/07744b6f3887ffacd45274970fcbf879f30575ed), [`93aa468`](https://github.com/exactly/exa/commit/93aa468aaea4c62e40d2009615ffa99a42eca744), [`d8b1e72`](https://github.com/exactly/exa/commit/d8b1e72bb0148b9adebc7a8fc1b200bfe718a16d), [`d9f8c49`](https://github.com/exactly/exa/commit/d9f8c49cf14293d34fd61ba1130a26590a8b46e2), [`4b66561`](https://github.com/exactly/exa/commit/4b6656173279d707f67aa93993d87101fafeff60), [`d386046`](https://github.com/exactly/exa/commit/d38604689a3de61d7de04f665e60671b60072461)]:
   - @exactly/server@0.23.0
-  - @exactly/common@0.1.1
+  - @exactly/common@0.0.39
 
 ## 1.2.87
 
@@ -84,7 +84,7 @@
 - [#2528](https://github.com/exactly/exa/pull/2528) [`9a3c9cd`](https://github.com/exactly/exa/commit/9a3c9cd593e88511b9aa62a948716b0e4058e4f1) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 disable transfer without simulation
 
 - Updated dependencies [[`03c91d0`](https://github.com/exactly/exa/commit/03c91d01cf13568f0693b50b5bac3a0aeab1bb7b), [`8cc8e7f`](https://github.com/exactly/exa/commit/8cc8e7f6f190fdf12f9a3423593691f9880d97a7), [`44c47e2`](https://github.com/exactly/exa/commit/44c47e2126ffb000f2a94f074927fe146de38d52), [`dc578cd`](https://github.com/exactly/exa/commit/dc578cd1b40cbc723f8b6649d3bc6faf094a81ad)]:
-  - @exactly/common@0.1.0
+  - @exactly/common@0.0.38
   - @exactly/server@0.21.2
 
 ## 1.2.85

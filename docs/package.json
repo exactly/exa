@@ -17,7 +17,7 @@
   "devDependencies": {
     "@astrojs/starlight": "^0.42.11",
     "@eslint/markdown": "^8.0.3",
-    "@exactly/common": "workspace:^0.1.1",
+    "@exactly/common": "workspace:^0.0.39",
     "@exactly/server": "workspace:^0.23.0",
     "astro": "^7.4.11",
     "astro-mermaid": "^2.1.0",

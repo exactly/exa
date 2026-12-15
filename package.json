@@ -37,7 +37,7 @@
     "@aa-sdk/core": "catalog:",
     "@account-kit/infra": "catalog:",
     "@account-kit/smart-contracts": "catalog:",
-    "@exactly/common": "workspace:^0.1.1",
+    "@exactly/common": "workspace:^0.0.39",
     "@exactly/lib": "^0.1.0",
     "@exactly/server": "workspace:^0.23.0",
     "@expo/metro-runtime": "~55.0.6",
