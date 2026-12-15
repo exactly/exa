@@ -139,7 +139,12 @@ export default function Status() {
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
-  const providerStatus = providers?.[typedProvider].status;
+  const selected = providers?.[typedProvider];
+  const account =
+    !offramp && selected && "pending" in selected.onramp
+      ? selected.onramp.pending?.find((item) => item.currency === currency)
+      : undefined;
+  const providerStatus = account?.status ?? selected?.status;
   const blocking = blocked(providers);
   const inReview = !!blocking && (blocking.review || (repair === "review" && blocking.kyc));
   const needsMoreInfo =
