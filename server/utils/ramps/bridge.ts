@@ -88,6 +88,7 @@ export default function bridge(key: string, url: string) {
     getProvider,
     getQuote,
     getStaticTemplates,
+    getTemplateTransfers,
     getTransfers,
     getVirtualAccounts,
     listExternalAccounts,
@@ -1257,6 +1258,25 @@ export default function bridge(key: string, url: string) {
       all.push(...page.data);
     }
     return all;
+  }
+  async function getTemplateTransfers(templateId: string) {
+    const all: InferOutput<typeof Transfers>["data"] = [];
+    for (;;) {
+      const last = all.at(-1)?.id;
+      const page = await request(
+        Transfers,
+        `/transfers?template_id=${templateId}&limit=100${last ? `&starting_after=${last}` : ""}`,
+        {},
+        undefined,
+        "GET",
+        10_000,
+      );
+      if (page.data.some(({ id }) => all.some((transfer) => transfer.id === id))) {
+        throw new Error("bridge template transfers repeated page");
+      }
+      all.push(...page.data);
+      if (page.data.length < 100) return all;
+    }
   }
   async function getTransfers(customerId: string) {
     return await request(Transfers, `/customers/${customerId}/transfers`, {}, undefined, "GET");
@@ -2765,6 +2785,7 @@ const Transfer = object({
     from_address: nullish(string()),
     to_address: nullish(string()),
   }),
+  receipt: nullish(object({ final_amount: nullish(string()), source_tx_hash: nullish(string()) })),
 });
 
 const Transfers = object({ count: number(), data: array(Transfer) });

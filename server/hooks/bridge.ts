@@ -18,7 +18,9 @@ import { validator } from "hono/validator";
 import { createHash, createVerify } from "node:crypto";
 import { v5 } from "uuid";
 import {
+  is,
   literal,
+  never,
   nullish,
   object,
   optional,
@@ -494,63 +496,49 @@ export default function hook({
         case "transfer.updated.status_transitioned": {
           if (!payload.event_object.destination.external_account_id) return c.json({ code: "ok" }, 200);
           const { id, state, destination, receipt } = payload.event_object;
-          const status =
-            state === "payment_processed"
-              ? "COMPLETED"
-              : (["canceled", "refunded", "returned", "undeliverable"] as string[]).includes(state)
-                ? "CANCELLED"
-                : "ACTIVE";
-          const paid = safeParse(Amount, receipt?.final_amount);
-          if (status === "COMPLETED" && receipt && !paid.success) {
+          const { status, paid, record, hash } = offramp(state, destination.currency, receipt);
+          const next = sql`CASE WHEN (${transactions.payload}->>'status' = 'ACTIVE' OR ${status} = 'CANCELLED' OR (${status} = 'COMPLETED' AND ${transactions.payload}->>'status' <> 'CANCELLED')) THEN ${status === "COMPLETED" && !paid.success ? transactions.payload : sql`(${transactions.payload} - 'amount')`} || ${JSON.stringify(record)}::jsonb ELSE ${transactions.payload} END`;
+          const offrampOnly = sql`${transactions.payload}->>'type' = 'offramp'`;
+          let stored: { payload: unknown }[] = [];
+          if (hash || (status !== "ACTIVE" && (receipt || state !== "canceled"))) {
+            const hashes = hash ? [hash] : [];
+            stored = await database
+              .insert(transactions)
+              .values({ id, credentialId: credential.id, hashes, payload: record })
+              .onConflictDoUpdate({
+                target: transactions.id,
+                set: { ...(hash && { hashes }), payload: next },
+                setWhere: offrampOnly,
+              })
+              .returning({ payload: transactions.payload });
+            emit(redis, account, "activity");
+          } else if (status !== "ACTIVE") {
+            stored = await database
+              .update(transactions)
+              .set({ payload: next })
+              .where(and(eq(transactions.id, id), offrampOnly))
+              .returning({ payload: transactions.payload });
+            if (stored.length > 0) emit(redis, account, "activity");
+          }
+          if (
+            status === "COMPLETED" &&
+            !paid.success &&
+            stored.some(({ payload: row }) => is(CompletedWithoutAmount, row))
+          ) {
             captureException(new ValiError(paid.issues), {
               level: "error",
               contexts: { offramp: { id, provider: "bridge" } },
             });
           }
-          const record = {
-            type: "offramp",
-            provider: "bridge",
-            status,
-            currency: destination.currency.toUpperCase(),
-            ...(status === "COMPLETED" && paid.success && { amount: Number(paid.output) }),
-          };
-          const merged = sql`${status === "COMPLETED" && !paid.success ? transactions.payload : sql`(${transactions.payload} - 'amount')`} || ${JSON.stringify(record)}::jsonb`;
-          const ordered = sql`(${transactions.payload}->>'status' = 'ACTIVE' OR ${status} = 'CANCELLED' OR (${status} = 'COMPLETED' AND ${transactions.payload}->>'status' <> 'CANCELLED'))`;
-          const deposit = safeParse(Hash, receipt?.source_tx_hash);
-          if (deposit.success || (status !== "ACTIVE" && (receipt || state !== "canceled"))) {
-            const hashes = deposit.success ? [deposit.output.toLowerCase()] : [];
-            await database
-              .insert(transactions)
-              .values({ id, credentialId: credential.id, hashes, payload: record })
-              .onConflictDoUpdate({
-                target: transactions.id,
-                set: {
-                  ...(deposit.success && { hashes }),
-                  payload: sql`CASE WHEN ${ordered} THEN ${merged} ELSE ${transactions.payload} END`,
-                },
-                setWhere: sql`${transactions.payload}->>'type' = 'offramp'`,
-              });
-            emit(redis, account, "activity");
-          } else if (status !== "ACTIVE") {
-            const updated = await database
-              .update(transactions)
-              .set({ payload: sql`CASE WHEN ${ordered} THEN ${merged} ELSE ${transactions.payload} END` })
-              .where(and(eq(transactions.id, id), sql`${transactions.payload}->>'type' = 'offramp'`))
-              .returning({ id: transactions.id });
-            if (updated.length > 0) emit(redis, account, "activity");
-          }
-          switch (payload.event_object.state) {
+          switch (state) {
             case "funds_received":
               onesignal
                 .sendPushNotification({
                   userId: account,
                   headings: t("Withdrawal in progress"),
                   contents: t("Your funds are on the way to your bank"),
-                  idempotencyKey: v5(
-                    `https://exact.ly/bridge-transfer/${payload.event_object.id}/funds_received`,
-                    v5.URL,
-                  ),
-                  topic: `bridge-transfer/${payload.event_object.id}`,
+                  idempotencyKey: v5(`https://exact.ly/bridge-transfer/${id}/funds_received`, v5.URL),
+                  topic: `bridge-transfer/${id}`,
                 })
                 .catch((error: unknown) => captureException(error, { level: "error" }));
               return c.json({ code: "ok" }, 200);
@@ -566,11 +554,8 @@ export default function hook({
                         asset: destination.currency.toUpperCase(),
                       })
                     : t("Your funds are on the way to your bank"),
-                  idempotencyKey: v5(
-                    `https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`,
-                    v5.URL,
-                  ),
-                  topic: `bridge-transfer/${payload.event_object.id}`,
+                  idempotencyKey: v5(`https://exact.ly/bridge-transfer/${id}/payment_processed`, v5.URL),
+                  topic: `bridge-transfer/${id}`,
                 })
                 .catch((error: unknown) => captureException(error, { level: "error" }));
               if (!receipt.initial_amount || !paid.success) return c.json({ code: "ok" }, 200);
@@ -579,7 +564,7 @@ export default function hook({
                   ramp("bridge", "offramp", {
                     account,
                     credentialId: credential.id,
-                    id: payload.event_object.id,
+                    id,
                     usdc: Number(receipt.initial_amount),
                     fiat: {
                       amount: Number(paid.output),
@@ -591,7 +576,7 @@ export default function hook({
               segment.track({
                 userId: account,
                 event: "Offramp",
-                messageId: v5(`https://exact.ly/bridge-transfer/${payload.event_object.id}/payment_processed`, v5.URL),
+                messageId: v5(`https://exact.ly/bridge-transfer/${id}/payment_processed`, v5.URL),
                 properties: {
                   currency: destination.currency,
                   amount: Number(paid.output),
@@ -628,3 +613,32 @@ function headerValidator(webhookKey: string) {
     }
   });
 }
+
+export function offramp(
+  state: string,
+  currency: string,
+  receipt?: null | { final_amount?: null | string; source_tx_hash?: null | string },
+) {
+  const status =
+    state === "payment_processed"
+      ? "COMPLETED"
+      : ["canceled", "refunded", "returned", "undeliverable"].includes(state)
+        ? "CANCELLED"
+        : "ACTIVE";
+  const paid = safeParse(Amount, receipt?.final_amount);
+  const deposit = safeParse(Hash, receipt?.source_tx_hash);
+  return {
+    status,
+    paid,
+    hash: deposit.success ? deposit.output.toLowerCase() : undefined,
+    record: {
+      type: "offramp",
+      provider: "bridge",
+      status,
+      currency: currency.toUpperCase(),
+      ...(status === "COMPLETED" && paid.success && { amount: Number(paid.output) }),
+    },
+  };
+}
+
+const CompletedWithoutAmount = object({ status: literal("COMPLETED"), amount: optional(never()) });

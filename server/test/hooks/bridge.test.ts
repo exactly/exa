@@ -1529,6 +1529,44 @@ describe("bridge hook", () => {
       expect(sardineCustomer).not.toHaveBeenCalled();
     });
 
+    it("keeps a returned cash-out whose event without a receipt comes before its funding", async () => {
+      await deliver("tr_returned", "returned");
+
+      await deliver("tr_returned", "funds_received", {
+        initial_amount: "3",
+        final_amount: "2.97",
+        source_tx_hash: deposit,
+      });
+
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [deposit],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith(funded("tr_returned"));
+      expect(captureException).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
+    it("doesn't report a completion without its receipt that arrives after the return", async () => {
+      await deliver("tr_returned", "returned");
+
+      const response = await transfer("tr_returned", "payment_processed");
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(recorded("tr_returned")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [],
+        payload: { type: "offramp", provider: "bridge", status: "CANCELLED", currency: "USD" },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+    });
+
     it("cancels a known cash-out on an event without its receipt", async () => {
       await deliver("tr_pending", "funds_received", {
         initial_amount: "3",
@@ -1746,6 +1784,25 @@ describe("bridge hook", () => {
       expect(sardineCustomer).not.toHaveBeenCalled();
     });
 
+    it("reports a completed cash-out recorded without its receipt", async () => {
+      const response = await transfer("tr_pending", "payment_processed");
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      await expect(recorded("tr_pending")).resolves.toStrictEqual({
+        credentialId: "bridge-test",
+        hashes: [],
+        payload: { type: "offramp", provider: "bridge", status: "COMPLETED", currency: "USD" },
+      });
+      expect(sendPushNotificationMock).not.toHaveBeenCalled();
+      expect(segment.track).not.toHaveBeenCalled();
+      expect(sardineCustomer).not.toHaveBeenCalled();
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "ValiError" }), {
+        level: "error",
+        contexts: { offramp: { id: "tr_pending", provider: "bridge" } },
+      });
+    });
+
     it("skips a transfer without its deposit", async () => {
       const events = await listen(account);
       await deliver("tr_pending", "funds_received", { initial_amount: "3", final_amount: "2.97" });
@@ -1764,7 +1821,9 @@ describe("bridge hook", () => {
       const off = getClient()?.on("spanEnd", (span) => spans.push(spanToJSON(span)));
       onTestFinished(() => off?.());
       vi.spyOn(database, "insert").mockReturnValueOnce({
-        values: () => ({ onConflictDoUpdate: () => Promise.reject(new Error("database down")) }),
+        values: () => ({
+          onConflictDoUpdate: () => ({ returning: () => Promise.reject(new Error("database down")) }),
+        }),
       } as never);
 
       await expect(
