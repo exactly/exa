@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "build": "EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --source-maps && test -s dist/index.html",
+    "build": "NODE_OPTIONS=--max-old-space-size=8192 EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --source-maps && test -s dist/index.html",
     "prepare": "GITHUB_STEP_SUMMARY= NX_DAEMON=false NX_ISOLATE_PLUGINS=false nx run-many -t prepare",
     "prepare:generated": "nx prepare:generated mobile",
     "generate:expo": "expo customize tsconfig.json",
@@ -25,7 +25,7 @@
     "test": "nx test mobile",
     "test:spell": "cspell --gitignore '**' '.agents/**' '.changeset/**' '.do/**' '.eas/**' '.github/**' '.maestro/**'",
     "test:deps": "pnpm audit",
-    "test:build": "EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --no-minify && test -s dist/index.html",
+    "test:build": "NODE_OPTIONS=--max-old-space-size=8192 EXPO_NO_TELEMETRY=1 EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 expo export --platform web --no-minify && test -s dist/index.html",
     "test:ts": "tsc --pretty ${GITHUB_ACTIONS:+false}",
     "test:markdown": "markdownlint-cli2 --config package.json --configPointer /markdownlint-cli2",
     "test:changeset": "changeset status --since origin/main"
