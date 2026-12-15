@@ -730,25 +730,69 @@ describe("bridge utils", () => {
         });
       });
 
-      it.each(["offboarded", "deposits_restricted"])("returns NOT_AVAILABLE when customer is %s", async (status) => {
-        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status }));
-
-        const result = await bridge.getProvider({
-          accountType: "consumer",
-          credentialId: "cred-1",
-          customerId: "cust-1",
+      it.each([
+        { name: "false", bridgeEnable: { value: false } },
+        { name: "null", bridgeEnable: { value: null } },
+        { name: "missing", bridgeEnable: undefined },
+      ])("returns CONTACT_SUPPORT when customer is gone and bridge_enable is $name", async ({ bridgeEnable }) => {
+        vi.spyOn(persona, "getUnknownAccount").mockResolvedValueOnce({
+          data: [
+            {
+              ...personaAccount,
+              attributes: {
+                ...personaAccount.attributes,
+                fields: { ...personaAccount.attributes.fields, bridge_enable: bridgeEnable },
+              },
+            },
+          ],
         });
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(404, "not_found"));
+        vi.mocked(captureException).mockClear();
 
-        expect(result).toStrictEqual({
-          status: "NOT_AVAILABLE",
+        await expect(
+          bridge.getProvider({ accountType: "consumer", credentialId: "cred-1", customerId: "cust-bad" }),
+        ).resolves.toStrictEqual({
+          status: "CONTACT_SUPPORT",
           onramp: { currencies: [] },
           offramp: { currencies: [] },
         });
-        expect(captureException).toHaveBeenCalledWith(
-          expect.objectContaining({ message: "bridge user not available" }),
-          expect.objectContaining({ level: "warning" }),
-        );
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge customer not found"), {
+          contexts: { bridge: { bridgeId: "cust-bad" } },
+          level: "warning",
+        });
       });
+
+      it.each([
+        { accountType: "consumer" as const, chain: optimism, status: "offboarded", expected: "CONTACT_SUPPORT" },
+        {
+          accountType: "consumer" as const,
+          chain: optimism,
+          status: "deposits_restricted",
+          expected: "CONTACT_SUPPORT",
+        },
+        { accountType: "business" as const, chain: base, status: "offboarded", expected: "NOT_AVAILABLE" },
+        { accountType: "business" as const, chain: base, status: "deposits_restricted", expected: "NOT_AVAILABLE" },
+      ])(
+        "returns $expected when $accountType customer is $status",
+        async ({ accountType, chain, status, expected }) => {
+          chainMock.id = chain.id;
+          vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status }));
+          vi.mocked(captureException).mockClear();
+
+          const result = await bridge.getProvider({ accountType, credentialId: "cred-1", customerId: "cust-1" });
+
+          expect(result).toStrictEqual({
+            status: expected,
+            onramp: { currencies: [] },
+            offramp: { currencies: [] },
+          });
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bridge user not available"), {
+            contexts: { bridgeUser: { ...activeCustomer, status } },
+            level: "warning",
+          });
+        },
+      );
 
       it("returns ONBOARDING when customer is rejected", async () => {
         vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchResponse({ ...activeCustomer, status: "rejected" }));

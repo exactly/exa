@@ -979,7 +979,11 @@ export default function bridge(key: string, url: string) {
         case "deposits_restricted":
         case "offboarded":
           captureException(new Error("bridge user not available"), { contexts: { bridgeUser }, level: "warning" });
-          return { status: "NOT_AVAILABLE" as const, onramp: { currencies: [] }, offramp: { currencies: [] } };
+          return {
+            status: params.accountType === "business" ? ("NOT_AVAILABLE" as const) : ("CONTACT_SUPPORT" as const),
+            onramp: { currencies: [] },
+            offramp: { currencies: [] },
+          };
         case "paused":
         case "rejected":
         case "under_review":
@@ -1162,6 +1166,9 @@ export default function bridge(key: string, url: string) {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
     if (account.attributes.fields?.bridge_enable?.value !== true) {
+      if (params.customerId) {
+        return { status: "CONTACT_SUPPORT" as const, onramp: { currencies: [] }, offramp: { currencies: [] } };
+      }
       return {
         status: "ONBOARDING" as const,
         onramp: { currencies: [...currencies.onramp, ...currencyByEndorsement.base.currencies] },
