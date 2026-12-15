@@ -22,6 +22,7 @@ import splash from "../assets/splash.png";
 
 const born = Date.now();
 let pending = newer(latestContext);
+if (pending && !latestContext.rollback) queryClient.setQueryData(["update", "pending"], true);
 let available = pending || known(latestContext);
 let answeredAt: number | undefined;
 let outcome: "answer" | "error" | undefined;
@@ -42,6 +43,7 @@ let idle = false;
 let quieted: (() => void) | undefined;
 const covers = new Set<symbol>();
 const drafts = new Map<string, () => unknown>();
+const uncovered = new Set<() => void>();
 
 export function check() {
   if (__DEV__ || pending || latestContext.isStartupProcedureRunning) return checking ?? Promise.resolve();
@@ -55,7 +57,7 @@ export function check() {
         available = false;
         throw error;
       });
-      if (isNew || (rollback && !isEmbeddedLaunch)) pending = true;
+      if (isNew || (rollback && !isEmbeddedLaunch)) flag(!isNew);
     })
     .catch((error: unknown) => {
       reportError(error, { level: "info" });
@@ -87,6 +89,7 @@ export function cover({ native = false } = {}) {
   function uncover() {
     subscription?.remove();
     covers.delete(id);
+    for (const listener of uncovered) listener();
   }
   return uncover;
 }
@@ -128,6 +131,27 @@ export function reload(route?: string, { boot = false, background = false } = {}
   return reloading;
 }
 
+export async function request() {
+  while (pending) {
+    await new Promise<void>((resolve) => {
+      const queries = queryClient.getQueryCache().subscribe(settled);
+      const mutations = queryClient.getMutationCache().subscribe(settled);
+      uncovered.add(settled);
+      settled();
+      function settled() {
+        if (busy()) return;
+        queries();
+        mutations();
+        uncovered.delete(settled);
+        resolve();
+      }
+    });
+    if (await reload()) return true;
+    if (!busy()) return false;
+  }
+  return false;
+}
+
 const downloaded = new Promise<void>((resolve) => {
   if (pending) resolve();
   addUpdatesStateChangeListener(({ context }) => {
@@ -145,7 +169,7 @@ const downloaded = new Promise<void>((resolve) => {
       if (!newer(context) && (context.checkError || context.downloadError)) check().catch(reportError);
     }
     if (!newer(context)) return;
-    pending = true;
+    flag(!!context.rollback);
     resolve();
   });
 });
@@ -245,6 +269,12 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
   if (route) await forget().catch(reportError);
   if (boot) hold(false);
   return false;
+}
+
+function flag(rollback: boolean) {
+  pending = true;
+  if (rollback || queryClient.getQueryData<boolean>(["update", "pending"])) return;
+  queryClient.setQueryData(["update", "pending"], true);
 }
 
 function hold(value: boolean) {
