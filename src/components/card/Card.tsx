@@ -90,6 +90,7 @@ export default function Card() {
   const { data: cardDetailsOpen } = useQuery<boolean>({ queryKey: ["card-details-open"] });
   const [spendingLimitsOpen, setSpendingLimitsOpen] = useState(false);
   const { data: hidden } = useQuery<boolean>({ queryKey: ["settings", "sensitive"] });
+  const { data: localCurrencyTipDismissed } = useQuery<boolean>({ queryKey: ["settings", "local-currency-tip"] });
 
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
   const { data: purchases } = useQuery<CardActivity[]>({
@@ -390,11 +391,14 @@ export default function Card() {
                     />
                   )}
                 <PluginUpgrade />
-                {cardDetails && (
+                {cardDetails && !localCurrencyTipDismissed && (
                   <InfoAlert
                     title={t(
                       "When a terminal asks, always pay in local currency. Paying in dollars can cost up to 18% more.",
                     )}
+                    onDismiss={() => {
+                      queryClient.setQueryData(["settings", "local-currency-tip"], true);
+                    }}
                   />
                 )}
                 <AnimatedView layout={LinearTransition} alignItems="center" gap="s4" width="100%">

@@ -292,6 +292,13 @@ queryClient.setQueryDefaults<boolean>(["settings", "local-currency"], {
   gcTime: Infinity,
   queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
 });
+queryClient.setQueryDefaults<boolean>(["settings", "local-currency-tip"], {
+  initialData: false,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: () => queryClient.getQueryData(["settings", "local-currency-tip"]) ?? false,
+});
 queryClient.setQueryDefaults<boolean>(["settings", "promo-seen"], {
   initialData: false,
   retry: false,
