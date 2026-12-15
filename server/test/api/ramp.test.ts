@@ -7191,8 +7191,10 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
-        expect(setAttributes.mock.calls.at(-1)).toStrictEqual(active ? [{ "pay.exit": "not available" }] : undefined);
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
+        expect(setAttributes.mock.calls.at(-1)).toStrictEqual(
+          active ? [{ "pay.exit": "currency not enabled" }] : undefined,
+        );
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -7356,6 +7358,61 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
+        it("reports a failed license read that can't help before the lock", async () => {
+          const error = new Error("persona down");
+          vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "BR"]);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+            ...basicAccount,
+            attributes: {
+              ...basicAccount.attributes,
+              fields: {
+                ...basicAccount.attributes.fields,
+                documents: {
+                  value: [
+                    { value: { ...passport.value, id_issuing_country: { value: "BR" } } },
+                    ...licenseAccount("cnh").attributes.fields.documents.value,
+                  ],
+                },
+              },
+            },
+          });
+          const getDocument = vi.spyOn(persona, "getDocument").mockRejectedValueOnce(error);
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+          const response = await appClient.pay.$post(
+            { json: { pay: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected", asset: "BRL" });
+          expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
+          expect(lockPayment).not.toHaveBeenCalled();
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+        });
+
+        it("locks a qr that states the currency of a country where pay is not live", async () => {
+          vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR"]);
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          const lockPayment = vi
+            .spyOn(manteca, "lockPayment")
+            .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
+
+          const response = await appClient.pay.$post(
+            { json: { pay: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "not available", asset: "BRL" });
+          expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+            paymentDestination: "00020153039865802BR5912Ricardo Fort6304E1D1",
+            against: "USDC",
+            sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
         it("returns 400 for a destination in a country where pay is not live", async () => {
           const setAttributes = vi.fn<Span["setAttributes"]>();
           vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
@@ -7374,7 +7431,7 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "not available", asset: "BRL" });
           expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "not available" });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
@@ -7889,6 +7946,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(500);
         expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
         expect(lockPayment).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("locks a pix in brazil with the passport of an argentine with a tax id", async () => {
@@ -8292,7 +8350,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available", asset: "BRL" });
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(captureException).not.toHaveBeenCalled();
       });
