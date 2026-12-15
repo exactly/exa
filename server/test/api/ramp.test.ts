@@ -4003,7 +4003,7 @@ describe("ramp api", () => {
           );
 
           expect(response.status).toBe(400);
-          await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+          await expect(response.json()).resolves.toStrictEqual({ code: "not available", asset: "BRL" });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
@@ -4884,7 +4884,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available", asset: "BRL" });
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(captureException).not.toHaveBeenCalled();
       });
