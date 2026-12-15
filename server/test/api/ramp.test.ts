@@ -2961,12 +2961,14 @@ describe("ramp api", () => {
       const br = "BRL";
 
       it("returns 400 for no credential", async () => {
-        vi.spyOn(manteca, "getPayCountries").mockReturnValueOnce(new Promise(() => undefined));
-        vi.spyOn(persona, "getAccount").mockReturnValueOnce(new Promise(() => undefined));
+        const getPayCountries = vi.spyOn(manteca, "getPayCountries");
+        const getAccount = vi.spyOn(persona, "getAccount");
         const response = await appClient.pay.$get({}, { headers: { "test-credential-id": "non-existent" } });
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
+        expect(getPayCountries).not.toHaveBeenCalled();
+        expect(getAccount).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -3208,8 +3210,8 @@ describe("ramp api", () => {
 
       it("is not available for a business account", async () => {
         await setBridgeCredential({ salt: business });
-        vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR"]);
-        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const getPayCountries = vi.spyOn(manteca, "getPayCountries");
+        const getAccount = vi.spyOn(persona, "getAccount");
 
         const response = await appClient.pay.$get(
           {},
@@ -3218,6 +3220,53 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(getPayCountries).not.toHaveBeenCalled();
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("is not available without kyc and calls no provider", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-no-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca7d"))), y: zeroHash }),
+          factory,
+        });
+        const getPayCountries = vi.spyOn(manteca, "getPayCountries");
+        const getAccount = vi.spyOn(persona, "getAccount");
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-no-kyc", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(getPayCountries).not.toHaveBeenCalled();
+        expect(getAccount).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("calls the providers for kyc on the other tenant", async () => {
+        await database.insert(credentials).values({
+          id: "ramp-other-kyc",
+          publicKey: new Uint8Array(hexToBytes(owner)),
+          account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xca7e"))), y: zeroHash }),
+          factory,
+          otherPandaId: "ramp-other-kyc",
+        });
+        const getPayCountries = vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR", "PE"]);
+        const getAccount = vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+
+        const response = await appClient.pay.$get(
+          {},
+          { headers: { "test-credential-id": "ramp-other-kyc", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: [ar, br, "PEN"] });
+        expect(getPayCountries).toHaveBeenCalledOnce();
+        expect(getAccount).toHaveBeenCalledWith("ramp-other-kyc", "basic");
         expect(captureException).not.toHaveBeenCalled();
       });
 

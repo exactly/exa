@@ -822,7 +822,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
       describeRoute({
         summary: "Get pay availability",
         description: `
-Whether the authenticated user can pay where the device is, and the currencies the user can pay in. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them. When it isn't, but pay is live there and the user can get a document that pays there, \`step\` says what to add: \`cuit\` for an Argentine tax id through \`POST /ramp/pay/tax\`, or \`document\` for a national id or a passport through \`POST /ramp/pay/document\`. A user with only Brazilian documents in Brazil gets no step.
+Whether the authenticated user can pay where the device is, and the currencies the user can pay in. A user with no panda account on either deployment, because kyc isn't approved and no application was submitted, can't pay yet, and gets that answer without the server calling any provider. Send the IANA time zone of the device in the \`time-zone\` header. \`currencies\` lists the currencies of the countries where pay is live and where the user has a document that can pay, as the lock takes it. Pay is available when the country of that time zone is the country of one of them. When it isn't, but pay is live there and the user can get a document that pays there, \`step\` says what to add: \`cuit\` for an Argentine tax id through \`POST /ramp/pay/tax\`, or \`document\` for a national id or a passport through \`POST /ramp/pay/document\`. A user with only Brazilian documents in Brazil gets no step.
         `,
         tags: ["Pay"],
         security: [{ credentialAuth: [] }],
@@ -844,17 +844,16 @@ Whether the authenticated user can pay where the device is, and the currencies t
       vValidator("header", PayHeaders, validatorHook()),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
-        const reads = Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
+          columns: { account: true, salt: true, pandaId: true, otherPandaId: true },
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
-        if (parse(Address, credential.salt) === business) {
+        if ((!credential.pandaId && !credential.otherPandaId) || parse(Address, credential.salt) === business) {
           return c.json(availability([], []), 200);
         }
-        const [live, account] = await reads;
+        const [live, account] = await Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
         return c.json(
