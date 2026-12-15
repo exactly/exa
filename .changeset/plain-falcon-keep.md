@@ -1,5 +1,5 @@
 ---
-"@exactly/common": minor
+"@exactly/common": patch
 ---
 
 ✨ expose pay currency code
