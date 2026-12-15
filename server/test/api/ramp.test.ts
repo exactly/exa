@@ -4024,6 +4024,31 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
+        it("returns 400 before the lock for a brazilian id and a pix qr", async () => {
+          vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignAccount);
+          const lockPayment = vi.spyOn(manteca, "lockPayment");
+          const setAttributes = vi.fn<Span["setAttributes"]>();
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+
+          const response = await appClient.pay.$post(
+            { json: { pay: "00020153039865802BR5912Ricardo Fort6304E1D1" } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "no document", asset: "BRL", country: "AR" });
+          expect(lockPayment).not.toHaveBeenCalled();
+          expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+            "pay.input": undefined,
+            "pay.qr.length": 43,
+            "pay.qr.valid": true,
+            "pay.qr.open": true,
+            "pay.qr.currency": "BRL",
+            "pay.qr.currencyCode": "986",
+          });
+          expect(captureException).not.toHaveBeenCalled();
+        });
+
         it("returns 400 for a destination in a country where pay is not live", async () => {
           vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR"]);
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
@@ -4518,6 +4543,32 @@ describe("ramp api", () => {
           "pay.expiry": lock.expireAt,
         });
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
+      });
+
+      it("fails before the lock when the license read failed for a qr that states its currency", async () => {
+        const error = new Error("persona down");
+        vi.spyOn(manteca, "getPayCountries").mockResolvedValue(["AR", "PE"]);
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce({
+          ...basicAccount,
+          attributes: {
+            ...basicAccount.attributes,
+            fields: {
+              ...basicAccount.attributes.fields,
+              documents: { value: [passport, ...licenseAccount("cnh").attributes.fields.documents.value] },
+            },
+          },
+        });
+        const getDocument = vi.spyOn(persona, "getDocument").mockRejectedValueOnce(error);
+        const lockPayment = vi.spyOn(manteca, "lockPayment");
+
+        const response = await appClient.pay.$post(
+          { json: { pay: "00020153030325802AR5912Ricardo Fort63045C2D" } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Lima" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(getDocument).toHaveBeenCalledExactlyOnceWith("doc_cnh");
+        expect(lockPayment).not.toHaveBeenCalled();
       });
 
       it("locks a pix in brazil with the passport of an argentine with a tax id", async () => {
