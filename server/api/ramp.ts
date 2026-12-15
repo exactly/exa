@@ -109,6 +109,7 @@ import {
   payCountry,
   payCurrencies,
   payDocument,
+  payerAddress,
   payerDocuments,
   payStep,
   quoteExpiry,
@@ -1799,9 +1800,9 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         const { credentialId } = c.req.valid("cookie");
         const payment = c.req.valid("json");
         const country = c.req.valid("header")?.["time-zone"] ?? "AR";
+        const qr = parsePay(payment.pay);
         const activeSpan = getActiveSpan();
         if (activeSpan) {
-          const qr = parsePay(payment.pay);
           activeSpan.setAttributes({
             "pay.country": country,
             "pay.input": payment.amount,
@@ -1858,6 +1859,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
         const name = personaAccount.attributes.fields.name.value;
+        const address =
+          qr === undefined || qr.currency === "BRL"
+            ? payerAddress(personaAccount.attributes.fields.address.value)
+            : undefined;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
             paymentDestination: payment.pay,
@@ -1868,6 +1873,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
               legalIdNationality,
               name: name.first.value,
               surname: name.last.value,
+              ...(address && { address }),
             },
           });
           getActiveSpan()?.setAttributes({

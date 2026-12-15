@@ -468,7 +468,7 @@ export const IdentityDocument = object({
   id_document_id: object({ value: string() }),
 });
 
-const AccountBasicFields = object({
+export const AccountBasicFields = object({
   name: object({
     value: object({
       first: object({ value: string() }),

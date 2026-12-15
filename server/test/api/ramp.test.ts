@@ -7011,7 +7011,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(manteca.getSettlement).toHaveBeenCalledWith("ARS");
         expect(getMinimum).toHaveBeenCalledTimes(2);
@@ -7050,6 +7050,29 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "no credential" });
         expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no credential" });
         expect(lockPayment).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["an argentine qr", "000201530303254071500.505802AR5912Ricardo Fort6304F1C9"],
+        ["a qr in an unmapped currency", "00020153039785802XX63047036"],
+      ])("leaves the address out of a lock for %s", async (_, qr) => {
+        vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+        const lockPayment = vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce(lock);
+        vi.spyOn(manteca, "getMinimum").mockResolvedValue("0.1");
+        vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);
+
+        const response = await appClient.pay.$post(
+          { json: { pay: qr } },
+          { headers: { "test-credential-id": "ramp-test", "time-zone": "America/Argentina/Buenos_Aires" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
+          paymentDestination: qr,
+          against: "USDC",
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
       });
 
       it("returns 400 for a country where pay is not live", async () => {
@@ -7246,7 +7269,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "qr3",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(setAttributes).toHaveBeenCalledTimes(2);
           expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7266,14 +7289,20 @@ describe("ramp api", () => {
           expect(captureException).not.toHaveBeenCalled();
         });
 
-        it("locks in brazil with a foreign passport as sender", async () => {
+        it.each([
+          ["a non-emv destination", "pix"],
+          [
+            "a brazilian qr",
+            "00020126330014br.gov.bcb.pix0111123456789095204000053039865802BR5909Test User6009SAO PAULO6304DA54",
+          ],
+        ])("locks in brazil with a foreign passport as sender for %s", async (_, destination) => {
           vi.spyOn(persona, "getAccount").mockResolvedValueOnce(foreignPassportAccount);
           const lockPayment = vi
             .spyOn(manteca, "lockPayment")
             .mockResolvedValueOnce({ ...lock, code: undefined, paymentAsset: "BRL" });
 
           const response = await appClient.pay.$post(
-            { json: { pay: "pix" } },
+            { json: { pay: destination } },
             { headers: { "test-credential-id": "ramp-test" } },
           );
 
@@ -7284,9 +7313,9 @@ describe("ramp api", () => {
             price: "696.70000000",
           });
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
-            paymentDestination: "pix",
+            paymentDestination: destination,
             against: "USDC",
-            sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -7306,7 +7335,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
-            sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(getSettlement).not.toHaveBeenCalled();
           expect(captureException).not.toHaveBeenCalled();
@@ -7335,7 +7364,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "pix",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -7379,7 +7408,7 @@ describe("ramp api", () => {
           expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
             paymentDestination: "qr3",
             against: "USDC",
-            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+            sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
           });
           expect(captureException).not.toHaveBeenCalled();
         });
@@ -7420,7 +7449,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -7438,7 +7467,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "20123456786", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -7458,7 +7487,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -7522,12 +7551,12 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenNthCalledWith(1, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(lockPayment).toHaveBeenNthCalledWith(2, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(4);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7596,7 +7625,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "PT", legalId: "P1234567", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7666,7 +7695,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "52998224725", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7749,7 +7778,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(3);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7801,7 +7830,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7861,7 +7890,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "AAA123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -7896,7 +7925,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -8005,7 +8034,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
@@ -8087,7 +8116,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -8158,12 +8187,12 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenNthCalledWith(1, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
         expect(lockPayment).toHaveBeenNthCalledWith(2, {
           paymentDestination: "pix",
           against: "USDC",
-          sender: { legalIdNationality: "AR", legalId: number, name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "AR", legalId: number, name: "Jane", surname: "Doe", address: payer },
         });
         expect(captureException).not.toHaveBeenCalled();
       });
@@ -8617,7 +8646,7 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledExactlyOnceWith({
           paymentDestination: "qr3",
           against: "USDC",
-          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe" },
+          sender: { legalIdNationality: "BR", legalId: "30123456", name: "Jane", surname: "Doe", address: payer },
         });
       });
 
@@ -10417,6 +10446,8 @@ const passport = {
     id_document_id: { value: "doc_pp" },
   },
 };
+
+const payer = { street: "123 Main St", locality: "Buenos Aires", province: "CABA", postalCode: "1000" };
 
 const basicAccount = {
   id: "act_pay",
