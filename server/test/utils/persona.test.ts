@@ -2,6 +2,8 @@ import "../mocks/sentry";
 
 import { setContext } from "@sentry/core";
 import { captureException } from "@sentry/node";
+import { Hono } from "hono";
+import { createHmac } from "node:crypto";
 import { array, minLength, number, object, optional, pipe, safeParse, string, union, ValiError } from "valibot";
 import { baseSepolia, optimism, optimismSepolia } from "viem/chains";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -14,6 +16,7 @@ import createPersona, {
   BUSINESS_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
   getAllowedMantecaIds,
+  headerValidator,
   isMissingOrNull,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
@@ -183,6 +186,33 @@ describe("is missing or null util", () => {
     expect(result.success).toBe(false);
     expect(result.issues).toHaveLength(1);
     expect(issue && isMissingOrNull(issue)).toBe(true);
+  });
+});
+
+describe("headerValidator", () => {
+  const app = new Hono().post("/", headerValidator("secret"), (c) => c.text("ok"));
+  const post = (signature: string) =>
+    app.request("/", { method: "POST", headers: { "persona-signature": signature }, body: "{}" });
+
+  it("accepts a valid signature", async () => {
+    const response = await post(`t=1,v1=${createHmac("sha256", "secret").update("1.{}").digest("hex")}`);
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).resolves.toBe("ok");
+  });
+
+  it("rejects a signature with another key", async () => {
+    const response = await post(`t=1,v1=${createHmac("sha256", "other").update("1.{}").digest("hex")}`);
+
+    expect(response.status).toBe(401);
+    await expect(response.text()).resolves.toBe("unauthorized");
+  });
+
+  it("rejects a signature with the wrong length", async () => {
+    const response = await post("t=1,v1=bad");
+
+    expect(response.status).toBe(401);
+    await expect(response.text()).resolves.toBe("unauthorized");
   });
 });
 

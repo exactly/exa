@@ -676,13 +676,14 @@ export function headerValidator(secret = getWebhookSecret()) {
     if (!r.success) return c.text("bad request", 400);
     const body = await c.req.text();
     const t = r.output["persona-signature"].split(",")[0]?.split("=")[1];
-    const hmac = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+    const hmac = Buffer.from(createHmac("sha256", secret).update(`${t}.${body}`).digest("hex"));
     const isVerified = r.output["persona-signature"]
       .split(" ")
       .map((pair) => pair.split("v1=")[1])
       .filter((s) => s !== undefined)
       .some((signature) => {
-        return timingSafeEqual(Buffer.from(hmac), Buffer.from(signature));
+        const received = Buffer.from(signature);
+        return received.length === hmac.length && timingSafeEqual(hmac, received);
       });
     return isVerified ? undefined : c.text("unauthorized", 401);
   });
