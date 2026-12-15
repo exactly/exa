@@ -3,7 +3,7 @@ import "../utils/subdivisions";
 
 import React, { useLayoutEffect as useClientLayoutEffect, useEffect, useRef, useState } from "react";
 import { initReactI18next } from "react-i18next";
-import { AppState, BackHandler, Platform } from "react-native";
+import { AppState, BackHandler, Image, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -64,7 +64,7 @@ import queryClient, { hydrated, isServer } from "../utils/queryClient";
 import reportError, { classifyError } from "../utils/reportError";
 import { page } from "../utils/segment";
 import { isOffboarded, origin } from "../utils/server";
-import { check, launch, reload, resume, track, unmounted } from "../utils/update";
+import { check, launch, reload, resume, screen, track, unmounted } from "../utils/update";
 import exaConfig from "../utils/wagmi/exa";
 import ownerConfig, { getConnector as getOwnerConnector } from "../utils/wagmi/owner";
 
@@ -339,7 +339,7 @@ export default wrap(function RootLayout() {
                     />
                   )}
                 >
-                  {held ? null : <Navigator />}
+                  {held ? <Splash /> : <Navigator />}
                 </ErrorBoundary>
               </ThemeProvider>
             </SafeAreaProvider>
@@ -457,4 +457,9 @@ function Navigator() {
       <WalletSwitchSheet />
     </>
   );
+}
+
+function Splash() {
+  const { backgroundColor, image } = screen();
+  return <Image source={image} resizeMode="contain" style={{ flex: 1, width: "100%", backgroundColor }} />;
 }

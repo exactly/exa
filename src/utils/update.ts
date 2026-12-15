@@ -236,7 +236,7 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
       if (written.length > 0) throw error;
       reportError(error);
     });
-    const held = boot && Platform.OS === "ios";
+    const held = Platform.OS === "ios";
     if ((fixed || !route || current === at) && !busy() && away()) {
       if (held) {
         hold(true);
@@ -246,16 +246,14 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
             quieted = resolve;
           });
         }
-        await new Promise((resolve) => setTimeout(resolve));
+        await new Promise((resolve) => setTimeout(resolve, boot && !background ? 0 : 600)); // HACK react/react-native#56573
       }
       if (!busy() && (held || away())) {
-        const dark = Appearance.getColorScheme() === "dark";
-        const screen =
-          Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
+        const { backgroundColor, image } = screen();
         await reloadAsync({
           reloadScreenOptions: {
-            backgroundColor: dark ? screen?.dark?.backgroundColor : screen?.backgroundColor,
-            ...(Platform.OS === "ios" && { image: dark ? splashDark : splash, imageResizeMode: "contain" }),
+            backgroundColor,
+            ...(Platform.OS === "ios" && { image, imageResizeMode: "contain" }),
           },
         });
         return true;
@@ -268,8 +266,17 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
   else for (const key of written) queryClient.removeQueries({ queryKey: ["draft", key], exact: true });
   await thaw().catch(reportError);
   if (route) await forget().catch(reportError);
-  if (boot) hold(false);
+  if (boot || hidden) hold(false);
   return false;
+}
+
+export function screen() {
+  const dark = Appearance.getColorScheme() === "dark";
+  const splashes = Platform.OS === "ios" ? Constants.expoConfig?.ios?.splash : Constants.expoConfig?.android?.splash;
+  return {
+    backgroundColor: dark ? splashes?.dark?.backgroundColor : splashes?.backgroundColor,
+    image: dark ? splashDark : splash,
+  };
 }
 
 function flag(rollback: boolean) {
