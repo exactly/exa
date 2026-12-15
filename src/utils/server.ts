@@ -34,7 +34,8 @@ import type { InferOutput } from "valibot";
 
 let issued: undefined | { at: number; expires: number };
 queryClient.setQueryDefaults<number | undefined>(["auth"], {
-  retry: false,
+  retry: (count, error) => count === 0 && error instanceof Error && "abandoned" in error,
+  retryDelay: 0,
   enabled: false,
   staleTime: AUTH_EXPIRY,
   gcTime: isServer ? Infinity : AUTH_EXPIRY,
@@ -70,11 +71,15 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             id: options.address,
             signature: await signMessage(ownerConfig, { account: options.address, message: options.message }),
           }
-        : await assert({
-            ...options,
-            rpId: stored ? (stored.rpId ?? domain) : options.rpId,
-            extensions: options.extensions as Record<string, unknown> | undefined,
-          }).then((assertion) => {
+        : await settled(
+            assert({
+              ...options,
+              rpId: stored ? (stored.rpId ?? domain) : options.rpId,
+              extensions: options.extensions as Record<string, unknown> | undefined,
+            }),
+            "Passkey Get",
+            options.timeout,
+          ).then((assertion) => {
             if (!assertion) throw new Error("bad assertion");
             return { method: "webauthn" as const, ...assertion };
           });
@@ -193,6 +198,33 @@ const api = hc<ExaAPI>(base, {
     return response;
   },
 });
+
+function settled<T>(request: Promise<T>, code: string, timeout = 10 * 60_000) {
+  if (Platform.OS !== "android") return request;
+  return new Promise<T>((resolve, reject) => {
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const ceiling = setTimeout(() => {
+      end();
+      reportError(new Error("passkey request timed out"), { level: "warning", fingerprint: [code, "ceiling"] });
+      reject(Object.assign(new Error("UserCancelled"), { code }));
+    }, timeout);
+    const subscription = AppState.addEventListener("change", (state) => {
+      clearTimeout(grace);
+      if (state !== "active") return;
+      grace = setTimeout(() => {
+        end();
+        reportError(new Error("passkey request abandoned"), { level: "warning", fingerprint: [code, "abandoned"] });
+        reject(Object.assign(new Error("UserCancelled"), { code, abandoned: true }));
+      }, 3000);
+    });
+    function end() {
+      clearTimeout(ceiling);
+      clearTimeout(grace);
+      subscription.remove();
+    }
+    request.then(resolve, reject).finally(end);
+  });
+}
 
 const expired = new WeakSet<AbortSignal>();
 function deadline(signal?: AbortSignal) {
@@ -524,7 +556,7 @@ async function register(hints?: string[]) {
           extensions: options.extensions as Record<string, unknown> | undefined,
         })
           .then((request) =>
-            create(request).catch((error: unknown) => {
+            settled(create(request), "Passkey Create", options.timeout).catch((error: unknown) => {
               if (
                 Platform.OS !== "ios" ||
                 AppState.currentState !== "active" ||
