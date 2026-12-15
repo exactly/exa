@@ -701,6 +701,32 @@ describe("proposal", () => {
       await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length === 2, 26_666);
     });
 
+    it("executes proposals next to logs that do not decode", async () => {
+      vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
+      sendPushNotificationMock.mockResolvedValue({});
+      const [proposal] = proposals;
+      if (!proposal) throw new Error("missing proposal");
+      const [selector, ...indexed] = proposal.topics;
+      const account = { address: proposal.address };
+
+      const removals = waitForProposalRemovals(proposals.map(({ args }) => args));
+      const response = await post([
+        { topics: [selector], data: proposal.data, account },
+        { topics: [selector, ...indexed], data: "0x", account },
+        {
+          topics: [encodeEventTopics({ abi: proposalManagerAbi, eventName: "ProposalNonceSet" })[0]],
+          data: "0x",
+          account,
+        },
+        { topics: ["0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0"], data: "0x", account },
+        ...logs(),
+      ]);
+
+      expect(response.status).toBe(200);
+      await removals;
+      await vi.waitUntil(() => sendPushNotificationMock.mock.calls.length >= proposals.length, 26_666);
+    });
+
     it("executes proposals emitted by a legacy plugin on optimism", async () => {
       vi.spyOn(ensClient, "getEnsName").mockResolvedValue(null);
       sendPushNotificationMock.mockResolvedValue({});

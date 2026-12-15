@@ -28,6 +28,8 @@ import {
   ContractFunctionExecutionError,
   ContractFunctionZeroDataError,
   decodeEventLog,
+  DecodeLogDataMismatch,
+  DecodeLogTopicsMismatch,
   encodeErrorResult,
   ExecutionRevertedError,
   formatUnits,
@@ -231,15 +233,11 @@ export default function hook({
         return accumulator;
       }, new Map<string, typeof logs>());
       for (const { topics, data } of proposalsBySignature.get(proposalNonceSetTopic) ?? []) {
-        emit(
-          redis,
-          v.parse(
-            Address,
-            decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }).args.account,
-          ),
-          "proposal",
-          number,
-        );
+        for (const { args } of decoded(() =>
+          decodeEventLog({ abi: proposalManagerAbi, eventName: "ProposalNonceSet", topics, data }),
+        )) {
+          emit(redis, v.parse(Address, args.account), "proposal", number);
+        }
       }
       if (proposalsBySignature.size === 0 && outflows.length === 0) {
         setExtra("exa.ignore", true);
@@ -250,10 +248,12 @@ export default function hook({
       const proposed =
         proposalsBySignature
           .get("0x4cf7794d9c19185f7d95767c53e511e2e67ae50f68ece9c9079c6ae83403a3e7")
-          ?.map(({ topics, data, account: { address } }) => ({
-            ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }),
-            address,
-          }))
+          ?.flatMap(({ topics, data, account: { address } }) =>
+            decoded(() => ({
+              ...decodeEventLog({ topics, data, abi: [...exaPluginAbi, ...proposalManagerAbi] }),
+              address,
+            })),
+          )
           .map((event) => {
             const p = v.safeParse(Proposal, { ...event.args, timestamp, manager: event.address });
             if (p.success) return p.output;
@@ -274,7 +274,8 @@ export default function hook({
       const withdraws =
         proposalsBySignature
           .get("0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0")
-          ?.map(({ topics, data }) => decodeEventLog({ topics, data, abi: legacyExaPluginAbi })) ?? [];
+          ?.flatMap(({ topics, data }) => decoded(() => decodeEventLog({ topics, data, abi: legacyExaPluginAbi }))) ??
+        [];
 
       const accounts = [...new Set([...proposed.keys(), ...withdraws.map(({ args }) => args.account)])];
       const credentialed =
@@ -1347,6 +1348,15 @@ function discoverEmitters(chainId: number) {
 }
 
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
+function decoded<T>(decode: () => T): T[] {
+  try {
+    return [decode()];
+  } catch (error) {
+    if (error instanceof DecodeLogTopicsMismatch || error instanceof DecodeLogDataMismatch) return [];
+    throw error;
+  }
+}
+
 const proposalNonceSetTopic = toEventSelector(getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }));
 const proposalsQuery = logsQuery(
   [],
