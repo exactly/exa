@@ -9,7 +9,7 @@ import {
   setUser,
 } from "@sentry/node";
 import createDebug from "debug";
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { v5 } from "uuid";
@@ -33,11 +33,12 @@ import exaChain, {
   factoryChains,
   lifiURL,
   marketAbi,
+  usdcAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
 import { Address, Hash, Hex } from "@exactly/common/validation";
 
-import { credentials } from "../database/schema";
+import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { activityChain, activityName } from "../utils/alchemy";
 import { emit } from "../utils/events";
@@ -231,6 +232,14 @@ export default function hook({
         const underlying = asset === ETH ? WETH : asset;
         const activityId = `${chain.id}/${hash}/${log?.logIndex ?? typeTraceAddress ?? category}/${account}`;
         const key = v5(`https://exact.ly/sardine/deposit/${activityId}`, v5.URL);
+        const formatted = value
+          ? Object.fromEntries(
+              Object.entries(f(value)).map(([language, amount]) => [
+                language,
+                assetSymbol ? `${amount} ${assetSymbol}` : amount,
+              ]),
+            )
+          : assetSymbol;
         const notification = {
           userId: account,
           headings: t("Funds received"),
@@ -238,16 +247,7 @@ export default function hook({
             chain.id === exaChain.id && marketsByAsset.has(underlying)
               ? "{{amount}} received and instantly started earning yield"
               : "{{amount}} received",
-            {
-              amount: value
-                ? Object.fromEntries(
-                    Object.entries(f(value)).map(([language, amount]) => [
-                      language,
-                      assetSymbol ? `${amount} ${assetSymbol}` : amount,
-                    ]),
-                  )
-                : assetSymbol,
-            },
+            { amount: formatted },
           ),
           idempotencyKey: v5(`https://exact.ly/activity/${activityId}`, v5.URL),
         };
@@ -319,7 +319,38 @@ export default function hook({
                 });
               })
               .catch((error: unknown) => captureException(error, { level: "error" }));
-            return onesignal.sendPushNotification(notification);
+            return (
+              chain.id === exaChain.id && isAddressEqual(asset, usdcAddress)
+                ? database.query.transactions
+                    .findFirst({
+                      columns: { payload: true },
+                      where: and(
+                        eq(transactions.credentialId, customer.id),
+                        sql`${transactions.payload}->>'type' = 'pay'`,
+                        sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${transactions.payload}->'bodies') AS entry(body) WHERE body->>'refund' = 'EXECUTED' AND body->>'hash' = ${hash.toLowerCase()})`,
+                      ),
+                    })
+                    .catch((error: unknown) => {
+                      captureException(error, { level: "error" });
+                    })
+                : Promise.resolve()
+            ).then((refund) => {
+              if (!refund) return onesignal.sendPushNotification(notification);
+              const pay = v.safeParse(
+                v.object({ bodies: v.array(v.object({ paymentRecipientName: v.optional(v.string()) })) }),
+                refund.payload,
+              );
+              const merchant = pay.success
+                ? pay.output.bodies.map(({ paymentRecipientName }) => paymentRecipientName?.trim()).findLast(Boolean)
+                : undefined;
+              return onesignal.sendPushNotification({
+                ...notification,
+                headings: t("Refund received"),
+                contents: merchant
+                  ? t("{{amount}} refunded from your payment to {{merchant}}", { amount: formatted, merchant })
+                  : t("{{amount}} refunded from a payment", { amount: formatted }),
+              });
+            });
           })
           .catch((error: unknown) => captureException(error, { level: "error" }));
 

@@ -147,6 +147,7 @@ const Payload = variant("event", [
       updatedAt: optional(unknown()),
       userNumberId: string(),
       destination: Address,
+      networkId: nullish(string()),
     }),
   }),
   object({
@@ -162,6 +163,7 @@ const Payload = variant("event", [
           transform(() => undefined),
         ),
       ),
+      networkId: nullish(string()),
       status: picklist(withdrawStatuses),
       updatedAt: optional(unknown()),
     }),
@@ -733,7 +735,13 @@ export default function hook({
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
         const userOpHash = payload.data.externalId.slice("refund-".length);
-        const body = { refund: payload.data.status, withdraw: payload.data.id, amount: payload.data.amount };
+        const hash = "networkId" in payload.data ? payload.data.networkId?.toLowerCase() : undefined;
+        const body = {
+          refund: payload.data.status,
+          withdraw: payload.data.id,
+          amount: payload.data.amount,
+          ...(hash && isHash(hash) && { hash }),
+        };
         const saved = await append(database, userOpHash, "refund", body);
         if (!saved && payload.data.status !== "CANCELLED" && (await paying(c))) {
           return c.json({ code: "no transaction" }, 503);
@@ -1113,7 +1121,7 @@ async function append(
   database: NodePgDatabase<typeof schema>,
   externalId: string | undefined,
   key: "refund" | "refundedAt" | "status",
-  body: { amount?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
+  body: { amount?: string; hash?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
 ) {
   const userOpHash = externalId?.toLowerCase();
   if (!userOpHash || !isHash(userOpHash)) return true;
