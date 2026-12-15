@@ -1,5 +1,11 @@
 # @exactly/common
 
+## 0.1.1
+
+### Patch Changes
+
+- [#2585](https://github.com/exactly/exa/pull/2585) [`d8b1e72`](https://github.com/exactly/exa/commit/d8b1e72bb0148b9adebc7a8fc1b200bfe718a16d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ expose pay currency code
+
 ## 0.1.0
 
 ### Minor Changes

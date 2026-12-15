@@ -1,5 +1,25 @@
 # @exactly/server
 
+## 0.23.0
+
+### Minor Changes
+
+- [#2578](https://github.com/exactly/exa/pull/2578) [`93aa468`](https://github.com/exactly/exa/commit/93aa468aaea4c62e40d2009615ffa99a42eca744) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ disable api and web in digital ocean
+
+- [#2572](https://github.com/exactly/exa/pull/2572) [`d386046`](https://github.com/exactly/exa/commit/d38604689a3de61d7de04f665e60671b60072461) Thanks [@nfmelendez](https://github.com/nfmelendez)! - ✨ serve web from the api service
+
+### Patch Changes
+
+- [#2585](https://github.com/exactly/exa/pull/2585) [`d5f2df5`](https://github.com/exactly/exa/commit/d5f2df552ad671f6be5185e9723850b756d2f8b3) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace pay qr shape on locks
+
+- [#2551](https://github.com/exactly/exa/pull/2551) [`5ccdb69`](https://github.com/exactly/exa/commit/5ccdb690183271e0b6392c8f1a343b5ca78c1d81) Thanks [@pikonha](https://github.com/pikonha)! - 👔 pay with national document before passport
+
+- [#2419](https://github.com/exactly/exa/pull/2419) [`07744b6`](https://github.com/exactly/exa/commit/07744b6f3887ffacd45274970fcbf879f30575ed) Thanks [@pikonha](https://github.com/pikonha)! - 👽️ align pay lock sender with manteca
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`d9f8c49`](https://github.com/exactly/exa/commit/d9f8c49cf14293d34fd61ba1130a26590a8b46e2) Thanks [@franm91](https://github.com/franm91)! - 🩹 omit empty pay merchant
+
+- [#2576](https://github.com/exactly/exa/pull/2576) [`4b66561`](https://github.com/exactly/exa/commit/4b6656173279d707f67aa93993d87101fafeff60) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🐛 read client ip behind the load balancer
+
 ## 0.22.0
 
 ### Minor Changes

@@ -1,5 +1,59 @@
 # @exactly/mobile
 
+## 1.2.88
+
+### Patch Changes
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`170ea05`](https://github.com/exactly/exa/commit/170ea05ea7b303512e4d22d38b038a690c59e772) Thanks [@franm91](https://github.com/franm91)! - 💄 show tab icons only and enlarge pay button
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`96aac63`](https://github.com/exactly/exa/commit/96aac63fd8049b71dbc7e5a8ba86d27faa08d339) Thanks [@franm91](https://github.com/franm91)! - ✨ add pay with qr codes
+
+- [#2592](https://github.com/exactly/exa/pull/2592) [`de70935`](https://github.com/exactly/exa/commit/de709358138bdfc5a65b16ba11d8985496f1b65c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ offer reload when an update is ready
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`d7d0c06`](https://github.com/exactly/exa/commit/d7d0c069e4549557d2621969f081f01a0c26ae0b) Thanks [@franm91](https://github.com/franm91)! - 💫 announce pay in tab bar
+
+- [#2595](https://github.com/exactly/exa/pull/2595) [`83d2a7f`](https://github.com/exactly/exa/commit/83d2a7fd2b91e922a3a1dad9f449ee9192f52174) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix repay details icon
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`8ed3a11`](https://github.com/exactly/exa/commit/8ed3a114cf5f64f581634fc1fa5e0b0b29c076fb) Thanks [@franm91](https://github.com/franm91)! - ⚡️ take pay status from events
+
+- [#2556](https://github.com/exactly/exa/pull/2556) [`44e553f`](https://github.com/exactly/exa/commit/44e553f3d2ff5ab1f0d234d218bd0be2b0c91e96) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 time spans on sentry clock
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`00f192c`](https://github.com/exactly/exa/commit/00f192ced61549dbb7fd1a5d883ba810d99b8c82) Thanks [@franm91](https://github.com/franm91)! - ⚡️ apply streamed event data without waiting
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`c6c74f5`](https://github.com/exactly/exa/commit/c6c74f5576154325dd271c07698aa36d08162432) Thanks [@franm91](https://github.com/franm91)! - 🚸 explain pay document rejections
+
+- [#2506](https://github.com/exactly/exa/pull/2506) [`6d2ffcb`](https://github.com/exactly/exa/commit/6d2ffcb1ca9f36acd744a36349e3df8dc16ceb21) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ⚡️ add adaptive fetch for background requests
+
+- [#2422](https://github.com/exactly/exa/pull/2422) [`677e57c`](https://github.com/exactly/exa/commit/677e57c415fe7a7f4d6b7aa53d616d753835746d) Thanks [@pikonha](https://github.com/pikonha)! - 💬 ask for the documents each qr currency takes
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`5f37a6e`](https://github.com/exactly/exa/commit/5f37a6e4c71d2658d8a111e0be68aaf3881ce507) Thanks [@franm91](https://github.com/franm91)! - ✨ show pay in activity
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`b0b149b`](https://github.com/exactly/exa/commit/b0b149be11c08b46b4c05eecfd3acd81b814f870) Thanks [@franm91](https://github.com/franm91)! - 📈 record where pay stops
+
+- [#2422](https://github.com/exactly/exa/pull/2422) [`f9f7388`](https://github.com/exactly/exa/commit/f9f7388acc27d78d957a06d760e11cf49b8e9279) Thanks [@pikonha](https://github.com/pikonha)! - 🚸 offer adding a document when a qr needs one
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`d134ac9`](https://github.com/exactly/exa/commit/d134ac93bd08dc8004cdde6acad87a36592cbf77) Thanks [@franm91](https://github.com/franm91)! - 📈 trace pay flow in sentry
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`9019b0b`](https://github.com/exactly/exa/commit/9019b0b12bde6958fc0b9b8b915775e57be87f17) Thanks [@franm91](https://github.com/franm91)! - 🚸 wait for cashier amount on pay
+
+- [#2600](https://github.com/exactly/exa/pull/2600) [`c475469`](https://github.com/exactly/exa/commit/c475469f70867571d6e90d4c7105a9807ee5c76c) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🚸 add activity skeleton
+
+- [#2589](https://github.com/exactly/exa/pull/2589) [`3553a9c`](https://github.com/exactly/exa/commit/3553a9c6904e78a408b677390cc902c8ddc77f2a) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 fix layout gap after offline banner
+
+- [#2583](https://github.com/exactly/exa/pull/2583) [`ad5ebf8`](https://github.com/exactly/exa/commit/ad5ebf87e877a1b0794c1d89476911f3306b42b2) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace bridge end to end
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`829de2c`](https://github.com/exactly/exa/commit/829de2cca4ffad01873bc21b19f0baadd5d22315) Thanks [@franm91](https://github.com/franm91)! - 🥅 retry unsigned payments
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`a4b1b3d`](https://github.com/exactly/exa/commit/a4b1b3d096b0eefd04cc29e6a8f17b714f19bfcf) Thanks [@franm91](https://github.com/franm91)! - ⚡️ stream server events with fetch
+
+- [#2599](https://github.com/exactly/exa/pull/2599) [`d7076fc`](https://github.com/exactly/exa/commit/d7076fc42390629791896e43b1527420acae0147) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🚸 let users dismiss local currency tip
+
+- [#1989](https://github.com/exactly/exa/pull/1989) [`5164a27`](https://github.com/exactly/exa/commit/5164a27eb9d8aa89a91cd714483d97db697728dd) Thanks [@franm91](https://github.com/franm91)! - 🚸 scan only codes inside the frame
+
+- Updated dependencies [[`d5f2df5`](https://github.com/exactly/exa/commit/d5f2df552ad671f6be5185e9723850b756d2f8b3), [`5ccdb69`](https://github.com/exactly/exa/commit/5ccdb690183271e0b6392c8f1a343b5ca78c1d81), [`07744b6`](https://github.com/exactly/exa/commit/07744b6f3887ffacd45274970fcbf879f30575ed), [`93aa468`](https://github.com/exactly/exa/commit/93aa468aaea4c62e40d2009615ffa99a42eca744), [`d8b1e72`](https://github.com/exactly/exa/commit/d8b1e72bb0148b9adebc7a8fc1b200bfe718a16d), [`d9f8c49`](https://github.com/exactly/exa/commit/d9f8c49cf14293d34fd61ba1130a26590a8b46e2), [`4b66561`](https://github.com/exactly/exa/commit/4b6656173279d707f67aa93993d87101fafeff60), [`d386046`](https://github.com/exactly/exa/commit/d38604689a3de61d7de04f665e60671b60072461)]:
+  - @exactly/server@0.23.0
+  - @exactly/common@0.1.1
+
 ## 1.2.87
 
 ### Patch Changes

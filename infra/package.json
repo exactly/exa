@@ -1,6 +1,6 @@
 {
   "name": "@exactly/infra",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,7 +19,7 @@
     "valibot": "catalog:"
   },
   "devDependencies": {
-    "@exactly/common": "workspace:^0.1.0",
+    "@exactly/common": "workspace:^0.1.1",
     "@types/node": "^25.5.0",
     "eslint": "catalog:",
     "eslint-config-universe": "^15.0.3",

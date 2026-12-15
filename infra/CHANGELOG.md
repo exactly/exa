@@ -1,5 +1,17 @@
 # @exactly/infra
 
+## 0.6.6
+
+### Patch Changes
+
+- [#2574](https://github.com/exactly/exa/pull/2574) [`7650ed8`](https://github.com/exactly/exa/commit/7650ed89ce605cfb910abf54e4c46c5409d37913) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable api on op sepolia and base sepolia
+
+- [#2573](https://github.com/exactly/exa/pull/2573) [`3c5048b`](https://github.com/exactly/exa/commit/3c5048b1f1f1bdb48bafdbd0d8b384178429aaf9) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 run api with long streams
+
+- [#2575](https://github.com/exactly/exa/pull/2575) [`d171229`](https://github.com/exactly/exa/commit/d17122978d1c7650337af4a0ab58a782b4f0af63) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 add load balancer with cdn
+
+- [#2579](https://github.com/exactly/exa/pull/2579) [`3253b7c`](https://github.com/exactly/exa/commit/3253b7c94c3578cd20b879ea5091a35ca773f4d9) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 enable api on base and production
+
 ## 0.6.5
 
 ### Patch Changes
