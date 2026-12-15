@@ -6,6 +6,7 @@ describe("pay", () => {
   it("parses the currency, merchant and amount of an emv qr", () => {
     expect(parsePay("000201530303254071500.505802AR5912Ricardo Fort6304F1C9")).toStrictEqual({
       currency: "ARS",
+      currencyCode: "032",
       merchant: "Ricardo Fort",
       amount: "1500.50",
       open: false,
@@ -20,6 +21,7 @@ describe("pay", () => {
   ])("leaves out %s", (_, code) => {
     expect(parsePay(code)).toStrictEqual({
       currency: "BRL",
+      currencyCode: "986",
       merchant: undefined,
       amount: undefined,
       open: false,
@@ -27,11 +29,12 @@ describe("pay", () => {
   });
 
   it.each([
-    ["an unknown currency", "00020153039995802XX6304B8E9"],
-    ["no currency", "0002015802AR63041F34"],
-  ])("parses a qr with %s without currency", (_, code) => {
+    ["an unknown currency", "00020153039995802XX6304B8E9", "999"],
+    ["no currency", "0002015802AR63041F34", undefined],
+  ])("parses a qr with %s without currency", (_, code, currencyCode) => {
     expect(parsePay(code)).toStrictEqual({
       currency: undefined,
+      currencyCode,
       merchant: undefined,
       amount: undefined,
       open: true,

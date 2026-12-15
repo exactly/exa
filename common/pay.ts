@@ -5,8 +5,10 @@ export default function parsePay(code: string) {
   const qr = parse(code, true);
   if (qr?.getTags().at(-1)?.id !== "63") return;
   const amount = qr.getTagValue("54");
+  const currencyCode = qr.getTagValue("53");
   return {
-    currency: currencies.get(qr.getTagValue("53") ?? ""),
+    currency: currencies.get(currencyCode ?? ""),
+    currencyCode,
     merchant: qr.getTagValue("59"),
     amount: amount && /^\d+(?:\.\d+)?$/.test(amount) && Number(amount) > 0 ? amount : undefined,
     open: amount === undefined,
