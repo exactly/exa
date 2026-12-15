@@ -11,6 +11,7 @@ import { format } from "date-fns";
 
 import ActivityItem from "./ActivityItem";
 import Empty from "./Empty";
+import Loading from "./Loading";
 import { refreshNetworks } from "../../utils/networkOptions";
 import queryClient, { type ActivityItem as ActivityEvent } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
@@ -24,7 +25,7 @@ import Text from "../shared/Text";
 import View from "../shared/View";
 
 export default function Activity() {
-  const { data: activity } = useQuery<ActivityEvent[]>({ queryKey: ["activity"] });
+  const { data: activity, isPending } = useQuery<ActivityEvent[]>({ queryKey: ["activity"] });
   const { fontScale } = useWindowDimensions();
   const theme = useTheme();
   const [headerHeight, setHeaderHeight] = useState<number>();
@@ -56,8 +57,9 @@ export default function Activity() {
     }
     offsets.push(offset);
 
-    return { items, offsets, stickies };
+    return { items, offsets, stickies, dateHeight };
   }, [activity, fontScale, limit]);
+  const filled = layout.items.length > 0 || isPending;
 
   const onHeaderLayout = useCallback<NonNullable<ComponentPropsWithoutRef<typeof View>["onLayout"]>>(
     (event) => setHeaderHeight(event.nativeEvent.layout.height),
@@ -79,12 +81,7 @@ export default function Activity() {
 
   return (
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
-      <View
-        fullScreen
-        gap="s5"
-        flex={1}
-        backgroundColor={layout.items.length > 0 ? "backgroundMild" : "backgroundSoft"}
-      >
+      <View fullScreen gap="s5" flex={1} backgroundColor={filled ? "backgroundMild" : "backgroundSoft"}>
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
         <FlatList<ActivityItemType>
           ref={listRef}
@@ -93,12 +90,12 @@ export default function Activity() {
           contentContainerStyle={{
             flexGrow: 1,
             paddingBottom: use(TabBarContext),
-            backgroundColor: layout.items.length > 0 ? theme.backgroundMild.val : theme.backgroundSoft.val,
+            backgroundColor: filled ? theme.backgroundMild.val : theme.backgroundSoft.val,
           }}
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl onRefresh={refresh} reloads />}
-          ListHeaderComponent={<ListHeader onLayout={onHeaderLayout} title={layout.items.length > 0} />}
-          ListEmptyComponent={<Empty />}
+          ListHeaderComponent={<ListHeader onLayout={onHeaderLayout} title={filled} />}
+          ListEmptyComponent={isPending ? <Loading dateHeight={layout.dateHeight} /> : <Empty />}
           data={layout.items}
           renderItem={renderItem}
           keyExtractor={keyExtractor}

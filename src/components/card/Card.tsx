@@ -93,7 +93,7 @@ export default function Card() {
   const { data: localCurrencyTipDismissed } = useQuery<boolean>({ queryKey: ["settings", "local-currency-tip"] });
 
   const { data: credential } = useQuery<Credential>({ queryKey: ["credential"] });
-  const { data: purchases } = useQuery<CardActivity[]>({
+  const { data: purchases, isPending: purchasesPending } = useQuery<CardActivity[]>({
     queryKey: ["activity", "card"],
   });
 
@@ -563,6 +563,7 @@ export default function Card() {
               <AnimatedView layout={LinearTransition} paddingHorizontal="s4" gap="s5">
                 <LatestActivity
                   activity={purchases}
+                  loading={purchasesPending}
                   title={t("Latest purchases")}
                   emptyComponent={
                     <YStack alignItems="center" justifyContent="center" gap="s4_5" padding="s4" paddingTop="s0">

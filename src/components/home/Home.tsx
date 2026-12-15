@@ -137,7 +137,7 @@ export default function Home() {
         (!pendingChains.has(chainId) && !isUnsupported(chainId, deployedChains))),
   );
 
-  const { data: activity } = useQuery<ActivityItem[]>({ queryKey: ["activity"] });
+  const { data: activity, isPending: activityPending } = useQuery<ActivityItem[]>({ queryKey: ["activity"] });
   const {
     isProcessing,
     proposals: { refetch: refetchPendingProposals },
@@ -421,7 +421,7 @@ export default function Home() {
             <AnimatedView layout={LinearTransition} paddingHorizontal="s4" gap="s5">
               <OverduePayments onSelect={selectPayment} />
               <UpcomingPayments showEmpty onSelect={selectPayment} />
-              <LatestActivity activity={activity} />
+              <LatestActivity activity={activity} loading={activityPending} />
               <HomeDisclaimer />
             </AnimatedView>
           </View>

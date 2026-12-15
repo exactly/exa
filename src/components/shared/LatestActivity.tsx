@@ -8,6 +8,7 @@ import { XStack, YStack } from "tamagui";
 
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import ActivityItemView from "../activity/ActivityItem";
+import LoadingRow from "../activity/LoadingRow";
 import Text from "../shared/Text";
 import View from "../shared/View";
 
@@ -17,9 +18,11 @@ export default function LatestActivity({
   activity,
   title,
   emptyComponent,
+  loading = false,
 }: {
   activity?: ActivityItem[];
   emptyComponent?: React.ReactNode;
+  loading?: boolean;
   title?: string;
 }) {
   const router = useRouter();
@@ -47,7 +50,9 @@ export default function LatestActivity({
         ) : null}
       </XStack>
       <YStack>
-        {!activity?.length &&
+        {loading && Array.from({ length: 4 }, (_, index) => <LoadingRow key={index} isLast={index === 3} />)}
+        {!loading &&
+          !activity?.length &&
           (emptyComponent ?? (
             <YStack alignItems="center" justifyContent="center" gap="s4_5" padding="s4" paddingTop="s0">
               <Text textAlign="center" color="uiNeutralSecondary" emphasized title>
