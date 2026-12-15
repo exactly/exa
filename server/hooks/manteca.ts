@@ -1123,7 +1123,7 @@ async function handleDepositDetected(
       break;
     case "onramp":
       await manteca
-        .convertBalanceToUsdc(data.userNumberId, data.asset)
+        .convertBalanceToUsdc(data.userNumberId, data.asset, { skipEmpty: true })
         .then(() => {
           onesignal
             .sendPushNotification({

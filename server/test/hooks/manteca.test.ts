@@ -3030,7 +3030,7 @@ describe("manteca hook", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-      expect(manteca.convertBalanceToUsdc).toHaveBeenCalledWith("456", "ARS");
+      expect(manteca.convertBalanceToUsdc).toHaveBeenCalledWith("456", "ARS", { skipEmpty: true });
       expect(sendPushNotification).toHaveBeenCalledWith({
         userId: account,
         headings: t("Deposited funds"),
