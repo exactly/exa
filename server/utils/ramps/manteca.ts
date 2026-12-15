@@ -84,6 +84,7 @@ export default function manteca(key: string, url: string) {
     getOfframp,
     getOrder,
     getPayCountries,
+    getPaymentDestination,
     getPaymentLock,
     getProvider,
     getRampSynthetic,
@@ -311,6 +312,16 @@ export default function manteca(key: string, url: string) {
       principals = entry;
     }
     return await principals.response;
+  }
+  async function getPaymentDestination(destination: string) {
+    return await request(
+      PaymentDestinationResponse,
+      `/crypto/v2/info/payment-destination?${String(new URLSearchParams({ paymentDestination: destination }))}`,
+      {},
+      undefined,
+      "GET",
+      3000,
+    );
   }
   async function getPaymentLock(code: string) {
     return await request(PaymentLockResponse, `/crypto/v2/payment-locks/${code}`, {}, undefined, "GET", 10_000).catch(
@@ -1112,6 +1123,10 @@ export const PaymentLockResponse = object({
   paymentAgainstAmount: string(),
   expireAt: string(),
   creationTime: string(),
+});
+
+export const PaymentDestinationResponse = object({
+  merchantCategory: optional(object({ mcCode: optional(string()) })),
 });
 
 export const syntheticStatuses = ["STARTING", "ACTIVE", "PAUSED", "WAITING", "COMPLETED", "CANCELLED"] as const;

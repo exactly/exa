@@ -2437,6 +2437,40 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("getPaymentDestination", () => {
+    it("returns the merchant category of a qr", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({
+          paymentExchange: "ARGENTINA",
+          paymentAsset: "ARS",
+          requiresAmount: false,
+          paymentRecipientName: "Ricardo Fort",
+          paymentAssetAmount: "5000.00",
+          merchantCategory: { mcName: "MISCELLANEOUS_STORES", mcCode: "5999" },
+        }),
+      );
+
+      await expect(manteca.getPaymentDestination("qr3")).resolves.toStrictEqual({
+        merchantCategory: { mcCode: "5999" },
+      });
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://manteca.test/crypto/v2/info/payment-destination?paymentDestination=qr3",
+      );
+      expect(fetchSpy.mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it("sends a url destination as query", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ paymentExchange: "ARGENTINA", paymentAsset: "ARS" }));
+
+      await expect(manteca.getPaymentDestination("0002https://mpago.la/1")).resolves.toStrictEqual({});
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://manteca.test/crypto/v2/info/payment-destination?paymentDestination=0002https%3A%2F%2Fmpago.la%2F1",
+      );
+    });
+  });
+
   describe("getPaymentLock", () => {
     it("returns the lock with its sender", async () => {
       const lock = {
