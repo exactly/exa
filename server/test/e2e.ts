@@ -321,6 +321,15 @@ describe("e2e", () => {
             holds.delete(id.toLowerCase());
             return c.json({ code: "ok" });
           });
+          app.post("/e2e/offboard", async (c) => {
+            const credential = await database.query.credentials.findFirst({
+              columns: { bridgeId: true },
+              where: eq(credentials.account, await c.req.text()),
+            });
+            if (!credential?.bridgeId) return c.json({ code: "no bridge customer" }, 404);
+            customers.set(credential.bridgeId, { status: "offboarded" });
+            return c.json({ code: "ok" });
+          });
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
           app.route("/e2e/lifi", lifi(chains));
           app.route("/e2e/updates", updates(root));
@@ -601,7 +610,7 @@ type Company = Awaited<ReturnType<ReturnType<typeof panda.default>["createCompan
 
 const companies = vi.hoisted(() => new Map<string, Company>());
 
-type Customer = { status: "active" | "not_started" | "under_review" };
+type Customer = { status: "active" | "not_started" | "offboarded" | "under_review" };
 
 const customers = vi.hoisted(() => new Map<string, Customer>());
 
@@ -1092,6 +1101,12 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
               }
               case "under_review":
                 return Promise.resolve({ ...currencies, status: "ONBOARDING" });
+              case "offboarded":
+                return Promise.resolve({
+                  onramp: { currencies: [] },
+                  offramp: { currencies: [] },
+                  status: accountType === "business" ? "NOT_AVAILABLE" : "CONTACT_SUPPORT",
+                });
             }
             if (customerId && customers.has(customerId)) return Promise.resolve({ ...currencies, status: "ACTIVE" });
             if (customerId) {
