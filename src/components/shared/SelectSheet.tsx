@@ -1,7 +1,9 @@
-import React, { useState, type ComponentProps } from "react";
+import React, { Fragment, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ScrollView, XStack, YStack } from "tamagui";
+import { ScrollView, View, XStack, YStack } from "tamagui";
+
+import { FlashList } from "@shopify/flash-list";
 
 import Input from "./Input";
 import ModalSheet, { Inset } from "./ModalSheet";
@@ -37,7 +39,7 @@ function OptionList({
   onChange: (value: string) => void;
   onClose: () => void;
   open: boolean;
-  options: { disabled?: boolean; icon?: React.ReactNode; label: string; value: string }[];
+  options: Option[];
   searchable?: boolean;
   title: string;
   value: string;
@@ -49,6 +51,37 @@ function OptionList({
     searchable && query.trim()
       ? options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase()))
       : options;
+  function renderOption(option: Option) {
+    return (
+      <XStack
+        paddingVertical="s4"
+        paddingHorizontal="s3"
+        borderRadius="r3"
+        backgroundColor={option.value === value ? "interactiveBaseBrandSoftDefault" : "transparent"}
+        justifyContent="space-between"
+        alignItems="center"
+        cursor={option.disabled ? "default" : "pointer"}
+        opacity={option.disabled ? 0.5 : "1 press:0.7"}
+        aria-disabled={option.disabled}
+        onPress={
+          option.disabled
+            ? undefined
+            : () => {
+                onChange(option.value);
+                onClose();
+              }
+        }
+      >
+        <XStack alignItems="center" gap="s3">
+          {option.icon}
+          <Text emphasized headline primary>
+            {option.label}
+          </Text>
+        </XStack>
+        {option.value === value && <Check size={20} color="interactiveBaseBrandDefault" />}
+      </XStack>
+    );
+  }
   return (
     <YStack
       gap="s3"
@@ -86,46 +119,38 @@ function OptionList({
           </XStack>
         )}
       </YStack>
-      <ScrollView
-        flex={1}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-      >
-        <YStack gap="s2">
-          {filtered.map((option) => (
-            <XStack
-              key={option.value}
-              paddingVertical="s4"
-              paddingHorizontal="s3"
-              borderRadius="r3"
-              backgroundColor={option.value === value ? "interactiveBaseBrandSoftDefault" : "transparent"}
-              justifyContent="space-between"
-              alignItems="center"
-              cursor={option.disabled ? "default" : "pointer"}
-              opacity={option.disabled ? 0.5 : "1 press:0.7"}
-              aria-disabled={option.disabled}
-              onPress={
-                option.disabled
-                  ? undefined
-                  : () => {
-                      onChange(option.value);
-                      onClose();
-                    }
-              }
-            >
-              <XStack alignItems="center" gap="s3">
-                {option.icon}
-                <Text emphasized headline primary>
-                  {option.label}
-                </Text>
-              </XStack>
-              {option.value === value && <Check size={20} color="interactiveBaseBrandDefault" />}
-            </XStack>
-          ))}
-        </YStack>
-        <Inset offset="s4" />
-      </ScrollView>
+      {heightPercent ? (
+        <FlashList
+          data={filtered}
+          renderItem={({ item }) => renderOption(item)}
+          keyExtractor={({ value: key }) => key}
+          ItemSeparatorComponent={Separator}
+          maintainVisibleContentPosition={{ disabled: true }}
+          ListFooterComponent={<Inset offset="s4" />}
+          {...scrollProperties}
+        />
+      ) : (
+        <ScrollView flex={1} {...scrollProperties}>
+          <YStack gap="s2">
+            {filtered.map((option) => (
+              <Fragment key={option.value}>{renderOption(option)}</Fragment>
+            ))}
+          </YStack>
+          <Inset offset="s4" />
+        </ScrollView>
+      )}
     </YStack>
   );
+}
+
+type Option = { disabled?: boolean; icon?: React.ReactNode; label: string; value: string };
+
+const scrollProperties = {
+  showsVerticalScrollIndicator: false,
+  keyboardShouldPersistTaps: "handled",
+  keyboardDismissMode: "on-drag",
+} as const;
+
+function Separator() {
+  return <View height="s2" />;
 }

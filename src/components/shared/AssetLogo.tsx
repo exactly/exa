@@ -18,6 +18,7 @@ export default function AssetLogo({
   chainId = chain.id,
   height,
   network,
+  recycling,
   symbol,
   uri: defaultUri,
   width,
@@ -25,6 +26,7 @@ export default function AssetLogo({
   chainId?: number;
   height: number;
   network?: boolean;
+  recycling?: boolean;
   symbol?: string;
   uri?: string;
   width: number;
@@ -37,6 +39,7 @@ export default function AssetLogo({
     <View width={width} height={height} borderRadius="r_0" overflow="hidden">
       <Image
         source={{ uri }}
+        recyclingKey={recycling ? uri : undefined}
         cachePolicy="memory-disk"
         contentFit="contain"
         transition={Platform.OS === "web" ? 200 : undefined}
@@ -74,7 +77,7 @@ export default function AssetLogo({
         borderRadius="r_0"
         overflow="hidden"
       >
-        <ChainLogo chainId={chainId} size={Math.min(16, Math.round(width / 2))} />
+        <ChainLogo chainId={chainId} size={Math.min(16, Math.round(width / 2))} recycling={recycling} />
       </View>
     </View>
   );

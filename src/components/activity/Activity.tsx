@@ -1,11 +1,12 @@
-import React, { memo, use, useCallback, useMemo, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import React, { memo, use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, PixelRatio, useWindowDimensions } from "react-native";
+import { PixelRatio, useWindowDimensions } from "react-native";
 
 import { useFocusEffect } from "expo-router";
 
 import { useTheme } from "tamagui";
 
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
@@ -28,52 +29,39 @@ export default function Activity() {
   const { data: activity, isPending } = useQuery<ActivityEvent[]>({ queryKey: ["activity"] });
   const { fontScale } = useWindowDimensions();
   const theme = useTheme();
-  const [headerHeight, setHeaderHeight] = useState<number>();
   const [limit, setLimit] = useState(page);
 
   const layout = useMemo(() => {
     const events = activity?.slice(0, limit) ?? [];
     const items: ActivityItemType[] = [];
-    const offsets: number[] = [];
     const stickies: number[] = [];
     const dateHeight = PixelRatio.roundToNearestPixel(21 * fontScale) + 16;
     let currentDate: string | undefined;
-    let offset = 0;
 
     for (const [index, event] of events.entries()) {
       const date = format(event.timestamp, "yyyy-MM-dd");
       if (date !== currentDate) {
-        stickies.push(items.length + 1);
-        offsets.push(offset);
-        offset += dateHeight;
+        stickies.push(items.length);
         items.push({ type: "header", date, height: dateHeight });
         currentDate = date;
       }
       const isLast = index === events.length - 1;
       const rowHeight = PixelRatio.roundToNearestPixel(Math.max(40, 38 * fontScale + 4)) + (isLast ? 24 : 16);
-      offsets.push(offset);
-      offset += rowHeight;
       items.push({ type: "event", event, height: rowHeight, isLast });
     }
-    offsets.push(offset);
 
-    return { items, offsets, stickies, dateHeight };
+    return { items, stickies, dateHeight };
   }, [activity, fontScale, limit]);
   const filled = layout.items.length > 0 || isPending;
 
-  const onHeaderLayout = useCallback<NonNullable<ComponentPropsWithoutRef<typeof View>["onLayout"]>>(
-    (event) => setHeaderHeight(event.nativeEvent.layout.height),
-    [],
-  );
-
-  const listRef = useRef<FlatList<ActivityItemType>>(null);
+  const listRef = useRef<FlashListRef<ActivityItemType>>(null);
   useFocusEffect(
     useCallback(() => {
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }).catch(reportError);
     }, []),
   );
   useTabPress("activity", () => {
-    if (layout.items.length > 0) listRef.current?.scrollToIndex({ index: 0, animated: true });
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
     refresh()
       .then(() => setLimit(page))
       .catch(reportError);
@@ -83,10 +71,9 @@ export default function Activity() {
     <SafeView fullScreen tab backgroundColor="backgroundSoft">
       <View fullScreen gap="s5" flex={1} backgroundColor={filled ? "backgroundMild" : "backgroundSoft"}>
         <View position="absolute" top="s0" left="s0" right="s0" height="50%" backgroundColor="backgroundSoft" />
-        <FlatList<ActivityItemType>
+        <FlashList<ActivityItemType>
           ref={listRef}
-          style={{ flex: 1 }}
-          onScrollToIndexFailed={() => undefined}
+          maintainVisibleContentPosition={{ disabled: true }}
           contentContainerStyle={{
             flexGrow: 1,
             paddingBottom: use(TabBarContext),
@@ -94,24 +81,12 @@ export default function Activity() {
           }}
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl onRefresh={refresh} reloads />}
-          ListHeaderComponent={<ListHeader onLayout={onHeaderLayout} title={filled} />}
+          ListHeaderComponent={<ListHeader title={filled} />}
           ListEmptyComponent={isPending ? <Loading dateHeight={layout.dateHeight} /> : <Empty />}
           data={layout.items}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
-          getItemLayout={
-            headerHeight === undefined
-              ? undefined
-              : (_, index) => ({
-                  length: (layout.offsets[index + 1] ?? 0) - (layout.offsets[index] ?? 0),
-                  offset: headerHeight + (layout.offsets[index] ?? 0),
-                  index,
-                })
-          }
-          initialNumToRender={14}
-          maxToRenderPerBatch={8}
-          windowSize={5}
-          removeClippedSubviews={false}
+          getItemType={getItemType}
           onEndReachedThreshold={1}
           onEndReached={() => setLimit((current) => (activity && current < activity.length ? current + page : current))}
           stickyHeaderIndices={layout.stickies}
@@ -127,16 +102,10 @@ type ActivityItemType =
   | { date: string; height: number; type: "header" }
   | { event: ActivityEvent; height: number; isLast: boolean; type: "event" };
 
-const ListHeader = memo(function ListHeader({
-  onLayout,
-  title,
-}: {
-  onLayout: ComponentPropsWithoutRef<typeof View>["onLayout"];
-  title: boolean;
-}) {
+const ListHeader = memo(function ListHeader({ title }: { title: boolean }) {
   const { t } = useTranslation();
   return (
-    <View onLayout={onLayout}>
+    <View>
       {title && (
         <View padded backgroundColor="backgroundSoft">
           <Text fontSize={20} fontWeight="bold">
@@ -169,6 +138,10 @@ function refresh() {
 function renderItem({ item }: { item: ActivityItemType }) {
   if (item.type === "header") return <HeaderRow date={item.date} height={item.height} />;
   return <MemoizedActivityItem item={item.event} height={item.height} isLast={item.isLast} />;
+}
+
+function getItemType(item: ActivityItemType) {
+  return item.type;
 }
 
 function keyExtractor(item: ActivityItemType) {

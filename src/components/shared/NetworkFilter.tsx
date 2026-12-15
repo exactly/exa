@@ -92,7 +92,7 @@ export function NetworkFilterSheet({
           : []),
         ...chains.map((item) => ({
           disabled: item.disabled,
-          icon: <ChainLogo chainId={item.id} size={24} />,
+          icon: <ChainLogo chainId={item.id} size={24} recycling />,
           label: item.name,
           value: String(item.id),
         })),

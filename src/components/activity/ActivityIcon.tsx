@@ -39,7 +39,7 @@ export default function ActivityIcon({
       {pay ? (
         <PayIcon state={pay} size={getTokens().iconSize[size.pay].val} />
       ) : uri ? (
-        <Image source={{ uri }} width={size.logo} height={size.logo} contentFit="contain" />
+        <Image source={{ uri }} recyclingKey={uri} width={size.logo} height={size.logo} contentFit="contain" />
       ) : refund ? (
         <Import {...size.icon} color="uiSuccessSecondary" />
       ) : processing ? (

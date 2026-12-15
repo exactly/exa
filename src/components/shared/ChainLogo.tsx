@@ -15,9 +15,11 @@ export default function ChainLogo({
   chainId,
   size,
   borderRadius = "r_0",
+  recycling,
 }: {
   borderRadius?: RadiusTokens;
   chainId?: number;
+  recycling?: boolean;
   size: number;
 }) {
   const targetChainId = chainId ?? chain.id;
@@ -43,6 +45,13 @@ export default function ChainLogo({
     );
   }
   return (
-    <Image source={{ uri: data.logoURI }} width={size} height={size} borderRadius={borderRadius} overflow="hidden" />
+    <Image
+      source={{ uri: data.logoURI }}
+      recyclingKey={recycling ? data.logoURI : undefined}
+      width={size}
+      height={size}
+      borderRadius={borderRadius}
+      overflow="hidden"
+    />
   );
 }

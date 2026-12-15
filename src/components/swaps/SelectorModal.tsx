@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, Pressable } from "react-native";
+import { Pressable } from "react-native";
 
 import { ScrollView, XStack, YStack } from "tamagui";
+
+import { FlashList } from "@shopify/flash-list";
 
 import chain from "@exactly/common/generated/chain";
 
@@ -53,7 +55,15 @@ function TokenListItem({
         backgroundColor={isSelected ? "interactiveBaseBrandSoftDefault" : "transparent"}
         borderRadius="r3"
       >
-        <AssetLogo symbol={token.symbol} uri={token.logoURI} chainId={token.chainId} width={40} height={40} network />
+        <AssetLogo
+          symbol={token.symbol}
+          uri={token.logoURI}
+          chainId={token.chainId}
+          recycling
+          width={40}
+          height={40}
+          network
+        />
         <XStack gap="s2" flex={1} justifyContent="space-between">
           <YStack flex={1}>
             <Text emphasized subHeadline textAlign="left">
@@ -301,8 +311,9 @@ export default function TokenSelectModal({
               {isLoading ? (
                 <SkeletonItems />
               ) : (
-                <FlatList
+                <FlashList
                   data={filteredTokens}
+                  maintainVisibleContentPosition={{ disabled: true }}
                   renderItem={({ item }) => (
                     <TokenListItem
                       token={item.token}
@@ -324,7 +335,6 @@ export default function TokenSelectModal({
                   keyboardDismissMode="on-drag"
                   keyboardShouldPersistTaps="handled"
                   ListFooterComponent={<Inset keyboard offset="s3_5" />}
-                  windowSize={5}
                   ListEmptyComponent={() => (
                     <View padding="s6" alignItems="center">
                       <Text subHeadline color="uiNeutralSecondary">
