@@ -4120,12 +4120,12 @@ describe("ramp api", () => {
       });
 
       it.each([
-        ["another number", { legalId: "99999999", legalIdNationality: "AR" }],
-        ["another country", { legalId: "30123456", legalIdNationality: "BR" }],
-      ])("returns 400 when the lock has a sender with %s", async (_, sender) => {
+        ["another number", { legalId: "99999999", exchange: "ARGENTINA" }, 3],
+        ["another exchange", { legalId: "30123456", exchange: "BRAZIL" }, 4],
+      ])("returns 400 when the lock has a sender with %s", async (_, sender, spans) => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const setAttributes = vi.fn<Span["setAttributes"]>();
-        for (let call = 0; call < 3; call++) {
+        for (let call = 0; call < spans; call++) {
           vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
         }
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, sender });
@@ -4149,12 +4149,15 @@ describe("ramp api", () => {
       it.each([
         ["a null", null],
         ["an empty", ""],
-      ])("returns 200 when the lock echoes the sender with %s issuing country", async (_, legalIdNationality) => {
-        const response = await post({ ...lock, sender: { ...lock.sender, legalIdNationality } });
+      ])("returns 200 when the lock echoes the sender with %s exchange", async (_, exchange) => {
+        const response = await post({ ...lock, sender: { ...lock.sender, exchange } });
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toMatchObject({ code, recipient: "Ricardo Fort" });
-        expect(captureException).not.toHaveBeenCalled();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay lock without exchange"), {
+          level: "warning",
+          fingerprint: ["pay-lock-exchange", "missing"],
+        });
       });
 
       it("keeps the first lock when its document fits the country of the destination too", async () => {
@@ -4309,7 +4312,7 @@ describe("ramp api", () => {
           .mockResolvedValueOnce({
             ...lock,
             paymentAsset: "BRL",
-            sender: { legalId: number, legalIdNationality: "PT" },
+            sender: { legalId: number, exchange: null },
           });
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
         vi.spyOn(manteca, "getSettlement").mockResolvedValueOnce(settlement);

@@ -15,6 +15,7 @@ import createManteca, {
   decodeNonceKey,
   encodeNonceKey,
   entityOf,
+  isSender,
   licenseDocuments,
   payCountry,
   payDocument,
@@ -2017,7 +2018,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.lockPayment({ paymentDestination: "qr3", against: "USDC", sender })).resolves.toStrictEqual({
         ...lock,
-        sender: { legalId: "12345678" },
+        sender: { legalId: "12345678", exchange: "ARGENTINA" },
       });
 
       expect(fetchSpy).toHaveBeenCalledOnce();
@@ -2247,14 +2248,14 @@ describe("manteca utils", () => {
       ]);
     });
 
-    it.each([null, ""])("locks when manteca echoes %j as the issuing country", async (legalIdNationality) => {
+    it.each([null, ""])("locks when manteca echoes %j as the exchange", async (exchange) => {
       const echoed = {
         code: "fa44218d-7b3c-4a1e-bc9f-2d5e8f01c3a7",
         type: "QR3",
         companyId: "64a1b2c3d4e5f6a7b8c9d0e1",
         userId: "64a1b2c3d4e5f6a7b8c9d0e2",
         userNumberId: "12345",
-        sender: { legalId: "12345678", legalIdNationality },
+        sender: { legalId: "12345678", exchange },
         paymentAssetAmount: "15000.00",
         paymentAsset: "ARS",
         paymentPrice: "1250.50",
@@ -2466,7 +2467,7 @@ describe("manteca utils", () => {
         userId: lock.userId,
         userNumberId: "100114168",
         userExternalId: "Exactly-argentina",
-        sender: { legalId: "30123456" },
+        sender: { legalId: "30123456", exchange: "ARGENTINA" },
         paymentRecipientName: "Diego Maradona",
         paymentRecipientLegalId: "20814518820",
         paymentAssetAmount: "3441.05",
@@ -3891,6 +3892,51 @@ describe("manteca utils", () => {
       ["PEN", "CRYPTO_GLOBAL"],
     ])("settles %s in %s", (currency, entity) => {
       expect(entityOf(currency)).toBe(entity);
+    });
+  });
+
+  describe("isSender", () => {
+    it.each([
+      ["the exchange of the document country", { legalId: "30123456", exchange: "ARGENTINA" }, true],
+      ["the exchange of another country", { legalId: "30123456", exchange: "BRAZIL" }, false],
+      ["another number", { legalId: "99999999", exchange: "ARGENTINA" }, false],
+    ])("matches a sender with %s", (_, sender, expected) => {
+      expect(isSender({ legalId: "30.123.456", legalIdNationality: "AR" }, sender)).toBe(expected);
+    });
+
+    it("marks the span with both exchanges when they differ", () => {
+      const setAttributes = vi.fn<Span["setAttributes"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+
+      expect(
+        isSender({ legalId: "30123456", legalIdNationality: "BR" }, { legalId: "30123456", exchange: "ARGENTINA" }),
+      ).toBe(false);
+      expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+        "pay.exchange": "mismatch",
+        "pay.exchange.document": "BRAZIL",
+        "pay.exchange.lock": "ARGENTINA",
+      });
+    });
+
+    it.each([
+      ["missing", { legalId: "30123456", legalIdNationality: "AR" }, { legalId: "30123456", exchange: null }],
+      ["unmapped", { legalId: "P1234567", legalIdNationality: "PT" }, { legalId: "P1234567", exchange: "ARGENTINA" }],
+    ])("matches by number and marks the span when the exchange is %s", (reason, payer, sender) => {
+      const setAttribute = vi.fn<Span["setAttribute"]>();
+      vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+
+      expect(isSender(payer, sender)).toBe(true);
+      expect(setAttribute).toHaveBeenCalledExactlyOnceWith("pay.exchange", reason);
+      expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+        reason === "missing"
+          ? [
+              [
+                new Error("pay lock without exchange"),
+                { level: "warning", fingerprint: ["pay-lock-exchange", "missing"] },
+              ],
+            ]
+          : [],
+      );
     });
   });
 

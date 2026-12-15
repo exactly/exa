@@ -5167,7 +5167,7 @@ describe("pay", () => {
       vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue({
         ...lock,
-        sender: { ...lock.sender, legalIdNationality: "BR" },
+        sender: { ...lock.sender, exchange: "BRAZIL" },
       });
       vi.spyOn(persona, "getAccount").mockResolvedValue(basicAccount);
       const executePayment = vi.spyOn(manteca, "executePayment");
@@ -5526,7 +5526,7 @@ describe("pay", () => {
   });
 
   it.each([
-    ["their passport", "block-pay-passport", passportAccount, "AAA123456"],
+    ["their passport", "block-pay-passport", passportAccount, "AAA123456", "ARGENTINA"],
     [
       "the cuit they added as tax id",
       "block-pay-tin",
@@ -5554,9 +5554,10 @@ describe("pay", () => {
         },
       },
       "20-12345678-6",
+      "ARGENTINA",
     ],
-    ["the cpf of their brazilian license", "block-pay-license", licenseAccount, "529.982.247-25"],
-  ])("pays a payer whose lock sender is %s", async (_, credentialId, account, legalId) => {
+    ["the cpf of their brazilian license", "block-pay-license", licenseAccount, "529.982.247-25", "BRAZIL"],
+  ])("pays a payer whose lock sender is %s", async (_, credentialId, account, legalId, exchange) => {
     const { receipt, operation, withdraw } = await payOnchain(credentialId, code);
     vi.spyOn(manteca, "getSettlements").mockResolvedValue({ CRYPTO_GLOBAL: [settlement] });
     mockLock(
@@ -5567,7 +5568,7 @@ describe("pay", () => {
         userId: "6adff3dadff8e3ababa6f482",
         userNumberId: "100114169",
         userExternalId: "Exactly-brazil",
-        sender: { exchange: "ARGENTINA", legalId, name: "ALEXANDER J", surname: "SAMPLE" },
+        sender: { exchange, legalId, name: "ALEXANDER J", surname: "SAMPLE" },
         paymentRecipientName: "TEST USER",
         paymentRecipientLegalId: "123******09",
         paymentAssetAmount: "1.00",

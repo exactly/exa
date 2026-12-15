@@ -232,9 +232,9 @@ export default function manteca(key: string, url: string) {
   }
   function getExchange(countryCode: string): (typeof exchanges)[number] {
     if (isDevelopment()) return "ARGENTINA";
-    const result = safeParse(picklist(mantecaCountries), countryCode);
-    if (!result.success) throw new Error(`Invalid country: ${countryCode}`);
-    return exchangeByCountry[result.output];
+    const exchange = countryExchange(countryCode);
+    if (!exchange) throw new Error(`Invalid country: ${countryCode}`);
+    return exchange;
   }
   async function getDeposit(id: string) {
     return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
@@ -545,9 +545,8 @@ export default function manteca(key: string, url: string) {
   function getSupported(countryCode?: string): (typeof mantecaCurrencies)[number][] {
     if (!countryCode) return [];
     if (isDevelopment()) return currenciesByExchange.ARGENTINA;
-    const result = safeParse(picklist(mantecaCountries), countryCode);
-    if (!result.success) return [];
-    return currenciesByExchange[exchangeByCountry[result.output]];
+    const exchange = countryExchange(countryCode);
+    return exchange ? currenciesByExchange[exchange] : [];
   }
   async function getUser(account: Address): Promise<InferInput<typeof UserResponse> | null> {
     const externalId = account.replace("0x", "");
@@ -1104,7 +1103,7 @@ export const PaymentLockResponse = object({
   userId: string(),
   userNumberId: string(),
   userExternalId: optional(string()),
-  sender: optional(object({ legalId: string(), legalIdNationality: nullish(string()) })),
+  sender: optional(object({ legalId: string(), exchange: nullish(string()) })),
   paymentRecipientName: optional(string()),
   paymentRecipientLegalId: optional(string()),
   paymentAssetAmount: string(),
@@ -1840,14 +1839,34 @@ export function decodeNonceKey(nonce: bigint) {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
+export function countryExchange(country: string) {
+  const result = safeParse(picklist(mantecaCountries), country);
+  return result.success ? exchangeByCountry[result.output] : undefined;
+}
+
 export function isSender(
   document: { legalId: string; legalIdNationality: string },
-  sender: { legalId: string; legalIdNationality?: null | string },
+  sender: { exchange?: null | string; legalId: string },
 ) {
-  return (
-    legalId(document.legalId) === legalId(sender.legalId) &&
-    (!sender.legalIdNationality || document.legalIdNationality === sender.legalIdNationality)
-  );
+  if (legalId(document.legalId) !== legalId(sender.legalId)) return false;
+  const exchange = countryExchange(document.legalIdNationality);
+  if (!exchange || !sender.exchange) {
+    getActiveSpan()?.setAttribute("pay.exchange", sender.exchange ? "unmapped" : "missing");
+    if (exchange) {
+      captureException(new Error("pay lock without exchange"), {
+        level: "warning",
+        fingerprint: ["pay-lock-exchange", "missing"],
+      });
+    }
+    return true;
+  }
+  if (sender.exchange === exchange) return true;
+  getActiveSpan()?.setAttributes({
+    "pay.exchange": "mismatch",
+    "pay.exchange.document": exchange,
+    "pay.exchange.lock": sender.exchange,
+  });
+  return false;
 }
 
 function legalId(value: string) {
