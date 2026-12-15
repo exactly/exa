@@ -4355,6 +4355,41 @@ describe("manteca hook", () => {
     });
 
     it.each([
+      ["its transaction hash", "0xc1", padHex("0xAB", { size: 32 }), { hash: padHex("0xab", { size: 32 }) }],
+      ["no transaction hash for a network id that isn't one", "0xc2", "100012359", {}],
+      ["no transaction hash without a network id", "0xc3", null, {}],
+    ] as const)("records an executed refund with %s", async (_, key, networkId, recorded) => {
+      const id = padHex(key, { size: 32 });
+      await seed(id);
+
+      await post({
+        event: "WITHDRAW_STATUS_UPDATE",
+        data: {
+          id: "withdraw",
+          externalId: `refund-${id}`,
+          asset: "USDC",
+          amount: "1.0",
+          status: "EXECUTED",
+          userExternalId: "Exactly-argentina",
+          userNumberId: "100114168",
+          destination: account,
+          networkId,
+        },
+      });
+
+      await expect(read(id)).resolves.toStrictEqual({
+        id,
+        cardId: null,
+        credentialId: "manteca-test",
+        hashes: [id, zeroHash],
+        payload: {
+          type: "pay",
+          bodies: appended([{ refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", ...recorded }]),
+        },
+      });
+    });
+
+    it.each([
       ["status", transition, "COMPLETED", "synthetic", { status: "COMPLETED" }, [[{ id: account }]]],
       ["refund", reimburse, "PENDING", "refund", { refund: "PENDING", withdraw: "withdraw", amount: "1.0" }, []],
     ] as const)("asks for a %s again until its transaction exists", async (_, send, status, context, body, users) => {
