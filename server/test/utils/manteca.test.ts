@@ -5575,6 +5575,75 @@ describe("manteca utils", () => {
     });
   });
 
+  describe("pay matrix", () => {
+    const live = ["AR", "BR"];
+    const cpf = "529.982.247-25";
+    const profiles = {
+      "an argentine id": [document("id", "AR")],
+      "an argentine id with a cuil": [document("id", "AR", "30123456")],
+      "a foreign resident's argentine id with a brazilian id": [document("id", "BR"), document("id", "AR")],
+      "an argentine passport": [document("pp", "AR")],
+      "a brazilian id": [document("id", "BR")],
+      "a brazilian cpf": [document("cpf", "BR", cpf)],
+      "a brazilian passport": [document("pp", "BR")],
+      "a brazilian id and a portuguese passport": [document("id", "BR"), document("pp", "PT")],
+      "a portuguese id": [document("id", "PT")],
+      "an american passport": [document("pp", "US")],
+      "a venezuelan id": [document("id", "VE")],
+    };
+    const tins: Partial<Record<keyof typeof profiles, string>> = { "an argentine id with a cuil": "27-30123456-8" };
+
+    function outcome(name: keyof typeof profiles, device: string, currency: string) {
+      const documents = payerDocuments(withDocuments(profiles[name], tins[name]));
+      const step = payDocument(documents, device, live) ? undefined : payStep(documents, device, tins[name]);
+      const sender = payDocument(documents, device, live);
+      const both = [device, currency.slice(0, 2)];
+      const paid = sender && (payDocument(documents.filter(matches(sender)), both) ?? payDocument(documents, both));
+      if (paid) return `pays as ${paid.legalIdNationality}`;
+      if (step) return `asks ${step}`;
+      return currency === "BRL" ? "no pix for brazilian documents" : "contact support";
+    }
+
+    it.each([
+      ["an argentine id", "pays as AR", "pays as AR", "pays as AR", "pays as AR"],
+      ["an argentine id with a cuil", "pays as AR", "pays as AR", "pays as AR", "pays as AR"],
+      ["a foreign resident's argentine id with a brazilian id", "pays as AR", "pays as AR", "pays as AR", "pays as AR"],
+      ["an argentine passport", "asks document", "asks document", "contact support", "pays as AR"],
+      [
+        "a brazilian id",
+        "pays as BR",
+        "no pix for brazilian documents",
+        "contact support",
+        "no pix for brazilian documents",
+      ],
+      [
+        "a brazilian cpf",
+        "pays as BR",
+        "no pix for brazilian documents",
+        "contact support",
+        "no pix for brazilian documents",
+      ],
+      [
+        "a brazilian passport",
+        "pays as BR",
+        "no pix for brazilian documents",
+        "contact support",
+        "no pix for brazilian documents",
+      ],
+      ["a brazilian id and a portuguese passport", "pays as BR", "pays as PT", "pays as PT", "pays as PT"],
+      ["a portuguese id", "pays as PT", "pays as PT", "pays as PT", "pays as PT"],
+      ["an american passport", "pays as US", "pays as US", "pays as US", "pays as US"],
+      ["a venezuelan id", "pays as VE", "pays as VE", "pays as VE", "pays as VE"],
+    ] as const)("pays with %s", (name, inArgentinaARS, inArgentinaBRL, inBrazilARS, inBrazilBRL) => {
+      expect({
+        inArgentinaARS: outcome(name, "AR", "ARS"),
+        inArgentinaBRL: outcome(name, "AR", "BRL"),
+        inBrazilARS: outcome(name, "BR", "ARS"),
+        inBrazilBRL: outcome(name, "BR", "BRL"),
+      }).toStrictEqual({ inArgentinaARS, inArgentinaBRL, inBrazilARS, inBrazilBRL });
+    });
+  });
+
   describe("nonce key", () => {
     it("decodes the lock code of an onchain nonce", () => {
       expect(decodeNonceKey(hexToBigInt("0x6578610000000000dd1f1124a4c64601a509849e3ab0b8e50000000000000000"))).toBe(
@@ -5860,4 +5929,9 @@ function withDocuments(documents: ReturnType<typeof document>[], tin?: null | st
 
 function fetchURL(input: Parameters<typeof fetch>[0]) {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+}
+
+function matches(sender: { legalId: string; legalIdNationality: string }) {
+  return ({ value }: ReturnType<typeof payerDocuments>[number]) =>
+    value.id_number.value === sender.legalId && value.id_issuing_country.value === sender.legalIdNationality;
 }
