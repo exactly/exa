@@ -1,3 +1,4 @@
+import "./utils/clock";
 import "./utils/polyfill";
 import "./utils/debug";
 
