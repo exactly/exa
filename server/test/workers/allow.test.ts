@@ -12,6 +12,7 @@ import {
   createTestClient,
   decodeFunctionData,
   encodeErrorResult,
+  encodeFunctionData,
   hexToBytes,
   http,
   HttpRequestError,
@@ -816,6 +817,35 @@ describe("allow worker", () => {
           origin: "allow",
         },
       ],
+    ]);
+    expect(captures()).toStrictEqual([]);
+  });
+
+  it("pokes accounts allowed while estimating gas", async () => {
+    const current = random();
+    const data = encodeFunctionData({ abi: firewallAbi, functionName: "allow", args: [current, true] });
+    const { fetch } = globalThis;
+    let raced = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (
+        !raced &&
+        (Array.isArray(body) ? body : [body]).some((item) => {
+          const { method, params } = item as { method?: string; params?: [{ data?: Hex }] };
+          return method === "eth_estimateGas" && params?.[0].data?.startsWith(data);
+        })
+      ) {
+        raced = true;
+        await allowOnChain(current);
+      }
+      return fetch(input, init);
+    });
+
+    await jobFinished(current, undefined, { chainId: moonbeamDev.id });
+
+    expect(raced).toBe(true);
+    expect(pokes()).toStrictEqual([
+      [{ assets: undefined, ...request, account: current, chainId: moonbeamDev.id, origin: "allow" }],
     ]);
     expect(captures()).toStrictEqual([]);
   });

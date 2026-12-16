@@ -34,7 +34,7 @@ import {
   type WriteContractParameters,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { estimateFeesPerGas, estimateGas } from "viem/actions";
+import { estimateContractGas, estimateFeesPerGas } from "viem/actions";
 import { hashAuthorization } from "viem/utils";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
@@ -133,7 +133,7 @@ export function extender(
           const fees =
             options?.fees === "auto"
               ? await Promise.all([
-                  estimateGas(keeper, { account: keeper.account.address, to: call.address, data }).then(headroom),
+                  estimateContractGas(keeper, { ...call, account: keeper.account.address, dataSuffix }).then(headroom),
                   estimateFeesPerGas(keeper),
                 ]).then(([gas, estimated]) => ({ gas, ...estimated }))
               : {};
