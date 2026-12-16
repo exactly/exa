@@ -22,7 +22,7 @@ import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
 import { traceRequest } from "./payTrace";
-import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
+import queryClient, { APIError, isServer, NetworkError, renameCode, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
 import ownerConfig, { reconnected, walletChainId } from "./wagmi/owner";
@@ -255,7 +255,7 @@ async function getCard(sessionid?: string) {
   if (!response.ok) {
     const { code } = await response.json();
     if (response.status === 404 && code === "no card") return null;
-    if (response.status === 403 && code === "no panda") return null;
+    if (response.status === 403 && renameCode(code) === "no card account") return null;
     throw new APIError("GET", response, code);
   }
   const card = await response.json();
@@ -427,7 +427,7 @@ queryClient.setQueryDefaults(["kyc", "status"], {
     return getKYCStatus(business ? "business" : "basic", true).catch((error: unknown) => {
       const status = kycFallback(error);
       if (
-        (status.code === "bad kyc" || status.code === "processing") &&
+        (status.code === "kyc rejected" || status.code === "processing") &&
         queryClient.getQueryData<KYCStatus>(["kyc", "status"])?.code !== status.code
       ) {
         reportError(error, { level: "warning" });
@@ -464,8 +464,8 @@ function kycFallback(error: unknown) {
 }
 
 const KYCCode = picklist([
-  "bad kyb",
-  "bad kyc",
+  "kyb rejected",
+  "kyc rejected",
   "no kyc",
   "not started",
   "not supported",

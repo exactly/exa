@@ -68,8 +68,8 @@ export default function Setup() {
     setTerms(undefined);
     if (error instanceof APIError && error.code === 400) {
       switch (error.text) {
-        case "bad kyb":
-        case "bad kyc":
+        case "kyb rejected":
+        case "kyc rejected":
         case "not started":
         case "processing":
           queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }).catch(reportError);

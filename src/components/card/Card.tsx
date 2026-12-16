@@ -206,7 +206,7 @@ export default function Card() {
         setDisclaimerShown(true);
         return;
       }
-      if (code === "bad kyc") {
+      if (code === "kyc rejected") {
         setVerificationFailureShown(true);
         return;
       }
@@ -218,7 +218,7 @@ export default function Card() {
         onSuccess(result) {
           if (result.status === "cancel") return;
           if (result.status === "blocked") {
-            if ("code" in result.kyc && result.kyc.code === "bad kyc") setVerificationFailureShown(true);
+            if ("code" in result.kyc && result.kyc.code === "kyc rejected") setVerificationFailureShown(true);
             else router.push("/(main)/getting-started");
             return;
           }

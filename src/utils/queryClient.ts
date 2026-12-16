@@ -49,7 +49,7 @@ export const isServer = typeof window === "undefined";
 export function triage(error: unknown) {
   if (!(error instanceof APIError)) return;
   switch (error.text) {
-    case "bad kyc":
+    case "kyc rejected":
     case "transfer not found":
       return "warn";
     case "missing amount":
@@ -505,7 +505,22 @@ export type ActivityItem = Activity[number];
 
 export default queryClient;
 
-export type ErrorCode = "unexpected error" | ServerErrorCode;
+// TODO remove each entry once the server sends the new code, after released apps read it
+const renamed = {
+  "bad kyb": "kyb rejected",
+  "bad kyc": "kyc rejected",
+  "bad pay": "invalid pay request",
+  "bad tax id": "invalid tax id",
+  "no panda": "no card account",
+  "not supported currency": "unsupported currency",
+} as const satisfies Partial<Record<ServerErrorCode, string>>;
+type Renamed<C> = C extends keyof typeof renamed ? (typeof renamed)[C] : C;
+type ServerCode = "unexpected error" | ServerErrorCode;
+export type ErrorCode = Renamed<ServerCode>;
+
+export function renameCode<C extends string>(code: C) {
+  return (Object.hasOwn(renamed, code) ? renamed[code as keyof typeof renamed] : code) as Renamed<C>;
+}
 
 export class APIError extends Error {
   code: number;
@@ -514,12 +529,13 @@ export class APIError extends Error {
   constructor(
     method: string,
     response: { status: number; statusText: string; url: string },
-    text?: string extends ErrorCode ? never : ErrorCode,
+    code?: string extends ServerCode ? never : ServerCode,
   ) {
+    const text = code === undefined ? undefined : renameCode(code);
     super(`${response.status} ${text ?? response.statusText}`);
     this.code = response.status;
     this.endpoint = endpoint(method, response.url);
-    this.text = text;
+    this.text = text as string extends ErrorCode ? never : ErrorCode | undefined;
     this.name = "APIError";
     const span = requestSpans.get(response);
     if (span) requestSpans.set(this, span);

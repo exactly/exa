@@ -12,12 +12,12 @@ export default function useKYC(enabled = true) {
       ? "approved"
       : code === "processing"
         ? "review"
-        : code === "bad kyc"
+        : code === "kyc rejected"
           ? "failed"
           : "pending") as KYCState,
     legacy: code === "legacy kyc",
     review: code === "processing",
-    failed: code === "bad kyc",
+    failed: code === "kyc rejected",
     unverified: code === "not started" || code === "no kyc",
     error,
     isFetched,

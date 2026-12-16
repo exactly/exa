@@ -69,7 +69,7 @@ export default function Setup() {
       queryClient.setQueryData(availabilityOptions(timeZone).queryKey, availability);
     },
     onError(error) {
-      if (error instanceof APIError && error.text === "bad tax id") {
+      if (error instanceof APIError && error.text === "invalid tax id") {
         setInvalid(true);
         return;
       }

@@ -577,7 +577,7 @@ export default function Pay() {
                   : lockError instanceof APIError && lockError.text === "pay unavailable"
                     ? t("Payments are paused for a moment. Try again in a few minutes.")
                     : lockError instanceof APIError &&
-                        (lockError.text === "not supported currency" || lockError.text === "not available")
+                        (lockError.text === "unsupported currency" || lockError.text === "not available")
                       ? t("Paying QR codes from this country isn't available yet.")
                       : lockError instanceof APIError && lockError.text === "invalid order size"
                         ? minimum
@@ -589,7 +589,7 @@ export default function Pay() {
                             ? t("This QR code expired. Ask the merchant for a new one.")
                             : lockError instanceof APIError && lockError.text === "invalid pay"
                               ? t("If the merchant is still entering the amount, wait a few seconds and scan again.")
-                              : lockError instanceof APIError && lockError.text === "bad pay"
+                              : lockError instanceof APIError && lockError.text === "invalid pay request"
                                 ? t("This QR code isn't supported yet. Try another one.")
                                 : transient
                                   ? t("Try again in a moment")
@@ -1179,11 +1179,11 @@ function rejected(error: unknown) {
 }
 
 const rejections = new Set<string | undefined>([
-  "bad pay",
   "expired pay",
   "invalid amount",
   "invalid order size",
   "invalid pay",
+  "invalid pay request",
   "max amount",
   "merchant blocked",
   "pay unavailable",

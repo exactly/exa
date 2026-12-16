@@ -178,7 +178,7 @@ function profileStep(status?: KYCStatus): Step | undefined {
       return "pending";
     case "processing":
       return "review";
-    case "bad kyc":
+    case "kyc rejected":
       return "failed";
     case "not supported":
       return "unavailable";
@@ -190,7 +190,7 @@ function approvedCompany(application: InferOutput<typeof KYB>) {
     application.code === "ok" ||
     application.code === "terms" ||
     application.code === "representative" ||
-    application.code === "bad kyc" ||
+    application.code === "kyc rejected" ||
     (application.code === "processing" && !application.status)
   );
 }
@@ -200,7 +200,7 @@ function cardStep(application?: InferOutput<typeof KYB>): Step | undefined {
   if (application.code === "ok") return "completed";
   if (application.code === "not started" || application.code === "terms" || application.code === "representative")
     return "pending";
-  if (application.code === "bad kyb" || application.code === "bad kyc") return "failed";
+  if (application.code === "kyb rejected" || application.code === "kyc rejected") return "failed";
   if (application.code === "processing" && !application.status) return "review";
   switch (application.status) {
     case "approved":
