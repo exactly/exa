@@ -196,7 +196,12 @@ export default function SendAmount() {
               <XStack gap="s2" alignItems="center">
                 <AssetLogo symbol="USDC" width={14} height={14} />
                 <Text footnote color={hasError ? "uiErrorSecondary" : "uiNeutralPlaceholder"}>
-                  ≈ {Number(formatUnits(usdcRequired, 6)).toFixed(2)} USDC
+                  ≈{" "}
+                  {Number(formatUnits(usdcRequired, 6)).toLocaleString(language, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  USDC
                 </Text>
               </XStack>
 
@@ -255,7 +260,11 @@ export default function SendAmount() {
           <SummaryRow
             icon={<ArrowLeftRight size={16} color="uiNeutralPlaceholder" />}
             label={t("Exchange rate")}
-            value={rate ? `1 ${currencyString} = ${Number(formatUnits((WAD * WAD) / rate, 18)).toFixed(2)} USDC` : "—"}
+            value={
+              rate
+                ? `1 ${currencyString} = ${Number(formatUnits((WAD * WAD) / rate, 18)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+                : "—"
+            }
           />
           <SummaryRow
             icon={<Percent size={16} color="uiNeutralPlaceholder" />}
