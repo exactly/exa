@@ -1232,6 +1232,66 @@ Start or resume the persona inquiry where the authenticated user adds a national
         return c.json(await getOrCreateInquiry(credentialId, PAY_TEMPLATE, persona, inquiry), 200);
       },
     )
+    .get(
+      "/to",
+      auth,
+      describeRoute({
+        summary: "Get offramp recipient",
+        description:
+          "Get the holder of `key`, the account an offramp to `currency` pays out to: a CBU, CVU or alias for ARS. The response has the holder's `name` and masked `legalId` as manteca resolves them, the same `recipient` an offramp to an account held by someone else sends. It answers for any holder, not only the user. A user without an approved kyc returns `400` with `no kyc`. Only users with an active manteca account in the country of `currency` can look up a key. A key manteca can't pay out in `currency`, or one it returns without a holder name or tax id, returns `400` with `invalid key`.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Recipient",
+            content: { "application/json": { schema: resolver(object({ name: string(), legalId: string() })) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "invalid key",
+                      "no credential",
+                      "no kyc",
+                      "not active",
+                      "not supported",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("query", object({ currency: literal("ARS"), key: OfframpDestination }), validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const { currency, key } = c.req.valid("query");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, otherPandaId: true, pandaId: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+        if (!credential.pandaId && !credential.otherPandaId) return c.json({ code: "no kyc" }, 400);
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const user = await manteca.getUser(account);
+        if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
+        if (user.exchange !== offramps[currency].exchange) return c.json({ code: "not supported" }, 400);
+        const destination = await manteca.getDestination(key, offramps[currency].exchange);
+        if (destination?.asset !== currency || !destination.recipientName || !destination.recipientLegalId) {
+          return c.json({ code: "invalid key" }, 400);
+        }
+        return c.json({ name: destination.recipientName, legalId: destination.recipientLegalId }, 200);
+      },
+    )
     .post(
       "/off",
       auth,
@@ -1304,7 +1364,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             id: pipe(string(), uuid(), toLowerCase()),
             currency: literal("ARS"),
             amount: Amount,
-            destination: pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i)),
+            destination: OfframpDestination,
             recipient: Recipient,
           }),
           object({
@@ -2518,6 +2578,8 @@ function compact(key: string) {
 }
 
 const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
+
+const OfframpDestination = pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i));
 
 const OfframpResponse = object({
   address: Address,
