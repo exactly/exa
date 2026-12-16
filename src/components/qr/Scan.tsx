@@ -7,7 +7,8 @@ import { getTokens, XStack, YStack } from "tamagui";
 
 import { useQuery } from "@tanstack/react-query";
 
-import RateSheet, { availabilityOptions, flag } from "./RateSheet";
+import { Flags } from "./Flag";
+import RateSheet, { availabilityOptions, countryName } from "./RateSheet";
 import { ChevronRight } from "../../generated/icons/ChevronRight";
 import scannedReceiver from "../../utils/scannedReceiver";
 import useTimeZone from "../../utils/useTimeZone";
@@ -17,12 +18,15 @@ import View from "../shared/View";
 
 export default function Scan() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
   const [invalid, setInvalid] = useState(false);
   const [rates, setRates] = useState(false);
   const timeZone = useTimeZone();
   const { data: pay } = useQuery(availabilityOptions(timeZone));
-  const flags = pay?.currencies.map((currency) => flag(currency)).join("") ?? "";
+  const currencies = pay?.currencies ?? [];
 
   useEffect(() => {
     if (!invalid) return;
@@ -54,16 +58,14 @@ export default function Scan() {
       >
         <YStack alignItems="center" gap="s4">
           {invalid && <ScanError>{t("This QR code isn't supported yet. Try another one.")}</ScanError>}
-          <XStack
+          <YStack
             role="button"
             tabIndex={0}
-            aria-label={t("Pay with QR at stores in {{flags}}", { flags })}
+            aria-label={t("Pay with QR at stores in {{countries}}", {
+              countries: currencies.map((currency) => countryName(currency, language)).join(", "),
+            })}
             alignItems="center"
-            gap="s2"
-            paddingVertical="s4"
-            paddingHorizontal="s5"
-            borderRadius="r_0"
-            backgroundColor="grayscaleLight11"
+            gap="s3_5"
             cursor="pointer"
             opacity="1 press:0.7"
             onPress={() => {
@@ -71,10 +73,21 @@ export default function Scan() {
             }}
           >
             <Text footnote emphasized color="grayscaleLight1">
-              {t("Pay with QR at stores in {{flags}}", { flags })}
+              {t("Scan a QR to pay at stores in")}
             </Text>
-            <ChevronRight size={getTokens().iconSize.md.val} color={getTokens().color.grayscaleLight1.val} />
-          </XStack>
+            <XStack
+              alignItems="center"
+              gap="s3"
+              paddingVertical="s3"
+              paddingLeft="s3"
+              paddingRight="s4"
+              borderRadius="r_0"
+              backgroundColor="grayscaleLight11"
+            >
+              <Flags currencies={currencies} size={getTokens().space.s6.val} />
+              <ChevronRight size={getTokens().iconSize.md.val} color={getTokens().color.grayscaleLight1.val} />
+            </XStack>
+          </YStack>
         </YStack>
       </Scanner>
       <RateSheet
