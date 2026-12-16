@@ -2,10 +2,10 @@ appId: ${APP_ID ?? "app.exactly"}
 ---
 - runFlow: { file: tapAria.yaml, env: { aria: Payments } }
 - tapOn: { text: Pay, leftOf: Rollover }
-- assertVisible: Pending request...
+- assertVisible: "Pending request\\.\\.\\.(, In progress)?"
 - tapOn: Pay with
 - runFlow: { file: tapAria.yaml, env: { aria: "^${queued}, [\\s\\d,.\\xa0]+ available$" } }
-- assertVisible: Pending request...
+- assertVisible: "Pending request\\.\\.\\.(, In progress)?"
 - runScript:
     file: ../dist/hookProposals.js
     env: { account: "${output.account}" }
