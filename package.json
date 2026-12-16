@@ -96,6 +96,7 @@
     "expo-updates": "~55.0.13",
     "expo-web-browser": "~55.0.9",
     "fast-text-encoding": "^1.0.6",
+    "flag-icons": "^7.8.0",
     "hono": "catalog:",
     "i18n-iso-countries": "^7.14.0",
     "i18next": "catalog:",
