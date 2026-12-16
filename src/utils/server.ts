@@ -4,7 +4,7 @@ import { get as assert, create } from "react-native-passkeys";
 import { getCalendars } from "expo-localization";
 
 import { sdk } from "@farcaster/miniapp-sdk";
-import { SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
+import { getTraceData, SEMANTIC_ATTRIBUTE_SENTRY_SOURCE, setHttpStatus, startNewTrace } from "@sentry/browser";
 import { getActiveSpan, startInactiveSpan, withActiveSpan } from "@sentry/react-native";
 import { base64URLStringToBuffer } from "@simplewebauthn/browser";
 import { onlineManager } from "@tanstack/react-query";
@@ -21,7 +21,6 @@ import { Credential } from "@exactly/common/validation";
 import { answered, base, ping } from "./connectivity";
 import { login as loginIntercom, type Session } from "./intercom";
 import { decrypt, decryptPIN, encryptPIN, session } from "./panda";
-import { traceRequest } from "./payTrace";
 import queryClient, { APIError, isServer, NetworkError, type AuthMethod } from "./queryClient";
 import reportError, { classifyError, requestSpans } from "./reportError";
 import { isBusiness } from "./useIsBusiness";
@@ -238,6 +237,28 @@ function deadline(signal?: AbortSignal) {
     controller.abort();
   });
   return controller.signal;
+}
+
+async function traceRequest<T>(
+  parent: Span | undefined,
+  name: string,
+  op: string,
+  run: (headers?: Record<string, string>) => Promise<T>,
+) {
+  if (!parent) return run();
+  const span = startInactiveSpan({ name, op, parentSpan: parent });
+  const { "sentry-trace": trace, baggage } = getTraceData({ span });
+  try {
+    const result = await run(trace ? { "sentry-trace": trace, ...(baggage && { baggage }) } : undefined);
+    if (result instanceof Response) setHttpStatus(span, result.status);
+    return result;
+  } catch (error) {
+    if (error instanceof APIError) setHttpStatus(span, error.code);
+    else span.setStatus({ code: 2, message: "internal_error" });
+    throw error;
+  } finally {
+    span.end();
+  }
 }
 
 export function isOffboarded(error: unknown) {
