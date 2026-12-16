@@ -41,6 +41,7 @@ module.exports = function config() {
         new RegExp(path.join(__dirname, "ios/")),
         new RegExp(path.join(__dirname, "public/")),
         new RegExp(path.join(__dirname, "server/")),
+        /flag-icons\/flags\/(?!1x1(?:\/(?:ar|bo|br|cl|co|gt|mx|pa|pe|py|ve)\.svg)?$).*/,
       ],
       resolveRequest: (context, moduleName, platform) => {
         if (moduleName === "tslib") return context.resolveRequest(context, "tslib/tslib.es6.js", platform);

@@ -32,7 +32,7 @@ import {
   wireReference,
   type FieldConfig,
 } from "./recipientForm";
-import Scanner, { ScanError } from "./Scanner";
+import Scanner from "./Scanner";
 import TransferTypeSheet from "./TransferTypeSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
@@ -189,6 +189,7 @@ export default function NewRecipient() {
   if (scanning) {
     return (
       <Scanner
+        error={invalid ? t("This QR code isn't a PIX code. Try another one.") : undefined}
         onClose={() => {
           back(() => {
             router.setParams({ scan: undefined });
@@ -214,9 +215,7 @@ export default function NewRecipient() {
           router.setParams({ scan: undefined });
           return true;
         }}
-      >
-        {invalid && <ScanError>{t("This QR code isn't a PIX code. Try another one.")}</ScanError>}
-      </Scanner>
+      />
     );
   }
 

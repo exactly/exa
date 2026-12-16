@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useRouter } from "expo-router";
 
-import Scanner, { ScanError } from "./Scanner";
+import Scanner from "./Scanner";
 import scannedReceiver from "../../utils/scannedReceiver";
 import useBack from "../../utils/useBack";
 import View from "../shared/View";
@@ -23,6 +23,7 @@ export default function QR() {
   return (
     <View fullScreen position="relative" backgroundColor="backgroundSoft">
       <Scanner
+        error={invalid ? t("This QR code isn't an address. Try another one.") : undefined}
         onClose={() => {
           back(() => {
             router.replace("/send-funds");
@@ -37,9 +38,7 @@ export default function QR() {
           router.dismissTo({ pathname: "/send-funds/receiver", params: scanned });
           return true;
         }}
-      >
-        {invalid && <ScanError>{t("This QR code isn't an address. Try another one.")}</ScanError>}
-      </Scanner>
+      />
     </View>
   );
 }

@@ -1,8 +1,15 @@
-import React from "react";
+import React, { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
-import { getTokens, Separator, XStack, YStack } from "tamagui";
+import {
+  getTokens,
+  Separator,
+  useWindowDimensions,
+  XStack,
+  YStack,
+  type ScrollView as TamaguiScrollView,
+} from "tamagui";
 
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { getName, registerLocale } from "i18n-iso-countries/index";
@@ -10,6 +17,7 @@ import en from "i18n-iso-countries/langs/en.json";
 import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 
+import Flag from "./Flag";
 import reportError from "../../utils/reportError";
 import { getPayAvailability, getPayQuotes } from "../../utils/server";
 import useTimeZone from "../../utils/useTimeZone";
@@ -27,6 +35,7 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
     i18n: { language },
   } = useTranslation();
   const timeZone = useTimeZone();
+  const scrollRef = useRef<TamaguiScrollView>(null);
   const { data: availability, isPending: loading } = useQuery({ ...availabilityOptions(timeZone), enabled: open });
   const currencies = availability?.currencies ?? [];
   const {
@@ -44,13 +53,17 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
   });
   return (
     <ModalSheet open={open} onClose={onClose} scrollsUnderInset>
-      <YStack flexShrink={1} backgroundColor="backgroundSoft">
+      <YStack flexShrink={1} backgroundColor="backgroundSoft" maxHeight={useWindowDimensions().height * 0.8}>
         <Header paddingTop="s5" paddingHorizontal="s5" paddingBottom="s4">
           <Text emphasized headline>
             {t("QR payments exchange rate")}
           </Text>
         </Header>
-        <ScrollView>
+        <ScrollView
+          ref={scrollRef}
+          persistentScrollbar
+          onContentSizeChange={() => scrollRef.current?.flashScrollIndicators()}
+        >
           <YStack paddingHorizontal="s5">
             <Text subHeadline secondary paddingBottom="s7">
               {t("Rates are an estimate. You'll see the current rate before you confirm the payment.")}
@@ -60,7 +73,7 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
               <RateRow
                 key={currency}
                 currency={currency}
-                name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
+                name={countryName(currency, language)}
                 rate={quotes?.rates[currency]}
                 loading={isPending}
                 separated={index > 0}
@@ -122,7 +135,11 @@ function RateRow({
       {separated && <Separator borderColor="borderNeutralSoft" marginVertical="s4_5" />}
       <XStack justifyContent="space-between" alignItems="center" gap="s3">
         <XStack alignItems="center" gap="s3">
-          <Text title2>{flag(currency)}</Text>
+          {currency ? (
+            <Flag currency={currency} size={getTokens().space.s5.val} />
+          ) : (
+            <Skeleton width={getTokens().space.s5.val} height={getTokens().space.s5.val} radius="round" />
+          )}
           <Text subHeadline primary>
             {name}
           </Text>
@@ -139,8 +156,9 @@ function RateRow({
   );
 }
 
-export function flag(currency: string) {
-  return String.fromCodePoint(0x1_f1_a5 + (currency.codePointAt(0) ?? 0), 0x1_f1_a5 + (currency.codePointAt(1) ?? 0));
+export function countryName(currency: string, language: string) {
+  const code = currency.slice(0, 2);
+  return getName(code, language.split("-")[0] ?? "en") ?? getName(code, "en") ?? currency;
 }
 
 export function availabilityOptions(timeZone: null | string) {
