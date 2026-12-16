@@ -188,6 +188,39 @@ const selected = await automation.LocalWorkspace.selectStack(
           name: "crema-info",
         };
         new logging.ProjectExclusion(`${project}-crema-info`, polls, { provider });
+        new logging.ProjectBucketConfig(
+          `${project}-default-logs`,
+          { project, location: "global", bucketId: "_Default", retentionDays: 365 },
+          { provider },
+        );
+        const archive = new storage.Bucket(
+          `${project}-logs`,
+          {
+            location: "US-WEST1",
+            name: `${project}-logs`,
+            publicAccessPrevention: "enforced",
+            storageClass: "ARCHIVE",
+            uniformBucketLevelAccess: true,
+          },
+          { provider },
+        );
+        new storage.BucketIAMMember(
+          `${project}-archive-writer`,
+          {
+            bucket: archive.name,
+            member: new logging.ProjectSink(
+              `${project}-archive`,
+              {
+                destination: interpolate`storage.googleapis.com/${archive.name}`,
+                exclusions: [polls],
+                uniqueWriterIdentity: true,
+              },
+              { provider },
+            ).writerIdentity,
+            role: "roles/storage.objectCreator",
+          },
+          { provider },
+        );
         new projects.IAMCustomRole(
           `${project}-crema-scaler`,
           {
