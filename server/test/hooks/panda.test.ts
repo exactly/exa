@@ -8892,7 +8892,7 @@ describe("sentry events", () => {
         registeredOffice: { line1: "Fake Street 123", line2: "Floor 2", postalCode: "1000", country: "AR" },
         shipping: { line1: "Fake Street 123", city: "Buenos Aires" },
         billing: { line1: "Fake Street 123", city: "Buenos Aires" },
-        contact: { phoneCountryCode: "54", phoneNumber: "1100000000" },
+        contact: { phoneCountryCode: "54", phoneNumber: "11 4321-8765" },
         wallet: { address: account },
       },
     };
@@ -8916,7 +8916,7 @@ describe("sentry events", () => {
     };
     expect(JSON.parse(String(span?.request?.data))).toStrictEqual(body);
     expect(span?.contexts?.panda).toStrictEqual(body);
-    for (const value of ["Fake Street", "Floor 2", "Buenos Aires", "1100000000"]) {
+    for (const value of ["Fake Street", "Floor 2", "Buenos Aires", "11 4321-8765"]) {
       expect(JSON.stringify(events)).not.toContain(value);
     }
   });
