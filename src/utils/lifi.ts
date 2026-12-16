@@ -22,6 +22,7 @@ import { queryOptions, skipToken, experimental_streamedQuery as streamedQuery } 
 import {
   array,
   assert,
+  boolean,
   check,
   decimal,
   digits,
@@ -619,12 +620,26 @@ export async function getRouteFrom({
     throw mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
   }
   const target = lifiContracts[chain.id] ? lifiContracts[request.fromChain] : swapperAddress;
-  if (!target || !isAddressEqual(transaction.to, target)) {
-    throw mismatch("route target mismatch", target ?? "none", transaction.to);
+  if (!target || !isAddressEqual(transaction.to, target) || transaction.chainId !== request.fromChain) {
+    throw mismatch(
+      "route target mismatch",
+      `${target ?? "none"}@${request.fromChain}`,
+      `${transaction.to}@${transaction.chainId}`,
+    );
   }
+  if (BigInt(estimate.fromAmount) !== fromAmount) {
+    throw mismatch("route amount mismatch", fromAmount, estimate.fromAmount);
+  }
+  const token = getAddress(fromTokenAddress);
+  const fees = (estimate.feeCosts ?? []).reduce(
+    (sum, { amount, included, token: fee }) => (!included && fee.address === zeroAddress ? sum + BigInt(amount) : sum),
+    0n,
+  );
+  const limit = (token === zeroAddress ? fromAmount : 0n) + fees;
+  if (transaction.value > limit) throw mismatch("route value mismatch", limit, transaction.value);
   return {
     ...transaction,
-    spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
+    spend: { amount: BigInt(estimate.fromAmount), token },
     tool,
     exchange: quote.includedSteps.find(({ type }) => type === "swap")?.tool,
     estimate,
@@ -1058,7 +1073,17 @@ const QuoteEstimate = object({
   fromAmount: pipe(string(), digits()),
   toAmountMin: pipe(string(), digits()),
   approvalAddress: AddressSchema,
-  feeCosts: optional(array(object({ amountUSD: pipe(string(), decimal()), percentage: pipe(string(), decimal()) }))),
+  feeCosts: optional(
+    array(
+      object({
+        amount: pipe(string(), digits()),
+        amountUSD: pipe(string(), decimal()),
+        included: boolean(),
+        percentage: pipe(string(), decimal()),
+        token: object({ address: string() }),
+      }),
+    ),
+  ),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
 
