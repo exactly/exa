@@ -151,6 +151,7 @@ describe("ramp api", () => {
     it("returns providers info", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "NOT_STARTED",
       });
       vi.spyOn(bridge, "getProvider").mockResolvedValue({
@@ -159,7 +160,10 @@ describe("ramp api", () => {
         status: "NOT_AVAILABLE",
       });
 
-      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+      const response = await appClient.index.$get(
+        { query: { offramp: "manteca" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
 
       expect(response.status).toBe(200);
       const json = await response.json();
@@ -167,6 +171,7 @@ describe("ramp api", () => {
         manteca: {
           provider: "manteca",
           onramp: { currencies: ["ARS", "USD"] },
+          offramp: { currencies: ["ARS"] },
           status: "NOT_STARTED",
         },
         bridge: {
@@ -191,7 +196,12 @@ describe("ramp api", () => {
       expect(response.status).toBe(200);
       const json = await response.json();
       expect(json).toStrictEqual({
-        manteca: { provider: "manteca", onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        },
         bridge: {
           provider: "bridge",
           onramp: { currencies: [] },
@@ -204,16 +214,25 @@ describe("ramp api", () => {
     it("returns NOT_AVAILABLE when bridge provider fails", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
         status: "ACTIVE",
       });
       vi.spyOn(bridge, "getProvider").mockRejectedValue(new Error("bridge error"));
 
-      const response = await appClient.index.$get({ query: {} }, { headers: { "test-credential-id": "ramp-test" } });
+      const response = await appClient.index.$get(
+        { query: { offramp: "manteca" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
 
       expect(response.status).toBe(200);
       const json = await response.json();
       expect(json).toStrictEqual({
-        manteca: { provider: "manteca", onramp: { currencies: ["ARS"] }, status: "ACTIVE" },
+        manteca: {
+          provider: "manteca",
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
         bridge: {
           provider: "bridge",
           onramp: { currencies: [] },
@@ -222,6 +241,40 @@ describe("ramp api", () => {
         },
       });
     });
+
+    it.each([{}, { offramp: "bridge" } as unknown as { offramp: "manteca" }])(
+      "hides manteca offramp currencies with query %o",
+      async (query) => {
+        vi.spyOn(manteca, "getProvider").mockResolvedValue({
+          onramp: { currencies: ["ARS"] },
+          offramp: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        });
+        vi.spyOn(bridge, "getProvider").mockResolvedValue({
+          onramp: { currencies: [] },
+          offramp: { currencies: [] },
+          status: "NOT_AVAILABLE",
+        });
+
+        const response = await appClient.index.$get({ query }, { headers: { "test-credential-id": "ramp-test" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          manteca: {
+            provider: "manteca",
+            onramp: { currencies: ["ARS"] },
+            offramp: { currencies: [] },
+            status: "ACTIVE",
+          },
+          bridge: {
+            provider: "bridge",
+            onramp: { currencies: [] },
+            offramp: { currencies: [] },
+            status: "NOT_AVAILABLE",
+          },
+        });
+      },
+    );
 
     it("passes the business account type without a bridge customer", async () => {
       await setBridgeCredential({ bridgeId: null, salt: business });
@@ -242,7 +295,7 @@ describe("ramp api", () => {
         persona,
       );
       await expect(response.json()).resolves.toMatchObject({
-        manteca: { onramp: { currencies: [] }, status: "NOT_AVAILABLE" },
+        manteca: { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" },
         bridge: { tosLink: "https://bridge.test/agreement?session=one" },
       });
     });
@@ -250,6 +303,7 @@ describe("ramp api", () => {
     it("forwards valid redirectURL to bridge provider", async () => {
       const mantecaSpy = vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: [] },
+        offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
       const bridgeSpy = vi.spyOn(bridge, "getProvider").mockResolvedValue({

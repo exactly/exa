@@ -18,6 +18,7 @@ import {
   boolean,
   check,
   decimal,
+  fallback,
   getDotPath,
   is,
   literal,
@@ -166,7 +167,7 @@ export default function route({
       describeRoute({
         summary: "Get ramp providers",
         description:
-          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider.",
+          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider. Manteca offramp currencies are listed only with `offramp=manteca`, sent by clients that can cash out through manteca. Any other `offramp` value is ignored.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
@@ -194,7 +195,11 @@ export default function route({
       }),
       vValidator(
         "query",
-        object({ countryCode: optional(string()), redirectURL: optional(pipe(string(), url())) }),
+        object({
+          countryCode: optional(string()),
+          offramp: fallback(optional(literal("manteca")), () => undefined),
+          redirectURL: optional(pipe(string(), url())),
+        }),
         validatorHook(),
       ),
       async (c) => {
@@ -213,10 +218,10 @@ export default function route({
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
         const [mantecaProvider, bridgeProvider] = await Promise.all([
           accountType === "business"
-            ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
+            ? { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca.getProvider(account, countryCode).catch((error: unknown) => {
                 captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
-                return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+                return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
               }),
           bridge
             .getProvider(
@@ -241,7 +246,11 @@ export default function route({
 
         return c.json(
           {
-            manteca: { provider: "manteca" as const, ...mantecaProvider } satisfies InferInput<typeof ProviderInfo>,
+            manteca: {
+              provider: "manteca" as const,
+              ...mantecaProvider,
+              ...(c.req.valid("query").offramp !== "manteca" && { offramp: { currencies: [] } }),
+            } satisfies InferInput<typeof ProviderInfo>,
             bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
           },
           200,
@@ -2438,6 +2447,7 @@ const ProviderInfo = variant("provider", [
         }),
       ),
     }),
+    offramp: object({ currencies: array(picklist(currencies)) }),
     status: ProviderStatus,
   }),
   object({

@@ -368,14 +368,22 @@ export default function manteca(key: string, url: string) {
   }
   async function getProvider(account: Address, countryCode?: string) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
-      return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+      return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
 
     const currencies = getSupported(countryCode);
     const mantecaUser = await getUser(account);
     if (!mantecaUser) {
-      return { onramp: { currencies }, status: "NOT_STARTED" as const };
+      return {
+        onramp: { currencies },
+        offramp: {
+          currencies:
+            countryCode && (isDevelopment() || countryExchange(countryCode) === "ARGENTINA") ? ["ARS" as const] : [],
+        },
+        status: "NOT_STARTED" as const,
+      };
     }
+    const sellable = { currencies: mantecaUser.exchange === "ARGENTINA" ? ["ARS" as const] : [] };
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
       const exchange = mantecaUser.exchange;
@@ -403,13 +411,14 @@ export default function manteca(key: string, url: string) {
               }
             : {}),
         },
+        offramp: sellable,
         status: "ACTIVE" as const,
       };
     }
     if (status === "INACTIVE") {
-      return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+      return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
-    if (status === "UNKNOWN") return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+    if (status === "UNKNOWN") return { onramp: { currencies }, offramp: sellable, status: "CONTACT_SUPPORT" as const };
     const statuses = new Map<string, (typeof onboardingTaskStatus)[number]>();
     const tasks: { required?: boolean; status: (typeof onboardingTaskStatus)[number]; step: string }[] = [];
     for (const [step, { required, status: value }] of Object.entries(mantecaUser.onboarding)) {
@@ -427,7 +436,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has failed tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+      return { onramp: { currencies }, offramp: sellable, status: "CONTACT_SUPPORT" as const };
     }
     const repeatable = new Set<string>(["IDENTITY_VALIDATION", "TYC_ACCEPTANCE"] satisfies (keyof InferOutput<
       typeof UserOnboardingTasks
@@ -438,7 +447,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has expired tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+      return { onramp: { currencies }, offramp: sellable, status: "CONTACT_SUPPORT" as const };
     }
     const documentation = new Set<string>([
       "FEP_DOCUMENTATION_VALIDATION",
@@ -450,7 +459,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has pending documentation"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "CONTACT_SUPPORT" as const };
+      return { onramp: { currencies }, offramp: sellable, status: "CONTACT_SUPPORT" as const };
     }
     const hasPendingTasks = tasks.some(
       (task) => task.required && (task.status === "PENDING" || task.status === "EXPIRED") && repeatable.has(task.step),
@@ -461,7 +470,7 @@ export default function manteca(key: string, url: string) {
         fingerprint: ["{{ default }}", "has pending tasks"],
         contexts: { onboarding: mantecaUser.onboarding },
       });
-      return { onramp: { currencies }, status: "NOT_STARTED" as const };
+      return { onramp: { currencies }, offramp: sellable, status: "NOT_STARTED" as const };
     }
     if (
       !tasks.some((task) => task.status === "IN_PROGRESS") &&
@@ -473,7 +482,7 @@ export default function manteca(key: string, url: string) {
         contexts: { onboarding: mantecaUser.onboarding },
       });
     }
-    return { onramp: { currencies }, status: "ONBOARDING" as const };
+    return { onramp: { currencies }, offramp: sellable, status: "ONBOARDING" as const };
   }
   async function getOfframp(externalId: string) {
     return await request(OfframpSynthetic, `/crypto/v2/synthetics/${externalId}`, {}, undefined, "GET", 10_000).catch(
