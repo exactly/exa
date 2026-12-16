@@ -10,6 +10,7 @@ import en from "i18n-iso-countries/langs/en.json";
 import es from "i18n-iso-countries/langs/es.json";
 import pt from "i18n-iso-countries/langs/pt.json";
 
+import Flag from "./Flag";
 import reportError from "../../utils/reportError";
 import { getPayAvailability, getPayQuotes } from "../../utils/server";
 import useTimeZone from "../../utils/useTimeZone";
@@ -59,7 +60,7 @@ export default function RateSheet({ onClose, open }: { onClose: () => void; open
             <RateRow
               key={currency}
               currency={currency}
-              name={getName(currency.slice(0, 2), language.split("-")[0] ?? "en") ?? currency}
+              name={countryName(currency, language)}
               rate={quotes?.rates[currency]}
               loading={isPending}
               separated={index > 0}
@@ -119,7 +120,11 @@ function RateRow({
       {separated && <Separator borderColor="borderNeutralSoft" marginVertical="s4_5" />}
       <XStack justifyContent="space-between" alignItems="center" gap="s3">
         <XStack alignItems="center" gap="s3">
-          <Text title2>{flag(currency)}</Text>
+          {currency ? (
+            <Flag currency={currency} size={getTokens().space.s5.val} />
+          ) : (
+            <Skeleton width={getTokens().space.s5.val} height={getTokens().space.s5.val} radius="round" />
+          )}
           <Text subHeadline primary>
             {name}
           </Text>
@@ -136,8 +141,9 @@ function RateRow({
   );
 }
 
-export function flag(currency: string) {
-  return String.fromCodePoint(0x1_f1_a5 + (currency.codePointAt(0) ?? 0), 0x1_f1_a5 + (currency.codePointAt(1) ?? 0));
+export function countryName(currency: string, language: string) {
+  const code = currency.slice(0, 2);
+  return getName(code, language.split("-")[0] ?? "en") ?? getName(code, "en") ?? currency;
 }
 
 export function availabilityOptions(timeZone: null | string) {

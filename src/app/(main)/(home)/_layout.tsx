@@ -25,7 +25,7 @@ import { getTokens, useTheme, XStack, YStack } from "tamagui";
 import { useQuery } from "@tanstack/react-query";
 
 import TabBarContext from "../../../components/context/TabBarContext";
-import { availabilityOptions } from "../../../components/qr/RateSheet";
+import { availabilityOptions, countryName } from "../../../components/qr/RateSheet";
 import AnimatedView from "../../../components/shared/AnimatedView";
 import StatusIndicator from "../../../components/shared/StatusIndicator";
 import Text from "../../../components/shared/Text";
@@ -76,7 +76,10 @@ function TabItem({
 }
 
 export default function HomeLayout() {
-  const { t } = useTranslation();
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
   const router = useRouter();
   const business = useIsBusiness();
   const timeZone = useTimeZone();
@@ -271,9 +274,7 @@ export default function HomeLayout() {
       };
     },
   );
-  const names = (pay?.currencies ?? []).map((currency) =>
-    currency === "ARS" ? t("Argentina") : currency === "BRL" ? t("Brazil") : currency,
-  );
+  const names = (pay?.currencies ?? []).map((currency) => countryName(currency, language));
   function openPay() {
     selectionAsync().catch(reportError);
     setIntro(false);
