@@ -1196,7 +1196,7 @@ describe("proposal", () => {
       ["no external id", (synthetic) => ({ ...synthetic, externalId: undefined })],
       ["another user", (synthetic) => ({ ...synthetic, userExternalId: "user" })],
       ["a cancelled status", (synthetic) => ({ ...synthetic, status: "CANCELLED" })],
-      ["another pair", (synthetic) => ({ ...synthetic, stages: { "2": { ...order, against: "BRL" } } })],
+      ["another pair", (synthetic) => ({ ...synthetic, stages: { "2": { ...order, against: "USD" } } })],
       ["another asset", (synthetic) => ({ ...synthetic, stages: { "2": { ...order, asset: "USDT" } } })],
     ])("skips when the live synthetic has %s", async (_, change) => {
       vi.spyOn(manteca, "getOfframp").mockResolvedValue(change(live()));

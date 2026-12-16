@@ -2781,7 +2781,7 @@ describe("manteca utils", () => {
       const preview = { exchange: "ARGENTINA", asset: "ARS", destination: "perez.mp", recipientLegalId: "20*******89" };
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse(preview));
 
-      await expect(manteca.getDestination("perez.mp")).resolves.toStrictEqual(preview);
+      await expect(manteca.getDestination("perez.mp", "ARGENTINA")).resolves.toStrictEqual(preview);
       expect(fetchSpy.mock.calls[0]?.[0]).toBe(
         "https://manteca.test/crypto/v2/info/withdraw-destination/perez.mp?country=ARGENTINA",
       );
@@ -2792,11 +2792,11 @@ describe("manteca utils", () => {
         mockFetchError(400, JSON.stringify({ internalStatus: "WITHDRAW_DESTINATION", message: "invalid" })),
       );
 
-      await expect(manteca.getDestination("perez.mp")).resolves.toBeNull();
+      await expect(manteca.getDestination("perez.mp", "ARGENTINA")).resolves.toBeNull();
     });
 
     it.each([
-      ["destination lookup", () => manteca.getDestination("perez.mp"), []],
+      ["destination lookup", () => manteca.getDestination("perez.mp", "ARGENTINA"), []],
       ["offramp creation", () => manteca.createOfframp(request), []],
       ["offramp lookup", () => manteca.getOfframp("offramp-1"), []],
       ["offramp list", () => manteca.getOfframps(userAnyId), []],
@@ -2825,7 +2825,7 @@ describe("manteca utils", () => {
     it.each([
       [
         "getDestination",
-        () => manteca.getDestination("perez.mp"),
+        () => manteca.getDestination("perez.mp", "ARGENTINA"),
         { exchange: "ARGENTINA", recipientName: "PEREZ" },
         [
           { type: "object", path: "asset" },
@@ -2869,7 +2869,7 @@ describe("manteca utils", () => {
     });
 
     it.each([
-      ["destination lookup", () => manteca.getDestination("perez.mp")],
+      ["destination lookup", () => manteca.getDestination("perez.mp", "ARGENTINA")],
       ["offramp creation", () => manteca.createOfframp(request)],
       ["offramp lookup", () => manteca.getOfframp("offramp-1")],
       ["offramp list", () => manteca.getOfframps(userAnyId)],
@@ -2989,7 +2989,7 @@ describe("manteca utils", () => {
 
     it.each([
       ["createOfframp", () => manteca.createOfframp(request)],
-      ["getDestination", () => manteca.getDestination("perez.mp")],
+      ["getDestination", () => manteca.getDestination("perez.mp", "ARGENTINA")],
       ["getOfframp", () => manteca.getOfframp("offramp-1")],
     ])("%s throws on other errors", async (_, call) => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "internal"));
@@ -2999,7 +2999,7 @@ describe("manteca utils", () => {
 
     it.each([
       ["createOfframp", () => manteca.createOfframp(request)],
-      ["getDestination", () => manteca.getDestination("perez.mp")],
+      ["getDestination", () => manteca.getDestination("perez.mp", "ARGENTINA")],
     ])("%s throws a failed request", async (_, call) => {
       vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("fetch failed"));
 

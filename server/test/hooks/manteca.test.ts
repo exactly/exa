@@ -3722,11 +3722,15 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("keeps the body of a bank transfer withdrawal that fails validation out of sentry", async () => {
+    it.each([
+      ["bank transfer", "BANK_TRANSFER"],
+      ["pix", "PIX"],
+      ["bre-b", "BREB"],
+    ])("keeps the body of a %s withdrawal that fails validation out of sentry", async (_, network) => {
       const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       const payload = {
         event: "WITHDRAW_STATUS_UPDATE",
-        data: { id: "withdraw123", externalId: null, network: "BANK_TRANSFER", destination: account },
+        data: { id: "withdraw123", externalId: null, network, destination: account },
       };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
@@ -3850,11 +3854,21 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("alerts a cancelled fiat withdrawal without sweeping", async () => {
+    it.each([
+      ["a cancelled fiat withdrawal", fiatWithdraw],
+      [
+        "a cancelled pix withdrawal",
+        { ...fiatWithdraw, asset: "BRL", destination: "juan@example.com", legalEntity: "CRYPTO_BRL", network: "PIX" },
+      ],
+      [
+        "a cancelled bre-b withdrawal",
+        { ...fiatWithdraw, asset: "COP", destination: "@perez2025", legalEntity: "CRYPTO_GLOBAL", network: "BREB" },
+      ],
+    ])("alerts %s without sweeping", async (_, withdraw) => {
       const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
-      const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...fiatWithdraw, userExternalId } };
+      const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...withdraw, userExternalId } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
@@ -3871,9 +3885,9 @@ describe("manteca hook", () => {
           details: {
             id: "withdraw456",
             externalId: "ramp-123",
-            asset: "ARS",
+            asset: withdraw.asset,
             amount: "697.28",
-            network: "BANK_TRANSFER",
+            network: withdraw.network,
           },
         },
       });

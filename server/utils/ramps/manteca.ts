@@ -264,10 +264,10 @@ export default function manteca(key: string, url: string) {
   async function getDeposit(id: string) {
     return await request(DepositResponse, `/crypto/v2/deposits/${id}`, {}, undefined, "GET", 10_000);
   }
-  async function getDestination(destination: string) {
+  async function getDestination(destination: string, country: (typeof offramps)[keyof typeof offramps]["exchange"]) {
     return await request(
       DestinationResponse,
-      `/crypto/v2/info/withdraw-destination/${encodeURIComponent(destination)}?country=ARGENTINA`,
+      `/crypto/v2/info/withdraw-destination/${encodeURIComponent(destination)}?country=${country}`,
       {},
       undefined,
       "GET",
@@ -1261,12 +1261,28 @@ export const Offramp = object({
   externalId: string(),
   userAnyId: string(),
   asset: literal("USDC"),
-  against: literal("ARS"),
+  against: picklist(["ARS", "BRL", "COP"]),
   assetAmount: string(),
   disallowDebt: literal(true),
   useOverflow: literal(false),
-  destination: object({ address: string(), network: literal("BANK_TRANSFER") }),
+  originDeclaration: optional(
+    object({
+      ownerCategory: literal("NON_VASP"), // cspell:ignore VASP
+      type: literal("SELF_CUSTODY"),
+      holder: object({ personType: literal("REAL"), isNational: literal(true), legalId: string() }),
+    }),
+  ),
+  destination: object({ address: string(), network: picklist(["BANK_TRANSFER", "BREB", "PIX"]) }),
 });
+
+export const offramps = {
+  ARS: { exchange: "ARGENTINA", group: "CRYPTO_ARG", network: "BANK_TRANSFER" },
+  BRL: { exchange: "BRAZIL", group: "CRYPTO_GLOBAL", network: "PIX" },
+  COP: { exchange: "COLOMBIA", group: "CRYPTO_GLOBAL", network: "BREB" },
+} as const satisfies Record<
+  InferInput<typeof Offramp>["against"],
+  { exchange: (typeof exchanges)[number]; group: string; network: InferInput<typeof Offramp>["destination"]["network"] }
+>;
 
 export class UnexpectedResponse extends Error {
   constructor(issues: BaseIssue<unknown>[]) {
@@ -1313,18 +1329,22 @@ export function offrampExpiry(synthetic: InferOutput<typeof OfframpSynthetic>) {
 }
 
 export function offrampAmount(synthetic: InferOutput<typeof OfframpSynthetic>) {
+  return offrampOrder(synthetic)?.amount;
+}
+
+export function offrampOrder(synthetic: InferOutput<typeof OfframpSynthetic>) {
   const order = synthetic.stages["2"];
   if (
     order?.stageType !== "ORDER" ||
     order.side !== "SELL" ||
     order.asset !== "USDC" ||
-    order.against !== "ARS" ||
+    !is(Offramp.entries.against, order.against) ||
     !order.assetAmount ||
     order.assetAmount.split(".")[1]?.slice(6).replaceAll("0", "")
   ) {
     return;
   }
-  return order.assetAmount;
+  return { amount: order.assetAmount, currency: order.against };
 }
 
 export function withdrawable(amount: bigint) {

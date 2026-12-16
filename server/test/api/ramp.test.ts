@@ -3113,13 +3113,14 @@ describe("ramp api", () => {
       own = null as null | typeof synthetic,
       live = [] as (typeof synthetic)[],
       crypto = { USDC: "0" } as null | Record<string, string>,
+      group = "CRYPTO_ARG",
     } = {}) {
       vi.spyOn(manteca, "balances").mockResolvedValueOnce(
         parse(BalancesResponse, {
           userId: "user123",
           userNumberId: "456",
           balance: {},
-          balances: { WALLET_ARG: { USDC: "0" }, CRYPTO_GLOBAL: { USDC: "0" }, ...(crypto && { CRYPTO_ARG: crypto }) },
+          balances: { WALLET_ARG: { USDC: "0" }, CRYPTO_GLOBAL: { USDC: "0" }, ...(crypto && { [group]: crypto }) },
           updatedAt: "2026-12-10T00:00:00Z",
         }),
       );
@@ -3132,15 +3133,27 @@ describe("ramp api", () => {
     }
 
     function post(
-      json: Partial<{ amount: string; destination: string; id: string }> = {},
+      json: Partial<{ amount: string; currency: "ARS" | "BRL" | "COP"; destination: string; id: string }> = {},
       { credential = "ramp-test", ...options }: Parameters<typeof prepare>[0] & { credential?: string } = {},
     ) {
       prepare(options);
       return appClient.off.$post(
-        { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
+        { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } as never },
         { headers: { "test-credential-id": credential } },
       );
     }
+
+    it("sends an alias of digits and dots as typed", async () => {
+      vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
+
+      const response = await post({ destination: "1234.5678" });
+
+      expect(response.status).toBe(200);
+      expect(manteca.getDestination).toHaveBeenCalledWith("1234.5678", "ARGENTINA");
+      expect(manteca.createOfframp).toHaveBeenCalledWith(
+        expect.objectContaining({ destination: { address: "1234.5678", network: "BANK_TRANSFER" } }),
+      );
+    });
 
     it("creates the offramp and stores its deposit address", async () => {
       const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
@@ -3161,7 +3174,7 @@ describe("ramp api", () => {
       });
       expect(manteca.getOfframps).toHaveBeenCalledWith(userAnyId);
       expect(manteca.balances).toHaveBeenCalledWith(mantecaUser.numberId);
-      expect(manteca.getDestination).toHaveBeenCalledWith(cbu);
+      expect(manteca.getDestination).toHaveBeenCalledWith(cbu, "ARGENTINA");
       expect(captureException).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith("offramp start", {
         "ramp.id": externalId,
@@ -3175,6 +3188,263 @@ describe("ramp api", () => {
         credentialId: "ramp-test",
         hashes: [],
         payload: { type: "offramp", address, at: expect.any(Number) as number, expireAt: new Date(expireAt).getTime() },
+      });
+    });
+
+    describe("in brazil", () => {
+      const pix = "juan@example.com";
+      const brazilian = { ...mantecaUser, exchange: "BRAZIL" as const };
+      const order = { ...synthetic.stages["2"], against: "BRL", price: "5.42" };
+      const real = {
+        ...synthetic,
+        details: { ...synthetic.details, price: "5.42" },
+        stages: { ...synthetic.stages, "2": order },
+      };
+      const preview = {
+        exchange: "BRAZIL",
+        asset: "BRL",
+        destination: pix,
+        recipientName: "JUAN PEREZ",
+        recipientLegalId: "123******09",
+        accountType: "PIX",
+      };
+      const options = {
+        user: brazilian,
+        destination: preview,
+        fields: { ...person, tin: { value: "123.456.789-09" } },
+        group: "CRYPTO_GLOBAL",
+      };
+
+      it("creates the offramp to a pix key with the origin declaration", async () => {
+        const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(real);
+
+        const response = await post({ currency: "BRL", destination: pix }, options);
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "BRL", price: "5.42" });
+        expect(create).toHaveBeenCalledWith({
+          externalId,
+          userAnyId,
+          asset: "USDC",
+          against: "BRL",
+          assetAmount: "2",
+          disallowDebt: true,
+          useOverflow: false,
+          originDeclaration: {
+            ownerCategory: "NON_VASP", // cspell:ignore VASP
+            type: "SELF_CUSTODY",
+            holder: { personType: "REAL", isNational: true, legalId: "12345678909" },
+          },
+          destination: { address: pix, network: "PIX" },
+        });
+        expect(manteca.getDestination).toHaveBeenCalledWith(pix, "BRAZIL");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 409 with the usdc left in the brazilian balance", async () => {
+        const create = vi.spyOn(manteca, "createOfframp");
+
+        const response = await post({ currency: "BRL", destination: pix }, { ...options, crypto: { USDC: "1.5" } });
+
+        expect(response.status).toBe(409);
+        await expect(response.json()).resolves.toStrictEqual({ code: "balance pending", amount: "1.5" });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [
+          "an argentine destination",
+          { destination: { ...preview, exchange: "ARGENTINA", asset: "ARS" } },
+          "invalid destination",
+        ],
+        ["a pix key of someone else", { destination: { ...preview, recipientLegalId: "987******09" } }, "not owner"],
+        ["an argentine user", { user: mantecaUser }, "not supported"],
+      ])("returns 400 for %s", async (_, override, code) => {
+        const create = vi.spyOn(manteca, "createOfframp");
+
+        const response = await post({ currency: "BRL", destination: pix }, { ...options, ...override });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code });
+        expect(create).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+          code === "not owner"
+            ? [
+                [
+                  new Error("offramp destination not owned"),
+                  {
+                    level: "warning",
+                    tags: { reason: "tin" },
+                    contexts: { offramp: { accountType: "PIX", reason: "tin" } },
+                  },
+                ],
+              ]
+            : [],
+        );
+      });
+
+      it.each([
+        ["a cpf", "12345678909"],
+        ["a phone", "+5511912345678"],
+        ["a random key", "123e4567-e89b-12d3-a456-426614174000"],
+        ["a random key of digits", "12345678-1234-4234-8234-123456789012"],
+      ])("accepts %s as the pix key", async (_, key) => {
+        vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(real);
+
+        const response = await post(
+          { currency: "BRL", destination: key },
+          { ...options, destination: { ...preview, destination: key } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(manteca.getDestination).toHaveBeenCalledWith(key, "BRAZIL");
+      });
+
+      it.each([
+        ["a formatted cpf", "123.456.789-09", "12345678909"],
+        ["a formatted phone", "+55 (11) 91234-5678", "+5511912345678"],
+      ])("sends %s as digits", async (_, key, digits) => {
+        vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(real);
+
+        const response = await post(
+          { currency: "BRL", destination: key },
+          { ...options, destination: { ...preview, destination: digits } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(manteca.getDestination).toHaveBeenCalledWith(digits, "BRAZIL");
+        expect(manteca.createOfframp).toHaveBeenCalledWith(
+          expect.objectContaining({ destination: { address: digits, network: "PIX" } }),
+        );
+      });
+
+      it("answers a retry of an argentine offramp with its currency", async () => {
+        const response = await post({}, { own: synthetic });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual(offramp);
+      });
+    });
+
+    describe("in colombia", () => {
+      const key = "@perez2025";
+      const colombian = { ...mantecaUser, exchange: "COLOMBIA" as const };
+      const order = { ...synthetic.stages["2"], against: "COP", price: "3950" };
+      const peso = {
+        ...synthetic,
+        details: { ...synthetic.details, price: "3950" },
+        stages: { ...synthetic.stages, "2": order },
+      };
+      const preview = {
+        exchange: "COLOMBIA",
+        asset: "COP",
+        destination: key,
+        recipientName: "JUAN PEREZ",
+        recipientLegalId: "10******45",
+        accountType: "BREB",
+      };
+      const options = {
+        user: colombian,
+        destination: preview,
+        fields: { ...person, tin: { value: "1012345645" } },
+        group: "CRYPTO_GLOBAL",
+      };
+
+      it("creates the offramp to a bre-b key", async () => {
+        const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(peso);
+
+        const response = await post({ currency: "COP", destination: key }, options);
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "COP", price: "3950" });
+        expect(create).toHaveBeenCalledWith({
+          externalId,
+          userAnyId,
+          asset: "USDC",
+          against: "COP",
+          assetAmount: "2",
+          disallowDebt: true,
+          useOverflow: false,
+          destination: { address: key, network: "BREB" },
+        });
+        expect(manteca.getDestination).toHaveBeenCalledWith(key, "COLOMBIA");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 409 with the usdc left in the colombian balance", async () => {
+        const create = vi.spyOn(manteca, "createOfframp");
+
+        const response = await post({ currency: "COP", destination: key }, { ...options, crypto: { USDC: "1.5" } });
+
+        expect(response.status).toBe(409);
+        await expect(response.json()).resolves.toStrictEqual({ code: "balance pending", amount: "1.5" });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [
+          "a brazilian destination",
+          { destination: { ...preview, exchange: "BRAZIL", asset: "BRL" } },
+          "invalid destination",
+        ],
+        ["a key of someone else", { destination: { ...preview, recipientLegalId: "52******45" } }, "not owner"],
+        ["a key with a longer id", { destination: { ...preview, recipientLegalId: "10*******45" } }, "not owner"],
+        ["a key with a short mask", { destination: { ...preview, recipientLegalId: "1********5" } }, "not owner"],
+        ["a key with a short suffix", { destination: { ...preview, recipientLegalId: "10*******5" } }, "not owner"],
+        ["a brazilian user", { user: { ...mantecaUser, exchange: "BRAZIL" as const } }, "not supported"],
+      ])("returns 400 for %s", async (_, override, code) => {
+        const create = vi.spyOn(manteca, "createOfframp");
+
+        const response = await post({ currency: "COP", destination: key }, { ...options, ...override });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code });
+        expect(create).not.toHaveBeenCalled();
+        expect(vi.mocked(captureException).mock.calls).toStrictEqual(
+          code === "not owner"
+            ? [
+                [
+                  new Error("offramp destination not owned"),
+                  {
+                    level: "warning",
+                    tags: { reason: "tin" },
+                    contexts: { offramp: { accountType: "BREB", reason: "tin" } },
+                  },
+                ],
+              ]
+            : [],
+        );
+      });
+
+      it.each([
+        ["an id number", "1012345645"],
+        ["an id number of 18 digits", "123456789012345678"],
+        ["a phone", "+573001234567"],
+        ["an email", "juan@example.com"],
+      ])("accepts %s as the bre-b key", async (_, destination) => {
+        vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(peso);
+
+        const response = await post(
+          { currency: "COP", destination },
+          { ...options, destination: { ...preview, destination } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(manteca.getDestination).toHaveBeenCalledWith(destination, "COLOMBIA");
+      });
+
+      it("sends a formatted phone as digits", async () => {
+        vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(peso);
+
+        const response = await post(
+          { currency: "COP", destination: "+57 (300) 123-4567" },
+          { ...options, destination: { ...preview, destination: "+573001234567" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(manteca.createOfframp).toHaveBeenCalledWith(
+          expect.objectContaining({ destination: { address: "+573001234567", network: "BREB" } }),
+        );
       });
     });
 
@@ -3253,6 +3523,22 @@ describe("ramp api", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(offramp);
+    });
+
+    it("fails on an offramp of another currency", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce({
+        ...synthetic,
+        stages: { ...synthetic.stages, "2": { ...synthetic.stages["2"], against: "BRL" } },
+      });
+
+      const response = await post();
+
+      expect(response.status).toBe(500);
+      expect(error).toHaveBeenCalledExactlyOnceWith(
+        new Error("unexpected offramp", { cause: { status: synthetic.status, fields: ["currency"] } }),
+      );
+      await expect(stored()).resolves.toBeUndefined();
     });
 
     it("returns the starting offramp of the same id", async () => {
@@ -4087,10 +4373,27 @@ describe("ramp api", () => {
         ["a cbu of 25 digits", { destination: "0001234567890123456789012" }, "destination", "regex"],
         ["a destination with spaces", { destination: "no spaces" }, "destination", "regex"],
         ["a bad id", { id: "1" }, "id", "uuid"],
+        ["a cbu as a pix key", { currency: "BRL", destination: cbu }, "destination", "check"],
+        ["a cnpj as a pix key", { currency: "BRL", destination: "12345678000195" }, "destination", "check"],
+        [
+          "a pix key over 77 characters",
+          { currency: "BRL", destination: `${"a".repeat(70)}@example.com` },
+          "destination",
+          "max_length",
+        ],
+        ["a cbu as a bre-b key", { currency: "COP", destination: cbu }, "destination", "check"],
+        ["a bre-b key without its @", { currency: "COP", destination: "perez2025" }, "destination", "check"],
+        [
+          "a bre-b key over 92 characters",
+          { currency: "COP", destination: `${"a".repeat(85)}@example.com` },
+          "destination",
+          "max_length",
+        ],
+        ["an unknown currency", { currency: "USD" }, "currency", "variant"],
       ])("%s", async (_, json, path, type) => {
         const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
-          { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
+          { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } as never },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
