@@ -160,6 +160,7 @@ describe("server", () => {
     expect(mocks.api).not.toHaveBeenCalled();
     expect(mocks.listen).not.toHaveBeenCalled();
     for (const create of Object.values({ ...hooks, ...workers })) expect(create).toHaveBeenCalledOnce();
+    await handle.ready;
     await handle.close();
   });
 
