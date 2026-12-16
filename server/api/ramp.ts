@@ -169,14 +169,16 @@ export default function route({
       describeRoute({
         summary: "Get ramp providers",
         description:
-          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider.",
+          "Get the onramp and offramp currencies and the onboarding status of the authenticated user in each provider. `include` limits the response to the given providers and directions, and names the directions `on` and `off`, also in `kycCurrencies` and `reviewCurrencies`. Without it, the response lists the bridge onramp and offramp and the manteca onramp, with their `onramp` and `offramp` names.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
           200: {
             description: "Ramp providers",
             content: {
-              "application/json": { schema: resolver(object({ manteca: ProviderInfo, bridge: ProviderInfo })) },
+              "application/json": {
+                schema: resolver(union([object({ manteca: ProviderInfo, bridge: ProviderInfo }), ProviderSides])),
+              },
             },
           },
           400: {
@@ -197,13 +199,17 @@ export default function route({
       }),
       vValidator(
         "query",
-        object({ countryCode: optional(string()), redirectURL: optional(pipe(string(), url())) }),
+        object({
+          countryCode: optional(string()),
+          include: optional(union([RampSide, array(RampSide)])),
+          redirectURL: optional(pipe(string(), url())),
+        }),
         validatorHook(),
       ),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
 
-        const countryCode = c.req.valid("query").countryCode;
+        const { countryCode, include, redirectURL } = c.req.valid("query");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true, salt: true },
@@ -212,15 +218,15 @@ export default function route({
         const account = parse(Address, credential.account);
         setUser({ id: account });
 
-        const redirectURL = c.req.valid("query").redirectURL;
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
-        const [mantecaProvider, bridgeProvider] = await Promise.all([
+        const mantecaInfo = () =>
           accountType === "business"
-            ? { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
+            ? { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const }
             : manteca.getProvider(account, countryCode).catch((error: unknown) => {
                 captureException(error, { level: "error", contexts: { credential, params: { countryCode } } });
-                return { onramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
-              }),
+                return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
+              });
+        const bridgeInfo = () =>
           bridge
             .getProvider(
               {
@@ -239,14 +245,66 @@ export default function route({
                 offramp: { currencies: [] },
                 status: "NOT_AVAILABLE" as const,
               };
-            }),
-        ]);
+            });
 
+        if (include === undefined) {
+          const [mantecaProvider, bridgeProvider] = await Promise.all([mantecaInfo(), bridgeInfo()]);
+          return c.json(
+            {
+              manteca: {
+                provider: "manteca" as const,
+                onramp: mantecaProvider.onramp,
+                status: mantecaProvider.status,
+              } satisfies InferInput<typeof ProviderInfo>,
+              bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
+            },
+            200,
+          );
+        }
+        const sides = new Set(typeof include === "string" ? [include] : include);
+        const [mantecaProvider, bridgeProvider] = await Promise.all([
+          sides.has("manteca-on") || sides.has("manteca-off") ? mantecaInfo() : undefined,
+          sides.has("bridge-on") || sides.has("bridge-off") ? bridgeInfo() : undefined,
+        ]);
+        const bridgeOn = sides.has("bridge-on");
+        const bridgeOff = sides.has("bridge-off");
         return c.json(
           {
-            manteca: { provider: "manteca" as const, ...mantecaProvider } satisfies InferInput<typeof ProviderInfo>,
-            bridge: { provider: "bridge" as const, ...bridgeProvider } satisfies InferInput<typeof ProviderInfo>,
-          },
+            ...(mantecaProvider && {
+              manteca: {
+                provider: "manteca" as const,
+                ...(sides.has("manteca-on") && { on: mantecaProvider.onramp }),
+                ...(sides.has("manteca-off") && { off: mantecaProvider.offramp }),
+                status: mantecaProvider.status,
+              },
+            }),
+            ...(bridgeProvider && {
+              bridge: {
+                provider: "bridge" as const,
+                ...(bridgeOn && { on: bridgeProvider.onramp }),
+                ...(bridgeOff && { off: bridgeProvider.offramp }),
+                status: bridgeProvider.status,
+                ...("tosLink" in bridgeProvider && bridgeProvider.tosLink && { tosLink: bridgeProvider.tosLink }),
+                ...("kycLink" in bridgeProvider && bridgeProvider.kycLink && { kycLink: bridgeProvider.kycLink }),
+                ...("kycCurrencies" in bridgeProvider &&
+                  bridgeProvider.kycCurrencies && {
+                    kycCurrencies: {
+                      ...(bridgeOn && { on: bridgeProvider.kycCurrencies.onramp }),
+                      ...(bridgeOff && { off: bridgeProvider.kycCurrencies.offramp }),
+                    },
+                  }),
+                ...("reviewCurrencies" in bridgeProvider &&
+                  bridgeProvider.reviewCurrencies && {
+                    reviewCurrencies: {
+                      ...(bridgeOn && { on: bridgeProvider.reviewCurrencies.onramp }),
+                      ...(bridgeOff && { off: bridgeProvider.reviewCurrencies.offramp }),
+                    },
+                  }),
+                ...("futureRequirement" in bridgeProvider &&
+                  bridgeProvider.futureRequirement && { futureRequirement: bridgeProvider.futureRequirement }),
+              },
+            }),
+          } satisfies InferInput<typeof ProviderSides>,
           200,
         );
       },
@@ -2615,53 +2673,83 @@ const RampResponse = object({
 
 const ProviderStatus = picklist(["ACTIVE", "CONTACT_SUPPORT", "NOT_AVAILABLE", "NOT_STARTED", "ONBOARDING"]);
 
-const ProviderInfo = variant("provider", [
-  object({
-    provider: literal("manteca"),
-    onramp: object({
-      currencies: array(picklist(currencies)),
-      limits: optional(
-        object({
-          monthly: object({ available: string(), limit: string(), symbol: string() }),
-          yearly: object({ available: string(), limit: string(), symbol: string() }),
-        }),
-      ),
+const MantecaOnramp = object({
+  currencies: array(picklist(currencies)),
+  limits: optional(
+    object({
+      monthly: object({ available: string(), limit: string(), symbol: string() }),
+      yearly: object({ available: string(), limit: string(), symbol: string() }),
     }),
-    status: ProviderStatus,
-  }),
+  ),
+});
+const BridgeOfframp = object({
+  currencies: array(
+    union([
+      picklist(fiatCurrencies),
+      variant("currency", [
+        object({ currency: literal("USDT"), network: literal("TRON") }),
+        object({ currency: literal("USDC"), network: picklist(["BASE", "SOLANA", "STELLAR"]) }),
+      ]),
+    ]),
+  ),
+});
+const BridgeOnramp = object({
+  currencies: array(
+    union([
+      picklist(fiatCurrencies),
+      variant("currency", [
+        object({ currency: literal("USDT"), network: literal("TRON") }),
+        object({ currency: literal("USDC"), network: picklist([...evmNetworks, "SOLANA", "STELLAR"]) }),
+      ]),
+    ]),
+  ),
+});
+const BridgeAccount = {
+  status: ProviderStatus,
+  tosLink: optional(string()),
+  kycLink: optional(string()),
+  futureRequirement: optional(object({ url: string(), date: string() })),
+};
+
+const ProviderInfo = variant("provider", [
+  object({ provider: literal("manteca"), onramp: MantecaOnramp, status: ProviderStatus }),
   object({
     provider: literal("bridge"),
-    offramp: object({
-      currencies: array(
-        union([
-          picklist(fiatCurrencies),
-          variant("currency", [
-            object({ currency: literal("USDT"), network: literal("TRON") }),
-            object({ currency: literal("USDC"), network: picklist(["BASE", "SOLANA", "STELLAR"]) }),
-          ]),
-        ]),
-      ),
-    }),
-    onramp: object({
-      currencies: array(
-        union([
-          picklist(fiatCurrencies),
-          variant("currency", [
-            object({ currency: literal("USDT"), network: literal("TRON") }),
-            object({ currency: literal("USDC"), network: picklist([...evmNetworks, "SOLANA", "STELLAR"]) }),
-          ]),
-        ]),
-      ),
-    }),
-    status: ProviderStatus,
-    tosLink: optional(string()),
-    kycLink: optional(string()),
+    offramp: BridgeOfframp,
+    onramp: BridgeOnramp,
+    ...BridgeAccount,
     kycCurrencies: optional(
       object({ onramp: array(picklist(fiatCurrencies)), offramp: array(picklist(fiatCurrencies)) }),
     ),
     reviewCurrencies: optional(
       object({ onramp: array(picklist(fiatCurrencies)), offramp: array(picklist(fiatCurrencies)) }),
     ),
-    futureRequirement: optional(object({ url: string(), date: string() })),
   }),
 ]);
+
+const RampSide = picklist(["bridge-on", "bridge-off", "manteca-on", "manteca-off"]);
+
+const ProviderSides = object({
+  manteca: optional(
+    object({
+      provider: literal("manteca"),
+      on: optional(MantecaOnramp),
+      off: optional(object({ currencies: array(picklist(currencies)) })),
+      status: ProviderStatus,
+    }),
+  ),
+  bridge: optional(
+    object({
+      provider: literal("bridge"),
+      on: optional(BridgeOnramp),
+      off: optional(BridgeOfframp),
+      ...BridgeAccount,
+      kycCurrencies: optional(
+        object({ on: optional(array(picklist(fiatCurrencies))), off: optional(array(picklist(fiatCurrencies))) }),
+      ),
+      reviewCurrencies: optional(
+        object({ on: optional(array(picklist(fiatCurrencies))), off: optional(array(picklist(fiatCurrencies))) }),
+      ),
+    }),
+  ),
+});

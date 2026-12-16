@@ -154,6 +154,7 @@ describe("ramp api", () => {
     it("returns providers info", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "NOT_STARTED",
       });
       vi.spyOn(bridge, "getProvider").mockResolvedValue({
@@ -207,6 +208,7 @@ describe("ramp api", () => {
     it("returns NOT_AVAILABLE when bridge provider fails", async () => {
       vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
         status: "ACTIVE",
       });
       vi.spyOn(bridge, "getProvider").mockRejectedValue(new Error("bridge error"));
@@ -224,6 +226,185 @@ describe("ramp api", () => {
           status: "NOT_AVAILABLE",
         },
       });
+    });
+
+    it("names the directions on and off with include", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
+        status: "ACTIVE",
+      });
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["USD"] },
+        offramp: { currencies: ["USD", { currency: "USDT", network: "TRON" }] },
+        status: "ACTIVE",
+        futureRequirement: undefined,
+        kycLink: "https://bridge.test/kyc",
+        kycCurrencies: { onramp: ["EUR"], offramp: ["MXN"] },
+        reviewCurrencies: { onramp: ["GBP"], offramp: ["BRL"] },
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: ["bridge-on", "bridge-off", "manteca-on", "manteca-off"] } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: {
+          provider: "manteca",
+          on: { currencies: ["ARS", "USD"] },
+          off: { currencies: ["ARS"] },
+          status: "ACTIVE",
+        },
+        bridge: {
+          provider: "bridge",
+          on: { currencies: ["USD"] },
+          off: { currencies: ["USD", { currency: "USDT", network: "TRON" }] },
+          status: "ACTIVE",
+          kycLink: "https://bridge.test/kyc",
+          kycCurrencies: { on: ["EUR"], off: ["MXN"] },
+          reviewCurrencies: { on: ["GBP"], off: ["BRL"] },
+        },
+      });
+    });
+
+    it("limits the response to include", async () => {
+      const mantecaSpy = vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
+        status: "ACTIVE",
+      });
+      const bridgeSpy = vi.spyOn(bridge, "getProvider");
+
+      const response = await appClient.index.$get(
+        { query: { include: "manteca-off" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: { provider: "manteca", off: { currencies: ["ARS"] }, status: "ACTIVE" },
+      });
+      expect(mantecaSpy).toHaveBeenCalledExactlyOnceWith(account, undefined); // eslint-disable-line unicorn/no-useless-undefined
+      expect(bridgeSpy).not.toHaveBeenCalled();
+    });
+
+    it("limits the manteca response to include on", async () => {
+      vi.spyOn(manteca, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["ARS"] },
+        offramp: { currencies: ["ARS"] },
+        status: "ACTIVE",
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: "manteca-on" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        manteca: { provider: "manteca", on: { currencies: ["ARS"] }, status: "ACTIVE" },
+      });
+    });
+
+    it("limits the bridge currencies to include", async () => {
+      const mantecaSpy = vi.spyOn(manteca, "getProvider");
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["USD"] },
+        offramp: { currencies: ["USD"] },
+        status: "ACTIVE",
+        futureRequirement: { url: "https://bridge.test/requirement", date: "2027-01-01" },
+        kycLink: "https://bridge.test/kyc",
+        kycCurrencies: { onramp: ["EUR"], offramp: ["MXN"] },
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: ["bridge-off"] } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        bridge: {
+          provider: "bridge",
+          off: { currencies: ["USD"] },
+          status: "ACTIVE",
+          kycLink: "https://bridge.test/kyc",
+          kycCurrencies: { off: ["MXN"] },
+          futureRequirement: { url: "https://bridge.test/requirement", date: "2027-01-01" },
+        },
+      });
+      expect(mantecaSpy).not.toHaveBeenCalled();
+    });
+
+    it("limits the bridge currencies to include on", async () => {
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: ["USD"] },
+        offramp: { currencies: ["USD"] },
+        status: "ACTIVE",
+        futureRequirement: undefined,
+        kycLink: "https://bridge.test/kyc",
+        kycCurrencies: { onramp: ["EUR"], offramp: ["MXN"] },
+        reviewCurrencies: { onramp: ["BRL"], offramp: ["GBP"] },
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: ["bridge-on"] } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        bridge: {
+          provider: "bridge",
+          on: { currencies: ["USD"] },
+          status: "ACTIVE",
+          kycLink: "https://bridge.test/kyc",
+          kycCurrencies: { on: ["EUR"] },
+          reviewCurrencies: { on: ["BRL"] },
+        },
+      });
+    });
+
+    it("keeps the bridge agreement link with include", async () => {
+      vi.spyOn(bridge, "getProvider").mockResolvedValue({
+        onramp: { currencies: [] },
+        offramp: { currencies: [] },
+        status: "NOT_STARTED",
+        tosLink: "https://bridge.test/agreement?session=one",
+      });
+
+      const response = await appClient.index.$get(
+        { query: { include: ["bridge-on", "bridge-off"] } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({
+        bridge: {
+          provider: "bridge",
+          on: { currencies: [] },
+          off: { currencies: [] },
+          status: "NOT_STARTED",
+          tosLink: "https://bridge.test/agreement?session=one",
+        },
+      });
+    });
+
+    it("returns 400 for an unknown include", async () => {
+      const mantecaSpy = vi.spyOn(manteca, "getProvider");
+      const bridgeSpy = vi.spyOn(bridge, "getProvider");
+
+      const response = await appClient.index.$get(
+        { query: { include: "manteca-pay" as "manteca-on" } },
+        { headers: { "test-credential-id": "ramp-test" } },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ code: "bad request" });
+      expect(mantecaSpy).not.toHaveBeenCalled();
+      expect(bridgeSpy).not.toHaveBeenCalled();
     });
 
     it("passes the business account type without a bridge customer", async () => {
@@ -253,6 +434,7 @@ describe("ramp api", () => {
     it("forwards valid redirectURL to bridge provider", async () => {
       const mantecaSpy = vi.spyOn(manteca, "getProvider").mockResolvedValue({
         onramp: { currencies: [] },
+        offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
       const bridgeSpy = vi.spyOn(bridge, "getProvider").mockResolvedValue({
