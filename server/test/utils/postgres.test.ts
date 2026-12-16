@@ -56,6 +56,7 @@ describe("postgres", () => {
       }),
     );
     vi.stubEnv("DATABASE_INSTANCE", "exa-dev:us-west1:sandbox-database");
+    vi.stubEnv("DATABASE_IP_TYPE", "");
     vi.stubEnv("DATABASE_USER", username);
     vi.stubEnv("INDEXER_INSTANCE", "");
   });
@@ -125,6 +126,27 @@ describe("postgres", () => {
     mocks.accessSecretVersion.mockRejectedValue(error);
 
     await expect(postgres("api", secrets)).rejects.toBe(error);
+    expect(mocks.getOptions).not.toHaveBeenCalled();
+  });
+
+  it("connects to the exa database of its instance over private service connect", async () => {
+    vi.stubEnv("DATABASE_IP_TYPE", "PSC");
+
+    const pool = await postgres("api", secrets);
+    const { rows } = await pool.query("select current_user, current_database()").finally(() => pool.end());
+
+    expect(rows).toStrictEqual([{ current_user: username, current_database: "exa" }]);
+    expect(mocks.getOptions).toHaveBeenCalledExactlyOnceWith({
+      authType: AuthTypes.IAM,
+      instanceConnectionName: "exa-dev:us-west1:sandbox-database",
+      ipType: IpAddressTypes.PSC,
+    });
+  });
+
+  it("rejects an unknown ip type", async () => {
+    vi.stubEnv("DATABASE_IP_TYPE", "psc");
+
+    await expect(postgres("api", secrets)).rejects.toThrow("unknown database ip type");
     expect(mocks.getOptions).not.toHaveBeenCalled();
   });
 
