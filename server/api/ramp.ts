@@ -301,6 +301,11 @@ export default function route({
             provider: literal("manteca"),
           }),
           object({
+            currency: literal("ARS"),
+            direction: literal("offramp"),
+            provider: literal("manteca"),
+          }),
+          object({
             currency: picklist(fiatCurrencies),
             direction: optional(literal("onramp")),
             provider: literal("bridge"),
@@ -368,7 +373,7 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "pay") {
+            if (query.direction === "pay" || query.direction === "offramp") {
               try {
                 const [quote, min] = await Promise.all([
                   manteca.getQuote(`USDC_${query.currency}`),
