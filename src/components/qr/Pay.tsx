@@ -42,7 +42,7 @@ import { Headset } from "../../generated/icons/Headset";
 import { RefreshCw } from "../../generated/icons/RefreshCw";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
-import { baseFeeOptions, isUsable, prepareCalls } from "../../utils/accountClient";
+import { baseFeeOptions, isSponsored, isUsable } from "../../utils/accountClient";
 import { getSymbol } from "../../utils/currencies";
 import errorToast from "../../utils/errorToast";
 import { returnAfterFunding } from "../../utils/fundingExit";
@@ -116,6 +116,7 @@ export default function Pay() {
       if (depositingRef.current) {
         depositingRef.current = false;
         queryClient.invalidateQueries({ queryKey: marketsQueryKey }).catch(reportError);
+        queryClient.invalidateQueries({ queryKey: ["ramp", "pay", "lock"] }).catch(reportError);
       }
       return () => {
         setFocused(false);
@@ -152,26 +153,14 @@ export default function Pay() {
       traces.set(nonceKey, trace);
       const preparedKey = prepareKeyOf(target);
       const state = queryClient.getQueryState<Prepared>(preparedKey);
-      const prepared =
-        state?.data ??
-        (state?.fetchStatus === "fetching"
-          ? await queryClient
-              .fetchQuery({ queryKey: preparedKey, queryFn: prepare, staleTime: Infinity })
-              .catch(() => undefined)
-          : undefined);
-      if (
-        prepared?.paid ??
-        (await sent(sender, nonceKey)
-          .catch(() => sent(sender, nonceKey))
-          .catch((error: unknown) => {
-            throw new UnsentError("nonce lookup failed", { cause: error });
-          }))
-      )
-        throw new UnconfirmedError("payment already sent");
+      const prepared = state?.data ?? served(target);
+      if (!prepared)
+        throw new UnsentError("payment not sent", { cause: new MissingOperationError("no user operation") });
       const deadline = Date.parse(target.expireAt) - 30_000;
       const signs: [number, number][] = [];
       const { id, capabilities } = await traced("send", { nonce: nonceKey, parent: root }, async (span) => {
         const started = timestampInSeconds();
+        tried.add(target.code);
         try {
           return await mutateSendCalls({
             chainId: chain.id,
@@ -180,7 +169,8 @@ export default function Pay() {
               nonceKey,
               deadline,
               signed: (start: number, end: number) => signs.push([start, end]),
-              ...(prepared && { operation: prepared.operation }),
+              operation: prepared.operation,
+              fresh: true,
             },
           });
         } finally {
@@ -243,12 +233,14 @@ export default function Pay() {
       if (status === "success") setSubmission((current) => current && { ...current, landed: true });
     },
     onError(error, target) {
+      const unsent = error instanceof UnsentError;
+      const cancelled = classifyError(unsent ? error.cause : error).authKnown;
       if (target.code) {
-        const cancelled = classifyError(error instanceof UnsentError ? error.cause : error).authKnown;
         finish(target.nonceKey, cancelled ? "CANCELLED" : "FAILED", cancelled ? "cancelled" : "internal_error");
+        if (unsent && cancelled) tried.delete(target.code);
       }
       queryClient.removeQueries({ queryKey: ["ramp", "pay", "prepare"] });
-      const unsent = error instanceof UnsentError;
+      if (unsent && !cancelled) refresh().catch(reportError);
       if (error instanceof ExpiredError || reportError(unsent ? error.cause : error).authKnown) payment.reset();
       else if (unsent) {
         payment.reset();
@@ -352,20 +344,25 @@ export default function Pay() {
     return ["ramp", "pay", "prepare", account, target?.code, target?.amount, target?.expireAt] as const;
   }
   async function prepare(): Promise<Prepared> {
-    if (!valid || !assets || !account) throw new Error("payment not ready");
+    if (!valid || !account) throw new Error("payment not ready");
     const previous = queryClient.getQueryData<Prepared>(prepareKeyOf(locked));
-    if (
-      previous &&
-      isUsable(previous.operation, await queryClient.fetchQuery(baseFeeOptions).catch(() => null), Date.now() + 30_000)
-    )
-      return previous;
-    const [paid, operation] = await traced("prepare", { nonce: locked.nonceKey }, () =>
-      Promise.all([
-        sent(account, locked.nonceKey).catch(() => undefined),
-        prepareCalls(exa, chain.id, [withdraw(assets, locked.receiver, account)], locked.nonceKey),
-      ]),
-    );
-    return { paid, operation };
+    if (previous) {
+      const baseFee = await queryClient.fetchQuery(baseFeeOptions).catch(() => null);
+      if (isUsable(previous.operation, baseFee, Date.now() + 30_000)) return previous;
+      tried.add(locked.code);
+      refresh().catch(reportError);
+      throw new MissingOperationError("user operation outdated");
+    }
+    const server = served(locked);
+    if (!server) {
+      if (!relocked.has(code)) {
+        relocked.add(code);
+        refresh().catch(reportError);
+      }
+      throw new MissingOperationError("no user operation");
+    }
+    relocked.delete(code);
+    return server;
   }
   useQuery({
     queryKey: prepareKeyOf(locked),
@@ -1212,7 +1209,18 @@ class UnconfirmedError extends Error {}
 class ExpiredError extends Error {}
 class UnsentError extends Error {}
 
-type Prepared = { operation: Awaited<ReturnType<typeof prepareCalls>>; paid: boolean | undefined };
+class MissingOperationError extends Error {}
+
+type Prepared = { operation: NonNullable<Extract<Lock, { code: string }>["operations"]>[number]["userOp"] };
+const tried = new Set<string>();
+const relocked = new Set<string>();
+
+function served({ code, amount, operations: [entry, ...rest] = [] }: Extract<Lock, { code: string }>) {
+  const userOp = rest.length === 0 && entry?.chainId === chain.id && entry.amount === amount ? entry.userOp : undefined;
+  return userOp && !tried.has(code) && isSponsored(userOp) && isUsable(userOp, null, Date.now() + 30_000)
+    ? ({ operation: userOp } satisfies Prepared)
+    : undefined;
+}
 
 async function sent(sender: Address, nonceKey: Hex) {
   const { address, abi } = getEntryPoint(chain);
