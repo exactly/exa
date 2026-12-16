@@ -23,6 +23,7 @@ import {
   object,
   optional,
   parse,
+  parseJson,
   picklist,
   pipe,
   regex,
@@ -851,21 +852,33 @@ Whether the authenticated user can pay where the device is, and the currencies t
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
-        if ((!credential.pandaId && !credential.otherPandaId) || parse(Address, credential.salt) === business) {
+        const country = c.req.valid("header")?.["time-zone"];
+        const exit =
+          !credential.pandaId && !credential.otherPandaId
+            ? "kyc"
+            : parse(Address, credential.salt) === business
+              ? "business"
+              : undefined;
+        if (exit) {
+          getActiveSpan()?.setAttributes({ "pay.available": false, "pay.country": country, "pay.exit": exit });
           return c.json(availability([], []), 200);
         }
         const [live, account] = await Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
-        return c.json(
-          availability(
-            live.value,
-            await payDocuments(persona, live.value, account.value),
-            account.value,
-            c.req.valid("header")?.["time-zone"],
-          ),
-          200,
+        const result = availability(
+          live.value,
+          await payDocuments(persona, live.value, account.value),
+          account.value,
+          country,
         );
+        getActiveSpan()?.setAttributes({
+          "pay.available": result.available,
+          "pay.country": country,
+          "pay.currencies": result.currencies.join(","),
+          "pay.step": result.step,
+        });
+        return c.json(result, 200);
       },
     )
     .post(
@@ -1123,6 +1136,17 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           },
         },
       }),
+      async (c, next) => {
+        await next();
+        const span = getActiveSpan();
+        if (!span || c.res.status === 200) return;
+        if (c.res.status === 206) {
+          span.setAttributes({ "pay.exit": "no amount" });
+          return;
+        }
+        const answer = safeParse(PayAnswer, await c.res.clone().text());
+        if (answer.success) span.setAttributes({ "pay.exit": answer.output.code });
+      },
       vValidator(
         "json",
         object({
@@ -1139,6 +1163,20 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const payment = c.req.valid("json");
+        const country = c.req.valid("header")?.["time-zone"] ?? "AR";
+        const activeSpan = getActiveSpan();
+        if (activeSpan) {
+          const qr = parsePay(payment.pay);
+          activeSpan.setAttributes({
+            "pay.country": country,
+            "pay.input": payment.amount,
+            "pay.qr.length": payment.pay.length,
+            "pay.qr.valid": !!qr,
+            "pay.qr.open": qr?.open,
+            "pay.qr.currency": qr?.currency,
+            "pay.qr.currencyCode": qr?.currencyCode,
+          });
+        }
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, salt: true },
@@ -1147,7 +1185,6 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
         setUser({ id: parse(Address, credential.account) });
         if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
 
-        const country = c.req.valid("header")?.["time-zone"] ?? "AR";
         if (!country) return c.json({ code: "not available" }, 400);
         const [account, countries] = await Promise.allSettled([
           getBasicAccount(credentialId),
@@ -1169,18 +1206,6 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           return c.json({ code: "no document", country }, 400);
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
-        const activeSpan = getActiveSpan();
-        if (activeSpan) {
-          const qr = parsePay(payment.pay);
-          activeSpan.setAttributes({
-            "pay.input": payment.amount,
-            "pay.qr.length": payment.pay.length,
-            "pay.qr.valid": !!qr,
-            "pay.qr.open": qr?.open,
-            "pay.qr.currency": qr?.currency,
-            "pay.qr.currencyCode": qr?.currencyCode,
-          });
-        }
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
@@ -1771,6 +1796,8 @@ const PayBodies = object({
 });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
+
+const PayAnswer = pipe(string(), parseJson(), object({ code: string() }));
 
 const RampResponse = object({
   quote: optional(object({ buyRate: string(), sellRate: string() })),
