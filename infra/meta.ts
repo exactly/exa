@@ -1,6 +1,7 @@
-// cspell:ignore autoresize cloudsql cloudsqlsuperuser servicenetworking sqladmin
+// cspell:ignore autoresize cloudsql cloudsqlsuperuser rrdatas servicenetworking sqladmin
 import {
   compute,
+  dns,
   iam,
   kms,
   logging,
@@ -530,7 +531,59 @@ const selected = await automation.LocalWorkspace.selectStack(
             users.push({ account, id: identity, ...access(spec) });
           }
           if (typeof stack.databases === "string") {
+            const network = `projects/${project}/global/networks/${stack.name}-network`;
+            const zones = new projects.Service(
+              `${stack.name}-dns`,
+              { disableOnDestroy: false, service: "dns.googleapis.com" },
+              { protect: false, provider },
+            );
             for (const kind of ["database", "indexer"] as const) {
+              const instance = sql.getDatabaseInstanceOutput(
+                { name: `${stack.databases}-${kind}`, project },
+                { provider },
+              );
+              const endpoint = new compute.Address(
+                `${stack.name}-${kind}`,
+                {
+                  addressType: "INTERNAL",
+                  name: `${stack.name}-${kind}`,
+                  region: stack.location,
+                  subnetwork: `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
+                },
+                { protect: false, provider },
+              );
+              new compute.ForwardingRule(
+                `${stack.name}-${kind}`,
+                {
+                  ipAddress: endpoint.selfLink,
+                  loadBalancingScheme: "",
+                  name: `${stack.name}-${kind}`,
+                  network,
+                  region: stack.location,
+                  target: instance.pscServiceAttachmentLink,
+                },
+                { protect: false, provider },
+              );
+              new dns.RecordSet(
+                `${stack.name}-${kind}`,
+                {
+                  managedZone: new dns.ManagedZone(
+                    `${stack.name}-${kind}`,
+                    {
+                      dnsName: instance.dnsName,
+                      name: `${stack.name}-${kind}`,
+                      privateVisibilityConfig: { networks: [{ networkUrl: network }] },
+                      visibility: "private",
+                    },
+                    { dependsOn: zones, protect: false, provider },
+                  ).name,
+                  name: instance.dnsName,
+                  rrdatas: [endpoint.address],
+                  ttl: 300,
+                  type: "A",
+                },
+                { protect: false, provider },
+              );
               for (const { id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
@@ -538,7 +591,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                   {
                     databaseRoles: roles,
                     deletionPolicy: "ABANDON",
-                    instance: `${stack.databases}-${kind}`,
+                    instance: instance.name,
                     name: `${id}@${project}.iam`,
                     type: "CLOUD_IAM_SERVICE_ACCOUNT",
                   },
@@ -598,6 +651,9 @@ const selected = await automation.LocalWorkspace.selectStack(
                     ipConfiguration: {
                       ipv4Enabled: false,
                       privateNetwork: network,
+                      ...(stacks.some(({ databases: shared }) => shared === stack.name) && {
+                        pscConfigs: [{ allowedConsumerProjects: [project], pscEnabled: true }],
+                      }),
                       sslMode: "TRUSTED_CLIENT_CERTIFICATE_REQUIRED",
                     },
                     tier: stack.databases[kind].tier,

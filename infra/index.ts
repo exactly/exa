@@ -154,6 +154,7 @@ function module(
                   ...(postgres && indexer !== "only"
                     ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
                     : []),
+                  ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
                   ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
