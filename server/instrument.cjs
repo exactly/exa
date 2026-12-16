@@ -38,7 +38,7 @@ const config = {
       response: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
     },
     httpBodies: ["incomingRequest"],
-    urlQueryParams: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    urlQueryParams: { deny: ["forwarded", "-ip", "remote-", "via", "-user", "destination"] },
     genAI: { inputs: false, outputs: false },
     databaseQueryData: false,
     graphQL: { document: false, variables: false },
@@ -244,7 +244,8 @@ function scrub(data) {
 function filter(value) {
   return value
     .replaceAll(/(email=)[^&#]*/g, "$1[Filtered]")
-    .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]");
+    .replaceAll(/(withdraw-destination\/)[^/?#]*/g, "$1[Filtered]")
+    .replaceAll(/([?&]destination=)[^&#]*/g, "$1[Filtered]");
 }
 
 /**

@@ -92,6 +92,29 @@ describe("instrument", () => {
     });
   });
 
+  it("filters the offramp destination out of spans and breadcrumbs", () => {
+    const span = {
+      name: "GET /api/ramp/off/destination",
+      attributes: {
+        "url.full": "https://exa.test/api/ramp/off/destination?destination=alias.mp&a=1#top",
+        "url.path": "/api/ramp/off/destination",
+        "url.query": "?destination=0000003100000000000000",
+      },
+    };
+
+    expect(config.beforeSendSpan?.(span as never)).toStrictEqual({
+      name: "GET /api/ramp/off/destination",
+      attributes: {
+        "url.full": "https://exa.test/api/ramp/off/destination?destination=[Filtered]&a=1#top",
+        "url.path": "/api/ramp/off/destination",
+        "url.query": "?destination=[Filtered]",
+      },
+    });
+    expect(
+      config.beforeBreadcrumb?.({ category: "http", data: { "http.query": "?a=1&destination=alias.mp" } }),
+    ).toStrictEqual({ category: "http", data: { "http.query": "?a=1&destination=[Filtered]" } });
+  });
+
   it("redacts personal fields of request bodies on spans", () => {
     const body = {
       data: {
