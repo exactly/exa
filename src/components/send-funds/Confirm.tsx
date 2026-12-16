@@ -62,6 +62,7 @@ import {
   classify,
   getRouteFrom,
   lifiChainsOptions,
+  lifiDiamond,
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
@@ -390,10 +391,8 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
-      const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
-      if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
-      const diamond = getAddress(diamondAddress);
+      const diamond = lifiDiamond(payChain);
+      if (!diamond) throw new Error(`unsupported chain ${payChain}`);
       const wrapper = await readContract(exa, {
         address: diamond,
         chainId: payChain,

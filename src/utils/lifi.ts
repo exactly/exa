@@ -65,6 +65,7 @@ import chain, {
   exaAddress,
   exaPreviewerAbi,
   exaPreviewerCode,
+  lifiDiamonds,
   lifiURL,
   marketUSDCAddress,
   marketWETHAddress,
@@ -618,6 +619,14 @@ export async function getRouteFrom({
   if (getAddress(estimate.approvalAddress) !== transaction.to) {
     return mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
   }
+  const target = lifiDiamond(request.fromChain);
+  if (!target || !isAddressEqual(transaction.to, target) || transaction.chainId !== request.fromChain) {
+    return mismatch(
+      "route target mismatch",
+      `${target ?? "none"}@${request.fromChain}`,
+      `${transaction.to}@${transaction.chainId}`,
+    );
+  }
   return {
     ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
@@ -758,8 +767,8 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
   const failures: { active: boolean; error: unknown; id: number }[] = [];
   let scanned = 0;
   const pending = new Set(
-    chains.map(async ({ chainType, diamondAddress, id, mainnet, multicallAddress }) => {
-      if (!mainnet || chainType !== ChainType.EVM || !diamondAddress || !multicallAddress) return;
+    chains.map(async ({ chainType, id, mainnet, multicallAddress }) => {
+      if (!mainnet || chainType !== ChainType.EVM || !lifiDiamond(id) || !multicallAddress) return;
       if (id !== chain.id) scanned++;
       const at = Date.now();
       const url = alchemyURLs[id];
@@ -1057,6 +1066,10 @@ const QuoteEstimate = object({
   feeCosts: optional(array(object({ amountUSD: pipe(string(), decimal()), percentage: pipe(string(), decimal()) }))),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+export function lifiDiamond(chainId: number) {
+  return lifiDiamonds.has(chain.id) ? lifiDiamonds.get(chainId) : swapperAddress;
+}
 
 const bnbAddress = "0xB8c77482e45F1F44dE1745F52C74426C631bDD52";
 
