@@ -1,4 +1,4 @@
-import { iam, kms, orgpolicy, projects, Provider, secretmanager, serviceaccount, storage } from "@pulumi/gcp";
+import { iam, kms, logging, orgpolicy, projects, Provider, secretmanager, serviceaccount, storage } from "@pulumi/gcp";
 import { automation, interpolate, runtime } from "@pulumi/pulumi";
 import { readdir } from "node:fs/promises";
 import process, { argv, stdout } from "node:process";
@@ -161,6 +161,33 @@ const selected = await automation.LocalWorkspace.selectStack(
           },
           { dependsOn: orgPolicy, provider },
         );
+        const polls = {
+          description: "crema polling cycle",
+          filter: `resource.type="cloud_run_revision" AND resource.labels.service_name=~"-crema$" AND (${Object.entries(
+            {
+              "METRIC-PROVIDER": [
+                "Starting metric collection cycle",
+                "Sending scale request",
+                "Received scale response",
+                "Successfully fetched metric and target values",
+              ],
+              SCALER: [
+                "Received ScaleRequest: ",
+                "Current instances for ",
+                "Recommendation for .+ based on scaling trigger ",
+                "Recommended instances for ",
+              ],
+            },
+          )
+            .map(([component, messages]) => ({ component, cycle: messages.join("|") }))
+            .map(
+              ({ component, cycle }) =>
+                `textPayload=~"^[[]INFO[]] [[]${component}[]] (${cycle})" OR (severity=INFO AND jsonPayload.component=~"(?i)^${component}$" AND jsonPayload.message=~"^(${cycle})")`,
+            )
+            .join(" OR ")})`,
+          name: "crema-info",
+        };
+        new logging.ProjectExclusion(`${project}-crema-info`, polls, { provider });
         new projects.IAMCustomRole(
           `${project}-crema-scaler`,
           {
@@ -240,7 +267,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           },
           { dependsOn: service, provider },
         );
-        const logging = new projects.IAMCustomRole(
+        const logs = new projects.IAMCustomRole(
           `${project}-logging`,
           {
             permissions: ["logMetrics", "notificationRules"].flatMap((resource) =>
@@ -434,7 +461,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           );
           new projects.IAMMember(`${stack.name}-parameters`, { member, project, role: parameters.name }, { provider });
           new projects.IAMMember(`${stack.name}-services`, { member, project, role: services.name }, { provider });
-          new projects.IAMMember(`${stack.name}-logging`, { member, project, role: logging.name }, { provider });
+          new projects.IAMMember(`${stack.name}-logging`, { member, project, role: logs.name }, { provider });
           new projects.IAMMember(
             `${stack.name}-worker-pools`,
             { member, project, role: workerPools.name },
