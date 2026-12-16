@@ -11,10 +11,17 @@ import { startInactiveSpan } from "@sentry/react-native";
 import { queryOptions, skipToken, useQueries, useQuery } from "@tanstack/react-query";
 import { getCallsStatus } from "@wagmi/core/actions";
 import { digits, number, object, optional, pipe, safeParse, string, transform } from "valibot";
-import { formatUnits, isHex, stringToHex } from "viem";
-import { getCallsStatus as getTransactions } from "viem/actions";
+import { BaseError, ContractFunctionRevertedError, decodeErrorResult, formatUnits, isHex, stringToHex } from "viem";
+import { getBlock, getCallsStatus as getTransactions, simulateContract } from "viem/actions";
 
 import { alchemyChains } from "@exactly/common/generated/chain";
+import {
+  auditorAbi,
+  exaPluginAbi,
+  marketAbi,
+  proposalManagerAbi,
+  upgradeableModularAccountAbi,
+} from "@exactly/common/generated/hooks";
 
 import decodeProposal from "./decodeProposal";
 import executionOptions from "./executionOptions";
@@ -150,7 +157,7 @@ export default function useBridges() {
       }
       applied.add(key);
       if (trace) {
-        continueTrace({ sentryTrace: trace.parent, baggage: undefined }, () =>
+        continueTrace({ sentryTrace: trace.parent, baggage: trace.baggage }, () =>
           startInactiveSpan({
             name: "bridge.arrival",
             op: "bridge.arrival",
@@ -191,6 +198,61 @@ export default function useBridges() {
       queryClient.invalidateQueries({ queryKey: networkOptions(account, id).queryKey }).catch(reportError);
     }
   }, [account, changes]); // eslint-disable-line @eslint-react/exhaustive-deps -- runs once per state change
+  const { data: watched = [] } = useQuery(executionsOptions(account));
+  const outcomes = useQueries({
+    queries: watched.map(({ chainId, proposal: { nonce, proposalManager, since } }) =>
+      executionOptions(chainId, account, proposalManager, nonce, since, 60_000),
+    ),
+    combine: (results) => results.map(({ data }) => data),
+    subscribed: focused,
+  });
+  const executed = watched.flatMap(({ trace }, index) => (outcomes[index] ? [trace.parent] : [])).join(",");
+  useEffect(() => {
+    if (!account || !executed) return;
+    for (const [index, { chainId, proposal, trace, type }] of watched.entries()) {
+      const outcome = outcomes[index];
+      if (!outcome || observed.has(trace.parent)) continue;
+      observed.add(trace.parent);
+      const client = exa.getClient({ chainId });
+      const { block } = outcome;
+      Promise.all([
+        getBlock(client, { blockNumber: block }).then(
+          ({ timestamp }) => Number(timestamp) * 1000,
+          () => undefined,
+        ),
+        outcome.executed
+          ? undefined
+          : simulateContract(client, {
+              account,
+              address: account,
+              abi: executionAbi,
+              functionName: "executeProposal",
+              args: [proposal.nonce],
+              blockNumber: block - 1n,
+            }).then(() => "skipped", revertOf),
+      ])
+        .then(([time, failure]) => {
+          continueTrace({ sentryTrace: trace.parent, baggage: trace.baggage }, () =>
+            startInactiveSpan({
+              name: "proposal.execution",
+              op: "proposal.execution",
+              startTime: trace.start,
+              attributes: {
+                "proposal.type": type,
+                "proposal.failure": failure,
+                "proposal.seen.delay": time && Date.now() - time,
+              },
+            })
+              .setStatus(outcome.executed ? { code: 1 } : { code: 2, message: "internal_error" })
+              .end(time && Math.min(Math.max(time, trace.start), Date.now())),
+          );
+          queryClient.setQueryData(executionsOptions(account).queryKey, (old = []) =>
+            old.filter((item) => item.trace.parent !== trace.parent),
+          );
+        })
+        .catch(reportError);
+    }
+  }, [account, executed]); // eslint-disable-line @eslint-react/exhaustive-deps -- runs once per execution
   return {
     bridges: states.flatMap((bridge) => (bridge.state === "done" ? [] : [{ ...bridge, state: bridge.state }])),
     now,
@@ -199,6 +261,18 @@ export default function useBridges() {
 
 export function bridgesOptions(account: Address | undefined) {
   return queryOptions<Bridge[]>({ queryKey: ["bridges", account], enabled: !!account });
+}
+
+export function executionsOptions(account: Address | undefined) {
+  return queryOptions<Execution[]>({ queryKey: ["executions", account], enabled: !!account });
+}
+
+export function watch(account: Address | undefined, execution: Execution) {
+  if (!account) return;
+  queryClient.setQueryData(executionsOptions(account).queryKey, (old = []) => [
+    ...old.filter(({ trace }) => trace.parent !== execution.trace.parent && Date.now() - trace.start < 7 * 86_400_000),
+    execution,
+  ]);
 }
 
 export function track(
@@ -279,6 +353,21 @@ export function formatAmount({ amount, toToken }: Pick<Bridge, "amount" | "toTok
   );
 }
 
+function revertOf(error: unknown) {
+  const revert =
+    error instanceof BaseError ? error.walk((cause) => cause instanceof ContractFunctionRevertedError) : null;
+  if (!(revert instanceof ContractFunctionRevertedError)) return "unknown";
+  const { data, reason, signature } = revert;
+  if (data?.errorName === "WrappedError") {
+    try {
+      return `WrappedError:${decodeErrorResult({ abi: executionAbi, data: data.args?.[2] as Hex }).errorName}`;
+    } catch {
+      return "WrappedError";
+    }
+  }
+  return data?.errorName ?? reason ?? signature ?? "unknown";
+}
+
 function receivedOf(status: StatusResponse | undefined) {
   const result = safeParse(Received, status && "receiving" in status ? status.receiving : undefined);
   return result.success ? result.output : undefined;
@@ -310,8 +399,15 @@ export type Bridge = {
   toChain: number;
   tool?: string;
   toToken: { chainId?: number; decimals: number; logoURI?: string; symbol: string };
-  trace?: { parent: string; start: number };
+  trace?: { baggage?: string; parent: string; start: number };
   wallet?: boolean;
+};
+
+export type Execution = {
+  chainId: number;
+  proposal: { nonce: bigint; proposalManager: Address; since: bigint };
+  trace: { baggage?: string; parent: string; start: number };
+  type?: string;
 };
 
 export type Tracked = Bridge & { state: Exclude<BridgeState, "done"> };
@@ -327,6 +423,34 @@ const Received = object({
   token: object({ decimals: number(), logoURI: optional(string()), symbol: string() }),
 });
 
+const executionAbi = [
+  ...exaPluginAbi,
+  ...upgradeableModularAccountAbi,
+  ...proposalManagerAbi,
+  ...auditorAbi,
+  ...marketAbi,
+  { type: "error", name: "ExpiredTransaction", inputs: [] },
+  { type: "error", name: "InsufficientAmountOut", inputs: [] },
+  {
+    type: "error",
+    name: "MinimalOutputBalanceViolation",
+    inputs: [
+      { name: "token", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "WrappedError",
+    inputs: [
+      { name: "target", type: "address" },
+      { name: "selector", type: "bytes4" },
+      { name: "reason", type: "bytes" },
+      { name: "details", type: "bytes" },
+    ],
+  },
+] as const;
+const observed = new Set<string>();
 const announced = new Set<string>();
 const submissions = new Map<number, Hex>();
 const applied = new Set<string>();

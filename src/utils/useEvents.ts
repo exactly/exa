@@ -24,6 +24,7 @@ export default function useEvents() {
     let attempts = 0;
     let rejected: number | undefined;
     let live = false;
+    let away: ReturnType<typeof setTimeout> | undefined;
 
     const appState = AppState.addEventListener("change", update);
     const unsubscribe = queryClient.getQueryCache().subscribe(({ query: { queryHash } }) => {
@@ -33,15 +34,22 @@ export default function useEvents() {
     return () => {
       appState.remove();
       unsubscribe();
+      clearTimeout(away);
       disconnect();
     };
 
     function update() {
-      if (AppState.currentState !== "background" && authenticated()) {
-        if (!request && retry === undefined) connect();
-      } else {
-        disconnect();
+      if (AppState.currentState === "background" && authenticated()) {
+        away ??= setTimeout(() => {
+          away = undefined;
+          disconnect();
+        }, 30_000);
+        return;
       }
+      clearTimeout(away);
+      away = undefined;
+      if (!authenticated()) disconnect();
+      else if (!request && retry === undefined) connect();
     }
 
     function authenticated() {

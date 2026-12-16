@@ -29,6 +29,8 @@ import ProposalType, {
 import { collectDebit, enterMarket, exaPlugin } from "./useExaPlugin";
 import useSimulateBlocks from "./wagmi/useSimulateBlocks";
 
+import type { Span } from "@sentry/react-native";
+
 export default function useSimulateProposal({
   account,
   amount,
@@ -37,6 +39,7 @@ export default function useSimulateProposal({
   fresh,
   market,
   poll = false,
+  trace,
   ...proposal
 }: {
   account: Address | undefined;
@@ -46,6 +49,7 @@ export default function useSimulateProposal({
   fresh?: () => boolean;
   market: Address | undefined;
   poll?: boolean;
+  trace?: () => Span | undefined;
 } & (
   | {
       assetOut: Address | undefined;
@@ -108,6 +112,7 @@ export default function useSimulateProposal({
     chainId,
     blockNumber,
     blocks: blocks(account, calldata, execution, timestamp, delay),
+    trace,
     query: {
       enabled: () =>
         enabled &&
@@ -160,6 +165,7 @@ export default function useSimulateProposal({
     chainId,
     blockNumber,
     blocks: blocks(account, fallback?.calls[0], fallback?.calls[1], timestamp, delay),
+    trace,
     query: {
       enabled: () =>
         enabled &&

@@ -32,7 +32,7 @@ import { standardExecutor } from "@account-kit/smart-contracts/dist/esm/src/msca
 import { ECDSASigValue } from "@peculiar/asn1-ecc";
 import { AsnParser } from "@peculiar/asn1-schema";
 import { timestampInSeconds } from "@sentry/core";
-import { setUser } from "@sentry/react-native";
+import { getActiveSpan, setUser, spanToJSON, startSpan } from "@sentry/react-native";
 import {
   base64URLStringToBuffer,
   bufferToBase64URLString,
@@ -153,19 +153,43 @@ export default async function createAccountClient({ credentialId, factory, x, y,
           },
         ));
       try {
-        return wrapSignature(0, await signMessage(ownerConfig, { connector, message: { raw: uoHash } }));
+        const sign = () => signMessage(ownerConfig, { connector, message: { raw: uoHash } });
+        const sending = getActiveSpan();
+        return wrapSignature(
+          0,
+          await (sending && spanToJSON(sending).op === "wallet.send"
+            ? startSpan({ name: "wallet.sign", op: "wallet.sign" }, (span) =>
+                sign().catch((error: unknown) => {
+                  if (classifyError(error).walletRejected) span.setStatus({ code: 2, message: "cancelled" });
+                  throw error;
+                }),
+              )
+            : sign()),
+        );
       } finally {
         if (switched && getConnection(ownerConfig).chainId === chainId) {
           await switchChain(ownerConfig, { chainId: current, connector }).catch(() => undefined);
         }
       }
     }
-    const credential = await get({
-      rpId,
-      challenge: bufferToBase64URLString(hexToBytes(hashMessage({ raw: uoHash }), { size: 32 }).buffer as ArrayBuffer),
-      allowCredentials: [{ id: credentialId, type: "public-key" }],
-      userVerification: "preferred",
-    });
+    const sign = () =>
+      get({
+        rpId,
+        challenge: bufferToBase64URLString(
+          hexToBytes(hashMessage({ raw: uoHash }), { size: 32 }).buffer as ArrayBuffer,
+        ),
+        allowCredentials: [{ id: credentialId, type: "public-key" }],
+        userVerification: "preferred",
+      });
+    const sending = getActiveSpan();
+    const credential = await (sending && spanToJSON(sending).op === "wallet.send"
+      ? startSpan({ name: "wallet.sign", op: "wallet.sign" }, (span) =>
+          sign().catch((error: unknown) => {
+            if (classifyError(error).passkeyCancelled) span.setStatus({ code: 2, message: "cancelled" });
+            throw error;
+          }),
+        )
+      : sign());
     if (!credential) throw new Error("no credential");
     const response: AuthenticatorAssertionResponseJSON = credential.response;
     const clientDataJSON = new TextDecoder().decode(base64URLStringToBuffer(response.clientDataJSON));

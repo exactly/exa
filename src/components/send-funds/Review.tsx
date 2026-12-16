@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -7,11 +7,13 @@ import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from "expo-ro
 import { toast } from "@tamagui/toast";
 import { ScrollView, Square, styled, useTheme, XStack, YStack } from "tamagui";
 
+import { getTraceData, spanToTraceHeader } from "@sentry/browser";
+import { startInactiveSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 import { encodeFunctionData, formatUnits } from "viem";
 
-import chain, { marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { marketUSDCAddress, proposalManagerAddress } from "@exactly/common/generated/chain";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address } from "@exactly/common/validation";
 import { WAD } from "@exactly/lib";
@@ -24,18 +26,21 @@ import { CircleHelp } from "../../generated/icons/CircleHelp";
 import { Info } from "../../generated/icons/Info";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { bridgeFee, bridgeFiatCurrencies, bridgeRails, getSymbol } from "../../utils/currencies";
+import decodeProposal from "../../utils/decodeProposal";
 import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
+import { watch } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useIsBusiness from "../../utils/useIsBusiness";
 import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
+import SendTraceContext from "../context/SendTraceContext";
 import AssetLogo from "../shared/AssetLogo";
 import IconButton from "../shared/IconButton";
 import SafeView from "../shared/SafeView";
@@ -64,6 +69,19 @@ export default function Review() {
   const amount = parseAmount(typeof amountParameter === "string" ? amountParameter : "0");
   const ready = !!fiatCurrency && !!contactString && amount > 0n && providerString === "bridge";
   const symbol = getSymbol(currencyString);
+  const trace = use(SendTraceContext);
+  const prepareRef = useRef<Span>(undefined);
+  useEffect(() => {
+    if (trace.root?.isRecording()) {
+      trace.root.setStatus({ code: 0 }).setAttribute("offramp.failure", undefined);
+      prepareRef.current = startInactiveSpan({
+        name: "offramp.prepare",
+        op: "offramp.prepare",
+        parentSpan: trace.root,
+      });
+    }
+    return () => leave();
+  }, [trace]);
 
   const { data: recipients } = useQuery({
     queryKey: ["ramp", "external-accounts"],
@@ -71,16 +89,29 @@ export default function Review() {
   });
   const recipient = recipients?.find((account) => account.id === contactString);
 
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
   const { data: quote, error: quoteError } = useQuery({
     queryKey: ["ramp", "quote", "offramp", { currency: fiatCurrency, externalAccountId: contactString }],
     queryFn: () => {
       if (!fiatCurrency || !contactString) throw new Error("invalid params");
+      const span = prepareRef.current?.isRecording()
+        ? startInactiveSpan({ name: "offramp.quote", op: "offramp.quote", parentSpan: prepareRef.current })
+        : undefined;
       return getRampQuote({
         provider: "bridge",
         direction: "offramp",
         currency: fiatCurrency,
         externalAccountId: contactString,
-      });
+      }).then(
+        (result) => {
+          span?.setStatus({ code: 1 }).end();
+          return result;
+        },
+        (error: unknown) => {
+          span?.setStatus({ code: 2, message: "internal_error" }).end();
+          throw error;
+        },
+      );
     },
     enabled: ready,
   });
@@ -109,20 +140,56 @@ export default function Review() {
     key: ["withdraw", userAddress, currencyString, contactString, String(amount)],
   });
   const transfer = useSingleMutation({
+    onMutate: () => {
+      trace.busy = true;
+    },
     mutationFn: async () => {
       if (!submitted && !proposeSimulation) throw new Error("propose not ready");
-      const receipt = await sendCalls(
+      trace.root?.setAttributes({ "offramp.currency": currencyString, "offramp.rail": rail });
+      return sendCalls(
         submitted || !proposeSimulation
           ? []
           : [{ to: proposeSimulation.address, data: encodeFunctionData(proposeSimulation) }],
+        { parent: trace.root },
       );
-      return receipt?.transactionHash;
     },
-    onSuccess: () => {
+    onSuccess: (receipt) => {
       queryClient.invalidateQueries({ queryKey: ["activity"] }).catch(reportError);
+      trace.busy = false;
+      const root = trace.root;
+      if (!root) return;
+      const proposed = receipt && userAddress && decodeProposal(receipt, userAddress, proposalManagerAddress);
+      if (proposed) {
+        const { nonce, proposalManager, proposalType, since } = proposed;
+        watch(userAddress, {
+          chainId: chain.id,
+          proposal: { nonce, proposalManager, since },
+          trace: { parent: spanToTraceHeader(root), baggage: getTraceData({ span: root }).baggage, start: Date.now() },
+          type: ProposalType[proposalType]?.toLowerCase(),
+        });
+      }
+      if (!root.isRecording()) return;
+      trace.screen?.end();
+      root
+        .setAttributes({ "offramp.state": proposed ? "processing" : undefined, "offramp.failure": undefined })
+        .setStatus({ code: 1 })
+        .end();
     },
     onError: (error) => {
-      reportError(error);
+      const { authKnown, bundleCancelled, passkeyCancelled, walletRejected } = withActiveSpan(trace.root ?? null, () =>
+        reportError(error),
+      );
+      trace.root?.setAttribute("offramp.failure", authKnown ? "signature" : "send").setStatus({
+        code: 2,
+        message:
+          bundleCancelled || passkeyCancelled || walletRejected
+            ? "cancelled"
+            : authKnown
+              ? "unauthenticated"
+              : "internal_error",
+      });
+      trace.busy = false;
+      if (trace.closed) trace.root?.end();
       if (queryClient.getQueryData(queryKey)) return;
       toast.error(t("Transfer failed"), { duration: 3000 });
     },
@@ -133,11 +200,33 @@ export default function Review() {
   const focused = useIsFocused();
   useCover(focused && (sending || sent || !!submitted));
 
+  const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
+  const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
+  const confirmable = !!proposeSimulation && recipientValid && meetsMinimum && !missingTransfer;
+  useEffect(() => {
+    if (confirmable && prepareRef.current?.isRecording()) prepareRef.current.setStatus({ code: 1 }).end();
+  }, [confirmable]);
+  const leave = useEffectEvent(() => {
+    const reason = missingTransfer
+      ? "transfer"
+      : quoteError
+        ? "quote"
+        : usdcAmount !== undefined && !meetsMinimum
+          ? "minimum"
+          : undefined;
+    const result = {
+      code: 2,
+      message: reason === undefined ? "cancelled" : reason === "quote" ? "internal_error" : "failed_precondition",
+    } as const;
+    if (prepareRef.current?.isRecording())
+      prepareRef.current.setAttribute("offramp.failure", reason).setStatus(result).end();
+    if (!reason || transfer.isPending || transfer.isError || sent || submitted || !trace.root?.isRecording()) return;
+    trace.root.setAttribute("offramp.failure", reason).setStatus(result);
+  });
+
   if (!ready) return <Redirect href="/send-funds" />;
 
   const recipientName = recipient?.ownerName ?? t("beneficiary");
-  const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
-  const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
 
   const failed = !!status.data && !sent && !submitted && !transfer.isError;
   if (sending || sent || submitted) {
@@ -409,7 +498,7 @@ export default function Review() {
             transfer.mutate();
           }}
           primary
-          disabled={!proposeSimulation || !recipientValid || !meetsMinimum || missingTransfer}
+          disabled={!confirmable}
         >
           <Button.Text>{t("Confirm and send")}</Button.Text>
           <Button.Icon>

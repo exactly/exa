@@ -7,7 +7,7 @@ import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, Square, XStack, YStack } from "tamagui";
 
-import { spanToTraceHeader, startNewTrace } from "@sentry/browser";
+import { getTraceData, spanToTraceHeader, startNewTrace } from "@sentry/browser";
 import { startInactiveSpan, startSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { switchChain } from "@wagmi/core";
@@ -873,7 +873,14 @@ export default function Bridge() {
           track(
             account,
             { ...tracked, bundle: sent.id, id: bundle },
-            { submission, trace: root && { parent: spanToTraceHeader(root), start: Date.now() } },
+            {
+              submission,
+              trace: root && {
+                parent: spanToTraceHeader(root),
+                baggage: getTraceData({ span: root }).baggage,
+                start: Date.now(),
+              },
+            },
           );
         }
         const { status, hash } = await startSpan(

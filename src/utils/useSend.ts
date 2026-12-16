@@ -1,15 +1,18 @@
 import { useId, useState } from "react";
 
+import { startSpan } from "@sentry/react-native";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import { useSendCalls } from "wagmi";
 
 import chain from "@exactly/common/generated/chain";
 
 import queryClient from "./queryClient";
+import { classifyError } from "./reportError";
 import exa from "./wagmi/exa";
 import waitForCalls, { UO_MAGIC_ID } from "./waitForCalls";
 
 import type { Spend } from "./lifi";
+import type { Span } from "@sentry/react-native";
 import type { Address, Hex } from "viem";
 
 export default function useSend(chainId: number, { key, spend }: { key?: readonly unknown[]; spend?: Spend } = {}) {
@@ -22,17 +25,38 @@ export default function useSend(chainId: number, { key, spend }: { key?: readonl
   const { mutateAsync } = useSendCalls();
   async function sendCalls(
     calls: readonly { data?: Hex; to: Address; value?: bigint }[],
-    { onFailure, onSent }: { onFailure?: (id: string) => void; onSent?: (id: string) => void } = {},
+    {
+      onFailure,
+      onSent,
+      parent,
+    }: { onFailure?: (id: string) => void; onSent?: (id: string) => void; parent?: Span } = {},
   ) {
     let id = queryClient.getQueryData<null | string>(queryKey);
     if (!id) {
       setBundle(null);
-      ({ id } = await mutateAsync({ chainId, calls, capabilities: spend && { spend } }));
+      const send = () => mutateAsync({ chainId, calls, capabilities: spend && { spend } });
+      ({ id } = await (parent
+        ? startSpan({ name: "wallet.send", op: "wallet.send", parentSpan: parent }, (span) =>
+            send().catch((error: unknown) => {
+              const { bundleCancelled, passkeyCancelled, walletRejected } = classifyError(error);
+              if (bundleCancelled || passkeyCancelled || walletRejected) {
+                span.setStatus({ code: 2, message: "cancelled" });
+              }
+              throw error;
+            }),
+          )
+        : send()));
       setBundle(id);
       queryClient.setQueryData(queryKey, id);
       onSent?.(id);
     }
-    const result = await queryClient.fetchQuery(statusOptions(id));
+    const result = await (parent
+      ? startSpan({ name: "wallet.receipt", op: "wallet.receipt", parentSpan: parent }, async (span) => {
+          const outcome = await queryClient.fetchQuery(statusOptions(id));
+          if (outcome.status !== "success") span.setStatus({ code: 2, message: "internal_error" });
+          return outcome;
+        })
+      : queryClient.fetchQuery(statusOptions(id)));
     if (result.status !== "success") {
       onFailure?.(id);
       throw new Error("failed to send");

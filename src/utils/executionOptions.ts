@@ -31,7 +31,7 @@ export default function executionOptions(
               fromBlock: since,
               toBlock: "latest",
             });
-            return log ? { executed: !!log.args.executed, hash: log.transactionHash } : null;
+            return log ? { block: log.blockNumber, executed: !!log.args.executed, hash: log.transactionHash } : null;
           }
         : skipToken,
     refetchInterval: ({ state }) =>

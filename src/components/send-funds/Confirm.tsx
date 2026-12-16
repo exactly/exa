@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import React, { use, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Platform, StyleSheet } from "react-native";
 import {
@@ -17,6 +17,8 @@ import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { AnimatePresence, ScrollView, Separator, Square, XStack, YStack } from "tamagui";
 
 import { ChainType } from "@lifi/sdk";
+import { getTraceData, spanToTraceHeader } from "@sentry/browser";
+import { startInactiveSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import { getTransactionReceipt, readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
@@ -75,7 +77,7 @@ import { format } from "../../utils/precision";
 import queryClient from "../../utils/queryClient";
 import reportError, { classifyError } from "../../utils/reportError";
 import useAccount from "../../utils/useAccount";
-import { bundleId, fail, track } from "../../utils/useBridges";
+import { bundleId, fail, track, watch } from "../../utils/useBridges";
 import useCover from "../../utils/useCover";
 import useDestinations from "../../utils/useDestinations";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -83,6 +85,7 @@ import useSend from "../../utils/useSend";
 import useSimulateProposal from "../../utils/useSimulateProposal";
 import useSingleMutation from "../../utils/useSingleMutation";
 import exa from "../../utils/wagmi/exa";
+import SendTraceContext from "../context/SendTraceContext";
 import AnimatedView from "../shared/AnimatedView";
 import AssetLogo from "../shared/AssetLogo";
 import Blocky from "../shared/Blocky";
@@ -174,6 +177,17 @@ export default function Confirm() {
   });
   const payPrice = market ? market.usdPrice : parseAmount(payStats?.priceUSD ?? external?.priceUSD, 18);
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
+  const trace = use(SendTraceContext);
+  const prepareRef = useRef<Span>(undefined);
+  const parent = () =>
+    prepareRef.current?.isRecording() ? prepareRef.current : trace.root?.isRecording() ? trace.root : undefined;
+  useEffect(() => {
+    if (trace.root?.isRecording()) {
+      trace.root.setStatus({ code: 0 }).setAttribute("send.failure", undefined);
+      prepareRef.current = startInactiveSpan({ name: "send.prepare", op: "send.prepare", parentSpan: trace.root });
+    }
+    return () => leave();
+  }, [trace]);
   const networkName =
     chains?.find((item) => item.id === destinationChain)?.name ??
     alchemyChains.get(destinationChain)?.name ??
@@ -273,6 +287,7 @@ export default function Confirm() {
       fromAmount > 0n &&
       !!receiverHex &&
       receiverHex !== zeroAddress,
+    trace: parent,
   });
 
   const {
@@ -283,6 +298,7 @@ export default function Confirm() {
     errorUpdateCount: routeErrors,
     isFetching: isRouteFetching,
     refetch: refetchRoute,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: [
       "lifi",
@@ -300,6 +316,8 @@ export default function Confirm() {
     ],
     queryFn: () => {
       if (!address || !payUnderlying || !destinationAddress) throw new Error("missing route parameters");
+      const within = parent();
+      const span = within && startInactiveSpan({ name: "send.quote", op: "send.quote", parentSpan: within });
       return getRouteFrom({
         fromChainId: payChain,
         toChainId: destinationChain,
@@ -312,13 +330,22 @@ export default function Confirm() {
         denyExchanges:
           destinationChain === payChain ? Object.fromEntries(denied.map((tool) => [tool, true])) : undefined,
         nativeless: !!market, // cspell:ignore nativeless
-      }).catch((error: unknown) => {
-        reportError(error, {
-          level: "warning",
-          extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
-        });
-        throw error;
-      });
+      }).then(
+        (found) => {
+          span?.setStatus({ code: 1 }).end();
+          return found;
+        },
+        (error: unknown) => {
+          span?.setStatus({ code: 2, message: "internal_error" }).end();
+          withActiveSpan(trace.root ?? null, () =>
+            reportError(error, {
+              level: "warning",
+              extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
+            }),
+          );
+          throw error;
+        },
+      );
     },
     enabled:
       routed &&
@@ -366,6 +393,7 @@ export default function Confirm() {
     route: route?.data,
     fresh: () => !!confirmed || Date.now() < routeUpdatedAt + quoteValidity,
     enabled: enableSimulations && routed && !!market && !!address && !!route && !!neutralAsset && fromAmount > 0n,
+    trace: parent,
   });
 
   const payNetwork = chains?.find((item) => item.id === payChain);
@@ -439,6 +467,13 @@ export default function Confirm() {
         receiverHex !== zeroAddress,
     },
   });
+
+  useEffect(() => {
+    const span = isErc20TransferSimulating ? parent() : undefined;
+    if (!span) return;
+    const simulation = startInactiveSpan({ name: "wallet.simulate", op: "wallet.simulate", parentSpan: span });
+    return () => simulation.end();
+  }, [isErc20TransferSimulating]); // eslint-disable-line @eslint-react/exhaustive-deps -- the trace only observes the simulation
 
   const { data: approved, refetch: refetchAllowance } = useReadContract({
     address: payUnderlying ? getAddress(payUnderlying) : undefined,
@@ -544,6 +579,7 @@ export default function Confirm() {
     isFetching: isTransferEstimating,
     isPlaceholderData: isTransferEstimateStale,
     refetch: refetchTransferEstimate,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: [
       "estimateCalls",
@@ -554,7 +590,18 @@ export default function Confirm() {
     ],
     queryFn: () => {
       if (!calls) throw new Error("no calls ready");
-      return estimateCalls(exa, payChain, calls, spend);
+      const within = parent();
+      const span = within && startInactiveSpan({ name: "send.estimate", op: "send.estimate", parentSpan: within });
+      return estimateCalls(exa, payChain, calls, spend).then(
+        (estimated) => {
+          span?.setStatus({ code: 1 }).end();
+          return estimated;
+        },
+        (error: unknown) => {
+          span?.setStatus({ code: 2, message: "internal_error" }).end();
+          throw error;
+        },
+      );
     },
     enabled: () => enableSimulations && !!calls && (!route || Date.now() < routeUpdatedAt + quoteValidity),
     placeholderData: keepPreviousData,
@@ -592,57 +639,112 @@ export default function Confirm() {
     reset,
   } = useSingleMutation({
     onMutate() {
+      trace.busy = true;
       setEnableSimulations(false);
       if (external) setPaid(external);
     },
-    onSuccess() {
+    onSuccess(data: Awaited<ReturnType<typeof sendCalls>>) {
       if (external) queryClient.invalidateQueries({ queryKey: ["lifi", "balances"] }).catch(reportError);
+      trace.busy = false;
+      const root = trace.root;
+      if (!root) return;
+      const proposed = data && address ? decodeProposal(data, address, manager) : undefined;
+      if (proposed) {
+        const { nonce, proposalManager, proposalType, since } = proposed;
+        watch(address, {
+          chainId: payChain,
+          proposal: { nonce, proposalManager, since },
+          trace: { parent: spanToTraceHeader(root), baggage: getTraceData({ span: root }).baggage, start: Date.now() },
+          type: ProposalType[proposalType]?.toLowerCase(),
+        });
+      }
+      if (!root.isRecording()) return;
+      trace.screen?.end();
+      root
+        .setAttributes({
+          "send.state": routed && destinationChain !== payChain ? "bridging" : proposed ? "processing" : undefined,
+          "send.failure": undefined,
+        })
+        .setStatus({ code: 1 })
+        .end();
     },
     async mutationFn() {
       if ((!sendReady && !submitted) || !receiver) throw new Error("not ready");
+      const root = trace.root;
+      if (route) root?.setAttribute("send.quote.age", Date.now() - routeUpdatedAt);
       if (routed) {
         if (!route || !payUnderlying) throw new Error("no route ready");
         setConfirmed(route);
         const callbacks = {
+          parent: root,
           onFailure: (bundle: string) => fail(address, bundleId(bundle)),
           onSent: (bundle: string) => {
             if (!address || !destination) return;
-            track(address, {
-              amount: route.toAmount,
-              bundle,
-              duration: arrival,
-              fromChain: payChain,
-              id: bundleId(bundle),
-              manager,
-              receiver: receiverHex && isAddressEqual(receiverHex, address) ? undefined : (receiverHex ?? receiver),
-              toChain: destinationChain,
-              tool: route.tool,
-              toToken: destination,
-            });
+            track(
+              address,
+              {
+                amount: route.toAmount,
+                bundle,
+                duration: arrival,
+                fromChain: payChain,
+                id: bundleId(bundle),
+                manager,
+                receiver: receiverHex && isAddressEqual(receiverHex, address) ? undefined : (receiverHex ?? receiver),
+                toChain: destinationChain,
+                tool: route.tool,
+                toToken: destination,
+              },
+              {
+                trace: root && {
+                  parent: spanToTraceHeader(root),
+                  baggage: getTraceData({ span: root }).baggage,
+                  start: Date.now(),
+                },
+              },
+            );
           },
         };
         if (bridgePropose) {
           const { address: to, abi, functionName, args } = bridgePropose;
           return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], callbacks);
         }
+        const allowance =
+          root && !isNativeTransfer
+            ? startInactiveSpan({ name: "send.allowance", op: "send.allowance", parentSpan: root })
+            : undefined;
         const { data: allowed = 0n } = isNativeTransfer ? { data: maxUint256 } : await refetchAllowance();
+        allowance?.end();
         return sendCalls(routeCalls(route, allowed), callbacks);
       }
       if (proposeSimulation) {
         const { address: to, abi, functionName, args } = proposeSimulation;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }]);
+        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { parent: root });
       }
-      if (isNativeTransfer && calls) return sendCalls(calls);
+      if (isNativeTransfer && calls) return sendCalls(calls, { parent: root });
       if (erc20TransferSimulation) {
         const { address: to, abi, functionName, args } = erc20TransferSimulation.request;
-        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }]);
+        return sendCalls([{ to, data: encodeFunctionData({ abi, functionName, args }) }], { parent: root });
       }
       throw new Error("no simulation ready");
     },
     onError(error) {
       setEnableSimulations(true);
       if (!queryClient.getQueryData(sendKey)) setPaid(undefined);
-      if (reportError(error).authKnown) retry();
+      const { authKnown, bundleCancelled, passkeyCancelled, walletRejected } = withActiveSpan(trace.root ?? null, () =>
+        reportError(error),
+      );
+      trace.root?.setAttribute("send.failure", authKnown ? "signature" : "send").setStatus({
+        code: 2,
+        message:
+          bundleCancelled || passkeyCancelled || walletRejected
+            ? "cancelled"
+            : authKnown
+              ? "unauthenticated"
+              : "internal_error",
+      });
+      trace.busy = false;
+      if (trace.closed) trace.root?.end();
+      if (authKnown) retry();
     },
   });
 
@@ -906,10 +1008,10 @@ export default function Confirm() {
   useEffect(() => {
     if (!prepareError) return;
     if (expired()) return;
-    reportError(prepareError, { level: "warning" });
+    withActiveSpan(trace.root ?? null, () => reportError(prepareError, { level: "warning" }));
     if (!routed || !tool || stalled || outage || estimateFailed) return;
     setDenied((current) => (current.includes(tool) ? current : [...current, tool].slice(0, 3))); // eslint-disable-line @eslint-react/set-state-in-effect
-  }, [outage, prepareError, routed, stalled, tool, estimateFailed]);
+  }, [outage, prepareError, routed, stalled, tool, estimateFailed]); // eslint-disable-line @eslint-react/exhaustive-deps -- the trace only observes the error
   const failure =
     blocked && !isGateLoading
       ? "route"
@@ -962,6 +1064,53 @@ export default function Confirm() {
 
   const focused = useIsFocused();
   useCover(focused && (pending || success || sendError));
+
+  const operation = routed
+    ? destinationChain === payChain
+      ? "swap"
+      : "bridge"
+    : market
+      ? redeem
+        ? "redeem"
+        : "withdraw"
+      : isNativeTransfer
+        ? "native"
+        : "transfer";
+  useEffect(() => {
+    if (pending || success || !trace.root?.isRecording()) return;
+    trace.root.setAttributes({
+      "send.mode": advanced ? "advanced" : "basic",
+      "send.operation": operation,
+      "send.source": market ? "deposit" : "wallet",
+      "send.provider": tool,
+      "send.from": payChain,
+      "send.to": destinationChain,
+      "send.asset": paySymbol,
+    });
+  }, [advanced, operation, market, tool, payChain, destinationChain, paySymbol, pending, success, trace]);
+  useEffect(() => {
+    if (sendable && prepareRef.current?.isRecording()) prepareRef.current.setStatus({ code: 1 }).end();
+  }, [sendable]);
+  const leave = useEffectEvent(() => {
+    const reason = failure ?? (shortfall ? "gas" : undefined);
+    const status = {
+      code: 2,
+      message:
+        reason === undefined
+          ? "cancelled"
+          : reason === "asset" ||
+              reason === "balance" ||
+              reason === "gas" ||
+              reason === "liquidity" ||
+              reason === "route"
+            ? "failed_precondition"
+            : "internal_error",
+    } as const;
+    if (prepareRef.current?.isRecording())
+      prepareRef.current.setAttribute("send.failure", reason).setStatus(status).end();
+    if (!reason || pending || success || sendError || !trace.root?.isRecording()) return;
+    trace.root.setAttribute("send.failure", reason).setStatus(status);
+  });
 
   const invalidReceiver = !receiver || receiverHex === zeroAddress || (!routed && !receiverHex);
   if (invalidReceiver || !pay) {
