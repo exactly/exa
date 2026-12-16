@@ -7,6 +7,7 @@ import {
   boolean,
   check,
   email,
+  fallback,
   flatten,
   length,
   literal,
@@ -1454,7 +1455,7 @@ export default function bridge(key: string, url: string) {
       throw new Error("not supported account type");
     }
 
-    let customer: { id: string };
+    let customer: { id: string; status?: string };
     switch (params.accountType) {
       case "business": {
         const inquiry = await persona.getInquiry(params.credentialId, BUSINESS_TEMPLATE);
@@ -1652,6 +1653,7 @@ export default function bridge(key: string, url: string) {
         level: "warning",
       });
     }
+    return updated.length > 0 ? customer : undefined;
   }
   async function removeExternalAccount(customer: InferOutput<typeof CustomerResponse>, externalAccountId: string) {
     const [externalAccount, templates] = await Promise.all([
@@ -2151,7 +2153,11 @@ const CreateCustomer = variant("type", [
 
 const NewCustomer = object({ status: picklist(customerStatuses), id: string() });
 
-const ListedCustomer = object({ id: string(), client_reference_id: nullish(string()) });
+const ListedCustomer = object({
+  id: string(),
+  client_reference_id: nullish(string()),
+  status: fallback(optional(string()), undefined), // eslint-disable-line unicorn/no-useless-undefined
+});
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const CreateVirtualAccount = object({

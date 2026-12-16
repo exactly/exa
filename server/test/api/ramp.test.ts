@@ -4,6 +4,7 @@ import "../mocks/bridge";
 import "../mocks/manteca";
 import "../mocks/persona";
 import * as sardine from "../mocks/sardine";
+import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import {
@@ -81,6 +82,7 @@ import createBridge from "../../utils/ramps/bridge";
 import createManteca, { BalancesResponse, encodeNonceKey, type OfframpSynthetic } from "../../utils/ramps/manteca";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
+import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
 import anvilClient from "../anvilClient";
@@ -113,6 +115,7 @@ const app = route({
     parse(pipe(string(), nonEmpty()), env.SARDINE_API_KEY),
     parse(pipe(string(), nonEmpty()), env.SARDINE_API_URL),
   ),
+  segment: createSegment("segment"),
 });
 const appClient = testClient(app);
 
@@ -1462,7 +1465,7 @@ describe("ramp api", () => {
         ).rejects.toBe("manteca user inactive");
         expect(captureException).toHaveBeenCalledExactlyOnceWith("manteca user inactive", {
           level: "error",
-          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress, source: null } },
         });
       });
 
@@ -2060,7 +2063,7 @@ describe("ramp api", () => {
         await expect(response.text()).resolves.toBe("Internal Server Error");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
           level: "error",
-          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress, source: null } },
         });
         expect(getLatestInquiry).not.toHaveBeenCalled();
         expect(getInquiry).not.toHaveBeenCalled();
@@ -2075,14 +2078,14 @@ describe("ramp api", () => {
         ).rejects.toBe("unexpected manteca failure");
         expect(captureException).toHaveBeenCalledExactlyOnceWith("unexpected manteca failure", {
           level: "error",
-          contexts: { credential: { account, bridgeId: null, salt: zeroAddress } },
+          contexts: { credential: { account, bridgeId: null, salt: zeroAddress, source: null } },
         });
       });
     });
 
     describe("bridge", () => {
-      it("onboards bridge successfully", async () => {
-        vi.spyOn(bridge, "onboarding").mockResolvedValue();
+      it.each(["not_started", undefined])("onboards bridge successfully with %s status", async (status) => {
+        vi.spyOn(bridge, "onboarding").mockResolvedValue({ id: "bridge-customer-new", status });
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
@@ -2097,6 +2100,12 @@ describe("ramp api", () => {
           persona,
           expect.any(Function),
         );
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: account,
+          event: "RampAccountUpdated",
+          messageId: v5("https://exact.ly/bridge-customer/bridge-customer-new/created", v5.URL),
+          properties: { provider: "bridge", source: null, status, tenant: "personal" },
+        });
       });
 
       describe("screen", () => {
@@ -2198,7 +2207,7 @@ describe("ramp api", () => {
       });
 
       it("passes existing bridgeId as customerId", async () => {
-        vi.spyOn(bridge, "onboarding").mockResolvedValue();
+        vi.spyOn(bridge, "onboarding").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
@@ -2218,11 +2227,14 @@ describe("ramp api", () => {
           persona,
           expect.any(Function),
         );
+        expect(segment.track).not.toHaveBeenCalled();
       });
 
       it("onboards a business credential", async () => {
         await setBridgeCredential({ bridgeId: null, salt: business });
-        const onboarding = vi.spyOn(bridge, "onboarding").mockResolvedValue();
+        const onboarding = vi
+          .spyOn(bridge, "onboarding")
+          .mockResolvedValue({ id: "bridge-business-customer", status: "under_review" });
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_789" } },
@@ -2237,6 +2249,12 @@ describe("ramp api", () => {
           persona,
           expect.any(Function),
         );
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+          event: "RampAccountUpdated",
+          messageId: v5("https://exact.ly/bridge-customer/bridge-business-customer/created", v5.URL),
+          properties: { provider: "bridge", source: null, status: "under_review", tenant: "business" },
+        });
       });
 
       it("rejects onboarding for a business credential without bridge", async () => {
@@ -2399,6 +2417,7 @@ describe("ramp api", () => {
             credential: {
               ...bridgeCredential,
               account: deriveAddress(factory, { x: padHex(privateKeyToAddress(padHex("0xbee"))), y: zeroHash }),
+              source: null,
             },
           },
         });
@@ -9230,5 +9249,7 @@ function noDocumentCapture(inquiry: { id?: string; idClass?: string; status?: st
 }
 
 function screening() {
-  return vi.spyOn(bridge, "onboarding").mockImplementation((_params, _database, _persona, screen) => screen());
+  return vi
+    .spyOn(bridge, "onboarding")
+    .mockImplementation((_params, _database, _persona, screen) => screen().then(() => undefined));
 }

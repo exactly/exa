@@ -73,6 +73,7 @@ import {
   withdrawStatuses,
 } from "../utils/ramps/manteca";
 import { eventTime, ramp } from "../utils/sardine";
+import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -965,7 +966,7 @@ export default function hook({
       setUser({ id: account });
 
       const credential = await database.query.credentials.findFirst({
-        columns: { id: true, account: true, source: true },
+        columns: { id: true, account: true, salt: true, source: true },
         where: eq(credentials.account, account),
       });
       if (!credential) {
@@ -1116,7 +1117,7 @@ export default function hook({
             messageId: id,
             userId: account,
             event: "RampAccount",
-            properties: { provider: "manteca", source: credential.source },
+            properties: { provider: "manteca", source: credential.source, tenant: tenant(credential.salt) },
           });
           const exchange = classify("exchange", exchanges, user.exchange, "UNKNOWN");
           if (exchange !== "UNKNOWN" && currenciesByExchange[exchange].length > 0) {

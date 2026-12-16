@@ -28,6 +28,7 @@ import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { bridgeCurrencies, publicKey } from "../utils/ramps/bridge";
 import { ramp } from "../utils/sardine";
+import { tenant } from "../utils/segment";
 import validatorHook from "../utils/validatorHook";
 
 import type * as schema from "../database/schema";
@@ -269,7 +270,7 @@ export default function hook({
             ? payload.event_object.on_behalf_of
             : payload.event_object.customer_id;
       let credential = await database.query.credentials.findFirst({
-        columns: { id: true, account: true, source: true },
+        columns: { id: true, account: true, salt: true, source: true },
         where: eq(credentials.bridgeId, bridgeId),
       });
       if (!credential && payload.event_type === "customer.updated.status_transitioned") {
@@ -302,7 +303,12 @@ export default function hook({
                       : sql`lower(${credentials.salt}) <> ${business.toLowerCase()}`,
                   ),
                 )
-                .returning({ id: credentials.id, account: credentials.account, source: credentials.source })
+                .returning({
+                  id: credentials.id,
+                  account: credentials.account,
+                  salt: credentials.salt,
+                  source: credentials.source,
+                })
                 .then(([updated]) => {
                   if (!updated) return;
                   captureEvent({
@@ -348,7 +354,8 @@ export default function hook({
           segment.track({
             userId: account,
             event: "RampAccount",
-            properties: { provider: "bridge", source: credential.source },
+            messageId: v5(`https://exact.ly/bridge-customer/${payload.event_object.id}/active`, v5.URL),
+            properties: { provider: "bridge", source: credential.source, tenant: tenant(credential.salt) },
           });
           onesignal
             .sendPushNotification({

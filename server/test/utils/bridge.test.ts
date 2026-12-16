@@ -237,7 +237,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ id: "customer-1", status: "not_started" });
 
       expect(getInquiry).toHaveBeenCalledExactlyOnceWith("cred-1", BUSINESS_TEMPLATE);
       expect(getAccount).not.toHaveBeenCalled();
@@ -268,8 +268,9 @@ describe("bridge utils", () => {
 
     it.each([
       ["claims the customer the credential created", "cred-1", "customer-1"],
+      ["claims the customer the credential created with its status", "cred-1", "customer-1", "under_review"],
       ["keeps the conflict when another credential created the customer", "cred-2", undefined],
-    ])("%s when the email exists", async (_name, reference, claimed) => {
+    ])("%s when the email exists", async (_name, reference, claimed, status?: string) => {
       vi.spyOn(persona, "getInquiry").mockResolvedValueOnce(businessInquiry);
       vi.mocked(captureException).mockClear();
       const fetchSpy = vi
@@ -279,7 +280,13 @@ describe("bridge utils", () => {
           fetchResponse({
             count: 1,
             data: [
-              { id: "customer-1", email: "business@example.com", type: "business", client_reference_id: reference },
+              {
+                id: "customer-1",
+                email: "business@example.com",
+                type: "business",
+                client_reference_id: reference,
+                ...(status && { status }),
+              },
             ],
           }),
         );
@@ -291,11 +298,10 @@ describe("bridge utils", () => {
         customerId: null,
       });
       await expect(
-        onboarding.then(
-          () => "claimed",
-          (error: unknown) => (error instanceof Error ? error.message : error),
-        ),
-      ).resolves.toBe(claimed ? "claimed" : "email already exists");
+        onboarding.catch((error: unknown) => (error instanceof Error ? error.message : error)),
+      ).resolves.toStrictEqual(
+        claimed ? { id: claimed, client_reference_id: reference, ...(status && { status }) } : "email already exists",
+      );
       expect(captureException).not.toHaveBeenCalled();
       expect(fetchSpy).toHaveBeenLastCalledWith(
         "https://bridge.test/customers?email=business%40example.com",
@@ -325,7 +331,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: null,
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ id: "customer-1", status: "not_started" });
 
       expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
         "https://bridge.test/customers",
@@ -480,7 +486,7 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: "cust-gone",
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toStrictEqual({ id: "customer-1", status: "not_started" });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(fetchSpy).toHaveBeenNthCalledWith(
         1,
@@ -4451,9 +4457,10 @@ describe("bridge utils", () => {
 
     it.each([
       ["claims the customer the credential created", "cred-1", "orphan-1"],
+      ["claims the customer the credential created with its status", "cred-1", "orphan-1", "under_review"],
       ["keeps the conflict when the customer has no credential", null, undefined],
       ["keeps the conflict when another credential created the customer", "cred-2", undefined],
-    ])("%s when the email exists", async (_name, reference, claimed) => {
+    ])("%s when the email exists", async (_name, reference, claimed, status?: string) => {
       const { bridgeId } = (await database.query.credentials.findFirst({
         columns: { bridgeId: true },
         where: eq(credentials.id, "cred-1"),
@@ -4469,7 +4476,15 @@ describe("bridge utils", () => {
         .mockResolvedValueOnce(
           fetchResponse({
             count: 1,
-            data: [{ id: "orphan-1", email: "test@example.com", type: "individual", client_reference_id: reference }],
+            data: [
+              {
+                id: "orphan-1",
+                email: "test@example.com",
+                type: "individual",
+                client_reference_id: reference,
+                ...(status && { status }),
+              },
+            ],
           }),
         );
       try {
@@ -4480,11 +4495,10 @@ describe("bridge utils", () => {
           acceptedTermsId: "terms-1",
         });
         await expect(
-          onboarding.then(
-            () => "claimed",
-            (error: unknown) => (error instanceof Error ? error.message : error),
-          ),
-        ).resolves.toBe(claimed ? "claimed" : "email already exists");
+          onboarding.catch((error: unknown) => (error instanceof Error ? error.message : error)),
+        ).resolves.toStrictEqual(
+          claimed ? { id: claimed, client_reference_id: reference, ...(status && { status }) } : "email already exists",
+        );
         expect(captureException).not.toHaveBeenCalled();
         expect(fetchSpy).toHaveBeenLastCalledWith(
           "https://bridge.test/customers?email=test%40example.com",
@@ -4521,7 +4535,7 @@ describe("bridge utils", () => {
             customerId: "cust-gone",
             acceptedTermsId: "terms-1",
           }),
-        ).resolves.toBeUndefined();
+        ).resolves.toStrictEqual({ id: "cust-replaced", status: "not_started" });
         expect(fetchSpy).toHaveBeenCalledTimes(4);
         expect(fetchSpy).toHaveBeenNthCalledWith(
           1,

@@ -4931,7 +4931,7 @@ describe("manteca hook", () => {
       messageId: activation,
       userId: account,
       event: "RampAccount",
-      properties: { provider: "manteca", source: null },
+      properties: { provider: "manteca", source: null, tenant: "personal" },
     };
     const notification = {
       userId: account,

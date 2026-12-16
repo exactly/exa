@@ -86,7 +86,8 @@ export default function segment(key: string) {
           timestamp?: Date;
         }
       | { event: "PayRejected"; messageId: string; properties: PayProperties & { reason?: string }; timestamp?: Date }
-      | { event: "RampAccount"; properties: { provider: "bridge" | "manteca"; source: null | string } }
+      | { event: "RampAccount"; properties: Origin & { provider: "bridge" | "manteca" } }
+      | { event: "RampAccountUpdated"; properties: Origin & { provider: "bridge"; status?: string } }
       | {
           event: "TransactionAuthorized";
           properties: SourceProperty & {

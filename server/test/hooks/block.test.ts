@@ -6533,6 +6533,7 @@ describe("pay", () => {
           pay,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
+          segment: createSegment("segment"),
         }),
       ).pay.$post(
         { json: { pay: "qr3" } },
@@ -9592,6 +9593,7 @@ describe("pay", () => {
           pay,
           redis,
           sardine: createSardine("sardine", "https://sardine.test"),
+          segment: createSegment("segment"),
         }),
       ).pay[":userOpHash"].$get({ param: { userOpHash: opHash } }, { headers: { "test-credential-id": "block-pay" } });
 

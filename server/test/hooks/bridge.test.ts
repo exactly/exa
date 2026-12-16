@@ -681,7 +681,8 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledWith({
       userId: fallbackAccount,
       event: "RampAccount",
-      properties: { provider: "bridge", source: null },
+      messageId: v5("https://exact.ly/bridge-customer/fallback-bridge-id/active", v5.URL),
+      properties: { provider: "bridge", source: null, tenant: "personal" },
     });
     expect(sendPushNotification).toHaveBeenCalledWith({
       userId: fallbackAccount,
@@ -730,7 +731,8 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledWith({
       userId: businessAccount,
       event: "RampAccount",
-      properties: { provider: "bridge", source: null },
+      messageId: v5("https://exact.ly/bridge-customer/business-bridge-id/active", v5.URL),
+      properties: { provider: "bridge", source: null, tenant: "business" },
     });
   });
 
@@ -939,7 +941,8 @@ describe("bridge hook", () => {
     expect(segment.track).toHaveBeenCalledWith({
       userId: account,
       event: "RampAccount",
-      properties: { provider: "bridge", source: null },
+      messageId: v5("https://exact.ly/bridge-customer/bridgeCustomerId/active", v5.URL),
+      properties: { provider: "bridge", source: null, tenant: "personal" },
     });
     expect(sendPushNotification).toHaveBeenCalledWith({
       userId: account,

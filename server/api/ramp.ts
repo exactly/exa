@@ -109,6 +109,7 @@ import {
   withLicenses,
 } from "../utils/ramps/manteca";
 import { session, signals } from "../utils/sardine";
+import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
@@ -121,6 +122,7 @@ import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
 import type { OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
+import type createSegment from "../utils/segment";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -134,6 +136,7 @@ export default function route({
   pay,
   redis,
   sardine,
+  segment,
 }: {
   auth: Auth;
   bridge: ReturnType<typeof createBridge>;
@@ -143,6 +146,7 @@ export default function route({
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
+  segment: ReturnType<typeof createSegment>;
 }) {
   function getBasicAccount(credentialId: string) {
     return persona.getAccount(credentialId, "basic").catch((error: unknown): undefined => {
@@ -599,7 +603,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
         const onboarding = c.req.valid("json");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
-          columns: { account: true, bridgeId: true, salt: true },
+          columns: { account: true, bridgeId: true, salt: true, source: true },
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         const account = parse(Address, credential.account);
@@ -708,7 +712,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
             break;
           case "bridge":
             try {
-              await bridge.onboarding(
+              const customer = await bridge.onboarding(
                 {
                   accountType,
                   acceptedTermsId: onboarding.acceptedTermsId,
@@ -736,6 +740,19 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                   if (risk.level === "very_high") throw new Error("not available");
                 },
               );
+              if (customer) {
+                segment.track({
+                  userId: account,
+                  event: "RampAccountUpdated",
+                  messageId: v5(`https://exact.ly/bridge-customer/${customer.id}/created`, v5.URL),
+                  properties: {
+                    provider: "bridge",
+                    source: credential.source,
+                    status: customer.status,
+                    tenant: tenant(credential.salt),
+                  },
+                });
+              }
             } catch (error) {
               if (error instanceof BusinessApplicationError) return c.json({ code: error.code }, 400);
               const inquiry =
