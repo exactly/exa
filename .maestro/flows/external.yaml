@@ -38,7 +38,7 @@ env:
     env:
       account: "${output.account}"
       receiver: "0x000000000000000000000000000000000000dEaD"
-      amount: "100"
+      amount: "104.027761"
       asset: USDT
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }

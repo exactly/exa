@@ -1,4 +1,8 @@
 appId: ${APP_ID ?? "app.exactly"}
+onFlowComplete:
+  - runFlow:
+      when: { true: "${!!outage}" }
+      commands: [{ assertTrue: '${http.post("http://localhost:3000/e2e/lifi/outage", { body: "off" }).ok}' }]
 ---
 - assertTrue: ${asset && to && amount && (amount === "max" || !Number.isNaN(Number(amount)))}
 - evalScript: ${output.evm = to.startsWith("0x") && to.length === 42}
@@ -62,6 +66,9 @@ appId: ${APP_ID ?? "app.exactly"}
       - tapOn: Continue
 - assertVisible: Select asset to send
 - runFlow:
+    when: { true: "${!!outage}" }
+    commands: [{ assertTrue: '${http.post("http://localhost:3000/e2e/lifi/outage", { body: "on" }).ok}' }]
+- runFlow:
     when: { true: "${!!network}" }
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: Select network } }
@@ -77,6 +84,9 @@ appId: ${APP_ID ?? "app.exactly"}
     when: { true: "${!!pay}" }
     commands:
       - runFlow: { file: tapAria.yaml, env: { aria: "^${asset} on .+$" } }
+- runFlow:
+    when: { true: "${!!outage}" }
+    commands: [{ runFlow: { file: tapAria.yaml, env: { aria: Switch amount currency } } }]
 - runFlow: { file: tapAria.yaml, env: { aria: Amount } }
 - runFlow:
     when: { true: "${!pay}" }
@@ -106,6 +116,12 @@ appId: ${APP_ID ?? "app.exactly"}
           commands: [{ tapOn: Search assets }, { inputText: "${pay}" }]
       - runFlow: { file: tapAria.yaml, env: { aria: "^${pay}, [\\s\\d,.\\xa0]+ available$" } }
       - assertNotVisible: Search assets
+- runFlow:
+    when: { true: "${!!outage}" }
+    commands:
+      - assertVisible: Couldn't load asset details. Please try again.
+      - assertTrue: '${http.post("http://localhost:3000/e2e/lifi/outage", { body: "off" }).ok}'
+      - tapOn: Try again
 - tapOn: Review
 - runFlow:
     when: { true: "${!!pay && (pay !== asset || !!destination) && !output.swapSheet}" }

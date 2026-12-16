@@ -68,6 +68,7 @@ export default function lifi(chains: readonly Chain[]) {
     return client(id).readContract({ address: exaPreviewer, abi: exaPreviewerAbi, functionName: "markets" });
   }
   const receivers = new Map<Hash, { fromAddress: string; toAddress: string }>();
+  let outage = false;
   async function tokens(id: number) {
     const source = client(id);
     const markets = await preview(id);
@@ -191,7 +192,12 @@ export default function lifi(chains: readonly Chain[]) {
       const home = lists[0]?.[1] ?? [];
       return c.json({ tokens: Object.fromEntries([...lists, [solana.id, solanaTokens(home)]]) });
     })
+    .post("/outage", async (c) => {
+      outage = (await c.req.text()) === "on";
+      return c.json({ code: "ok" });
+    })
     .get("/v1/token", async (c) => {
+      if (outage) return c.json({ code: 1000, message: "outage" }, 503);
       const token = await listTokens(Number(c.req.query("chain"))).then((list) =>
         list.find(({ address }) => address.toLowerCase() === c.req.query("token")?.toLowerCase()),
       );
