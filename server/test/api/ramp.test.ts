@@ -460,7 +460,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -508,7 +508,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
       });
 
       it("rethrows unknown manteca error", async () => {
@@ -3905,7 +3905,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -5104,7 +5104,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
         expect(getSettlement).not.toHaveBeenCalled();
       });
 
@@ -5132,7 +5132,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "not supported currency" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
       });
 
       it("returns 400 without a persona account", async () => {
@@ -5182,14 +5182,14 @@ describe("ramp api", () => {
       });
 
       it.each([
-        [400, "invalid amount"],
-        [400, "invalid pay"],
-        [400, "missing amount"],
-        [400, "expired pay"],
-        [400, "max amount"],
-        [400, "merchant blocked"],
-        [503, "pay unavailable"],
-      ] as const)("returns %s with %s", async (status, error) => {
+        [400, "invalid amount", "invalid amount"],
+        [400, "invalid pay", "invalid pay"],
+        [400, "missing amount", "missing amount"],
+        [400, "expired pay", "expired pay"],
+        [400, "max amount", "amount too high"],
+        [400, "merchant blocked", "merchant blocked"],
+        [503, "pay unavailable", "pay unavailable"],
+      ] as const)("returns %s for %s", async (status, error, expected) => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
         vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
@@ -5202,7 +5202,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(status);
-        await expect(response.json()).resolves.toStrictEqual({ code: error });
+        await expect(response.json()).resolves.toStrictEqual({ code: expected });
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();

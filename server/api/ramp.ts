@@ -225,7 +225,8 @@ export default function route({
       auth,
       describeRoute({
         summary: "Get ramp quote",
-        description: "Get the quote and the deposit details of `currency` in `provider` for the authenticated user.",
+        description:
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }],
         responses: {
@@ -250,7 +251,7 @@ export default function route({
                       "not available",
                       "not started",
                       "not supported",
-                      "not supported currency",
+                      "unsupported currency",
                       "transfer not found",
                       "unavailable currency",
                     ]),
@@ -358,7 +359,7 @@ export default function route({
                 return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
               } catch (error) {
                 if (error instanceof Error && error.message === "not supported currency") {
-                  return c.json({ code: error.message }, 400);
+                  return c.json({ code: "unsupported currency" }, 400);
                 }
                 throw error;
               }
@@ -378,7 +379,7 @@ export default function route({
             } catch (error) {
               captureException(error, { level: "error", contexts: { credential } });
               if (error instanceof Error && error.message === "not supported currency") {
-                return c.json({ code: error.message }, 400);
+                return c.json({ code: "unsupported currency" }, 400);
               }
               throw error;
             }
@@ -1051,7 +1052,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
         description: `
 Lock the payment to the merchant destination \`pay\` for the authenticated user, with a document of the user as sender. Send the IANA time zone of the device in the \`time-zone\` header. When pay isn't live in the country of that time zone, it returns \`400\` with \`not available\`. Older builds send no time zone: without the header, the device is taken to be in Argentina, as before. The sender is a national id of any country, then the CPF of a Brazilian driver license, then the CUIT or CUIL of the user's Argentine national id or driver license, added as tax id, then a passport of any country, but outside Argentina a passport goes before a tax id, and an Argentine document pays in Argentina only as a national id or a tax id, and a Brazilian one can't pay in Brazil. The license is read only when its CPF would go before every other document, and a failed read leaves it out, unless no other document fits, where the request fails. The order follows the country of the time zone, and among documents of the class that goes first, one that also fits every country where pay is live goes first. When pay isn't live in the country of the currency of the destination either, it returns \`400\` with \`not available\`. When that document doesn't fit the country of the currency of the destination, the sender is a document that fits both. Without such a document, it returns \`400\` with \`no document\`, or with \`no persona account\` for a user that isn't verified, and the country of the time zone in \`country\`. When manteca rejects or blocks the sender, or locks with a sender that isn't that document, it returns \`400\` with \`payer rejected\`. Among documents of the same class, one issued in one of those countries goes first, then the newest.
 
-Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`not supported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`max amount\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
+Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
 The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain.
 
@@ -1089,14 +1090,14 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
                       "invalid amount",
                       "invalid order size",
                       "invalid pay",
-                      "max amount",
+                      "amount too high",
                       "merchant blocked",
                       "missing amount",
                       "expired pay",
                       "no document",
                       "no persona account",
                       "not available",
-                      "not supported currency",
+                      "unsupported currency",
                       "payer rejected",
                     ]),
                     asset: optional(payCurrencies),
@@ -1228,7 +1229,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           let lock = locked.value;
           const asset = lock.paymentAsset;
           if (!is(payCurrencies, asset)) {
-            return c.json({ code: "not supported currency" }, 400);
+            return c.json({ code: "unsupported currency" }, 400);
           }
           const currencyCountry = payCountry(asset);
           if (!countries.value.includes(currencyCountry)) return c.json({ code: "not available" }, 400);
@@ -1330,14 +1331,16 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             error instanceof Error &&
             (error.message === "invalid amount" ||
               error.message === "invalid pay" ||
-              error.message === "max amount" ||
               error.message === "merchant blocked" ||
               error.message === "missing amount" ||
               error.message === "expired pay" ||
-              error.message === "not supported currency" ||
               error.message === "payer rejected")
           ) {
             return c.json({ code: error.message }, 400);
+          }
+          if (error instanceof Error && error.message === "max amount") return c.json({ code: "amount too high" }, 400);
+          if (error instanceof Error && error.message === "not supported currency") {
+            return c.json({ code: "unsupported currency" }, 400);
           }
           if (error instanceof Error && error.message === "pay unavailable") {
             return c.json({ code: error.message }, 503);
