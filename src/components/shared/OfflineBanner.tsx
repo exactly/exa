@@ -134,6 +134,6 @@ export default function OfflineBanner({ children }: { children: ReactNode }) {
   );
 }
 
-function subscribe(listener: (online: boolean) => void) {
+export function subscribe(listener: (online: boolean) => void) {
   return onlineManager.subscribe(listener);
 }

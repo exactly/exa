@@ -26,11 +26,13 @@ import View from "../shared/View";
 
 export default function Scanner({
   children,
+  error,
   onClose,
   onScan,
   paused = false,
 }: {
   children?: React.ReactNode;
+  error?: string;
   onClose: () => void;
   onScan: (data: string) => boolean;
   paused?: boolean;
@@ -44,10 +46,6 @@ export default function Scanner({
   const [torch, setTorch] = useState(false);
   const hole = Math.min(width, height) * (288 / 390);
   const corners = hole * (340 / 288);
-  const y = Math.min(
-    top + getTokens().space.s3.val + getTokens().size["3.5"].val + getTokens().space.s9.val + (corners - hole) / 2,
-    (height - hole) / 2,
-  );
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   const {
     isSuccess: ready,
@@ -60,6 +58,23 @@ export default function Scanner({
     staleTime: Infinity,
     gcTime: Infinity,
   });
+  const [footer, setFooter] = useState(0);
+  const [notice, setNotice] = useState(0);
+  const flashlight = !isError && Platform.OS !== "web";
+  const y = Math.max(
+    top + getTokens().space.s3.val + getTokens().size["3.5"].val + (corners - hole) / 2,
+    Math.min(
+      top + getTokens().space.s3.val + getTokens().size["3.5"].val + getTokens().space.s9.val + (corners - hole) / 2,
+      (height - hole) / 2,
+      height -
+        bottom -
+        getTokens().space.s7.val -
+        footer -
+        getTokens().space.s4.val -
+        (flashlight ? getTokens().space.s5.val + getTokens().size["3.5"].val : 0) -
+        (hole + corners) / 2,
+    ),
+  );
   const { t } = useTranslation();
   const lastRef = useRef<string>(undefined);
   const handledRef = useRef(false);
@@ -168,36 +183,85 @@ export default function Scanner({
       ) : (
         <Frame corners={corners} height={height} hole={hole} width={width} x={(width - hole) / 2} y={y} />
       )}
-      <View position="absolute" left={0} right={0} bottom={bottom + getTokens().space.s7.val} alignItems="center">
-        {children}
-      </View>
-      {!isError && Platform.OS !== "web" && (
-        <View
-          position="absolute"
-          top={y + (hole + corners) / 2 + getTokens().space.s5.val}
-          left={0}
-          right={0}
-          alignItems="center"
-        >
-          <View
-            width="3.5"
-            height="3.5"
-            borderRadius="r_0"
-            justifyContent="center"
+      <YStack
+        position="absolute"
+        left={0}
+        right={0}
+        bottom={bottom + getTokens().space.s7.val}
+        alignItems="center"
+        gap="s4"
+      >
+        {error && (
+          <XStack
+            role="alert"
+            onLayout={({ nativeEvent }) => {
+              setNotice(nativeEvent.layout.height);
+            }}
+            alignSelf="stretch"
             alignItems="center"
-            backgroundColor="grayscaleLight11"
+            gap="s3"
+            marginHorizontal="s5"
+            paddingVertical="s4_5"
+            paddingLeft="s3"
+            paddingRight="s8"
+            borderRadius="r_0"
+            backgroundColor="grayscaleLight2"
+            shadowColor="grayscaleLight6"
+            shadowOpacity={0.6}
+            shadowRadius="s4_5"
+            shadowOffset={{ width: 0, height: 6 }}
           >
-            <IconButton
-              icon={torch ? FlashlightOff : Flashlight}
-              color={getTokens().color.grayscaleLight1.val}
-              aria-label={torch ? t("Turn off flashlight") : t("Turn on flashlight")}
-              onPress={() => {
-                setTorch(!torch);
-              }}
+            <X
+              size={getTokens().iconSize.xl.val}
+              color="uiErrorSecondary"
+              strokeWidth={getTokens().iconStroke.xxl.val}
             />
+            <Text caption flex={1} color="grayscaleLight12">
+              {error}
+            </Text>
+          </XStack>
+        )}
+        {children ? (
+          <View
+            alignItems="center"
+            onLayout={({ nativeEvent }) => {
+              setFooter(nativeEvent.layout.height);
+            }}
+          >
+            {children}
           </View>
-        </View>
-      )}
+        ) : undefined}
+      </YStack>
+      {flashlight &&
+        (!error ||
+          height - bottom - getTokens().space.s7.val - footer - getTokens().space.s4.val - notice >=
+            y + (hole + corners) / 2 + getTokens().space.s5.val + getTokens().size["3.5"].val) && (
+          <View
+            position="absolute"
+            top={y + (hole + corners) / 2 + getTokens().space.s5.val}
+            left={0}
+            right={0}
+            alignItems="center"
+          >
+            <View
+              width="3.5"
+              height="3.5"
+              borderRadius="r_0"
+              justifyContent="center"
+              alignItems="center"
+              backgroundColor="grayscaleLight11"
+            >
+              <IconButton
+                icon={torch ? FlashlightOff : Flashlight}
+                color={getTokens().color.grayscaleLight1.val}
+                aria-label={torch ? t("Turn off flashlight") : t("Turn on flashlight")}
+                onPress={() => {
+                  setTorch(!torch);
+                }}
+              />
+            </View>
+          </View>
+        )}
       <Back onClose={onClose} />
     </View>
   );
@@ -215,32 +279,6 @@ function Back({ onClose }: { onClose: () => void }) {
         onBack={onClose}
       />
     </View>
-  );
-}
-
-export function ScanError({ children }: { children: string }) {
-  return (
-    <XStack
-      role="alert"
-      alignSelf="stretch"
-      alignItems="center"
-      gap="s3"
-      marginHorizontal="s5"
-      paddingVertical="s4_5"
-      paddingLeft="s3"
-      paddingRight="s8"
-      borderRadius="r_0"
-      backgroundColor="grayscaleLight2"
-      shadowColor="grayscaleLight6"
-      shadowOpacity={0.6}
-      shadowRadius="s4_5"
-      shadowOffset={{ width: 0, height: 6 }}
-    >
-      <X size={getTokens().iconSize.xl.val} color="uiErrorSecondary" strokeWidth={getTokens().iconStroke.xxl.val} />
-      <Text caption flex={1} color="grayscaleLight12">
-        {children}
-      </Text>
-    </XStack>
   );
 }
 
