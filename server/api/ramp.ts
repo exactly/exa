@@ -40,6 +40,7 @@ import {
   toLowerCase,
   transform,
   trim,
+  tuple,
   union,
   url,
   uuid,
@@ -322,13 +323,15 @@ export default function route({
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. Without parameters, it returns the `pay` `buy` and `sell` prices and the minimum of every currency where pay is live, leaving out the ones without a quote, and an empty object when pay is live nowhere. When a quote failed, shared caches keep the answer for at most 10 seconds. It is at most 1 minute old, and shared caches keep it only for what is left of that minute. `min` is the smallest `amount`, in USDC, that the pay or offramp accepts.",
         tags: ["Ramp"],
         security: [{ credentialAuth: [] }, {}],
         responses: {
           200: {
             description: "Quote and deposit details, or the `pay` prices by currency without parameters",
-            content: { "application/json": { schema: resolver(union([RampResponse, PayQuotes])) } },
+            content: {
+              "application/json": { schema: resolver(union([RampResponse, OfframpQuoteResponse, PayQuotes])) },
+            },
           },
           400: {
             description: "Quote not available",
@@ -378,6 +381,11 @@ export default function route({
             provider: literal("manteca"),
           }),
           strictObject({ provider: optional(never()) }),
+          object({
+            currency: literal("ARS"),
+            direction: literal("offramp"),
+            provider: literal("manteca"),
+          }),
           object({
             currency: picklist(fiatCurrencies),
             direction: optional(literal("onramp")),
@@ -517,6 +525,21 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
+            if (query.direction === "offramp") {
+              try {
+                const [quote, min] = await Promise.all([
+                  manteca.getQuote(`USDC_${query.currency}`),
+                  manteca.getMinimum(),
+                ]);
+                if (!quote) return c.json({ code: "no quote" }, 503);
+                return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof OfframpQuoteResponse>, 200);
+              } catch (error) {
+                if (error instanceof Error && error.message === "not supported currency") {
+                  return c.json({ code: "unsupported currency" }, 400);
+                }
+                throw error;
+              }
+            }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: "not started" }, 400);
             if (classify("user", userStatuses, mantecaUser.status, "UNKNOWN") !== "ACTIVE") {
@@ -2541,6 +2564,12 @@ const Recipient = optional(
 const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });
+
+const OfframpQuoteResponse = object({
+  quote: object({ buy: string(), sell: string() }),
+  depositInfo: tuple([]),
+  min: optional(string()),
+});
 
 const PayQuotes = record(string(), object({ buy: string(), sell: string(), min: optional(string()) }));
 
