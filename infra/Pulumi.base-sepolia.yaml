@@ -5,6 +5,7 @@ config:
   exa:alertChannel: "#monitoring"
   exa:apiMinimum: 1
   exa:appOrigins: https://business.sandbox.exactly.app
+  exa:databases: sandbox
   exa:disabled: [chat, indexer, manteca, maturity, mockfi, panda, pax, pay]
   exa:environment: sandbox
   exa:stopped: [block]
