@@ -8,6 +8,7 @@ import { zeroAddress } from "viem";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import { business } from "@exactly/common/tenants";
 
 import database, { credentials } from "../../database";
 import createCredentialFactory from "../../utils/createCredential";
@@ -60,6 +61,30 @@ describe("createCredential", () => {
       id: credentialId,
       source: null,
     });
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: row.account,
+      event: "AccountCreated",
+      properties: { source: null, tenant: "personal" },
+    });
+    expect(vi.mocked(captureException)).not.toHaveBeenCalled();
+  });
+
+  it("tracks the source and tenant of a business account", async () => {
+    const response = await request({ salt: business, source: "partner" });
+
+    expect(response.status).toBe(200);
+    const row = await database.query.credentials.findFirst({
+      where: eq(credentials.id, credentialId),
+      columns: { account: true, salt: true, source: true },
+    });
+    if (!row) throw new Error("missing credential");
+    expect(row).toStrictEqual({ account: row.account, salt: business, source: "partner" });
+    expect(segment.identify).toHaveBeenCalledExactlyOnceWith(row.account, business);
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: row.account,
+      event: "AccountCreated",
+      properties: { source: "partner", tenant: "business" },
+    });
     expect(vi.mocked(captureException)).not.toHaveBeenCalled();
   });
 
@@ -93,7 +118,7 @@ describe("createCredential", () => {
   });
 });
 
-function request() {
+function request(options?: Parameters<ReturnType<typeof createCredentialFactory>>[2]) {
   return new Hono()
     .post("/", async (c) => {
       await createCredentialFactory({
@@ -103,7 +128,7 @@ function request() {
         sardine: createSardine("sardine", "https://api.sardine.ai"),
         segment,
         subscribe: { ...subscribe, enqueue },
-      })(c, credentialId);
+      })(c, credentialId, options);
       return c.body(null);
     })
     .request("/", { method: "POST" });

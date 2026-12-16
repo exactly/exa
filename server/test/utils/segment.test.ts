@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { business } from "@exactly/common/tenants";
 import { Address } from "@exactly/common/validation";
 
-import createSegment from "../../utils/segment";
+import createSegment, { tenant } from "../../utils/segment";
 
 const identify = vi.hoisted(() => vi.fn());
 
@@ -37,5 +37,15 @@ describe("identify", () => {
     segment.identify(account, parse(Address, zeroAddress));
 
     expect(identify).toHaveBeenCalledExactlyOnceWith({ userId: account, traits: { tenant: "personal" } });
+  });
+});
+
+describe("tenant", () => {
+  it.each([
+    [business, "business"],
+    [business.toLowerCase(), "business"],
+    [zeroAddress, "personal"],
+  ])("maps salt %s to %s", (salt, expected) => {
+    expect(tenant(salt)).toBe(expected);
   });
 });

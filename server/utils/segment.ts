@@ -1,9 +1,10 @@
 import { Analytics } from "@segment/analytics-node";
 import { captureException } from "@sentry/node";
+import { parse } from "valibot";
 
 import { business } from "@exactly/common/tenants";
+import { Address, type Hash } from "@exactly/common/validation";
 
-import type { Address, Hash } from "@exactly/common/validation";
 import type { Prettify } from "viem";
 
 export default function segment(key: string) {
@@ -16,11 +17,12 @@ export default function segment(key: string) {
   }
 
   function identify(userId: Address, salt: Address) {
-    analytics.identify({ userId, traits: { tenant: salt === business ? "business" : "personal" } });
+    analytics.identify({ userId, traits: { tenant: tenant(salt) } });
   }
 
   function track(
     action: Id<
+      | { event: "AccountCreated"; properties: Origin }
       | { event: "AccountFunded"; properties: SourceProperty }
       | {
           event: "AuthorizationRejected";
@@ -123,12 +125,18 @@ export default function segment(key: string) {
   }
 }
 
+export function tenant(salt: string) {
+  return parse(Address, salt) === business ? "business" : "personal";
+}
+
 type MerchantProperties = {
   category?: null | string;
   city?: null | string;
   country?: null | string;
   name: string;
 };
+
+type Origin = SourceProperty & { tenant: ReturnType<typeof tenant> };
 
 type PayProperties = SourceProperty & {
   amount?: number;

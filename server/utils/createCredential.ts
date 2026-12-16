@@ -13,6 +13,7 @@ import { Address } from "@exactly/common/validation";
 
 import decodePublicKey from "./decodePublicKey";
 import { session, SESSION_TTL, signals } from "./sardine";
+import { tenant } from "./segment";
 import { credentials } from "../database/schema";
 
 import type { IPAddress } from "./clientIP";
@@ -120,6 +121,11 @@ export default function createCredential({
     await subscribe.enqueue(account).catch(() => undefined);
 
     segment.identify(account, salt);
+    segment.track({
+      userId: account,
+      event: "AccountCreated",
+      properties: { source: options?.source ?? null, tenant: tenant(salt) },
+    });
     return { id, credentialId, factory: parse(Address, factory), x, y, salt, auth: expires.getTime() };
   };
 }
