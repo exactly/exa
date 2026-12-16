@@ -1,7 +1,7 @@
 import { getActiveSpan } from "@sentry/node";
 import { inspect } from "node:util";
 import { array, object, optional, parse, string, unknown, type InferOutput } from "valibot";
-import { createPublicClient, http, type Chain, type PublicClient } from "viem";
+import { createPublicClient, http, type Chain, type HttpTransportConfig, type PublicClient } from "viem";
 
 import alchemyAPIKey from "@exactly/common/alchemyAPIKey";
 import chain, { alchemyChains, chains } from "@exactly/common/generated/chain";
@@ -13,12 +13,16 @@ export const clients: ReadonlyMap<number, PublicClient> = new Map(
   [...chains.keys()].map((id) => [id, id === chain.id ? publicClient : alchemyClient(alchemyChains.get(id) as Chain)]),
 );
 
-export function alchemyClient<C extends Chain>(network: C) {
+export function alchemyClient<C extends Chain>(
+  network: C,
+  options?: Pick<HttpTransportConfig, "retryCount" | "timeout">,
+) {
   const url = network.rpcUrls.alchemy?.http[0];
   if (!url) throw new Error("missing alchemy rpc url");
   return createPublicClient({
     chain: network,
     transport: http(`${url}/${alchemyAPIKey}`, {
+      ...options,
       batch: true,
       async onFetchRequest(request) {
         captureRequests(parse(Requests, await request.json()));
