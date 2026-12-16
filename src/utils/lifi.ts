@@ -66,6 +66,7 @@ import chain, {
   exaAddress,
   exaPreviewerAbi,
   exaPreviewerCode,
+  lifiDiamonds,
   lifiURL,
   marketUSDCAddress,
   marketWETHAddress,
@@ -628,6 +629,14 @@ export async function getRouteFrom({
   if (getAddress(estimate.approvalAddress) !== transaction.to) {
     return mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
   }
+  const target = lifiDiamonds[request.fromChain];
+  if (!target || !isAddressEqual(transaction.to, target) || transaction.chainId !== request.fromChain) {
+    return mismatch(
+      "route target mismatch",
+      `${target ?? "none"}@${request.fromChain}`,
+      `${transaction.to}@${transaction.chainId}`,
+    );
+  }
   return {
     ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
@@ -771,8 +780,8 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
   lastScans.delete(account);
   let scanned = 0;
   const pending = new Set(
-    chains.map(async ({ chainType, diamondAddress, id, mainnet, multicallAddress }) => {
-      if (!mainnet || chainType !== ChainType.EVM || !diamondAddress || !multicallAddress) return;
+    chains.map(async ({ chainType, id, mainnet, multicallAddress }) => {
+      if (!mainnet || chainType !== ChainType.EVM || !lifiDiamonds[id] || !multicallAddress) return;
       if (id !== chain.id) scanned++;
       const at = Date.now();
       const url = alchemyURLs[id];

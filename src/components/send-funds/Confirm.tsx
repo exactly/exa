@@ -39,7 +39,7 @@ import {
 import { useReadContract } from "wagmi";
 
 import dollars from "@exactly/common/dollars";
-import chain, { alchemyChains, proposalManagerAddress } from "@exactly/common/generated/chain";
+import chain, { alchemyChains, lifiDiamonds, proposalManagerAddress } from "@exactly/common/generated/chain";
 import { proposalManagerAbi } from "@exactly/common/generated/hooks";
 import ProposalType from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
@@ -406,10 +406,8 @@ export default function Confirm() {
   } = useQuery({
     queryKey: ["lifi", "wrapper", payChain],
     queryFn: async () => {
-      const networks = await queryClient.ensureQueryData(lifiChainsOptions);
-      const { diamondAddress } = networks.find((item) => item.id === payChain) ?? {};
-      if (!diamondAddress) throw new Error(`unsupported chain ${payChain}`);
-      const diamond = getAddress(diamondAddress);
+      const diamond = lifiDiamonds[payChain];
+      if (!diamond) throw new Error(`unsupported chain ${payChain}`);
       const wrapper = await readContract(exa, {
         address: diamond,
         chainId: payChain,
