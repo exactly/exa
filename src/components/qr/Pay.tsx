@@ -512,9 +512,19 @@ export default function Pay() {
                 ? "amount entered"
                 : "no amount"
               : "loading";
+  const blocked =
+    stage === "amount entered"
+      ? sending || locking
+        ? "locking"
+        : small
+          ? "minimum"
+          : !markets || !account
+            ? "loading"
+            : undefined
+      : undefined;
   useEffect(() => {
-    if (code) screen(code).setAttributes({ "pay.stage": stage, "pay.refused": refused });
-  }, [code, stage, refused]);
+    if (code) screen(code).setAttributes({ "pay.stage": stage, "pay.refused": refused, "pay.blocked": blocked });
+  }, [code, stage, refused, blocked]);
 
   if (!code) return <Redirect href="/qr" />;
 
