@@ -43,8 +43,19 @@ const memorystore = config.getBoolean("valkeyStandby")
       config.get("valkey"),
     );
 const databases = parse(
-  optional(object({ database: object({ connections: number(), tier: string() }) })),
-  config.getObject("databases"),
+  optional(
+    union([
+      pipe(string(), regex(/^[a-z][\da-z-]*$/)),
+      pipe(
+        string(),
+        parseJson(),
+        object({
+          database: object({ connections: number(), tier: string() }),
+        }),
+      ),
+    ]),
+  ),
+  config.get("databases"),
 );
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
@@ -110,7 +121,8 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database") => `${project}:${location}:${stack}-${name}`;
+const instance = (name: "database") =>
+  `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
 const image = interpolate`${
@@ -207,7 +219,7 @@ function module(
   };
 }
 
-const pusher = databases && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
+const pusher = typeof databases === "object" && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
 const pushed = pusher
   ? [
       new cloudrunv2.Job(
