@@ -2,6 +2,7 @@ import { vValidator } from "@hono/valibot-validator";
 import { captureException, getActiveSpan, SEMANTIC_ATTRIBUTE_SENTRY_OP, setContext, setUser } from "@sentry/node";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
+import { v5 } from "uuid";
 import {
   array,
   check,
@@ -53,6 +54,7 @@ import {
   PANDA_TEMPLATE,
   PAY_TEMPLATE,
 } from "../utils/persona";
+import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
 
@@ -61,6 +63,7 @@ import type createPanda from "../utils/panda";
 import type createPax from "../utils/pax";
 import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
+import type createSegment from "../utils/segment";
 import type createAllow from "../workers/allow/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
@@ -96,6 +99,7 @@ export default function hook({
   personaWebhookSecret,
   redis,
   sardine,
+  segment,
 }: {
   allow: ReturnType<typeof createAllow>;
   database: NodePgDatabase<typeof schema>;
@@ -105,6 +109,7 @@ export default function hook({
   personaWebhookSecret: string;
   redis: Redis;
   sardine: ReturnType<typeof createSardine>;
+  segment: ReturnType<typeof createSegment>;
 }) {
   const app = new Hono().post(
     "/",
@@ -359,10 +364,34 @@ export default function hook({
       ) {
         getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
         const credential = await database.query.credentials.findFirst({
-          columns: { account: true },
+          columns: { account: true, salt: true, source: true },
           where: eq(credentials.id, payload.data.attributes.referenceId),
         });
-        if (credential) emit(redis, parse(Address, credential.account), "kyc");
+        if (credential) {
+          const account = parse(Address, credential.account);
+          emit(redis, account, "kyc");
+          const flow = new Map<string, "kyb" | "representative" | "terms">([
+            [BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE, "representative"],
+            [BUSINESS_TEMPLATE, "kyb"],
+            [PANDA_BUSINESS_CHECKBOX_TEMPLATE, "terms"],
+          ]).get(payload.data.relationships.inquiryTemplate.data.id);
+          if (flow && isBase) {
+            segment.track({
+              userId: account,
+              event: "VerificationUpdated",
+              messageId: v5(
+                `https://exact.ly/persona-inquiry/${payload.data.id}/${payload.data.attributes.status}`,
+                v5.URL,
+              ),
+              properties: {
+                flow,
+                source: credential.source,
+                status: payload.data.attributes.status,
+                tenant: tenant(credential.salt),
+              },
+            });
+          }
+        }
         return c.json({ code: "ok" }, 200);
       }
       if (payload.template === "cardLimit") {
@@ -468,6 +497,20 @@ export default function hook({
         }
         const account = parse(Address, credential.account);
         setUser({ id: account });
+        segment.track({
+          userId: account,
+          event: "VerificationUpdated",
+          messageId: v5(
+            `https://exact.ly/persona-inquiry/${payload.data.id}/${payload.data.attributes.status}`,
+            v5.URL,
+          ),
+          properties: {
+            flow: "representative",
+            source: credential.source,
+            status: payload.data.attributes.status,
+            tenant: tenant(credential.salt),
+          },
+        });
         try {
           if (credential.cards.length > 0) return c.json({ code: "already created" }, 200);
           const application = await panda.getCompanyApplication(referenceId);

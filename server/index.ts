@@ -129,6 +129,7 @@ const hooks = {
       personaWebhookSecret: parse(pipe(string("persona hook"), nonEmpty("persona hook")), env.PERSONA_WEBHOOK_SECRET),
       redis,
       sardine,
+      segment,
     }),
 };
 const workers = {

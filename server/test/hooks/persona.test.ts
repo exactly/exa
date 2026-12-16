@@ -2,11 +2,13 @@ import "../mocks/panda";
 import * as pax from "../mocks/pax";
 import "../mocks/persona";
 import * as sardine from "../mocks/sardine";
+import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException, setUser } from "@sentry/node";
 import { eq, sql } from "drizzle-orm";
 import { testClient } from "hono/testing";
+import { v5 } from "uuid";
 import { parse } from "valibot";
 import { hexToBytes, padHex, zeroAddress, zeroHash } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
@@ -28,9 +30,11 @@ import createPersona, {
   CARD_LIMIT_CASE_TEMPLATE,
   CARD_LIMIT_TEMPLATE,
   PANDA_BUSINESS_CHECKBOX_TEMPLATE,
+  PANDA_TEMPLATE,
 } from "../../utils/persona";
 import redis from "../../utils/redis";
 import createSardine from "../../utils/sardine";
+import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createAllow from "../../workers/allow/queue";
 import listen, { flush } from "../events";
@@ -54,6 +58,7 @@ const personaHook = createPersonaHook({
   personaWebhookSecret: "persona",
   redis,
   sardine: createSardine(sardineConfig.key, sardineConfig.url),
+  segment: createSegment("segment"),
 });
 const app = personaHook.app;
 const appClient = testClient(app);
@@ -210,6 +215,7 @@ describe("with reference", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+      expect(segment.track).not.toHaveBeenCalled();
     },
   );
 
@@ -233,6 +239,31 @@ describe("with reference", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).not.toHaveBeenCalled();
+  });
+
+  it("publishes a kyc event when a panda inquiry is declined", async () => {
+    const events = await listen(account);
+    const payload = ignoredPayload(PANDA_TEMPLATE);
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        data: {
+          ...payload.data,
+          attributes: {
+            payload: {
+              data: { ...payload.data.attributes.payload.data, attributes: { status: "declined", referenceId } },
+            },
+          },
+        },
+      } as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).not.toHaveBeenCalled();
   });
 
   it("ignores status changes of inquiries without credential", async () => {
@@ -255,6 +286,7 @@ describe("with reference", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(segment.track).not.toHaveBeenCalled();
   });
 
   it("sends the latest and starting kyc ips to sardine", async () => {
@@ -683,6 +715,7 @@ describe("persona hook", () => {
           personaWebhookSecret: "persona",
           redis,
           sardine: createSardine(sardineConfig.key, sardineConfig.url),
+          segment: createSegment("segment"),
         }).app,
       ),
     );
@@ -737,6 +770,7 @@ describe("persona hook", () => {
         personaWebhookSecret: "persona",
         redis,
         sardine: createSardine(sardineConfig.key, sardineConfig.url),
+        segment: createSegment("segment"),
       }).app,
     );
     await database.execute(sql`update credentials set ${sql.identifier(other)} = 'other' where id = 'persona-ref'`);
@@ -856,12 +890,54 @@ describe("persona hook", () => {
       expect(panda.createUser).not.toHaveBeenCalled();
       expect(persona.addDocument).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+      expect(segment.track).not.toHaveBeenCalled();
     },
   );
 
+  it.each([
+    [BUSINESS_TEMPLATE, "kyb", "created"],
+    [BUSINESS_TEMPLATE, "kyb", "approved"],
+    [PANDA_BUSINESS_CHECKBOX_TEMPLATE, "terms", "pending"],
+    [PANDA_BUSINESS_CHECKBOX_TEMPLATE, "terms", "approved"],
+  ] as const)("publishes a kyc event and tracks the %s inquiry as %s when %s", async (template, flow, status) => {
+    mocks.isBase.mockReturnValue(true);
+    const events = await listen(account);
+    const payload = ignoredPayload(template);
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: {
+        data: {
+          ...payload.data,
+          attributes: {
+            payload: {
+              data: { ...payload.data.attributes.payload.data, attributes: { status, referenceId: "persona-ref" } },
+            },
+          },
+        },
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(panda.createUser).not.toHaveBeenCalled();
+    expect(persona.addDocument).not.toHaveBeenCalled();
+    expect(pax.addCapita).not.toHaveBeenCalled();
+    expect(sardine.customer).not.toHaveBeenCalled();
+    expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "VerificationUpdated",
+      messageId: v5(`https://exact.ly/persona-inquiry/inq_ignored_123/${status}`, v5.URL),
+      properties: { flow, source: null, status, tenant: "personal" },
+    });
+  });
+
   it.each([BUSINESS_TEMPLATE, PANDA_BUSINESS_CHECKBOX_TEMPLATE] as const)(
-    "publishes a kyc event for %s inquiries",
+    "publishes a kyc event without tracking the %s inquiry outside base",
     async (template) => {
+      mocks.isBase.mockReturnValue(false);
       const events = await listen(account);
       const payload = ignoredPayload(template);
       const response = await appClient.index.$post({
@@ -890,6 +966,7 @@ describe("persona hook", () => {
       expect(allow.enqueue).not.toHaveBeenCalled();
       expect(captureException).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+      expect(segment.track).not.toHaveBeenCalled();
     },
   );
 });
@@ -937,6 +1014,7 @@ describe("ignored template", () => {
     expect(panda.createUser).not.toHaveBeenCalled();
     expect(persona.addDocument).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
   });
 });
 
@@ -1372,6 +1450,12 @@ describe("business representative", () => {
       ]),
     );
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "VerificationUpdated",
+      messageId: v5("https://exact.ly/persona-inquiry/inq_representative_123/approved", v5.URL),
+      properties: { flow: "representative", source: null, status: "approved", tenant: "personal" },
+    });
     expect(captureException).not.toHaveBeenCalled();
     await expect(
       database.query.credentials.findFirst({ columns: { pandaId: true }, where: eq(credentials.id, referenceId) }),
@@ -1634,6 +1718,7 @@ describe("business representative", () => {
     expect(panda.getCards).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     await expect(
@@ -1660,6 +1745,12 @@ describe("business representative", () => {
     expect(panda.getCards).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "VerificationUpdated",
+      messageId: v5("https://exact.ly/persona-inquiry/inq_representative_123/completed", v5.URL),
+      properties: { flow: "representative", source: null, status: "completed", tenant: "personal" },
+    });
     expect(captureException).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
     await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
@@ -1686,6 +1777,7 @@ describe("business representative", () => {
     expect(panda.getCards).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
     expect(setUser).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
   });
 
   it("ignores an unknown reference from another domain", async () => {
@@ -1705,6 +1797,7 @@ describe("business representative", () => {
     expect(panda.createCard).not.toHaveBeenCalled();
     expect(panda.getCards).not.toHaveBeenCalled();
     expect(allow.enqueue).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
   });
 
   it("returns already created when an active card exists", async () => {

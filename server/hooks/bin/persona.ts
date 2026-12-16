@@ -9,6 +9,7 @@ import createPax from "../../utils/pax";
 import createPersona from "../../utils/persona";
 import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
+import createSegment from "../../utils/segment";
 import createAllow from "../../workers/allow/queue";
 import persona from "../persona";
 
@@ -38,13 +39,25 @@ supervise(
     Promise.all([secret("persona-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
-  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine]) => {
-    const hook = persona({ allow, database, panda, pax, persona: provider, personaWebhookSecret, redis, sardine });
+    secret("persona-segment-write-key", secrets).then((key) => createSegment(key)),
+  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine, segment]) => {
+    const hook = persona({
+      allow,
+      database,
+      panda,
+      pax,
+      persona: provider,
+      personaWebhookSecret,
+      redis,
+      sardine,
+      segment,
+    });
     return own(
       { ...hook, ready: Promise.all([hook.ready, allow.ready()]) },
       () => database.$client.end(),
       () => allow.close().finally(() => redis.quit()),
       () => secrets.close(),
+      () => segment.close(),
     );
   }),
 );

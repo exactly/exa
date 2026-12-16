@@ -251,6 +251,7 @@ describe("hook bin", () => {
         personaWebhookSecret: "persona-persona-webhook-secret",
         redis: expect.any(Redis) as Redis,
         sardine,
+        segment,
       },
       load: () => import("../../hooks/bin/persona"),
       name: "persona",
@@ -267,6 +268,7 @@ describe("hook bin", () => {
         "redis-url",
         "persona-sardine-api-key",
         "sardine-api-url",
+        "persona-segment-write-key",
       ],
     },
     {
@@ -339,6 +341,7 @@ describe("hook bin", () => {
       "redis-url",
       "persona-sardine-api-key",
       "sardine-api-url",
+      "persona-segment-write-key",
     ]);
     expect(mocks.pax).not.toHaveBeenCalled();
     expect(mocks.hook).toHaveBeenCalledExactlyOnceWith({
@@ -350,10 +353,12 @@ describe("hook bin", () => {
       personaWebhookSecret: "persona-persona-webhook-secret",
       redis: expect.any(Redis) as Redis,
       sardine,
+      segment,
     });
 
     await handle.ready;
     await handle.close();
+    expect(segment.close).toHaveBeenCalledOnce();
   });
 
   it("disconnects redis without waiting for the pay queue when the manteca hook closes before redis is ready", async () => {

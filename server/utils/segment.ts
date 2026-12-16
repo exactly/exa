@@ -115,6 +115,10 @@ export default function segment(key: string) {
             usdAmount: number;
           };
         }
+      | {
+          event: "VerificationUpdated";
+          properties: Origin & { flow: "kyb" | "representative" | "terms"; status: string };
+        }
     >,
   ) {
     try {
