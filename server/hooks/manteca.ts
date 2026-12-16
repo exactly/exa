@@ -178,7 +178,7 @@ const Payload = variant("event", [
       status: picklist(withdrawStatuses),
       updatedAt: optional(unknown()),
       userNumberId: string(),
-      network: literal("BANK_TRANSFER"),
+      network: picklist(["BANK_TRANSFER", "PIX"]),
     }),
   }),
   object({
@@ -351,7 +351,7 @@ export default function hook({
         external?.startsWith(offramp) ||
         (payload.event === "WITHDRAW_STATUS_UPDATE" &&
           "network" in payload.data &&
-          payload.data.network === "BANK_TRANSFER")
+          (payload.data.network === "BANK_TRANSFER" || payload.data.network === "PIX"))
       ) {
         getIsolationScope().setSDKProcessingMetadata({ ignoreRequestBody: true });
       }

@@ -93,9 +93,10 @@ import {
   findOperation,
   isSender,
   licenseWins,
-  offrampAmount,
   offrampExpiry,
+  offrampOrder,
   offramp as offrampPrefix,
+  offramps,
   payCountry,
   payCurrencies,
   payDocument,
@@ -1081,9 +1082,9 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to ARS, paid out to \`destination\`, a CBU, CVU or alias of a bank account of the authenticated user. Only users with an active manteca account in Argentina can offramp, and only to an account whose holder tax id matches the user's.
+Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, or a pix key for BRL. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL) can offramp, and only to an account whose holder tax id matches the user's.
 
-The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in ARS per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
+The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in \`currency\` per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
 
 \`id\` identifies the attempt and is case-insensitive: a retry with the same \`id\` returns the same offramp, whatever \`amount\` and \`destination\` it sends. A retry with the \`id\` of an offramp that can no longer execute, because it ended or expires before a withdraw signed in the next ~3 minutes could reach it, returns \`409\` with \`offramp expired\`: start a new attempt with a new \`id\`. A request with a new \`id\` returns \`409\` with \`offramp active\` while another offramp of the user could still take a withdraw signed in the next ~3 minutes, that is, until ~3 minutes before its \`expireAt\`, or \`409\` with \`offramp pending\` while funds are on their way to one, including a withdraw that already executed to an offramp manteca still lists. Of overlapping attempts, any whose offramp expires before another one answered for the user returns \`409\` with \`offramp active\`, retries included, since only the offramp that expires last can take the withdraw. A request with a new \`id\` also returns \`409\` with \`offramp pending\` when funds were withdrawn to the deposit address of a live offramp in the last ~2 minutes. When USDC of a previous offramp is still in the user's manteca balance, it returns \`409\` with \`balance pending\` and that \`amount\`. This request does not move it.
         `,
@@ -1137,16 +1138,36 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
       bodyLimit({ maxSize: 1024, onError: (c) => c.json({ code: "bad offramp" }, 400) }),
       vValidator(
         "json",
-        object({
-          id: pipe(string(), uuid(), toLowerCase()),
-          currency: literal("ARS"),
-          amount: pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/)),
-          destination: pipe(
-            string(),
-            trim(),
-            regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i), // cspell:ignore
-          ),
-        }),
+        variant("currency", [
+          object({
+            id: pipe(string(), uuid(), toLowerCase()),
+            currency: literal("ARS"),
+            amount: Amount,
+            destination: pipe(
+              string(),
+              trim(),
+              regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i), // cspell:ignore
+            ),
+          }),
+          object({
+            id: pipe(string(), uuid(), toLowerCase()),
+            currency: literal("BRL"),
+            amount: Amount,
+            destination: pipe(
+              string(),
+              trim(),
+              transform((key) =>
+                /^[\d\s()./+-]+$/.test(key) && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(key)
+                  ? key.replaceAll(/[\s()./-]/g, "")
+                  : key,
+              ),
+              maxLength(77),
+              regex(
+                /^(?:\d{11}|\d{14}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i,
+              ),
+            ),
+          }),
+        ]),
         (result, c) => {
           if (result.success) return;
           captureException(new Error("bad offramp"), {
@@ -1180,7 +1201,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         const [userRead] = await eligibility.settled;
         const user = unwrap(userRead);
         if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
-        if (user.exchange !== "ARGENTINA") return c.json({ code: "not supported" }, 400);
+        if (user.exchange !== offramps[offramp.currency].exchange) return c.json({ code: "not supported" }, 400);
         const [ownRead] = await found.settled;
         const own = unwrap(ownRead);
         if (own) return await respond(own);
@@ -1214,7 +1235,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         }
         using attempt = overlap([
           manteca.getMinimum(),
-          manteca.getDestination(offramp.destination),
+          manteca.getDestination(offramp.destination, offramps[offramp.currency].exchange),
           persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
             if (!(error instanceof ValiError)) throw error;
             if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
@@ -1240,7 +1261,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         using tip = overlap([publicClient.getBlock({ blockTag: "latest" })]);
         const [balanceRead] = await funds.settled;
         const { balances } = unwrap(balanceRead);
-        const free = balances.CRYPTO_ARG?.USDC ?? "0";
+        const free = balances[offramps[offramp.currency].group]?.USDC ?? "0";
         if (parseUnits(free, 18) > 0n) return c.json({ code: "balance pending", amount: free }, 409);
         const [pendingRead, quoteRead] = await safety.settled;
         const pending = unwrap(pendingRead);
@@ -1295,7 +1316,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         if (min && parseUnits(offramp.amount, 8) < parseUnits(min, 8)) {
           return c.json({ code: "invalid order size" }, 400);
         }
-        if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
+        if (destination?.asset !== offramp.currency) return c.json({ code: "invalid destination" }, 400);
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
         const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
         const tin = personaAccount.attributes.fields.tin.value.replaceAll(/\D/g, "");
@@ -1325,13 +1346,20 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             externalId,
             userAnyId,
             asset: "USDC",
-            against: "ARS",
+            against: offramp.currency,
             assetAmount: offramp.amount,
             disallowDebt: true,
             useOverflow: false,
-            destination: { address: offramp.destination, network: "BANK_TRANSFER" },
+            ...(offramp.currency === "BRL" && {
+              originDeclaration: {
+                ownerCategory: "NON_VASP", // cspell:ignore VASP
+                type: "SELF_CUSTODY",
+                holder: { personType: "REAL", isNational: true, legalId: tin },
+              },
+            }),
+            destination: { address: offramp.destination, network: offramps[offramp.currency].network },
           });
-          return await respond(created, "existing" in created ? undefined : offramp.amount);
+          return await respond(created, "existing" in created ? undefined : offramp);
         } catch (error) {
           if (
             error instanceof Error &&
@@ -1342,7 +1370,10 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           throw error;
         }
 
-        async function respond(synthetic: InferOutput<typeof OfframpSynthetic>, amount?: string) {
+        async function respond(
+          synthetic: InferOutput<typeof OfframpSynthetic>,
+          requested?: { amount: string; currency: string },
+        ) {
           if (synthetic.status === "WAITING" || synthetic.status === "PAUSED") {
             return c.json({ code: "offramp pending" }, 409);
           }
@@ -1350,20 +1381,22 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             return c.json({ code: "offramp expired" }, 409);
           }
           const deposit = safeParse(Address, synthetic.details.depositAddress);
-          const sold = offrampAmount(synthetic);
+          const order = offrampOrder(synthetic);
           const expireAt = offrampExpiry(synthetic);
           const price = [synthetic.stages["2"]?.price, synthetic.details.price].find(
             (quoted): quoted is string => typeof quoted === "string",
           );
-          if (synthetic.status === "STARTING" && (!deposit.success || sold === undefined || !price || !expireAt)) {
+          if (synthetic.status === "STARTING" && (!deposit.success || !order || !price || !expireAt)) {
             return c.json({ code: "offramp pending" }, 409);
           }
           if (
             !deposit.success ||
             synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase() ||
             synthetic.externalId !== externalId ||
-            sold === undefined ||
-            (amount !== undefined && parseUnits(sold, 6) !== parseUnits(amount, 6)) ||
+            !order ||
+            (!!requested &&
+              (order.currency !== requested.currency ||
+                parseUnits(order.amount, 6) !== parseUnits(requested.amount, 6))) ||
             !price ||
             !expireAt
           ) {
@@ -1374,7 +1407,8 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
                   address: !deposit.success,
                   user: synthetic.userExternalId?.toLowerCase() !== userAnyId.toLowerCase(),
                   externalId: synthetic.externalId !== externalId,
-                  amount: sold === undefined || (amount !== undefined && parseUnits(sold, 6) !== parseUnits(amount, 6)),
+                  amount: !order || (!!requested && parseUnits(order.amount, 6) !== parseUnits(requested.amount, 6)),
+                  currency: !!order && !!requested && order.currency !== requested.currency,
                   price: !price,
                   expireAt: !expireAt,
                 }).flatMap(([field, failed]) => (failed ? [field] : [])),
@@ -1412,12 +1446,12 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             columns: { id: true },
           });
           if (newer) return c.json({ code: "offramp active" }, 409);
-          logger.info("offramp start", { "ramp.id": externalId, amount: sold, price, expireAt });
+          logger.info("offramp start", { "ramp.id": externalId, amount: order.amount, price, expireAt });
           return c.json(
             {
               address,
-              amount: sold,
-              currency: "ARS" as const,
+              amount: order.amount,
+              currency: order.currency,
               price,
               expireAt,
             } satisfies InferOutput<typeof OfframpResponse>,
@@ -2175,10 +2209,12 @@ function words(name: string) {
     .filter(Boolean);
 }
 
+const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/));
+
 const OfframpResponse = object({
   address: Address,
   amount: string(),
-  currency: literal("ARS"),
+  currency: picklist(["ARS", "BRL"]),
   price: string(),
   expireAt: string(),
 });

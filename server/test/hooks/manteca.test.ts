@@ -3819,11 +3819,17 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
-    it("alerts a cancelled fiat withdrawal without sweeping", async () => {
+    it.each([
+      ["a cancelled fiat withdrawal", fiatWithdraw],
+      [
+        "a cancelled pix withdrawal",
+        { ...fiatWithdraw, asset: "BRL", destination: "juan@example.com", legalEntity: "CRYPTO_BRL", network: "PIX" },
+      ],
+    ])("alerts %s without sweeping", async (_, withdraw) => {
       const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();
       vi.mocked(captureEvent).mockReturnValueOnce("withdraw");
-      const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...fiatWithdraw, userExternalId } };
+      const payload = { event: "WITHDRAW_STATUS_UPDATE", data: { ...withdraw, userExternalId } };
       const response = await appClient.index.$post({
         header: { "md-webhook-signature": createSignature(payload) },
         json: payload as never,
@@ -3840,9 +3846,9 @@ describe("manteca hook", () => {
           details: {
             id: "withdraw456",
             externalId: "ramp-123",
-            asset: "ARS",
+            asset: withdraw.asset,
             amount: "697.28",
-            network: "BANK_TRANSFER",
+            network: withdraw.network,
           },
         },
       });
