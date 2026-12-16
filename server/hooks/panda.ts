@@ -20,7 +20,7 @@ import {
 } from "@sentry/node";
 import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
@@ -42,6 +42,7 @@ import {
   padHex,
   RawContractError,
   toBytes,
+  withRetry,
   zeroHash,
   type LocalAccount,
 } from "viem";
@@ -54,6 +55,7 @@ import {
   exaPreviewerAbi,
   exaPreviewerAddress,
   issuerCheckerAbi,
+  issuerCheckerAddress,
   marketAbi,
   marketUSDCAddress,
   proposalManagerAbi,
@@ -854,7 +856,14 @@ export default function hook({
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
-            const { call } = await prepareCollection(authorized, payload, database, issuer, panda, wallet);
+            const { amount, call, hold } = await prepareCollection(
+              authorized,
+              payload,
+              database,
+              issuer,
+              panda,
+              wallet,
+            );
             if (!call) {
               const appended = await database
                 .update(transactions)
@@ -868,7 +877,24 @@ export default function hook({
                 })
                 .where(and(eq(transactions.id, payload.body.id), eq(transactions.cardId, payload.body.spend.cardId)))
                 .returning({ id: transactions.id });
-              if (appended.length === 0) throw new Error("transaction not found");
+              if (appended.length === 0) {
+                const repaired = hold
+                  ? await database
+                      .insert(transactions)
+                      .values({
+                        id: payload.body.id,
+                        cardId: payload.body.spend.cardId,
+                        hashes: [hold],
+                        payload: {
+                          bodies: [{ ...(jsonBody as object), createdAt: new Date().toISOString() }],
+                          type: "panda",
+                        },
+                      })
+                      .onConflictDoNothing()
+                      .returning({ id: transactions.id })
+                  : [];
+                if (repaired.length === 0) throw new Error("transaction not found");
+              }
               collected = true;
 
               sardine
@@ -900,6 +926,41 @@ export default function hook({
               emit(redis, account, "card");
               return c.json({ code: "ok" });
             }
+            const body = {
+              ...(jsonBody as object),
+              createdAt: getCreatedAt(payload) ?? new Date().toISOString(),
+            };
+            const stored = sql`COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) @> ${JSON.stringify([{ action: payload.action }])}::jsonb`;
+            const store = async (hash: Hash) => {
+              const written = await database
+                .insert(transactions)
+                .values({
+                  id: payload.body.id,
+                  cardId: payload.body.spend.cardId,
+                  hashes: [hash],
+                  payload: { bodies: [body], type: "panda" },
+                })
+                .onConflictDoUpdate({
+                  target: transactions.id,
+                  set: {
+                    hashes: sql`array_replace(${transactions.hashes}, ${hash}, ${zeroHash}) || ARRAY[${hash}]::text[]`,
+                    payload: sql`jsonb_set(
+                      ${transactions.payload},
+                      '{bodies}',
+                      COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) || ${JSON.stringify([body])}::jsonb
+                    )`,
+                  },
+                  setWhere: sql`${transactions.cardId} = ${payload.body.spend.cardId} AND NOT (${hash} = ANY(${transactions.hashes}) AND ${stored})`,
+                })
+                .returning({ id: transactions.id });
+              if (written.length > 0) return;
+              const tx = await database.query.transactions.findFirst({
+                columns: { cardId: true },
+                where: eq(transactions.id, payload.body.id),
+              });
+              if (tx?.cardId !== payload.body.spend.cardId) throw new Error("transaction card mismatch");
+            };
+            let written: Promise<void> | undefined;
             try {
               await wallet.exaSend(
                 { name: "collect credit", op: "exa.collect", attributes: { account } },
@@ -915,39 +976,14 @@ export default function hook({
                   ...call,
                 },
                 {
-                  async onHash(hash) {
+                  onHash(hash) {
                     claim?.sent();
-                    const body = {
-                      ...(jsonBody as object),
-                      createdAt: getCreatedAt(payload) ?? new Date().toISOString(),
-                    };
-                    const stored = await database
-                      .insert(transactions)
-                      .values({
-                        id: payload.body.id,
-                        cardId: payload.body.spend.cardId,
-                        hashes: [hash],
-                        payload: { bodies: [body], type: "panda" },
-                      })
-                      .onConflictDoUpdate({
-                        target: transactions.id,
-                        set: {
-                          hashes: sql`${transactions.hashes} || ARRAY[${hash}]::text[]`,
-                          payload: sql`jsonb_set(
-                            ${transactions.payload},
-                            '{bodies}',
-                            COALESCE(${transactions.payload}::jsonb->'bodies', '[]'::jsonb) || ${JSON.stringify([body])}::jsonb
-                          )`,
-                        },
-                        setWhere: sql`${transactions.cardId} = ${payload.body.spend.cardId} AND NOT ${hash} = ANY(${transactions.hashes})`,
-                      })
-                      .returning({ id: transactions.id });
-                    if (stored.length > 0) return;
-                    const tx = await database.query.transactions.findFirst({
-                      columns: { cardId: true },
-                      where: eq(transactions.id, payload.body.id),
+                    written = withRetry(() => store(hash), {
+                      delay: 1000,
+                      retryCount: 3,
+                      shouldRetry: ({ error }) => isTransient(error),
                     });
-                    if (tx?.cardId !== payload.body.spend.cardId) throw new Error("transaction card mismatch");
+                    return written;
                   },
                   onReceipt: (receipt) => {
                     if (receipt.status === "reverted") return;
@@ -1037,6 +1073,13 @@ export default function hook({
                     .catch((error: unknown) => captureException(error, { level: "error" }));
                   break;
               }
+              try {
+                await written;
+              } catch (error: unknown) {
+                if (isTransient(error) && payload.body.spend.authorizedAt) {
+                  return c.text(error.message, 569 as UnofficialStatusCode);
+                }
+              }
               return c.json({ code: "ok" });
             } catch (error: unknown) {
               if (
@@ -1047,6 +1090,37 @@ export default function hook({
                 getActiveSpan()?.setAttributes({ "panda.replay": true });
                 collected = true;
                 replayed = true;
+                let repair;
+                try {
+                  repair = await repairable(
+                    database,
+                    payload.body.id,
+                    payload.body.spend.cardId,
+                    payload.id,
+                    payload.action,
+                    account,
+                    amount,
+                    call,
+                  );
+                } catch (repairError: unknown) {
+                  captureException(repairError, { level: "error" });
+                  return c.text(
+                    repairError instanceof Error ? repairError.message : String(repairError),
+                    569 as UnofficialStatusCode,
+                  );
+                }
+                if (repair.hash) {
+                  try {
+                    await store(repair.hash);
+                    emit(redis, account, "card");
+                  } catch (repairError: unknown) {
+                    captureException(repairError, { level: "error" });
+                    if (isTransient(repairError)) return c.text(repairError.message, 569 as UnofficialStatusCode);
+                  }
+                } else if (repair.missing) {
+                  captureException(new Error("collection not found"), { level: "error" });
+                  if (!repair.known) return c.text("collection not found", 569 as UnofficialStatusCode);
+                }
                 return c.json({ code: "ok" });
               }
               const settlement = payload.action === "completed";
@@ -1325,6 +1399,87 @@ async function isCreated(database: Database, id: string, cardId: string) {
   return !!tx && v.parse(TransactionPayload, tx.payload).bodies.some((b) => b.action === "created");
 }
 
+async function findCollections(
+  database: Database,
+  id: string,
+  account: Address,
+  match: (args: { amount: bigint; timestamp: bigint }) => boolean,
+) {
+  const logs = await publicClient.getContractEvents({
+    abi: issuerCheckerAbi,
+    eventName: "Collected",
+    address: issuerCheckerAddress,
+    args: { account },
+    toBlock: "latest",
+    fromBlock: 0n,
+    strict: true,
+  });
+  const found = logs.filter(({ args }) => match(args));
+  if (found.length === 0) return { found, free: found };
+  const claimed = await database.query.transactions.findMany({
+    columns: { hashes: true },
+    where: and(
+      arrayOverlaps(
+        transactions.hashes,
+        found.map(({ transactionHash }) => transactionHash),
+      ),
+      ne(transactions.id, id),
+    ),
+  });
+  const taken = new Set(claimed.flatMap(({ hashes }) => hashes));
+  return { found, free: found.filter(({ transactionHash }) => !taken.has(transactionHash)) };
+}
+
+async function repairable(
+  database: Database,
+  id: string,
+  cardId: string,
+  webhookId: string,
+  action: string,
+  account: Address,
+  amount: bigint,
+  call: { args: readonly unknown[] },
+) {
+  const tx = await database.query.transactions.findFirst({
+    columns: { cardId: true, payload: true },
+    where: eq(transactions.id, id),
+  });
+  if (
+    tx &&
+    (tx.cardId !== cardId ||
+      v.parse(TransactionPayload, tx.payload).bodies.some((b) => b.id === webhookId && b.action === action))
+  ) {
+    return {};
+  }
+  const { found, free } = await findCollections(
+    database,
+    id,
+    account,
+    (args) => args.amount === amount && args.timestamp === call.args.at(-2),
+  );
+  if (found.length === 0) return { missing: true, known: !!tx };
+  const [log] = free;
+  if (!log) {
+    captureException(new Error("collection already stored"), { level: "error" });
+    return {};
+  }
+  return { hash: log.transactionHash };
+}
+
+function isTransient(error: unknown): error is Error {
+  if (!(error instanceof Error)) return false;
+  if (
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^(?:08|57P0|40001|40P01|53300|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)/.test(error.code)
+  ) {
+    return true;
+  }
+  return (
+    /^connection terminated|timeout exceeded when trying to connect/i.test(error.message) || isTransient(error.cause)
+  );
+}
+
 async function prepareCollection(
   card: { credential: { account: string }; mode: number },
   payload: v.InferOutput<typeof Transaction>,
@@ -1335,15 +1490,25 @@ async function prepareCollection(
 ) {
   const account = v.parse(Address, card.credential.account);
   setTag("exa.mode", card.mode);
+  let hold: Hash | undefined;
   const usdAmount =
     (await (async () => {
       switch (payload.action) {
         case "updated":
           return payload.body.spend.authorizationUpdateAmount;
         case "completed": {
+          const { amount, authorizedAmount, authorizedAt } = payload.body.spend;
           if (!(await isCreated(database, payload.body.id, payload.body.spend.cardId))) {
-            getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.force");
-            return payload.body.spend.amount;
+            const timestamp = BigInt(Math.floor(new Date(authorizedAt).getTime() / 1000));
+            const { free } = authorizedAmount
+              ? await findCollections(database, payload.body.id, account, (args) => args.timestamp === timestamp)
+              : { free: [] };
+            const [log] = free;
+            if (!log || free.some(({ args }) => args.amount === BigInt(Math.round((amount / 100) * 1e6)))) {
+              getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.force");
+              return payload.body.spend.amount;
+            }
+            hold = log.transactionHash;
           }
           getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "panda.tx.capture.settlement");
           const capture = payload.body.spend.amount - (payload.body.spend.authorizedAmount ?? 0);
@@ -1358,7 +1523,7 @@ async function prepareCollection(
       }
     })()) / 100;
   const amount = BigInt(Math.round(usdAmount * 1e6));
-  if (amount === 0n) return { amount, call: null, transaction: null };
+  if (amount === 0n) return { amount, call: null, transaction: null, hold };
   const call = await (async () => {
     const authorized = Math.floor(
       (payload.body.spend.authorizedAt ? new Date(payload.body.spend.authorizedAt) : new Date()).getTime() / 1000, // TODO remove fallback

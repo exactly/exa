@@ -27,7 +27,7 @@ import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { once } from "node:events";
 import { v5 } from "uuid";
-import { literal, number, object, parse, safeParse, union } from "valibot";
+import { array, literal, number, object, parse, safeParse, string, union } from "valibot";
 import {
   BaseError,
   ContractFunctionExecutionError,
@@ -64,6 +64,7 @@ import chain, {
   exaAccountFactoryAddress,
   exaPluginAbi,
   issuerCheckerAbi,
+  issuerCheckerAddress,
   marketAbi,
   marketUSDCAddress,
   marketWETHAddress,
@@ -3136,6 +3137,229 @@ describe("card operations", () => {
         );
       });
 
+      it("stores the transaction when the first write fails", async () => {
+        const cardId = "store-retry";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        failTransactionWrites(1);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, cardId, amount: 51 },
+            },
+          },
+        });
+        const tx = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: tx?.hashes[0] as Hex, confirmations: 0 });
+
+        expect(response.status).toBe(200);
+        expect(tx?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(510_000n);
+      });
+
+      it("stores the transaction on replay when every write failed", async () => {
+        const cardId = "store-replay";
+        const { json, authorizedAt } = await failCreated(cardId, 50);
+        const publish = vi.spyOn(redis, "publish");
+
+        const response = await appClient.index.$post({ ...authorization, json });
+        const tx = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: tx?.hashes[0] as Hex, confirmations: 0 });
+
+        expect(response.status).toBe(200);
+        expect(tx?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(500_000n);
+        expect(spendFromPayload(tx?.payload)).toBeDefined();
+        await expect(collections(500_000n, authorizedAt)).resolves.toHaveLength(1);
+        expect(publish).toHaveBeenCalledWith("card", JSON.stringify({ account }));
+      });
+
+      it("returns ok when every write fails without authorization time", async () => {
+        const cardId = "store-no-authorized-at";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        failTransactionWrites(4);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, cardId, amount: 53 },
+            },
+          },
+        });
+
+        expect(response.status).toBe(200);
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+        expect(captureException).toHaveBeenCalledWith(expect.any(DrizzleQueryError), { level: "error" });
+      });
+
+      it("returns ok without retrying when a write fails for good", async () => {
+        const cardId = "store-permanent";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const writes = failTransactionWrites(4, "22P05");
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, cardId, amount: 54, authorizedAt: new Date().toISOString() },
+            },
+          },
+        });
+
+        expect(response.status).toBe(200);
+        expect(writes.mock.calls.filter(([table]) => table === transactions)).toHaveLength(1);
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+        expect(captureException).toHaveBeenCalledWith(expect.any(DrizzleQueryError), { level: "error" });
+      });
+
+      it.each([
+        { label: "an error", error: new Error("lookup failed"), cardId: "replay-lookup-failure", amount: 55 },
+        { label: "a non-error", error: "lookup failed", cardId: "replay-lookup-failure-raw", amount: 63 },
+      ])("returns 569 when the replay lookup fails with $label", async ({ error, cardId, amount }) => {
+        const { json } = await failCreated(cardId, amount);
+        vi.spyOn(publicClient, "getContractEvents").mockRejectedValueOnce(error);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(569);
+        await expect(response.text()).resolves.toBe("lookup failed");
+        expect(captureException).toHaveBeenCalledWith(error, { level: "error" });
+      });
+
+      it("returns 569 when the replay finds no collection", async () => {
+        const cardId = "replay-no-collection";
+        const { json } = await failCreated(cardId, 56);
+        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(569);
+        expect(captureException).toHaveBeenCalledWith(new Error("collection not found"), { level: "error" });
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("returns ok when the replay finds no collection for a known transaction", async () => {
+        const cardId = "replay-no-collection-known";
+        const { json } = await failCreated(cardId, 57);
+        await database.insert(transactions).values([
+          {
+            id: cardId,
+            cardId,
+            hashes: [zeroHash],
+            payload: { bodies: [{ action: "updated", id: "other" }], type: "panda" },
+          },
+        ]);
+        vi.spyOn(publicClient, "getContractEvents").mockResolvedValueOnce([]);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(200);
+        expect(captureException).toHaveBeenCalledWith(new Error("collection not found"), { level: "error" });
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toMatchObject({ hashes: [zeroHash] });
+      });
+
+      it("skips the repair when another transaction holds the collection", async () => {
+        const cardId = "replay-other-transaction";
+        const { json, authorizedAt } = await failCreated(cardId, 58);
+        const logs = await collections(580_000n, authorizedAt);
+        const hash = logs[0]?.transactionHash ?? zeroHash;
+
+        expect(hash).not.toBe(zeroHash);
+
+        await database.insert(transactions).values([
+          {
+            id: "replay-owner",
+            cardId,
+            hashes: [hash],
+            payload: { bodies: [], type: "panda" },
+          },
+        ]);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(200);
+        expect(captureException).toHaveBeenCalledWith(new Error("collection already stored"), { level: "error" });
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("skips the repair when the transaction belongs to another card", async () => {
+        const cardId = "replay-other-card";
+        const { json } = await failCreated(cardId, 59);
+        await database
+          .insert(cards)
+          .values([{ id: "replay-other-card-owner", credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        await database.insert(transactions).values([
+          {
+            id: cardId,
+            cardId: "replay-other-card-owner",
+            hashes: [zeroHash],
+            payload: { bodies: [], type: "panda" },
+          },
+        ]);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(200);
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toMatchObject({ cardId: "replay-other-card-owner", hashes: [zeroHash] });
+      });
+
+      it("returns 569 when the repair write fails", async () => {
+        const cardId = "replay-write-failure";
+        const { json } = await failCreated(cardId, 61);
+        failTransactionWrites(1);
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(569);
+        expect(captureException).toHaveBeenCalledWith(expect.any(DrizzleQueryError), { level: "error" });
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("returns ok when the repair write fails for good", async () => {
+        const cardId = "replay-write-permanent";
+        const { json } = await failCreated(cardId, 62);
+        failTransactionWrites(1, "22P05");
+
+        const response = await appClient.index.$post({ ...authorization, json });
+
+        expect(response.status).toBe(200);
+        expect(captureException).toHaveBeenCalledWith(expect.any(DrizzleQueryError), { level: "error" });
+      });
+
       it("fails with unexpected error", async () => {
         vi.spyOn(publicClient, "simulateContract").mockRejectedValue(new Error("Unexpected Error"));
 
@@ -4311,7 +4535,9 @@ describe("card operations", () => {
           expect.any(BaseError),
           expect.objectContaining({ level: "error", fingerprint: ["{{ default }}", "Replay"] }),
         );
-        expect(await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).toBeUndefined();
+        expect(await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).toMatchObject({
+          hashes: created?.hashes,
+        });
       });
 
       it("partial-captures debit", async () => {
@@ -4416,6 +4642,252 @@ describe("card operations", () => {
           hashes: [expect.any(String)],
         });
         expect(spendFromPayload(transaction?.payload, "completed")).toMatchObject({ amount: capture });
+      });
+
+      it("over-captures the difference when the created write failed", async () => {
+        const hold = 25;
+        const capture = 30;
+        const authorizedAt = new Date().toISOString();
+
+        const cardId = "over-capture-missing";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "8888", mode: 0 }]);
+        const writes = failTransactionWrites(4);
+        const createResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "created",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: { ...authorization.json.body.spend, amount: hold, cardId, localAmount: hold, authorizedAt },
+            },
+          },
+        });
+        writes.mockRestore();
+
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: capture,
+                authorizedAmount: hold,
+                authorizedAt,
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        expect(createResponse.status).toBe(569);
+        expect(completeResponse.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+
+        expect(transaction?.hashes).toHaveLength(1);
+        expect(usdcToCollector(receipt)).toBe(BigInt((capture - hold) * 1e4));
+      });
+
+      it("settles the difference after an incremental hold when the created write failed", async () => {
+        const cardId = "incremental-missing";
+        const { authorizedAt } = await failCreated(cardId, 25);
+
+        const updateResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0001",
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 30,
+                authorizedAmount: 30,
+                authorizationUpdateAmount: 5,
+                authorizedAt,
+                cardId,
+                localAmount: 30,
+                status: "pending",
+              },
+            },
+          },
+        });
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 35,
+                authorizedAmount: 30,
+                authorizedAt,
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        expect(updateResponse.status).toBe(200);
+        expect(completeResponse.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes.at(-1) as Hex,
+          confirmations: 0,
+        });
+
+        expect(transaction?.hashes).toHaveLength(2);
+        expect(usdcToCollector(receipt)).toBe(50_000n);
+      });
+
+      it("stores the hold collection when the settlement equals the incremental hold and no row exists", async () => {
+        const cardId = "incremental-missing-row";
+        const { authorizedAt } = await failCreated(cardId, 26);
+        const writes = failTransactionWrites(4);
+        const updateResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            id: "a1b2c3-0002",
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 31,
+                authorizedAmount: 31,
+                authorizationUpdateAmount: 5,
+                authorizedAt,
+                cardId,
+                localAmount: 31,
+                status: "pending",
+              },
+            },
+          },
+        });
+        writes.mockRestore();
+        const [hold] = await collections(260_000n, authorizedAt);
+
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 31,
+                authorizedAmount: 31,
+                authorizedAt,
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+
+        expect(updateResponse.status).toBe(569);
+        expect(completeResponse.status).toBe(200);
+        expect(transaction?.hashes).toStrictEqual([hold?.transactionHash]);
+        expect(spendFromPayload(transaction?.payload, "completed")).toMatchObject({ amount: 31 });
+        await expect(collections(310_000n, authorizedAt)).resolves.toHaveLength(0);
+      });
+
+      it("fails a zero update of an unknown transaction", async () => {
+        const cardId = "zero-update-unknown";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+
+        const response = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "updated",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                authorizationUpdateAmount: 0,
+                authorizedAt: new Date().toISOString(),
+                cardId,
+                status: "pending",
+              },
+            },
+          },
+        });
+
+        expect(response.status).toBe(500);
+        await expect(
+          database.query.transactions.findFirst({ where: eq(transactions.id, cardId) }),
+        ).resolves.toBeUndefined();
+      });
+
+      it("keeps the created body when the settlement repairs the row first", async () => {
+        const cardId = "settlement-repair";
+        const { json, authorizedAt } = await failCreated(cardId, 27);
+        const [created] = await collections(270_000n, authorizedAt);
+
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...authorization.json.body.spend,
+                amount: 27,
+                authorizedAmount: 27,
+                authorizedAt,
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+        const createResponse = await appClient.index.$post({ ...authorization, json });
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+
+        expect(completeResponse.status).toBe(200);
+        expect(createResponse.status).toBe(200);
+        expect(transaction?.hashes).toStrictEqual([zeroHash, created?.transactionHash]);
+        expect(
+          parse(object({ bodies: array(object({ action: string() })) }), transaction?.payload).bodies.map(
+            ({ action }) => action,
+          ),
+        ).toStrictEqual(["completed", "created"]);
+        await expect(collections(270_000n, authorizedAt)).resolves.toHaveLength(1);
       });
 
       it("force-captures credit after the authorized maturity", async () => {
@@ -9242,6 +9714,52 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
     .map((l) => decodeEventLog({ abi: erc20Abi, eventName: "Transfer", topics: l.topics, data: l.data }))
     .filter((l) => l.args.to === address)
     .reduce((total, l) => total + l.args.value, 0n);
+}
+
+function failTransactionWrites(times: number, code = "08006") {
+  const insert = database.insert.bind(database);
+  let failures = 0;
+  return vi.spyOn(database, "insert").mockImplementation(((table: Parameters<typeof insert>[0]) => {
+    if (table === transactions && failures++ < times) {
+      throw new DrizzleQueryError("insert", [], Object.assign(new Error("write failed"), { code }));
+    }
+    return insert(table);
+  }) as typeof database.insert);
+}
+
+async function failCreated(cardId: string, amount: number) {
+  const authorizedAt = new Date().toISOString();
+  await database.insert(cards).values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+  const json = {
+    ...authorization.json,
+    action: "created" as const,
+    body: {
+      ...authorization.json.body,
+      id: cardId,
+      spend: { ...authorization.json.body.spend, cardId, amount, localAmount: amount, authorizedAt },
+    },
+  };
+  const writes = failTransactionWrites(4);
+  const response = await appClient.index.$post({ ...authorization, json });
+  writes.mockRestore();
+  expect(response.status).toBe(569);
+  await expect(database.query.transactions.findFirst({ where: eq(transactions.id, cardId) })).resolves.toBeUndefined();
+  return { json, authorizedAt };
+}
+
+async function collections(amount: bigint, authorizedAt: string) {
+  const logs = await publicClient.getContractEvents({
+    abi: issuerCheckerAbi,
+    eventName: "Collected",
+    address: issuerCheckerAddress,
+    args: { account },
+    fromBlock: 0n,
+    strict: true,
+  });
+  return logs.filter(
+    ({ args }) =>
+      args.amount === amount && args.timestamp === BigInt(Math.floor(new Date(authorizedAt).getTime() / 1000)),
+  );
 }
 
 function borrowMaturities(borrowReceipt: TransactionReceipt) {
