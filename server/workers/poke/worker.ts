@@ -50,10 +50,11 @@ export default function worker({
   const poke = createPoke(bullmq);
   const prices = new Map<number, bigint>();
   const rechecks = new Set<Promise<unknown>>();
-  const instance = own(
+  return own(
     createWorker<Job>({
       attempts,
       bullmq,
+      completed: ({ data }) => recheck(data),
       failed(job, error) {
         withScope((scope) => {
           const noBalance = error.message === NO_BALANCE;
@@ -250,8 +251,6 @@ export default function worker({
     () => credit.close(),
     () => Promise.allSettled(rechecks).then(() => poke.close()),
   );
-  instance.queue.on("completed", ({ data }) => recheck(data));
-  return instance;
 
   function recheck(data: Job, assets = data.poked) {
     const chain = activityChains.get(data.chainId);
@@ -282,7 +281,12 @@ export default function worker({
         },
       )
         .catch((error: unknown) =>
-          captureException(error, { extra: { account: data.account }, level: "error", tags: { queue: name } }),
+          captureException(error, {
+            extra: { account: data.account },
+            level: "error",
+            tags: { queue: name },
+            user: { id: data.account },
+          }),
         )
         .finally(() => rechecks.delete(pending));
       rechecks.add(pending);

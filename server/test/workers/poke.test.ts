@@ -1172,7 +1172,7 @@ describe("poke worker", () => {
 
     await expect(failure).resolves.toStrictEqual([
       error,
-      { extra: { account }, level: "error", tags: { queue: "poke" } },
+      { extra: { account }, level: "error", tags: { queue: "poke" }, user: { id: account } },
     ]);
     expect(
       recorded.filter(({ parameters: [exception] }) => exception === error).map(({ trace }) => trace),
@@ -1974,6 +1974,8 @@ describe("poke worker", () => {
     await worker.ready;
     await followed;
     expect(await getWETHMarket(account)).toMatchObject({ deposited: 2n * deposit, isCollateral: true });
+    expect(tracks()).toStrictEqual([[{ event: "AccountFunded", userId: account, properties: { source: null } }]]);
+    expect(pushes()).toStrictEqual([]);
     expect(captures()).toStrictEqual([]);
   });
 });
