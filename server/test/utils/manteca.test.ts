@@ -1108,7 +1108,31 @@ describe("manteca utils", () => {
 
       const result = await manteca.getProvider(account, "AR");
 
+      expect(result).toStrictEqual({
+        onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
+        status: "NOT_STARTED",
+      });
+    });
+
+    it("lists no offramp currency without a country before onboarding", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(404, "USER_NF"));
+
+      const result = await manteca.getProvider(account);
+
+      expect(result.offramp).toStrictEqual({ currencies: [] });
       expect(result.status).toBe("NOT_STARTED");
+    });
+
+    it("lists the offramp currencies of the exchange of an onboarding user", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchResponse({ ...mockOnboardingUser, exchange: "BRAZIL" }),
+      );
+
+      const result = await manteca.getProvider(account, "AR");
+
+      expect(result.offramp).toStrictEqual({ currencies: [] });
+      expect(result.status).toBe("ONBOARDING");
     });
 
     it("returns ACTIVE status and limits when user is ACTIVE", async () => {
@@ -1189,6 +1213,7 @@ describe("manteca utils", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchResponse({ ...mockOnboardingUser, onboarding }));
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
+        offramp: { currencies: ["ARS"] },
         onramp: { currencies: ["ARS", "USD"] },
         status: "CONTACT_SUPPORT",
       });
@@ -1291,6 +1316,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "NOT_STARTED",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding incomplete"), {
@@ -1314,6 +1340,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "CONTACT_SUPPORT",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding expired"), {
@@ -1350,6 +1377,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "CONTACT_SUPPORT",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca documentation pending"), {
@@ -1367,6 +1395,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "ONBOARDING",
       });
       expect(captureException).not.toHaveBeenCalled();
@@ -1396,6 +1425,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "ONBOARDING",
       });
       expect(captureException).not.toHaveBeenCalled();
@@ -1417,6 +1447,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "ONBOARDING",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("manteca onboarding stuck"), {
@@ -1450,6 +1481,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "ONBOARDING",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
@@ -1473,6 +1505,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "ONBOARDING",
       });
       expect(vi.mocked(captureException).mock.calls).toStrictEqual(
@@ -1495,12 +1528,49 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "AR")).resolves.toStrictEqual({
         onramp: { currencies: ["ARS", "USD"] },
+        offramp: { currencies: ["ARS"] },
         status: "CONTACT_SUPPORT",
       });
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
         level: "warning",
         fingerprint: ["{{ default }}", "user", "REVIEWING"],
         contexts: { manteca: { field: "user", value: "REVIEWING" } },
+      });
+    });
+
+    it("lists ars for offramp to an active user in argentina", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))
+        .mockResolvedValueOnce(mockFetchResponse([]));
+
+      const result = await manteca.getProvider(account, "AR");
+
+      expect(result.offramp).toStrictEqual({ currencies: ["ARS"] });
+    });
+
+    it("lists no offramp currency to an active user outside argentina", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse({ ...mockActiveUser, exchange: "BRAZIL" }))
+        .mockResolvedValueOnce(mockFetchResponse([]));
+
+      const result = await manteca.getProvider(account, "AR");
+
+      expect(result).toStrictEqual({ onramp: { currencies: ["BRL"] }, offramp: { currencies: [] }, status: "ACTIVE" });
+    });
+
+    it("lists no offramp currency before onboarding outside argentina", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: () => Promise.resolve("USER_NF"),
+      } as Response);
+
+      const result = await manteca.getProvider(account, "BR");
+
+      expect(result).toStrictEqual({
+        onramp: { currencies: ["BRL"] },
+        offramp: { currencies: [] },
+        status: "NOT_STARTED",
       });
     });
 
@@ -1533,6 +1603,7 @@ describe("manteca utils", () => {
 
       await expect(manteca.getProvider(account, "BR")).resolves.toStrictEqual({
         onramp: { currencies: [] },
+        offramp: { currencies: [] },
         status: "NOT_AVAILABLE",
       });
       expect(fetchSpy).not.toHaveBeenCalled();

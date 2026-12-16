@@ -1689,9 +1689,14 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
                     yearly: { available: "120000000", limit: "120000000", symbol: "ARS" },
                   },
                 },
+                offramp: { currencies: ["ARS"] },
                 status: "ACTIVE",
               }
-            : { onramp: { currencies: original.currenciesByExchange.ARGENTINA }, status: "NOT_STARTED" },
+            : {
+                onramp: { currencies: original.currenciesByExchange.ARGENTINA },
+                offramp: { currencies: ["ARS"] },
+                status: "NOT_STARTED",
+              },
         ),
       ),
       getQuote: vi
