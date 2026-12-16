@@ -7,8 +7,8 @@ config:
   exa:appOrigins: https://ggm.exactly.app
   exa:blockMinimum: 1
   exa:databases:
-    database: db-custom-1-3840
-    indexer: db-g1-small
+    database: { connections: 200, tier: db-custom-1-3840 }
+    indexer: { connections: 60, tier: db-g1-small }
   exa:disabled: [bridge, business, chat, maturity, pax, pay]
   exa:environment: sandbox
   exa:mockfiMinimum: 1
