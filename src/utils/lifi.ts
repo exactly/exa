@@ -225,10 +225,7 @@ export function balancesOptions(account: Address | undefined) {
         const list = queryClient.getQueryState(lifiTokensOptions.queryKey);
         const listAt = list?.data === lifiTokens ? list.dataUpdatedAt : 0;
         const fresh = Date.now() - listAt <= priceAge;
-        const saved =
-          (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) > listAt
-            ? queryClient.getQueryData<Record<number, HeldToken[]>>(queryKey)
-            : undefined;
+        const saved = queryClient.getQueryData<Record<number, HeldToken[]>>(queryKey);
         const repricing: Promise<Record<number, HeldToken[]> | undefined>[] = [];
         for await (const [id, holdings, at] of getWalletBalances(account, lifiTokens, chains, signal)) {
           const held = holdings.flatMap(({ address, amount }) => {
@@ -236,8 +233,8 @@ export function balancesOptions(account: Address | undefined) {
             if (!token) return [];
             if (fresh) return [{ ...token, amount, at }];
             const priceUSD =
-              heldPrice(token) ??
-              saved?.[id]?.find((entry) => entry.address === token.address)?.priceUSD ??
+              heldPrice(token, listAt) ??
+              saved?.[id]?.find((entry) => entry.address === token.address && entry.at > listAt)?.priceUSD ??
               token.priceUSD;
             return [{ ...token, priceUSD, amount, at }];
           });
@@ -246,7 +243,10 @@ export function balancesOptions(account: Address | undefined) {
               Promise.all(
                 held.map((token) => queryClient.prefetchQuery(statsOptions(token.chainId, token.address))),
               ).then(() => {
-                const repriced = held.map((token) => ({ ...token, priceUSD: heldPrice(token) ?? token.priceUSD }));
+                const repriced = held.map((token) => ({
+                  ...token,
+                  priceUSD: heldPrice(token, listAt) ?? token.priceUSD,
+                }));
                 return repriced.some(({ priceUSD }, index) => priceUSD !== held[index]?.priceUSD)
                   ? { [id]: repriced }
                   : undefined;
@@ -261,8 +261,9 @@ export function balancesOptions(account: Address | undefined) {
   });
 }
 
-function heldPrice({ chainId, address }: { address: string; chainId: number }) {
-  return queryClient.getQueryData(statsOptions(chainId, address).queryKey)?.priceUSD;
+function heldPrice({ chainId, address }: { address: string; chainId: number }, listAt: number) {
+  const stats = queryClient.getQueryState(statsOptions(chainId, address).queryKey);
+  return stats && stats.dataUpdatedAt > listAt ? stats.data?.priceUSD : undefined;
 }
 
 export const trackable = !!lifiURL;
