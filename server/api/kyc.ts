@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import * as honoOpenapi from "hono-openapi";
 import { resolver } from "hono-openapi";
+import { v5 } from "uuid";
 import {
   array,
   check,
@@ -58,6 +59,7 @@ import {
   syncing,
 } from "../utils/persona";
 import publicClient from "../utils/publicClient";
+import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
@@ -66,6 +68,7 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type createPanda from "../utils/panda";
 import type createPersona from "../utils/persona";
+import type createSegment from "../utils/segment";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 
@@ -128,6 +131,7 @@ export default function route({
   panda,
   persona,
   redis,
+  segment,
 }: {
   auth: Auth;
   business: boolean;
@@ -135,6 +139,7 @@ export default function route({
   panda: ReturnType<typeof createPanda>;
   persona: ReturnType<typeof createPersona>;
   redis: Redis;
+  segment: ReturnType<typeof createSegment>;
 }) {
   const Scope = pipe(
     picklist(["basic", "bridge", "business", "cardLimit", "manteca", "panda-business"]),
@@ -473,7 +478,7 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
         const scope = payload.scope ?? "basic";
         const redirectURI = payload.redirectURI;
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true, salt: true },
+          columns: { id: true, account: true, pandaId: true, salt: true, source: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
@@ -608,6 +613,17 @@ Returns the persona inquiry to complete, with its session token. The \`panda-bus
                 initialUser: { ...owner, ipAddress: ip, walletAddress: account },
                 representatives: [owner],
                 ultimateBeneficialOwners: owners,
+              });
+              segment.track({
+                userId: account,
+                event: "CompanyApplicationSubmitted",
+                messageId: v5(`https://exact.ly/panda-application/${application.id}/submitted`, v5.URL),
+                properties: {
+                  country: fields.country_code_2,
+                  industry: fields.company_industry_naics,
+                  source: credential.source,
+                  tenant: tenant(credential.salt),
+                },
               });
             }
             const status = application.applicationStatus;

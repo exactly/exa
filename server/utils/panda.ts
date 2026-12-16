@@ -656,7 +656,7 @@ export const Payload = variant("resource", [
   object({
     resource: literal("company"),
     action: string(),
-    body: looseObject({ id: string() }),
+    body: looseObject({ applicationStatus: fallback(nullish(string()), null), id: string() }),
     id: string(),
   }),
   object({

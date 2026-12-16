@@ -20,7 +20,7 @@ import {
 } from "@sentry/node";
 import { E_TIMEOUT } from "async-mutex";
 import createDebug from "debug";
-import { and, arrayOverlaps, eq, ne, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { isIP } from "node:net";
 import { setTimeout } from "node:timers/promises";
@@ -90,6 +90,8 @@ import {
 import publicClient from "../utils/publicClient";
 import revertFingerprint from "../utils/revertFingerprint";
 import { session } from "../utils/sardine";
+import { tenant } from "../utils/segment";
+import ServiceError from "../utils/ServiceError";
 import traceClient, { type CallFrame } from "../utils/traceClient";
 import validatorHook from "../utils/validatorHook";
 import verifySignature from "../utils/verifySignature";
@@ -194,13 +196,40 @@ export default function hook({
       if (payload.resource !== "transaction") {
         if (payload.resource === "dispute") return c.json({ code: "ok" });
         if (payload.resource === "company") {
-          const users = await panda.getCompanyUsers(payload.body.id).catch((error: unknown) => {
+          const { applicationStatus } = payload.body;
+          try {
+            const accounts = await panda.getCompanyUsers(payload.body.id).then((users) =>
+              users.flatMap(({ walletAddress }) => {
+                const account = v.safeParse(Address, walletAddress);
+                return account.success ? [account.output] : [];
+              }),
+            );
+            for (const account of accounts) emit(redis, account, "kyc");
+            if (applicationStatus && accounts.length > 0) {
+              for (const credential of await database.query.credentials.findMany({
+                columns: { account: true, salt: true, source: true },
+                where: inArray(credentials.account, accounts),
+              })) {
+                segment.track({
+                  userId: v.parse(Address, credential.account),
+                  event: "CompanyApplicationUpdated",
+                  messageId: v5(
+                    `https://exact.ly/panda-company/${payload.body.id}/${applicationStatus}/${credential.account}`,
+                    v5.URL,
+                  ),
+                  properties: { source: credential.source, status: applicationStatus, tenant: tenant(credential.salt) },
+                });
+              }
+            }
+          } catch (error: unknown) {
             captureException(error, { level: "error" });
-            return [];
-          });
-          for (const { walletAddress } of users) {
-            const account = v.safeParse(Address, walletAddress);
-            if (account.success) emit(redis, account.output, "kyc");
+            if (
+              applicationStatus &&
+              !(error instanceof v.ValiError) &&
+              !(error instanceof ServiceError && error.status < 500 && ![408, 429].includes(error.status))
+            ) {
+              return c.json({ code: "unexpected error" }, 569 as UnofficialStatusCode);
+            }
           }
           return c.json({ code: "ok" });
         }

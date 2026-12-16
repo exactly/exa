@@ -1,6 +1,7 @@
 import "../mocks/auth";
 import "../mocks/panda";
 import "../mocks/persona";
+import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
 import { captureException } from "@sentry/node";
@@ -9,6 +10,7 @@ import { eq } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import crypto from "node:crypto";
 import { env } from "node:process";
+import { v5 } from "uuid";
 import { nonEmpty, parse, pipe, string } from "valibot";
 import { getAddress, padHex, sha256 } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
@@ -41,6 +43,7 @@ import createPersona, {
 } from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
+import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 
 import type * as v from "valibot";
@@ -64,6 +67,7 @@ const app = route({
   panda,
   persona,
   redis,
+  segment: createSegment("segment"),
 });
 const appClient = testClient(app);
 
@@ -2292,7 +2296,17 @@ describe("authenticated", () => {
     it.each(["business", "panda-business"] as const)(
       "rejects the %s scope when business is disabled",
       async (scope) => {
-        const client = testClient(route({ auth: authenticate(""), business: false, database, panda, persona, redis }));
+        const client = testClient(
+          route({
+            auth: authenticate(""),
+            business: false,
+            database,
+            panda,
+            persona,
+            redis,
+            segment: createSegment("segment"),
+          }),
+        );
         const headers = { "test-credential-id": businessId, SessionID: "fakeSession", "do-connecting-ip": "127.0.0.1" };
         const getCompanyApplication = vi.spyOn(panda, "getCompanyApplication");
         const getInquiry = vi.spyOn(persona, "getInquiry");
@@ -2660,6 +2674,12 @@ describe("authenticated", () => {
         expect(response.status).toBe(200);
         expect(getCompanyApplication).toHaveBeenCalledWith(businessId);
         expect(createCompanyApplication).toHaveBeenCalledWith(businessId, company);
+        expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+          userId: businessAccount,
+          event: "CompanyApplicationSubmitted",
+          messageId: v5("https://exact.ly/panda-application/company-1/submitted", v5.URL),
+          properties: { country: "US", industry: "541511", source: null, tenant: "business" },
+        });
         await expect(response.json()).resolves.toStrictEqual({
           code: "processing",
           type: "panda",
@@ -2722,6 +2742,7 @@ describe("authenticated", () => {
         expect(response.status).toBe(200);
         expect(getCompanyApplication).toHaveBeenCalledWith(businessId);
         expect(createCompanyApplication).not.toHaveBeenCalled();
+        expect(segment.track).not.toHaveBeenCalled();
         expect(getInquiry).toHaveBeenCalledTimes(2);
         expect(getInquiry).toHaveBeenNthCalledWith(1, businessId, PANDA_BUSINESS_CHECKBOX_TEMPLATE);
         expect(getInquiry).toHaveBeenNthCalledWith(2, businessId, BUSINESS_PANDA_REPRESENTATIVE_TEMPLATE);
@@ -3345,6 +3366,7 @@ describe("authenticated", () => {
           code: "bad request",
           message: ["invalid company"],
         });
+        expect(segment.track).not.toHaveBeenCalled();
       });
     });
 

@@ -27,7 +27,7 @@ import { Hono } from "hono";
 import { testClient } from "hono/testing";
 import { once } from "node:events";
 import { v5 } from "uuid";
-import { array, literal, number, object, parse, safeParse, string, union } from "valibot";
+import { array, literal, number, object, parse, safeParse, string, union, ValiError, type StringIssue } from "valibot";
 import {
   BaseError,
   ContractFunctionExecutionError,
@@ -75,6 +75,7 @@ import chain, {
 } from "@exactly/common/generated/chain";
 import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
+import { business } from "@exactly/common/tenants";
 import { Address, type Hash } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 import { proposalManager } from "@exactly/plugin/deploy.json";
@@ -88,6 +89,7 @@ import publicClient from "../../utils/publicClient";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import createSegment from "../../utils/segment";
+import ServiceError from "../../utils/ServiceError";
 import traceClient from "../../utils/traceClient";
 import wallet from "../../utils/wallet";
 import createHookQueue from "../../workers/hook/queue";
@@ -9034,32 +9036,153 @@ describe("webhooks", () => {
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("publishes kyc events to the users of updated companies", async () => {
+  it("publishes kyc events and tracks the application of updated companies", async () => {
     const events = await listen(account);
     const getCompanyUsers = vi
       .spyOn(panda, "getCompanyUsers")
-      .mockResolvedValueOnce([{ id: "holder", walletAddress: account }, { id: "member" }]);
-    const response = await appClient.index.$post(company);
+      .mockResolvedValueOnce([
+        { id: "holder", walletAddress: account.toLowerCase() },
+        { id: "member" },
+        { id: "outsider", walletAddress: privateKeyToAccount(generatePrivateKey()).address },
+      ]);
+    const response = await appClient.index.$post({
+      ...company,
+      json: { ...company.json, body: { ...company.json.body, applicationReason: "missing documents" } },
+    });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(getCompanyUsers).toHaveBeenCalledExactlyOnceWith(company.json.body.id);
     await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).toHaveBeenCalledExactlyOnceWith({
+      userId: account,
+      event: "CompanyApplicationUpdated",
+      messageId: v5(`https://exact.ly/panda-company/${company.json.body.id}/approved/${account}`, v5.URL),
+      properties: { source: null, status: "approved", tenant: "personal" },
+    });
     expect(hookQueue.enqueue).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
   });
 
-  it("acknowledges company webhooks when their users cannot be listed", async () => {
+  it("tracks the application for each personal and business credential of the company", async () => {
+    const { address } = privateKeyToAccount(generatePrivateKey());
+    const member = deriveAddress(exaAccountFactoryAddress, { x: padHex(address), y: zeroHash, salt: business });
+    await database.insert(credentials).values([
+      {
+        id: address,
+        publicKey: new Uint8Array(toBytes(address)),
+        account: member,
+        factory: exaAccountFactoryAddress,
+        salt: business,
+      },
+    ]);
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([
+      { id: "holder", walletAddress: account },
+      { id: "member", walletAddress: member },
+    ]);
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(segment.track).toHaveBeenCalledTimes(2);
+    expect(segment.track).toHaveBeenCalledWith({
+      userId: account,
+      event: "CompanyApplicationUpdated",
+      messageId: v5(`https://exact.ly/panda-company/${company.json.body.id}/approved/${account}`, v5.URL),
+      properties: { source: null, status: "approved", tenant: "personal" },
+    });
+    expect(segment.track).toHaveBeenCalledWith({
+      userId: member,
+      event: "CompanyApplicationUpdated",
+      messageId: v5(`https://exact.ly/panda-company/${company.json.body.id}/approved/${member}`, v5.URL),
+      properties: { source: null, status: "approved", tenant: "business" },
+    });
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { id: company.json.body.id, name: company.json.body.name },
+    { ...company.json.body, applicationStatus: 1 },
+  ])("publishes kyc events without tracking company application status $applicationStatus", async (body) => {
     const events = await listen(account);
-    const error = new Error("panda down");
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder", walletAddress: account }]);
+    const response = await appClient.index.$post({ ...company, json: { ...company.json, body } as never });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new Error("panda down"),
+    new ServiceError("Panda", 503),
+    new ServiceError("Panda", 429),
+    new ServiceError("Panda", 408),
+  ])("retries company webhooks when their users cannot be listed ($message)", async (error) => {
+    const events = await listen(account);
     vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
     const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(569);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    await flush();
+    expect(events).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("retries company webhooks when their credentials cannot be read", async () => {
+    const events = await listen(account);
+    const error = new Error("database down");
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder", walletAddress: account }]);
+    vi.spyOn(database.query.credentials, "findMany").mockRejectedValueOnce(error);
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(569);
+    await expect(response.json()).resolves.toStrictEqual({ code: "unexpected error" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
+    await vi.waitFor(() => expect(events).toHaveBeenCalledExactlyOnceWith("kyc"));
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges company webhooks without tracking when no user has a wallet", async () => {
+    const events = await listen(account);
+    vi.spyOn(panda, "getCompanyUsers").mockResolvedValueOnce([{ id: "holder" }]);
+    const findMany = vi.spyOn(database.query.credentials, "findMany");
+    const response = await appClient.index.$post(company);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    await flush();
+    expect(events).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { error: new Error("panda down"), body: { id: company.json.body.id, name: company.json.body.name } },
+    { error: new ServiceError("Panda", 404, '{"error":"NotFoundError"}'), body: company.json.body },
+    { error: new ValiError(safeParse(string(), null).issues as [StringIssue]), body: company.json.body },
+  ])("acknowledges company webhooks a retry cannot fix ($error.name)", async ({ error, body }) => {
+    const events = await listen(account);
+    vi.spyOn(panda, "getCompanyUsers").mockRejectedValueOnce(error);
+    const response = await appClient.index.$post({ ...company, json: { ...company.json, body } as never });
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
     await flush();
     expect(events).not.toHaveBeenCalled();
+    expect(segment.track).not.toHaveBeenCalled();
+    expect(hookQueue.enqueue).not.toHaveBeenCalled();
   });
 
   it("retries card updated webhooks that cannot be queued", async () => {

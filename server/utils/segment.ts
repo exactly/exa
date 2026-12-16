@@ -37,6 +37,8 @@ export default function segment(key: string) {
       | { event: "CardFrozen"; properties: SourceProperty }
       | { event: "CardIssued"; properties: SourceProperty & { productId: string } }
       | { event: "CardUnfrozen"; properties: SourceProperty }
+      | { event: "CompanyApplicationSubmitted"; properties: Origin & { country: string; industry: string } }
+      | { event: "CompanyApplicationUpdated"; properties: Origin & { status: string } }
       | {
           event: "Offramp";
           properties: {
