@@ -72,6 +72,7 @@ import {
   InternalRpcError,
   IntrinsicGasTooHighError,
   IntrinsicGasTooLowError,
+  isAddressEqual,
   isHex,
   keccak256,
   maxUint256,
@@ -111,6 +112,7 @@ import {
   getTransaction as viemGetTransaction,
   sendCalls as viemSendCalls,
 } from "viem/actions";
+import { anvil } from "viem/chains";
 import { getBytecodeQueryOptions, hashFn } from "wagmi/query";
 
 import accountInit from "@exactly/common/accountInit";
@@ -480,6 +482,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               capabilities?: ExtractCapabilities<"sendCalls", "Request"> & {
                 dataSuffix?: { value?: unknown };
                 deadline?: unknown;
+                fresh?: unknown;
                 nonceKey?: unknown;
                 operation?: unknown;
                 retry?: () => void;
@@ -622,6 +625,7 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               });
             }
             const prebuilt = capabilities?.operation;
+            const fresh = capabilities?.fresh === true;
             const reused =
               overrides &&
               isPrepared(
@@ -632,14 +636,18 @@ export default async function createAccountClient({ credentialId, factory, x, y,
               )
                 ? prebuilt
                 : undefined;
-            const { signed, hash } =
-              reused && isUsable(reused, await queryClient.fetchQuery(baseFeeOptions).catch(() => null))
-                ? await submit(reused, deadline).catch(async (error: unknown) => {
-                    if (!rejected(error) || Date.now() >= deadline) throw error;
-                    reportError(error, { level: "warning" });
-                    return submit(await buildOperation(), deadline);
-                  })
-                : await submit(await buildOperation(), deadline);
+            const usable =
+              reused && isUsable(reused, fresh ? null : await queryClient.fetchQuery(baseFeeOptions).catch(() => null))
+                ? reused
+                : undefined;
+            if (fresh && !usable) throw new Error("prepared operation not reused");
+            const { signed, hash } = usable
+              ? await submit(usable, deadline).catch(async (error: unknown) => {
+                  if (fresh || !rejected(error) || Date.now() >= deadline) throw error;
+                  reportError(error, { level: "warning" });
+                  return submit(await buildOperation(), deadline);
+                })
+              : await submit(await buildOperation(), deadline);
             const sponsorship = "paymasterAndData" in signed ? signed.paymasterAndData : "0x";
             return {
               id: concat([hash, numberToHex(chain.id, { size: 32 }), UO_MAGIC_ID]),
@@ -829,6 +837,15 @@ export async function prepareCalls(config: Config, chainId: number, calls: reado
       ],
     })
     .then(({ data }) => data);
+}
+
+export function isSponsored(operation: UserOperationStruct) {
+  const sponsorship =
+    "paymasterAndData" in operation && isHex(operation.paymasterAndData) ? operation.paymasterAndData : "0x";
+  return (
+    size(sponsorship) >= 32 &&
+    (chain.id === anvil.id || isAddressEqual(sliceHex(sponsorship, 0, 20), getAlchemyPaymasterAddress(chain, "0.6.0")))
+  );
 }
 
 export function isUsable(operation: UserOperationStruct, baseFeePerGas: bigint | null, at = Date.now()) {
