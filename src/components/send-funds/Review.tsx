@@ -53,7 +53,10 @@ const MINIMUM_USDC = 10;
 
 export default function Review() {
   const business = useIsBusiness();
-  const { t } = useTranslation();
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation();
   const theme = useTheme();
   const router = useRouter();
   const { currency, provider, contactId, amount: amountParameter } = useLocalSearchParams();
@@ -139,6 +142,14 @@ export default function Review() {
   const recipientName = recipient?.verifiedName ?? recipient?.ownerName ?? t("beneficiary");
   const recipientValid = !!recipient && recipient.currency === currencyString && recipient.addressValid !== false;
   const meetsMinimum = usdcAmount !== undefined && usdcAmount >= parseAmount(String(MINIMUM_USDC), 6);
+  const fiatAmount = `${symbol}${Number(formatUnits(amount, 6)).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const usdcDisplay =
+    usdcAmount === undefined
+      ? "—"
+      : Number(formatUnits(usdcAmount, 6)).toLocaleString(language, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
 
   const failed = !!status.data && !sent && !submitted && !transfer.isError;
   if (sending || sent || submitted) {
@@ -187,12 +198,12 @@ export default function Review() {
                   />
                 </Text>
                 <Text title emphasized primary>
-                  {`${symbol}${Number(formatUnits(amount, 6)).toFixed(2)}`}
+                  {fiatAmount}
                 </Text>
                 <XStack gap="s2" alignItems="center">
                   <AssetLogo symbol="USDC" width={16} height={16} />
                   <Text footnote color="uiNeutralSecondary">
-                    {usdcAmount === undefined ? "—" : Number(formatUnits(usdcAmount, 6)).toFixed(2)}
+                    {usdcDisplay}
                   </Text>
                 </XStack>
               </YStack>
@@ -310,7 +321,7 @@ export default function Review() {
               label={t("Send")}
               value={
                 <Text emphasized primary>
-                  {`${symbol}${Number(formatUnits(amount, 6)).toFixed(2)}`}
+                  {fiatAmount}
                 </Text>
               }
             />
@@ -387,7 +398,7 @@ export default function Review() {
                 <XStack gap="s2" alignItems="center">
                   <AssetLogo symbol="USDC" width={20} height={20} />
                   <Text emphasized primary>
-                    {usdcAmount === undefined ? "—" : Number(formatUnits(usdcAmount, 6)).toFixed(2)}
+                    {usdcDisplay}
                   </Text>
                 </XStack>
               }
