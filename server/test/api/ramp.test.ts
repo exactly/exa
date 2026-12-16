@@ -537,6 +537,40 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns the offramp quote and minimum", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "1650.10", sellRate: "1607.89" });
+        const getMinimum = vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getUser = vi.spyOn(manteca, "getUser");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "ARS", direction: "offramp" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "1650.10", sellRate: "1607.89" },
+          depositInfo: [],
+          min: "0.1",
+        });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
+        expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
+        expect(getUser).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("returns 400 for an offramp currency other than ars", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote");
+
+        const response = await appClient.quote.$get(
+          { query: { provider: "manteca", currency: "BRL", direction: "offramp" as "pay" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        expect(getQuote).not.toHaveBeenCalled();
+      });
+
       it("returns 400 for a pay currency without a quote", async () => {
         vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("not supported currency"));
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
