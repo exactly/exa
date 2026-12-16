@@ -14,8 +14,8 @@
     "node": "^24.14.1"
   },
   "dependencies": {
-    "@pulumi/gcp": "^9.35.0",
-    "@pulumi/pulumi": "^3.259.0",
+    "@pulumi/gcp": "^10.6.0",
+    "@pulumi/pulumi": "^3.280.0",
     "valibot": "catalog:"
   },
   "devDependencies": {

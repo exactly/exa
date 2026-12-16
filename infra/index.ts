@@ -294,6 +294,7 @@ if (targets.api) {
         for (const [port, target] of Object.entries({ 80: http, 443: https })) {
           new compute.GlobalForwardingRule(`${version}-${port}`, {
             ipAddress: ip.address,
+            ipAddresses: [],
             loadBalancingScheme: "EXTERNAL_MANAGED",
             name: `${stack}-${version}-${port}`,
             portRange: port,
