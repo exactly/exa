@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { XStack, YStack } from "tamagui";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { getPublicClient } from "@wagmi/core";
 import { encodeEventTopics, formatLog, isAddressEqual, numberToHex, pad, parseEventLogs, zeroAddress } from "viem";
 import { toCoinType } from "viem/ens";
 
@@ -13,9 +14,9 @@ import shortenHex from "@exactly/common/shortenHex";
 
 import TransactionDetails, { AddressRow } from "./TransactionDetails";
 import { client, ensName } from "../../../utils/ensOptions";
-import publicClient from "../../../utils/publicClient";
 import useAccount from "../../../utils/useAccount";
 import useMarkets from "../../../utils/useMarkets";
+import exa from "../../../utils/wagmi/exa";
 import AssetLogo from "../../shared/AssetLogo";
 import Text from "../../shared/Text";
 import ActivityIcon from "../ActivityIcon";
@@ -31,24 +32,34 @@ export default function ReceivedActivity({
   item: Extract<ActivityItem, { type: "received" }>;
 }) {
   const { id, amount, usdAmount, currency } = item;
+  const chainId = item.chainId ?? chain.id;
   const {
     t,
     i18n: { language },
   } = useTranslation();
   const { address: account } = useAccount();
-  const { markets } = useMarkets();
+  const { markets } = useMarkets(undefined, chainId);
   const found = markets?.find(({ assetSymbol }) => assetSymbol === currency);
   const market = found && { asset: found.asset, decimals: found.decimals, market: found.market };
   let previous: string | undefined;
   for (const entry of activity ?? []) {
-    if (entry.type !== "received" || entry.currency !== currency || position(entry.id) >= position(id)) continue;
+    if (
+      entry.type !== "received" ||
+      (entry.chainId ?? chain.id) !== chainId ||
+      entry.currency !== currency ||
+      position(entry.id) >= position(id)
+    ) {
+      continue;
+    }
     if (!previous || position(previous) < position(entry.id)) previous = entry.id;
   }
   const { data: sender, isLoading } = useQuery({
-    queryKey: ["sender", id, amount, account, market, previous],
+    queryKey: ["sender", chainId, id, amount, account, market, previous],
     queryFn:
       account && market && activity
         ? async () => {
+            const publicClient = getPublicClient(exa, { chainId });
+            if (!publicClient) throw new Error(`unsupported chain ${chainId}`);
             const from = previous ? position(previous) : 0n;
             const to = position(id);
             const raw = await publicClient.request({
@@ -124,11 +135,11 @@ export default function ReceivedActivity({
     meta: { warnError: () => true },
   });
   const { data: name } = useQuery({
-    queryKey: ["ens", "primary", sender, chain.id],
+    queryKey: ["ens", "primary", sender, chainId],
     queryFn: sender
       ? async () => {
           const primary =
-            (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
+            (await client.getEnsName({ address: sender, coinType: toCoinType(chainId) })) ??
             (await client.getEnsName({ address: sender }));
           return primary && ensName(primary) === primary ? primary : null;
         }
