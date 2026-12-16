@@ -824,7 +824,7 @@ export async function getRampQuote(
 export async function lockPayment(pay: string, amount?: string, parent?: Span) {
   await auth();
   const response = await traceRequest(parent, `POST ${api.ramp.pay.$url().href}`, "http.client", (headers) =>
-    api.ramp.pay.$post({ json: { pay, amount } }, { headers }),
+    api.ramp.pay.$post({ json: { pay, amount, userOp: true } }, { headers }),
   );
   if (response.status === 200) return response.json();
   if (response.status === 206) return { ...(await response.json()), code: undefined };
