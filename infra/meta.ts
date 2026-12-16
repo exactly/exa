@@ -21,6 +21,7 @@ import process, { argv, stdout } from "node:process";
 import {
   array,
   boolean,
+  minValue,
   number,
   object,
   optional,
@@ -29,6 +30,7 @@ import {
   pipe,
   regex,
   string,
+  toNumber,
   transform,
   union,
 } from "valibot";
@@ -74,14 +76,32 @@ const stacks = await Promise.all(
       if (typeof project !== "string" || project.length === 0) throw new Error(`missing gcp:project in ${name}`);
       return {
         databases: parse(
-          optional(object({ database: object({ connections: number(), tier: string() }) })),
+          optional(
+            union([
+              pipe(string(), regex(/^[a-z][\da-z-]*$/)),
+              object({
+                database: object({ connections: number(), tier: string() }),
+              }),
+            ]),
+          ),
           settings.config?.["exa:databases"],
         ),
         location,
         name,
         project,
         services: Object.fromEntries(
-          Object.entries(modules.services).filter(([key]) => !disabledModules.includes(key)),
+          Object.entries(modules.services)
+            .filter(([key]) => !disabledModules.includes(key))
+            .map(([key, spec]) => [
+              key,
+              {
+                ...spec,
+                maximum: parse(
+                  optional(pipe(union([number(), pipe(string(), toNumber())]), minValue(1)), 1),
+                  settings.config?.[`exa:${key}Maximum`],
+                ),
+              },
+            ]),
         ),
         valkey: parse(
           optional(union([pipe(string(), regex(/^[a-z][\da-z-]*$/)), valkey])),
@@ -116,6 +136,26 @@ for (const stack of stacks) {
   }
   if (stacks.some((other) => other !== stack && other.valkey === owner.name)) {
     throw new Error(`${owner.name} shares valkey with more than one stack`);
+  }
+}
+for (const stack of stacks) {
+  if (typeof stack.databases !== "string") continue;
+  const owner = stacks.find(({ name }) => name === stack.databases);
+  if (!owner || typeof owner.databases !== "object") {
+    throw new Error(`${stack.name} shares databases of a stack without them`);
+  }
+  if (owner.project !== stack.project || owner.location !== stack.location) {
+    throw new Error(`${stack.name} shares databases of ${owner.name} in another project or location`);
+  }
+}
+for (const owner of stacks) {
+  if (typeof owner.databases !== "object") continue;
+  const tenants = stacks.filter((stack) => stack === owner || stack.databases === owner.name);
+  for (const kind of ["database"] as const) {
+    const needed = tenants.reduce((total, stack) => total + connections(stack, kind), 0);
+    if (needed > owner.databases[kind].connections) {
+      throw new Error(`${owner.name}-${kind} needs ${needed} connections, max is ${owner.databases[kind].connections}`);
+    }
   }
 }
 const target = stacks.find(({ name }) => name === argv[3]);
@@ -500,7 +540,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             { provider },
           );
           const users: { account: serviceaccount.Account; database?: string[]; id: string }[] = [];
-          if (stack.databases) {
+          if (typeof stack.databases === "object") {
             const push = new serviceaccount.Account(
               `${stack.name}-db-push`,
               { accountId: `${stack.name}-db-push` },
@@ -546,7 +586,24 @@ const selected = await automation.LocalWorkspace.selectStack(
             }
             users.push({ account, id: identity, ...access(spec) });
           }
-          if (stack.databases) {
+          if (typeof stack.databases === "string") {
+            for (const kind of ["database"] as const) {
+              for (const { account, id, [kind]: roles } of users) {
+                if (!roles) continue;
+                new sql.User(
+                  `${id}-${kind}`,
+                  {
+                    databaseRoles: roles,
+                    deletionPolicy: "ABANDON",
+                    instance: `${stack.databases}-${kind}`,
+                    name: `${id}@${project}.iam`,
+                    type: "CLOUD_IAM_SERVICE_ACCOUNT",
+                  },
+                  { dependsOn: account, protect: false, provider },
+                );
+              }
+            }
+          } else if (stack.databases) {
             const databaseServices = ["servicenetworking", "sqladmin"].map(
               (api) =>
                 new projects.Service(
@@ -621,6 +678,9 @@ const selected = await automation.LocalWorkspace.selectStack(
                 );
               }
             }
+          }
+          if (stack.databases) {
+            const owner = typeof stack.databases === "string" ? stack.databases : stack.name;
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
               for (const { account, id, ...roles } of users) {
                 const kinds = (["database"] as const).filter((kind) => roles[kind]);
@@ -630,11 +690,9 @@ const selected = await automation.LocalWorkspace.selectStack(
                   {
                     condition: {
                       expression: kinds
-                        .map(
-                          (kind) => `resource.name.startsWith("projects/${project}/instances/${stack.name}-${kind}")`,
-                        )
+                        .map((kind) => `resource.name.startsWith("projects/${project}/instances/${owner}-${kind}")`)
                         .join(" || "),
-                      title: `${stack.name} ${kinds.join(" and ")}`,
+                      title: `${owner} ${kinds.join(" and ")}`,
                     },
                     member: interpolate`serviceAccount:${account.email}`,
                     project,
@@ -914,4 +972,13 @@ await selected[argv[2]]({
 
 function access({ postgres }: { postgres: boolean }) {
   return { ...(postgres && { database: ["pg_read_all_data", "pg_write_all_data"] }) };
+}
+
+function connections({ databases: shared, services, workers }: (typeof stacks)[number], kind: "database") {
+  const pool = 5;
+  return (
+    Object.values(services).reduce((total, spec) => total + (access(spec)[kind] ? spec.maximum * pool : 0), 0) +
+    Object.values(workers).reduce((total, spec) => total + (access(spec)[kind] ? 2 * pool : 0), 0) +
+    (typeof shared === "object" ? pool : 0)
+  );
 }
