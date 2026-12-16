@@ -1044,7 +1044,10 @@ export default function Pay() {
                     <Digits
                       subHeadline
                       color={insufficient ? "uiErrorSecondary" : "uiNeutralSecondary"}
-                      text={display.usdc ?? `${(0).toFixed(2)} USDC`}
+                      text={
+                        display.usdc ??
+                        `${(0).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+                      }
                     />
                   </XStack>
                 ) : (
