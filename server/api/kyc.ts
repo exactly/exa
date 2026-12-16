@@ -1,4 +1,4 @@
-import { captureException, setContext, setUser, startSpan } from "@sentry/node";
+import { captureException, getActiveSpan, setContext, setUser, startSpan } from "@sentry/node";
 import createDebug from "debug";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -1209,6 +1209,7 @@ export async function canRetry(credentialId: string, templateId: string, persona
 }
 
 async function generateInquiryTokens(inquiryId: string, persona: ReturnType<typeof createPersona>) {
+  getActiveSpan()?.setAttribute("exa.inquiryId", inquiryId);
   const { meta: sessionTokenMeta } = await persona.resumeInquiry(inquiryId);
   return { inquiryId, sessionToken: sessionTokenMeta["session-token"], type: "persona" };
 }

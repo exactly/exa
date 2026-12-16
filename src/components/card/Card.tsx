@@ -8,6 +8,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, Spinner, Square, XStack, YStack } from "tamagui";
 
+import { startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useBytecode } from "wagmi";
 
@@ -124,6 +126,13 @@ export default function Card() {
   const application = locked ? profile : step;
 
   const scrollRef = useRef<ScrollView>(null);
+  const traceRef = useRef<Span>(undefined);
+  useEffect(
+    () => () => {
+      if (traceRef.current?.isRecording()) traceRef.current.setStatus({ code: 2, message: "cancelled" }).end();
+    },
+    [],
+  );
   const refresh = () =>
     Promise.all([
       refetchCard(),
@@ -154,8 +163,18 @@ export default function Card() {
         setUnavailableShown(true);
         return;
       }
+      if (traceRef.current?.isRecording()) traceRef.current.setStatus({ code: 2, message: "cancelled" }).end();
+      const root = cardDetails ? undefined : startNewTrace(() => startInactiveSpan({ name: "card", op: "card" }));
+      traceRef.current = root;
       if (business && !cardDetails) {
-        const { data, error, isSuccess } = await refetchCard();
+        const { data, error, isSuccess } = await startSpan(
+          { name: "card.details", op: "card.details", parentSpan: root },
+          () => refetchCard(),
+        );
+        root
+          ?.setAttribute("card.exit", isOffboarded(error) ? "offboarded" : data ? "existing" : "business")
+          .setStatus(data ? { code: 1 } : { code: 2, message: isSuccess ? "failed_precondition" : "internal_error" })
+          .end();
         if (isOffboarded(error)) setUnavailableShown(true);
         else if (data) queryClient.setQueryData(["card-details-open"], true);
         else if (isSuccess) router.push("/business");
@@ -163,8 +182,16 @@ export default function Card() {
         return;
       }
       if (!cardDetails) {
-        const { data: code, isSuccess, error } = await refetchBytecode();
+        const {
+          data: code,
+          isSuccess,
+          error,
+        } = await startSpan({ name: "card.account", op: "card.account", parentSpan: root }, () => refetchBytecode());
         if (!code) {
+          root
+            ?.setAttribute("card.exit", "no account")
+            .setStatus({ code: 2, message: isSuccess ? "failed_precondition" : "internal_error" })
+            .end();
           if (isSuccess) {
             router.push("/(main)/getting-started");
           } else {
@@ -174,50 +201,64 @@ export default function Card() {
         }
       }
       try {
-        const data = await queryClient.fetchQuery<CardSecrets>({
-          queryKey: ["card", "secrets", cardDetails?.cardId],
-          staleTime: 0,
-          retry: false,
-        });
+        const data = await startSpan({ name: "card.secrets", op: "card.secrets", parentSpan: root }, () =>
+          queryClient.fetchQuery<CardSecrets>({
+            queryKey: ["card", "secrets", cardDetails?.cardId],
+            staleTime: 0,
+            retry: false,
+          }),
+        );
         if (data) {
+          root?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
           queryClient.setQueryData(["card-details-open"], true);
           return;
         }
       } catch (error) {
         if (isOffboarded(error)) {
+          root?.setAttribute("card.exit", "offboarded").setStatus({ code: 2, message: "failed_precondition" }).end();
           setUnavailableShown(true);
           return;
         }
         if (!(error instanceof APIError) || (error.text !== "not started" && error.text !== "no kyc")) {
+          root?.setStatus({ code: 2, message: "internal_error" }).end();
           reportError(error);
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
           return;
         }
       }
-      const status = await queryClient
-        .fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 })
-        .catch((error: unknown) => {
-          reportError(error);
-          errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
-        });
+      const status = await startSpan({ name: "kyc.status", op: "kyc.status", parentSpan: root }, () =>
+        queryClient.fetchQuery<KYCStatus>({ queryKey: ["kyc", "status"], staleTime: 0 }),
+      ).catch((error: unknown) => {
+        root?.setStatus({ code: 2, message: "internal_error" }).end();
+        reportError(error);
+        errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
+      });
       if (!status) return;
       const code = "code" in status ? status.code : undefined;
+      root?.setAttribute("kyc.code", code);
       if (code === "ok" || code === "legacy kyc") {
         setDisclaimerShown(true);
         return;
       }
       if (code === "bad kyc") {
+        root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
         setVerificationFailureShown(true);
         return;
       }
       if (code !== "not started" && code !== "no kyc") {
+        root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
         router.push("/(main)/getting-started");
         return;
       }
-      beginKYC.mutate(undefined, {
+      beginKYC.mutate(root, {
         onSuccess(result) {
-          if (result.status === "cancel") return;
+          if (result.status === "cancel") {
+            root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "cancelled" }).end();
+            return;
+          }
+          root?.setAttribute("kyc.code", "code" in result.kyc ? result.kyc.code : undefined);
           if (result.status === "blocked") {
+            root?.setAttribute("card.exit", "kyc").setStatus({ code: 2, message: "failed_precondition" }).end();
             if ("code" in result.kyc && result.kyc.code === "bad kyc") setVerificationFailureShown(true);
             else router.push("/(main)/getting-started");
             return;
@@ -226,8 +267,10 @@ export default function Card() {
           if (approved) setDisclaimerShown(true);
         },
         onError(error) {
+          root?.setStatus({ code: 2, message: "internal_error" }).end();
           errorToast(error, t("An error occurred. Please try again later."), { duration: 1000 });
-          reportError(error);
+          if (root) withActiveSpan(root, () => reportError(error));
+          else reportError(error);
         },
       });
     },
@@ -274,35 +317,55 @@ export default function Card() {
     retryDelay: (failureCount, error) => (error instanceof APIError ? failureCount * 5000 : 1000),
     mutationFn: async () => {
       if (!credential) return;
-      await createCard();
+      await startSpan({ name: "card.create", op: "card.create", parentSpan: traceRef.current }, () => createCard());
     },
     onSuccess: async () => {
       toast.success(t("Card activated!"), { duration: 1000 });
       queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
-      const { data: card } = await refetchCard();
+      const { data: card } = await startSpan(
+        { name: "card.details", op: "card.details", parentSpan: traceRef.current },
+        () => refetchCard(),
+      );
+      traceRef.current?.setAttribute("card.exit", "created").setStatus({ code: 1 }).end();
       if (card) queryClient.setQueryData(["card-details-open"], true);
     },
     onError: async (error: Error) => {
       if (!(error instanceof APIError)) {
-        reportError(error);
+        const root = traceRef.current;
+        root?.setStatus({ code: 2, message: "internal_error" }).end();
+        if (root) withActiveSpan(root, () => reportError(error));
+        else reportError(error);
         errorToast(error, t("Error activating card"), { duration: 1000 });
         return;
       }
+      traceRef.current?.setAttribute("card.reason", error.text);
       if (error.text === "already created") {
+        traceRef.current?.setAttribute("card.exit", "existing").setStatus({ code: 1 }).end();
         queryClient.setQueryData<boolean>(["settings", "card-support-contacted"], false);
         await queryClient.refetchQueries({ queryKey: ["card", "details"] });
         await queryClient.setQueryData(["card-details-open"], true);
         return;
       }
       if (isOffboarded(error)) {
+        traceRef.current
+          ?.setAttribute("card.exit", "offboarded")
+          .setStatus({ code: 2, message: "failed_precondition" })
+          .end();
         setUnavailableShown(true);
         return;
       }
       if (error.text === "card limit reached") {
+        traceRef.current
+          ?.setAttribute("card.exit", "card limit")
+          .setStatus({ code: 2, message: "resource_exhausted" })
+          .end();
         setCardLimitShown(true);
         return;
       }
-      reportError(error);
+      const root = traceRef.current;
+      root?.setStatus({ code: 2, message: "internal_error" }).end();
+      if (root) withActiveSpan(root, () => reportError(error));
+      else reportError(error);
       errorToast(error, t("Error activating card"), { duration: 1000 });
     },
   });
@@ -646,6 +709,12 @@ export default function Card() {
             generateCard();
           }}
           onClose={() => {
+            if (!queryClient.isMutating({ mutationKey: ["card", "create"] })) {
+              traceRef.current
+                ?.setAttribute("card.exit", "disclaimer")
+                .setStatus({ code: 2, message: "cancelled" })
+                .end();
+            }
             setDisclaimerShown(false);
           }}
         />

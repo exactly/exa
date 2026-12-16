@@ -124,6 +124,9 @@ export default function hook({
                       status: literal("approved"),
                       referenceId: string(),
                       note: nullish(string()),
+                      startedAt: nullish(pipe(string(), isoTimestamp())),
+                      completedAt: nullish(pipe(string(), isoTimestamp())),
+                      decisionedAt: nullish(pipe(string(), isoTimestamp())),
                       emailAddress: string(),
                       phoneNumber: string(),
                       birthdate: string(),
@@ -357,7 +360,11 @@ export default function hook({
         payload.template === "status" ||
         (payload.template === "representative" && (!isBase || payload.data.attributes.status !== "approved"))
       ) {
-        getActiveSpan()?.setAttribute(SEMANTIC_ATTRIBUTE_SENTRY_OP, "persona.inquiry.status");
+        getActiveSpan()?.setAttributes({
+          [SEMANTIC_ATTRIBUTE_SENTRY_OP]: "persona.inquiry.status",
+          "exa.inquiryId": payload.data.id,
+          "persona.status": payload.data.attributes.status,
+        });
         const credential = await database.query.credentials.findFirst({
           columns: { account: true },
           where: eq(credentials.id, payload.data.attributes.referenceId),
@@ -582,7 +589,15 @@ export default function hook({
         return c.json({ code: "no credential" }, 200);
       }
       setUser({ id: credential.account });
-      getActiveSpan()?.setAttribute("exa.inquiryId", personaShareToken);
+      const { startedAt, completedAt, decisionedAt } = attributes;
+      getActiveSpan()?.setAttributes({
+        "exa.inquiryId": personaShareToken,
+        "persona.inquiry.seconds":
+          startedAt && completedAt ? (Date.parse(completedAt) - Date.parse(startedAt)) / 1000 : undefined,
+        "persona.review.seconds":
+          completedAt && decisionedAt ? (Date.parse(decisionedAt) - Date.parse(completedAt)) / 1000 : undefined,
+        "persona.hook.seconds": decisionedAt ? (Date.now() - Date.parse(decisionedAt)) / 1000 : undefined,
+      });
 
       const account = safeParse(Address, credential.account);
       async function enqueueAllow(current: NonNullable<typeof credential>) {
