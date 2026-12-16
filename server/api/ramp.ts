@@ -119,7 +119,7 @@ import type { Auth } from "../middleware/auth";
 import type createPersona from "../utils/persona";
 import type createBridge from "../utils/ramps/bridge";
 import type createManteca from "../utils/ramps/manteca";
-import type { OfframpSynthetic } from "../utils/ramps/manteca";
+import type { DestinationResponse, OfframpSynthetic } from "../utils/ramps/manteca";
 import type createSardine from "../utils/sardine";
 import type createPay from "../workers/pay/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -150,6 +150,15 @@ export default function route({
         return;
       }
       throw error;
+    });
+  }
+  function getMantecaAccount(credentialId: string) {
+    return persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
+      if (!(error instanceof ValiError)) throw error;
+      if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
+      throw new Error("unexpected persona account", {
+        cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
+      });
     });
   }
   return new Hono()
@@ -1078,6 +1087,71 @@ Start or resume the persona inquiry where the authenticated user adds a national
         return c.json(await getOrCreateInquiry(credentialId, PAY_TEMPLATE, persona, inquiry), 200);
       },
     )
+    .get(
+      "/off/destination",
+      auth,
+      describeRoute({
+        summary: "Get offramp destination",
+        description:
+          "Get the holder name of `destination`, a CBU, CVU or alias, to show before starting an offramp to it. Only users with an active manteca account in Argentina can look up a destination, and only one whose holder tax id and name match the user's: any other, or one manteca returns without a holder name, returns `400` with `not owner`, without its holder. A destination manteca can't pay out in ARS returns `400` with `invalid destination`.",
+        tags: ["Ramp"],
+        security: [{ credentialAuth: [] }],
+        responses: {
+          200: {
+            description: "Destination",
+            content: { "application/json": { schema: resolver(object({ name: string() })) } },
+          },
+          400: {
+            description: "Bad request",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  object({
+                    code: picklist([
+                      "bad request",
+                      "invalid destination",
+                      "no credential",
+                      "no persona account",
+                      "not active",
+                      "not owner",
+                      "not supported",
+                    ]),
+                    legacy: optional(string()),
+                    message: optional(array(string())),
+                  }),
+                ),
+              },
+            },
+          },
+        },
+      }),
+      vValidator("query", object({ destination: OfframpDestination }), validatorHook()),
+      async (c) => {
+        const { credentialId } = c.req.valid("cookie");
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) return c.json({ code: "no credential" }, 400);
+        const account = parse(Address, credential.account);
+        setUser({ id: account });
+        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
+        const user = await manteca.getUser(account);
+        if (user?.status !== "ACTIVE") return c.json({ code: "not active" }, 400);
+        if (user.exchange !== "ARGENTINA") return c.json({ code: "not supported" }, 400);
+        const [destination, personaAccount] = await Promise.all([
+          manteca.getDestination(c.req.valid("query").destination),
+          getMantecaAccount(credentialId),
+        ]);
+        if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
+        if (!personaAccount) return c.json({ code: "no persona account" }, 400);
+        const name = destination.recipientName;
+        if (!name || unowned(destination, personaAccount.attributes.fields)) {
+          return c.json({ code: "not owner" }, 400);
+        }
+        return c.json({ name }, 200);
+      },
+    )
     .post(
       "/off",
       async (c, next) => {
@@ -1156,7 +1230,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           id: pipe(string(), uuid(), toLowerCase()),
           currency: literal("ARS"),
           amount: pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), regex(/[1-9]/)),
-          destination: pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i)),
+          destination: OfframpDestination,
         }),
         (result, c) => {
           if (result.success) return;
@@ -1226,13 +1300,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         using attempt = overlap([
           manteca.getMinimum(),
           manteca.getDestination(request.destination),
-          persona.getAccount(credentialId, "manteca").catch((error: unknown) => {
-            if (!(error instanceof ValiError)) throw error;
-            if (error.issues.every((issue: BaseIssue<unknown>) => isMissingOrNull(issue))) return;
-            throw new Error("unexpected persona account", {
-              cause: error.issues.map((issue: BaseIssue<unknown>) => ({ type: issue.type, path: getDotPath(issue) })),
-            });
-          }),
+          getMantecaAccount(credentialId),
         ]);
         using funds = overlap([manteca.balances(user.numberId)]);
         using safety = overlap([
@@ -1309,20 +1377,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         }
         if (destination?.asset !== "ARS") return c.json({ code: "invalid destination" }, 400);
         if (!personaAccount) return c.json({ code: "no persona account" }, 400);
-        const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
-        const tin = personaAccount.attributes.fields.tin.value.replaceAll(/\D/g, "");
-        const recipient = new Set(words(destination.recipientName ?? ""));
-        const { first, last } = personaAccount.attributes.fields.name.value;
-        const reason =
-          !holder?.[1] ||
-          !holder[2] ||
-          (holder.input.length !== tin.length && holder.input.length !== tin.length + 1) ||
-          !tin.startsWith(holder[1]) ||
-          !tin.endsWith(holder[2])
-            ? "tin"
-            : !named(last.value, recipient) || !named(first.value, recipient)
-              ? "name"
-              : undefined;
+        const reason = unowned(destination, personaAccount.attributes.fields);
         if (reason) {
           captureException(new Error("offramp destination not owned"), {
             level: "warning",
@@ -2178,6 +2233,25 @@ function unwrap<T>(result: PromiseSettledResult<T>) {
   return result.value;
 }
 
+function unowned(
+  destination: InferOutput<typeof DestinationResponse>,
+  fields: { name: { value: { first: { value: string }; last: { value: string } } }; tin: { value: string } },
+) {
+  const holder = /^(\d+)\*+(\d+)$/.exec(destination.recipientLegalId ?? "");
+  const tin = fields.tin.value.replaceAll(/\D/g, "");
+  const recipient = new Set(words(destination.recipientName ?? ""));
+  const { first, last } = fields.name.value;
+  return !holder?.[1] ||
+    !holder[2] ||
+    (holder.input.length !== tin.length && holder.input.length !== tin.length + 1) ||
+    !tin.startsWith(holder[1]) ||
+    !tin.endsWith(holder[2])
+    ? "tin"
+    : !named(last.value, recipient) || !named(first.value, recipient)
+      ? "name"
+      : undefined;
+}
+
 function named(name: string, recipient: Set<string>) {
   const parts = words(name).filter(
     (word) => !["DA", "DAS", "DE", "DEL", "DI", "DO", "DOS", "LA", "LAS", "LOS", "Y"].includes(word),
@@ -2193,6 +2267,12 @@ function words(name: string) {
     .split(/[^A-Z]+/)
     .filter(Boolean);
 }
+
+const OfframpDestination = pipe(
+  string(),
+  trim(),
+  regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i), // cspell:ignore
+);
 
 const OfframpResponse = object({
   address: Address,
