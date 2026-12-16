@@ -222,6 +222,17 @@ const selected = await automation.LocalWorkspace.selectStack(
           },
           { dependsOn: service, provider },
         );
+        const securityPolicies = new projects.IAMCustomRole(
+          `${project}-security-policies`,
+          {
+            permissions: ["create", "delete", "get", "setLabels", "update", "use"].map(
+              (permission) => `compute.securityPolicies.${permission}`,
+            ),
+            roleId: "pulumiSecurityPolicies",
+            title: "pulumi security policies",
+          },
+          { dependsOn: service, provider },
+        );
         const parameters = new projects.IAMCustomRole(
           `${project}-parameters`,
           {
@@ -401,6 +412,11 @@ const selected = await automation.LocalWorkspace.selectStack(
             { provider },
           );
           new projects.IAMMember(`${stack.name}-parameters`, { member, project, role: parameters.name }, { provider });
+          new projects.IAMMember(
+            `${stack.name}-security-policies`,
+            { member, project, role: securityPolicies.name },
+            { provider },
+          );
           new projects.IAMMember(`${stack.name}-services`, { member, project, role: services.name }, { provider });
           new projects.IAMMember(
             `${stack.name}-worker-pools`,

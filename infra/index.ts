@@ -264,6 +264,60 @@ if (targets.api) {
         enableCdn: true,
         loadBalancingScheme: "EXTERNAL_MANAGED",
         name: `${stack}-api`,
+        securityPolicy: new compute.SecurityPolicy(
+          "api",
+          {
+            name: `${stack}-api`,
+            rules: [
+              ...(
+                [
+                  [
+                    {
+                      expr: {
+                        expression:
+                          "request.path.urlDecode() == '/api/ramp/quote' && request.query.urlDecode().contains('direction=pay')",
+                      },
+                    },
+                    60,
+                    true,
+                  ],
+                  [
+                    {
+                      expr: {
+                        expression: [
+                          "request.path.urlDecode().lower().matches('^/api/auth/(authentication|registration)')",
+                          String.raw`request.path.urlDecode().matches('/[.]{1,2}(/|$)') || request.path.urlDecode().contains('//') || request.path.urlDecode().contains('\\')`,
+                        ].join(" || "),
+                      },
+                    },
+                    60,
+                    false,
+                  ],
+                  [{ expr: { expression: "request.path.urlDecode().startsWith('/api/')" } }, 1200, true],
+                  [{ config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" }, 3000, true],
+                ] satisfies [types.input.compute.SecurityPolicyRuleMatch, number, boolean][]
+              ).map(([match, count, ban], index) => ({
+                action: ban ? "rate_based_ban" : "throttle",
+                match,
+                priority: (index + 1) * 1000,
+                rateLimitOptions: {
+                  ...(ban && { banDurationSec: 300, banThreshold: { count: count * 10, intervalSec: 60 } }),
+                  conformAction: "allow",
+                  enforceOnKey: "IP",
+                  exceedAction: "deny(429)",
+                  rateLimitThreshold: { count, intervalSec: 60 },
+                },
+              })),
+              {
+                action: "allow",
+                match: { config: { srcIpRanges: ["*"] }, versionedExpr: "SRC_IPS_V1" },
+                priority: 2_147_483_647,
+              },
+            ],
+            type: "CLOUD_ARMOR",
+          },
+          { dependsOn: engine },
+        ).id,
       }).id,
       name: `${stack}-api`,
     }).id,
