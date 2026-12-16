@@ -143,15 +143,16 @@ const api = hc<ExaAPI>(base, {
     const method = init?.method ?? "GET";
     const url = input instanceof Request ? input.url : String(input);
     const expires = queryClient.getQueryData<number>(["auth"]);
-    const root = getActiveSpan()
-      ? undefined
-      : startNewTrace(() =>
-          startInactiveSpan({
-            name: `${method} ${new URL(url).pathname}`,
-            op: "app.request",
-            attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
-          }),
-        );
+    const root =
+      headers.has("sentry-trace") || getActiveSpan()
+        ? undefined
+        : startNewTrace(() =>
+            startInactiveSpan({
+              name: `${method} ${new URL(url).pathname}`,
+              op: "app.request",
+              attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
+            }),
+          );
     const response = await (
       root
         ? withActiveSpan(root, () => [fetch(input, { ...init, headers })] as const)[0]
@@ -250,11 +251,15 @@ async function traceRequest<T>(
   const { "sentry-trace": trace, baggage } = getTraceData({ span });
   try {
     const result = await run(trace ? { "sentry-trace": trace, ...(baggage && { baggage }) } : undefined);
-    if (result instanceof Response) setHttpStatus(span, result.status);
+    if (result instanceof Response) {
+      setHttpStatus(span, result.status);
+      requestSpans.set(result, span);
+    }
     return result;
   } catch (error) {
     if (error instanceof APIError) setHttpStatus(span, error.code);
     else span.setStatus({ code: 2, message: "internal_error" });
+    if (error instanceof Error) requestSpans.set(error, span);
     throw error;
   } finally {
     span.end();
