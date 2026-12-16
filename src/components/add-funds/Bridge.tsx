@@ -1132,7 +1132,7 @@ export default function Bridge() {
             }}
           />
           <Text primary emphasized subHeadline>
-            {t("Add funds")}
+            {t("Deposit")}
           </Text>
           <IconButton
             icon={CircleHelp}

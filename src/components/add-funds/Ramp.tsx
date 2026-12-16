@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PixelRatio, Pressable } from "react-native";
+import { Pressable } from "react-native";
 import { LinearTransition } from "react-native-reanimated";
 
 import { setStringAsync } from "expo-clipboard";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { toast } from "@tamagui/toast";
-import { getTokens, ScrollView, XStack, YStack } from "tamagui";
+import { ScrollView, Separator, Spinner, XStack, YStack } from "tamagui";
 
 import { getPixKeyType, staticPixSchema, toStaticPix } from "@pix.js/qrcode";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -21,34 +21,23 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { Banknote } from "../../generated/icons/Banknote";
 import { Clock } from "../../generated/icons/Clock";
 import { Copy } from "../../generated/icons/Copy";
-import { Percent } from "../../generated/icons/Percent";
-import { QrCode } from "../../generated/icons/QrCode";
-import { Repeat } from "../../generated/icons/Repeat";
-import { TriangleAlert } from "../../generated/icons/TriangleAlert";
-import { isValidCurrency, fees as rampFees } from "../../utils/currencies";
+import { RefreshCw } from "../../generated/icons/RefreshCw";
+import { currencies, isValidCurrency } from "../../utils/currencies";
 import { newMessage } from "../../utils/intercom";
 import openShare from "../../utils/openShare";
 import queryClient, { APIError } from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../utils/server";
+import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AnimatedView from "../shared/AnimatedView";
 import IconButton from "../shared/IconButton";
 import InfoAlert from "../shared/InfoAlert";
-import ModalSheet, { Inset } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
-import ShareButton from "../shared/ShareButton";
+import ShareButton, { supported as shareSupported } from "../shared/ShareButton";
 import Skeleton from "../shared/Skeleton";
-import Button from "../shared/StyledButton";
 import Text from "../shared/Text";
 import View from "../shared/View";
-
-type DetailRowProperties = {
-  isLoading: boolean;
-  label: string;
-  onCopy: () => void;
-  value: string | undefined;
-};
 
 export default function Ramp() {
   const business = useIsBusiness();
@@ -57,10 +46,9 @@ export default function Ramp() {
     i18n: { language },
   } = useTranslation();
   const router = useRouter();
-  const fontScale = PixelRatio.getFontScale();
-  const [qrSheetOpen, setQRSheetOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const insets = useInsets();
   const [requirementURI, setRequirementURI] = useState<string>();
+  const [mounted] = useState(Date.now);
   const { currency, provider } = useLocalSearchParams();
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
@@ -73,6 +61,10 @@ export default function Ramp() {
     isPending,
     isError,
     error: quoteError,
+    dataUpdatedAt,
+    errorUpdatedAt,
+    isFetching,
+    refetch,
   } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
     queryFn: () =>
@@ -84,7 +76,7 @@ export default function Ramp() {
             >[0]),
       ),
     enabled: !!typedCurrency && !!typedProvider,
-    refetchInterval: (query) => (blocked(query.state.error) ? false : 30_000),
+    refetchInterval: (query) => (blocked(query.state.error) ? false : refresh),
     staleTime: 10_000,
     meta: { dropError: blocked },
   });
@@ -110,13 +102,6 @@ export default function Ramp() {
   const deposits = unavailable ? [] : (data?.depositInfo ?? []);
   const quote = data?.quote;
   const deposit = deposits.at(0);
-  const bridgeFees =
-    typedProvider === "bridge"
-      ? deposits
-          .filter((d) => d.displayName in rampFees.bridge)
-          .map((d) => `${d.displayName}: ${rampFees.bridge[d.displayName as keyof typeof rampFees.bridge].fee}`)
-          .join(". ")
-      : undefined;
   const pixDeposit = deposits.find((d) => d.network === "PIX" || d.network === "PIX-BR");
   const qrCode = useMemo(() => {
     if (!pixDeposit) return;
@@ -159,6 +144,8 @@ export default function Ramp() {
     };
   }, [requirementURI]);
 
+  const rate = Number(quote?.buyRate);
+
   if (!typedCurrency || !typedProvider) return <Redirect href="/add-funds" />;
 
   if (requirementURI) {
@@ -183,40 +170,32 @@ export default function Ramp() {
   const mantecaOnramp = providers?.manteca.onramp;
   const limits = mantecaOnramp && "limits" in mantecaOnramp ? mantecaOnramp.limits : undefined;
   const limitCurrency = limits?.monthly.symbol;
-  const minAmount = quote?.buyRate ? Number(quote.buyRate) : undefined;
   const maxAmount = limits?.monthly.available ? Number(limits.monthly.available) : undefined;
-  const fee = minAmount && Number.isFinite(minAmount) && minAmount > 0 ? 1 - 1 / minAmount : undefined;
-  const feeWarning =
-    typedProvider === "manteca" && typedCurrency === "USD" && deposit
-      ? fee === undefined
-        ? t("{{currency}} deposits have a fee", { currency: typedCurrency })
-        : fee >= 0.01
-          ? t("{{currency}} deposit fee: {{fee}}", {
-              currency: typedCurrency,
-              fee: fee.toLocaleString(language, { style: "percent", maximumFractionDigits: 2 }),
-            })
-          : undefined
-      : undefined;
-  const methods = t("{{currency}} via {{methods}}", {
-    currency: typedCurrency,
-    methods: deposits.map((d) => d.displayName).join(` ${t("or")} `),
+  const shown = Math.round((typedCurrency === "USD" ? 1 / rate : rate) * 100) / 100;
+  const amount = shown.toLocaleString(language, {
+    minimumFractionDigits: Number.isInteger(shown) ? 0 : 2,
+    maximumFractionDigits: 2,
   });
-  const message =
-    deposit &&
-    [
+  const names = deposits.map((d) => d.displayName).join(` ${t("or")} `);
+  const times = deposits.filter((d) => d.estimatedProcessingTime);
+  const banks = times.some((d) => !Number.isFinite(Number(d.estimatedProcessingTime)));
+
+  function formatAmount(value: number) {
+    return value.toLocaleString(language, { style: "decimal", minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  }
+
+  function message(account: NonNullable<typeof deposit>) {
+    return [
       ...(typedProvider === "manteca"
         ? []
         : [t("Here are my {{currency}} account details 👇", { currency: typedCurrency }), ""]),
-      methods,
-      depositRows(deposit)
+      t("{{currency}} via {{methods}}", { currency: typedCurrency, methods: names }),
+      depositRows(account)
         .map(({ label, value }) => `${t(label)}: ${value}`)
         .join("\n"),
       "",
       t("Powered by Exa (https://www.exactly.app)"),
     ].join("\n");
-
-  function formatAmount(amount: number) {
-    return amount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 0, maximumFractionDigits: 0 });
   }
 
   function copyToClipboard(text: string) {
@@ -228,365 +207,272 @@ export default function Ramp() {
   }
 
   return (
-    <SafeView fullScreen>
-      <View gap="s4_5" fullScreen padded>
-        <View gap="s4_5">
-          <View flexDirection="row" gap="s3_5" justifyContent="space-between" alignItems="center">
-            <IconButton
-              icon={ArrowLeft}
-              aria-label={t("Back")}
-              onBack={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.replace("/(main)/add-funds");
-                }
+    <SafeView fullScreen paddingBottom="s0">
+      <View padded flexDirection="row" gap="s3_5" justifyContent="space-between" alignItems="center">
+        <IconButton
+          icon={ArrowLeft}
+          aria-label={t("Back")}
+          onBack={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/(main)/add-funds");
+            }
+          }}
+        />
+        <Text emphasized subHeadline>
+          <Text emphasized subHeadline secondary>{`${t("Deposit")} / `}</Text>
+          {typedCurrency}
+        </Text>
+        <View width="s5" />
+      </View>
+      <ScrollView
+        flex={1}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }}
+      >
+        <YStack flex={1} paddingHorizontal="s4" paddingVertical="s5" gap="s5">
+          {typedProvider === "bridge" && requirement && (
+            <InfoAlert
+              title={t("We need more information to keep your account active after {{date}}.", { date })}
+              actionText={t("Get started")}
+              loading={openingRequirement}
+              onPress={() => {
+                openRequirement();
               }}
             />
-            <Text secondary emphasized>
-              {deposits.length > 0 ? methods : t("Details")}
-            </Text>
-            <View width="s5" />
-          </View>
-        </View>
-        <ScrollView flex={1}>
-          <View flex={1} gap="s4_5">
-            <YStack flex={1} padding="s4" gap="s5">
-              {typedProvider === "bridge" && requirement && (
-                <InfoAlert
-                  title={t("We need more information to keep your account active after {{date}}.", { date })}
-                  actionText={t("Get started")}
-                  loading={openingRequirement}
-                  onPress={() => {
-                    openRequirement();
-                  }}
-                />
-              )}
-              <AnimatedView layout={LinearTransition} gap="s5">
-                <YStack gap="s4" alignSelf="center">
-                  <Text emphasized title3>
-                    {typedCurrency} {t("Account details")}
-                  </Text>
-                  {typedProvider === "manteca" && (
-                    <Text color="uiNeutralPlaceholder" subHeadline>
-                      {t("Transfer {{currency}} from bank accounts under your name to receive USDC in your Exa App.", {
-                        currency: typedCurrency,
-                      })}
-                    </Text>
-                  )}
+          )}
+          <AnimatedView layout={LinearTransition} gap="s5">
+            <YStack gap="s3_5" paddingHorizontal="s3">
+              <Text emphasized title3>
+                {`${currencies[typedCurrency].emoji} ${t("{{currency}} account details", { currency: typedCurrency })}`}
+              </Text>
+              <Text secondary subHeadline>
+                {typedProvider === "manteca"
+                  ? t(
+                      "Receive {{currency}} from a bank account or wallet in your name and get USDC in your Exa account.",
+                      { currency: typedCurrency },
+                    )
+                  : t("Receive {{currency}} from any bank account or wallet and get USDC in your Exa account.", {
+                      currency: typedCurrency,
+                    })}
+              </Text>
+            </YStack>
+            {deposit && (
+              <YStack gap="s3_5">
+                <YStack gap="s5" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
                   {typedProvider === "bridge" && (
-                    <Text color="uiNeutralPlaceholder" subHeadline>
-                      {t("Copy and share your account details to receive transfers into your Exa account in USDC.")}
+                    <Text emphasized callout>
+                      {t("{{methods}} details", { methods: names })}
                     </Text>
                   )}
+                  {qrCode && <QR data={qrCode} size={160} />}
+                  {depositRows(deposit).map(({ label, value }) => (
+                    <XStack key={label} gap="s3_5" alignItems="center">
+                      <YStack flex={1} minWidth="s0" gap="s2">
+                        <Text secondary footnote>
+                          {t(label)}
+                        </Text>
+                        <Text headline>{value || <Skeleton width={100} height={16} />}</Text>
+                      </YStack>
+                      <IconButton
+                        icon={Copy}
+                        color={value ? "interactiveBaseBrandDefault" : "uiNeutralPlaceholder"}
+                        disabled={!value}
+                        aria-label={t("Copy")}
+                        flexShrink={0}
+                        onPress={() => {
+                          if (value) copyToClipboard(value);
+                        }}
+                      />
+                    </XStack>
+                  ))}
+                  <XStack alignItems="center">
+                    <ShareButton
+                      link
+                      onPress={() => openShare({ message: message(deposit), title: t("Share account details") })}
+                    />
+                    {(typedProvider === "bridge" || !shareSupported) && (
+                      <>
+                        {shareSupported && <Separator vertical alignSelf="stretch" borderColor="borderNeutralSoft" />}
+                        <Pressable
+                          role="button"
+                          hitSlop={12}
+                          style={{ flex: 1 }}
+                          onPress={() => {
+                            copyToClipboard(message(deposit));
+                          }}
+                        >
+                          <Text emphasized footnote brand centered>
+                            {t("Copy all")}
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                  </XStack>
                 </YStack>
-                {deposit && <DepositCard copyToClipboard={copyToClipboard} deposit={deposit} isLoading={isPending} />}
-                {feeWarning && (
+                {Number.isFinite(rate) && rate > 0 ? (
+                  <YStack gap="s3_5" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
+                    <Text emphasized subHeadline>
+                      {typedCurrency === "USD" ? `USD 1 = USDC ${amount}` : `${typedCurrency} ${amount} = USDC 1`}
+                    </Text>
+                    {!blocked(quoteError) && (
+                      <XStack gap="s2" alignItems="center">
+                        <Clock size={12} color="uiNeutralSecondary" />
+                        <Countdown until={Math.max(dataUpdatedAt, errorUpdatedAt, mounted) + refresh} />
+                      </XStack>
+                    )}
+                  </YStack>
+                ) : (
                   <XStack
                     gap="s4"
                     alignItems="center"
-                    backgroundColor="interactiveBaseWarningSoftDefault"
+                    backgroundColor="backgroundSoft"
+                    padding="s4_5"
                     borderRadius="r3"
-                    paddingHorizontal="s4"
-                    paddingVertical="s3"
                   >
-                    <TriangleAlert size={16} color="uiWarningSecondary" />
-                    <Text caption2 color="uiWarningSecondary" flex={1} aria-live="polite">
-                      {feeWarning}
-                    </Text>
-                  </XStack>
-                )}
-                {isPending && !deposit && !unavailable && (
-                  <YStack gap="s4" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
-                    <Skeleton width="100%" height={40} />
-                    <Skeleton width="100%" height={40} />
-                  </YStack>
-                )}
-                {unavailable && (
-                  <InfoAlert
-                    exiting={null}
-                    title={t("Bank deposits aren’t available for your account.")}
-                    actionText={t("Contact support")}
-                    onPress={() => {
-                      newMessage(t("Bank deposits aren’t available for my account.")).catch(reportError);
-                    }}
-                  />
-                )}
-                {!unavailable && isError && !data && (
-                  <InfoAlert exiting={null} title={t("Error loading account details. Please try again later.")} />
-                )}
-                {qrCode && (
-                  <Button primary width="100%" onPress={() => setQRSheetOpen(true)}>
-                    <Button.Text>{t("Show QR Code")}</Button.Text>
-                    <Button.Icon>
-                      <QrCode />
-                    </Button.Icon>
-                  </Button>
-                )}
-                {typedProvider === "manteca" && (
-                  <InfoAlert title={t("All deposits must be from bank accounts under your name.")} />
-                )}
-              </AnimatedView>
-            </YStack>
-          </View>
-        </ScrollView>
-        <YStack gap="s4" padding="s2">
-          <XStack alignItems="center" gap="s3">
-            <ShareButton
-              disabled={isPending || !deposit}
-              onPress={async () => {
-                if (!message) return;
-                await openShare({ message, title: t("Share account details") });
-              }}
-            />
-            <Button
-              primary
-              flex={1}
-              disabled={isPending || !deposit}
-              onPress={() => {
-                if (message) copyToClipboard(message);
-              }}
-            >
-              <Button.Text>{t("Copy")}</Button.Text>
-              <Button.Icon>
-                <Copy size={18 * fontScale} />
-              </Button.Icon>
-            </Button>
-          </XStack>
-          <Pressable role="button" onPress={() => setDetailsOpen(true)}>
-            <Text emphasized footnote color="uiBrandSecondary" textAlign="center">
-              {t("Fees and transfer times")}
-            </Text>
-          </Pressable>
-        </YStack>
-      </View>
-      {qrCode && (
-        <ModalSheet open={qrSheetOpen} onClose={() => setQRSheetOpen(false)} backgroundColor="backgroundMild">
-          <SafeView borderTopLeftRadius="r4" borderTopRightRadius="r4">
-            <YStack gap="s4" alignItems="center" paddingHorizontal="s5" paddingTop="s5">
-              <Text emphasized headline color="uiNeutralPrimary">
-                {t("Deposit with PIX")}
-              </Text>
-              <QR data={qrCode} size={224} />
-              <Pressable onPress={() => setQRSheetOpen(false)}>
-                <Text emphasized footnote color="uiBrandSecondary">
-                  {t("Close")}
-                </Text>
-              </Pressable>
-            </YStack>
-          </SafeView>
-        </ModalSheet>
-      )}
-      <ModalSheet
-        open={detailsOpen}
-        onClose={() => setDetailsOpen(false)}
-        backgroundColor="backgroundMild"
-        scrollsUnderInset
-      >
-        <SafeView borderTopLeftRadius="r4" borderTopRightRadius="r4">
-          <ScrollView maxHeight="web:100vh">
-            <YStack gap="s5" paddingHorizontal="s5" paddingTop="s5">
-              <Text emphasized headline color="uiNeutralPrimary">
-                {t("Fees and transfer times")}
-              </Text>
-              <YStack gap="s4">
-                {typedProvider === "manteca" && (
-                  <XStack gap="s3" alignItems="center">
-                    <Banknote size={16} color="uiNeutralPrimary" />
-                    <Text emphasized secondary caption2 color="uiNeutralPlaceholder">
-                      {t("Amount")}
-                    </Text>
-                    <XStack alignItems="center">
-                      {typedCurrency === limitCurrency &&
-                        (minAmount === undefined ? (
-                          <Skeleton width={80} height={16} />
-                        ) : (
-                          <Text emphasized secondary caption2 color="uiNeutralSecondary">
-                            {`${t("Min")} ${limitCurrency} ${formatAmount(minAmount)} - `}
-                          </Text>
-                        ))}
-                      {maxAmount !== undefined && limitCurrency ? (
-                        <Text emphasized secondary caption2 color="uiNeutralSecondary">
-                          {`${t("Max")} ${limitCurrency} ${formatAmount(maxAmount)}`}
-                        </Text>
-                      ) : (
-                        <Skeleton width={80} height={16} />
-                      )}
-                    </XStack>
-                  </XStack>
-                )}
-                {typedProvider === "bridge" && (
-                  <XStack gap="s3" alignItems="center">
-                    <View flexShrink={0} alignItems="center">
-                      <Banknote size={16} color="uiNeutralPrimary" />
-                    </View>
-                    <XStack gap="s1" alignItems="center" flex={1} flexWrap="wrap">
-                      <Text secondary caption2 color="uiNeutralPlaceholder">
-                        {t(
-                          "We cover incoming transfers to your Bridge accounts in Exa App up to $3,000 or 60 transactions per month. Fees apply after that.",
-                        )}
-                        {bridgeFees && (
-                          <>
-                            {" "}
-                            <Text secondary caption2 color="uiNeutralPlaceholder">
-                              {bridgeFees}
-                            </Text>
-                          </>
-                        )}
+                    <YStack flex={1} gap="s3_5">
+                      <Text emphasized subHeadline aria-live="polite">
+                        {t("Exchange rate unavailable")}
                       </Text>
-                    </XStack>
-                  </XStack>
-                )}
-                {deposits.some((d) => d.estimatedProcessingTime) && (
-                  <XStack gap="s3" alignItems="flex-start">
-                    <Clock size={16} color="uiNeutralPrimary" />
-                    <YStack gap="s1" flex={1}>
-                      <Text emphasized secondary caption2 color="uiNeutralPlaceholder">
-                        {t("Delivery time: {{details}}", {
-                          details: deposits
-                            .filter((d) => d.estimatedProcessingTime)
-                            .map((d) => {
-                              const seconds = Number(d.estimatedProcessingTime);
-                              const time = Number.isFinite(seconds)
-                                ? t("Between {{min}} and {{max}} minutes", {
-                                    min: Math.round(seconds / 60),
-                                    max: Math.round(seconds / 60) + 5,
-                                  })
-                                : t(d.estimatedProcessingTime);
-                              return `${d.displayName}: ${time}`;
-                            })
-                            .join(". "),
-                        })}
-                      </Text>
-                      {deposits.some(
-                        (d) => d.estimatedProcessingTime && !Number.isFinite(Number(d.estimatedProcessingTime)),
-                      ) && (
-                        <Text secondary caption2 color="uiNeutralPlaceholder">
-                          {t("Banks don’t process transfers on weekends or holidays.")}
-                        </Text>
-                      )}
+                      <XStack gap="s2" alignItems="center">
+                        <Clock size={12} color="uiNeutralSecondary" />
+                        <Countdown until={Math.max(dataUpdatedAt, errorUpdatedAt, mounted) + refresh} />
+                      </XStack>
                     </YStack>
+                    {isFetching ? (
+                      <Spinner width="s5" height="s5" color="interactiveBaseBrandDefault" />
+                    ) : (
+                      <IconButton
+                        icon={RefreshCw}
+                        color="interactiveBaseBrandDefault"
+                        aria-label={t("Refresh exchange rate")}
+                        flexShrink={0}
+                        onPress={() => {
+                          refetch().catch(reportError);
+                        }}
+                      />
+                    )}
                   </XStack>
                 )}
-                {quote?.buyRate && (
-                  <XStack gap="s3" alignItems="center">
-                    <Repeat size={16} color="uiNeutralPrimary" />
-                    <Text emphasized secondary caption2 color="uiNeutralPlaceholder">
-                      {t("Exchange rate")}
-                    </Text>
-                    <Text emphasized secondary caption2 color="uiNeutralPlaceholder">
-                      {`${typedCurrency} ${Number(quote.buyRate).toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })} = 1 USDC`}
-                    </Text>
-                  </XStack>
-                )}
-                {deposit?.fee && Number.parseFloat(deposit.fee) !== 0 && (
-                  <XStack gap="s3" alignItems="center">
-                    <Percent size={16} color="uiNeutralPrimary" />
-                    <Text emphasized secondary caption2 color="uiNeutralPlaceholder">
-                      {t("Fee")}
-                    </Text>
-                    <Text emphasized secondary caption2 color="uiNeutralSecondary">
-                      {deposit.fee}
-                    </Text>
-                  </XStack>
-                )}
-                {typedProvider === "bridge" ? <BridgeDisclaimer primary /> : <MantecaDisclaimer primary />}
               </YStack>
-              <Pressable role="button" onPress={() => setDetailsOpen(false)}>
-                <Text emphasized footnote color="uiBrandSecondary" textAlign="center">
-                  {t("Close")}
+            )}
+            {isPending && !deposit && !unavailable && (
+              <YStack gap="s4" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
+                <Skeleton width="100%" height={40} />
+                <Skeleton width="100%" height={40} />
+              </YStack>
+            )}
+            {unavailable && (
+              <InfoAlert
+                exiting={null}
+                title={t("Bank deposits aren’t available for your account.")}
+                actionText={t("Contact support")}
+                onPress={() => {
+                  newMessage(t("Bank deposits aren’t available for my account.")).catch(reportError);
+                }}
+              />
+            )}
+            {!unavailable && isError && !data && (
+              <InfoAlert exiting={null} title={t("Error loading account details. Please try again later.")} />
+            )}
+          </AnimatedView>
+        </YStack>
+        <YStack gap="s4_5" paddingHorizontal="s4" paddingBottom="s4">
+          <Separator height={1} borderColor="borderNeutralSoft" />
+          <YStack gap="s3_5">
+            {typedProvider === "manteca" && deposit && (
+              <XStack gap="s4" alignItems="center">
+                <Banknote size={16} color="uiNeutralPrimary" />
+                <XStack flex={1} flexWrap="wrap" alignItems="center">
+                  <Text caption2 color="uiNeutralPlaceholder">{`${t("Amounts")} `}</Text>
+                  {typedCurrency === limitCurrency &&
+                    (Number.isFinite(rate) ? (
+                      <Text secondary caption2>
+                        {`${t("Min")} ${limitCurrency} ${formatAmount(rate)} - `}
+                      </Text>
+                    ) : (
+                      <Skeleton width={80} height={16} />
+                    ))}
+                  {maxAmount !== undefined && limitCurrency ? (
+                    <Text secondary caption2>
+                      {`${t("Max")} ${limitCurrency} ${formatAmount(maxAmount)}`}
+                    </Text>
+                  ) : (
+                    <Skeleton width={80} height={16} />
+                  )}
+                </XStack>
+              </XStack>
+            )}
+            {times.length > 0 && (
+              <XStack gap="s4" alignItems="center">
+                <Clock size={16} color="uiNeutralPrimary" />
+                <Text caption2 color="uiNeutralPlaceholder" flex={1}>
+                  {`${t("Delivery time")} `}
+                  <Text secondary caption2>
+                    {[
+                      ...times.map((d) => {
+                        const min = Math.round(Number(d.estimatedProcessingTime) / 60);
+                        const time = Number.isFinite(min)
+                          ? t("{{min}}-{{max}} minutes", { min, max: min + 5 })
+                          : t(d.estimatedProcessingTime);
+                        return times.length > 1 || banks ? `${d.displayName} ${time}` : time;
+                      }),
+                      ...(banks ? [t("Banks don’t process transfers on weekends or holidays.")] : []),
+                    ].join(". ")}
+                  </Text>
                 </Text>
-              </Pressable>
-            </YStack>
-            <Inset />
-          </ScrollView>
-        </SafeView>
-      </ModalSheet>
+              </XStack>
+            )}
+            {typedProvider === "bridge" ? <BridgeDisclaimer brief /> : <MantecaDisclaimer brief />}
+          </YStack>
+        </YStack>
+      </ScrollView>
     </SafeView>
   );
 }
 
-type DepositCardProperties = {
-  copyToClipboard: (text: string) => void;
-  deposit: NonNullable<Awaited<ReturnType<typeof getRampQuote>>["depositInfo"][number]>;
-  isLoading: boolean;
-};
-
-function DepositCard({ deposit, isLoading, copyToClipboard }: DepositCardProperties) {
+function Countdown({ until }: { until: number }) {
   const { t } = useTranslation();
-  const rows = depositRows(deposit);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   return (
-    <YStack gap="s4" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
-      <Text emphasized secondary caption color="uiNeutralPlaceholder">
-        {deposit.displayName}
-      </Text>
-      {rows.map(({ label, value }) => (
-        <DetailRow
-          key={label}
-          label={t(label)}
-          value={value}
-          isLoading={isLoading}
-          onCopy={() => {
-            if (value) copyToClipboard(value);
-          }}
-        />
-      ))}
-    </YStack>
+    <Text secondary caption>
+      {t("Updates in {{seconds}}s", { seconds: Math.max(0, Math.ceil((until - now) / 1000)) })}
+    </Text>
   );
 }
 
-function DetailRow({ label, value, isLoading, onCopy }: DetailRowProperties) {
-  const { t } = useTranslation();
-  return (
-    <XStack gap="s3" alignItems="center" justifyContent="space-between">
-      <YStack flex={1} minWidth="s0">
-        <Text secondary caption>
-          {label}
-        </Text>
-        <Text emphasized footnote>
-          {isLoading || !value ? <Skeleton width={100} height={16} /> : value}
-        </Text>
-      </YStack>
-      <IconButton
-        icon={Copy}
-        size={getTokens().iconSize.md.val}
-        color={isLoading || !value ? "uiNeutralPlaceholder" : "interactiveBaseBrandDefault"}
-        disabled={isLoading || !value}
-        aria-label={t("Copy")}
-        flexShrink={0}
-        onPress={onCopy}
-      />
-    </XStack>
-  );
-}
-
-function depositRows(deposit: DepositCardProperties["deposit"]): { label: string; value: string }[] {
+function depositRows(
+  deposit: NonNullable<Awaited<ReturnType<typeof getRampQuote>>["depositInfo"][number]>,
+): { label: string; value: string }[] {
   switch (deposit.network) {
     case "ARG_FIAT_TRANSFER":
       return [
-        ...("beneficiaryName" in deposit ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }] : []),
+        ...("depositAlias" in deposit && deposit.depositAlias ? [{ label: "Alias", value: deposit.depositAlias }] : []),
         { label: deposit.displayName, value: deposit.cbu },
-        ...("depositAlias" in deposit && deposit.depositAlias
-          ? [{ label: "Deposit alias", value: deposit.depositAlias }]
-          : []),
+        ...("beneficiaryName" in deposit ? [{ label: "Beneficiary name", value: deposit.beneficiaryName }] : []),
       ];
     case "PIX":
       return [
+        { label: "PIX key", value: deposit.pixKey },
         { label: "Beneficiary name", value: deposit.beneficiaryName },
-        { label: "PIX Key", value: deposit.pixKey },
       ];
     case "PIX-BR":
       return [
-        { label: "Beneficiary name", value: deposit.beneficiaryName },
         { label: "BR Code", value: deposit.brCode },
+        { label: "Beneficiary name", value: deposit.beneficiaryName },
       ];
     case "ACH":
     case "WIRE":
       return [
         { label: "Beneficiary name", value: deposit.beneficiaryName },
-        { label: "Beneficiary address", value: deposit.beneficiaryAddress },
         { label: "Account number", value: deposit.accountNumber },
         { label: "Routing number", value: deposit.routingNumber },
+        { label: "Beneficiary address", value: deposit.beneficiaryAddress },
         { label: "Bank name", value: deposit.bankName },
         { label: "Bank address", value: deposit.bankAddress },
       ];
@@ -616,3 +502,5 @@ function depositRows(deposit: DepositCardProperties["deposit"]): { label: string
 function blocked(error: unknown) {
   return error instanceof APIError && error.text === "not available";
 }
+
+const refresh = 30_000;

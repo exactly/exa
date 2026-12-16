@@ -8,19 +8,23 @@ import openBrowser from "../../utils/openBrowser";
 import reportError from "../../utils/reportError";
 import Text from "../shared/Text";
 
-export default function MantecaDisclaimer({ primary }: { primary?: boolean }) {
+export default function MantecaDisclaimer({ brief }: { brief?: boolean }) {
   const {
     i18n: { language },
   } = useTranslation();
   return (
-    <XStack alignItems="center" gap="s3">
+    <XStack alignItems="center" gap={brief ? "s4" : "s3"}>
       <YStack flexShrink={0}>
-        <Info size={16} color={primary ? "uiNeutralPrimary" : "uiInfoSecondary"} />
+        <Info size={16} color={brief ? "uiNeutralPrimary" : "uiInfoSecondary"} />
       </YStack>
       <YStack flex={1} flexShrink={1}>
-        <Text color="uiNeutralPlaceholder" caption2>
+        <Text color={brief ? "uiNeutralSecondary" : "uiNeutralPlaceholder"} caption2>
           <Trans
-            i18nKey="The fiat deposit services are provided by <provider>Manteca</provider> (Sixalime SAS) and are subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
+            i18nKey={
+              brief
+                ? "Service provided by <provider>Manteca</provider> (Sixalime SAS), subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
+                : "The fiat deposit services are provided by <provider>Manteca</provider> (Sixalime SAS) and are subject to <terms>Terms and Conditions</terms>. Exa Labs SAS does not custody fiat funds."
+            }
             components={{
               provider: (
                 <Text

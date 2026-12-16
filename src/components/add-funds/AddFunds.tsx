@@ -129,7 +129,7 @@ export default function AddFunds() {
               }}
             />
             <Text emphasized subHeadline primary>
-              {t(type === "fiat" ? "Bank transfers" : "Add Funds")}
+              {t(type === "fiat" ? "Bank transfers" : "Deposit")}
             </Text>
             <IconButton
               icon={CircleHelp}

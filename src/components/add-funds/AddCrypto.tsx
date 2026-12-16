@@ -166,7 +166,7 @@ export default function AddCrypto() {
             </View>
             <View flexDirection="row" alignItems="center" alignSelf="center">
               <Text emphasized subHeadline primary>
-                {t("Add Funds")}
+                {t("Deposit")}
               </Text>
             </View>
           </XStack>

@@ -24,10 +24,10 @@ env:
 - tapOn: Continue
 - assertVisible: Bridge verification 3
 - tapOn: Submit
-- assertVisible: BRL Account details
-- tapOn: Show QR Code
-- assertVisible: Deposit with PIX
-- tapOn: Close
+- assertVisible: .*BRL account details
+- assertVisible: BR Code
+- runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Copy all } }
+- tapOn: Copy all
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Back } }
 - tapOn: { text: Send, enabled: true }
