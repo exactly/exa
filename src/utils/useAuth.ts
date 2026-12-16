@@ -4,6 +4,8 @@ import { AppState, Linking, Platform } from "react-native";
 
 import { toast } from "@tamagui/toast";
 
+import { startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, startSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { getConnection, switchChain } from "@wagmi/core";
 import { base } from "viem/chains";
@@ -32,6 +34,7 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
   const [brand, setBrand] = useState<string>();
   const [local, setLocal] = useState(false);
   const cancelProvidersRef = useRef<() => void>(undefined);
+  const traceRef = useRef<Span>(undefined);
   useEffect(() => () => cancelProvidersRef.current?.(), []);
   const { mutateAsync: connectExa } = useConnect();
   const { mutateAsync: connectOwner } = useConnect({ config: ownerConfig });
@@ -39,21 +42,39 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
     mutationKey: ["auth"],
     mutationFn: async ({ method, register, hints }: { hints?: string[]; method: AuthMethod; register?: boolean }) => {
       queryClient.setQueryData(["method"], isPasskeyEnabled ? method : "siwe");
+      const root = startNewTrace(() =>
+        startInactiveSpan({
+          name: "auth",
+          op: "auth",
+          attributes: {
+            "auth.kind": register ? "sign up" : "sign in",
+            "auth.method": queryClient.getQueryData<AuthMethod>(["method"]),
+            "auth.hybrid": hints?.includes("hybrid") ?? false,
+          },
+        }),
+      );
+      traceRef.current = root;
       if (method === "siwe") {
-        await reconnected();
-        const connection = getConnection(ownerConfig);
-        if (connection.isDisconnected || !connection.address) {
-          await connectOwner({ connector: await getOwnerConnector() });
-        }
-        if (getConnection(ownerConfig).chainId !== chain.id) {
-          await switchChain(ownerConfig, { chainId: chain.id }).catch((error: unknown) => {
-            if (!classifyError(error).walletRejected) reportError(error, { level: "warning" });
-          });
-        }
+        await startSpan({ name: "wallet.connect", op: "wallet.connect", parentSpan: root }, async () => {
+          await reconnected();
+          const connection = getConnection(ownerConfig);
+          if (connection.isDisconnected || !connection.address) {
+            await connectOwner({ connector: await getOwnerConnector() });
+          }
+          if (getConnection(ownerConfig).chainId !== chain.id) {
+            await switchChain(ownerConfig, { chainId: chain.id }).catch((error: unknown) => {
+              if (!classifyError(error).walletRejected) reportError(error, { level: "warning" });
+            });
+          }
+        });
       }
-      const credential = method === "siwe" || !register ? await getCredential() : await createCredential(hints);
+      const credential =
+        method === "siwe" || !register ? await getCredential(root) : await createCredential(hints, root);
       queryClient.setQueryData<Credential>(["credential"], credential);
-      await connectExa({ connector: alchemyConnector });
+      await startSpan({ name: "auth.account", op: "auth.account", parentSpan: root }, () =>
+        connectExa({ connector: alchemyConnector }),
+      );
+      root.setStatus({ code: 1 }).end();
       return credential;
     },
     onMutate: () => {
@@ -61,23 +82,28 @@ export default function useAuth(onSuccess?: (credential: Credential) => unknown)
     },
     onSuccess,
     onError: (error: unknown, { method, register }) => {
-      handleError(
-        error,
-        (value) => {
-          setIssue(value);
-          setHybrid(value === "backup" && hybridTransport);
-          setBrand(value === "backup" ? brands[aaguid(error) ?? ""] : undefined);
-          setLocal(
-            value === "unlinked" &&
-              error instanceof APIError &&
-              "backupEligible" in error &&
-              error.backupEligible === false,
-          );
-          setOpen(true);
-        },
-        t,
-        method === "siwe" || !register,
+      const root = traceRef.current;
+      const status = withActiveSpan(root ?? null, () =>
+        handleError(
+          error,
+          (value) => {
+            root?.setAttribute("auth.issue", value);
+            setIssue(value);
+            setHybrid(value === "backup" && hybridTransport);
+            setBrand(value === "backup" ? brands[aaguid(error) ?? ""] : undefined);
+            setLocal(
+              value === "unlinked" &&
+                error instanceof APIError &&
+                "backupEligible" in error &&
+                error.backupEligible === false,
+            );
+            setOpen(true);
+          },
+          t,
+          method === "siwe" || !register,
+        ),
       );
+      root?.setStatus({ code: 2, message: status }).end();
     },
   });
   function signIn(variables: Parameters<typeof mutate>[0]) {
@@ -149,7 +175,7 @@ function handleError(error: unknown, onIssue: (issue: SignInIssue) => void, t: T
     if (!auth) reportError(error);
     queryClient.setQueryData(["method"], undefined);
     onIssue(passkey);
-    return;
+    return "failed_precondition";
   }
   const { authKnown, bundleCancelled, passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
   if (authKnown) {
@@ -157,34 +183,40 @@ function handleError(error: unknown, onIssue: (issue: SignInIssue) => void, t: T
     if (!cancelled && !auth) reportError(error);
     queryClient.setQueryData(["method"], undefined);
     toast.error(t("Authentication cancelled"), { duration: 1000 });
-    return;
+    return cancelled ? "cancelled" : "internal_error";
   }
   if (error instanceof APIError && error.text === "backup eligibility required") {
     reportError(error, { level: "warning" });
     track("Passkey Backup Rejected", { aaguid: aaguid(error) });
     onIssue("backup");
-    return;
+    return "failed_precondition";
   }
+  let status = "internal_error";
   if (
     error instanceof Error &&
     (error.message.startsWith("The operation couldn’t be completed. Application with identifier") ||
       error.message.startsWith("androidx.credentials.exceptions.domerrors.DataError"))
   ) {
     onIssue("domain");
+    status = "failed_precondition";
   } else if (error instanceof Error && error.message === "NoCredentials") {
     onIssue("passkey");
+    status = "not_found";
   } else if (isUnlinked(error)) {
     onIssue("unlinked");
+    status = "not_found";
   } else if (error instanceof APIError && error.text === "other tenant") {
     onIssue("tenant");
-    return;
+    return "failed_precondition";
   } else if (error instanceof APIError && error.text === "no authentication") {
     toast.error(t("Sign-in timed out. Please try again."), { duration: 1000 });
+    status = "deadline_exceeded";
   } else {
     errorToast(error, t("Something went wrong. Please try again."), { duration: 1000 });
+    if (classifyError(error).network !== undefined) status = "unavailable";
   }
-  if (auth && queryClient.getQueryState(["auth"])?.error === error) return;
-  reportError(error);
+  if (!auth || queryClient.getQueryState(["auth"])?.error !== error) reportError(error);
+  return status;
 }
 
 export type SignInIssue = "backup" | "biometrics" | "domain" | "passkey" | "pending" | "stolen" | "tenant" | "unlinked";

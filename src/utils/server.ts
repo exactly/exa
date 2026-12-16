@@ -33,14 +33,15 @@ import type { Span } from "@sentry/react-native";
 import type { InferOutput } from "valibot";
 
 let issued: undefined | { at: number; expires: number };
-queryClient.setQueryDefaults<number | undefined>(["auth"], {
-  retry: (count, error) => count === 0 && error instanceof Error && "abandoned" in error,
-  retryDelay: 0,
-  enabled: false,
-  staleTime: AUTH_EXPIRY,
-  gcTime: isServer ? Infinity : AUTH_EXPIRY,
-  queryFn: async ({ signal }) => {
-    const method = queryClient.getQueryData<AuthMethod>(["method"]);
+async function authenticate({ signal }: { signal: AbortSignal }) {
+  const method = queryClient.getQueryData<AuthMethod>(["method"]);
+  const trace =
+    authTrace ??
+    startNewTrace(() =>
+      startInactiveSpan({ name: "auth", op: "auth", attributes: { "auth.kind": "session", "auth.method": method } }),
+    );
+  const root = authTrace ? undefined : trace;
+  try {
     const query = queryClient.getQueryCache().find({ queryKey: ["auth"], exact: true });
     if (method === "siwe") {
       await reconnected();
@@ -53,25 +54,34 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       return queryClient.getQueryData<number>(["auth"]) ?? 0;
     }
     const chainId = method === "siwe" ? walletChainId() : undefined;
-    const get = await api.auth.authentication.$get(
-      { query: { credentialId: owner, ...(chainId && { chainId: String(chainId) }) } },
-      { init: { signal: deadline(signal) } },
-    );
+    const get = await withActiveSpan(
+      trace,
+      () =>
+        [
+          api.auth.authentication.$get(
+            { query: { credentialId: owner, ...(chainId && { chainId: String(chainId) }) } },
+            { init: { signal: deadline(signal) } },
+          ),
+        ] as const,
+    )[0];
     if (!get.ok) {
       const { code } = await get.json();
+      trace.setAttribute("auth.error", code);
       throw new APIError("GET", get, code);
     }
     const sessionId = get.headers.get("x-session-id");
     const options = await get.json();
     const asked = Date.now();
-    const json: InferRequestType<typeof api.auth.authentication.$post>["json"] =
+    const op = options.method === "siwe" ? "wallet.sign" : "auth.passkey";
+    const prompt = startInactiveSpan({ name: op, op, parentSpan: trace });
+    const json: InferRequestType<typeof api.auth.authentication.$post>["json"] = await (
       options.method === "siwe"
-        ? {
+        ? signMessage(ownerConfig, { account: options.address, message: options.message }).then((signature) => ({
             method: "siwe" as const,
             id: options.address,
-            signature: await signMessage(ownerConfig, { account: options.address, message: options.message }),
-          }
-        : await settled(
+            signature,
+          }))
+        : settled(
             assert({
               ...options,
               rpId: stored ? (stored.rpId ?? domain) : options.rpId,
@@ -81,14 +91,31 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
             options.timeout,
           ).then((assertion) => {
             if (!assertion) throw new Error("bad assertion");
+            prompt.setAttribute("auth.passkey.attachment", assertion.authenticatorAttachment);
             return { method: "webauthn" as const, ...assertion };
-          });
-    const post = await api.auth.authentication.$post(
-      { json },
-      { init: { signal: deadline(signal) }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
-    );
+          })
+    )
+      .catch((error: unknown) => {
+        const { passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
+        const message = passkeyCancelled || passkeyNotAllowed || walletRejected ? "cancelled" : "internal_error";
+        if (error instanceof Error && "abandoned" in error) prompt.setAttribute("auth.passkey.abandoned", true);
+        prompt.setStatus({ code: 2, message });
+        throw error;
+      })
+      .finally(() => prompt.end());
+    const post = await withActiveSpan(
+      trace,
+      () =>
+        [
+          api.auth.authentication.$post(
+            { json },
+            { init: { signal: deadline(signal) }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
+          ),
+        ] as const,
+    )[0];
     if (!post.ok) {
       const { code } = await post.json();
+      trace.setAttribute("auth.error", code);
       throw Object.assign(new APIError("POST", post, code), {
         assertion: json.id,
         owner,
@@ -111,10 +138,31 @@ queryClient.setQueryDefaults<number | undefined>(["auth"], {
       salt,
       rpId: "rpId" in result ? result.rpId : undefined,
     });
-    await loginIntercom(deriveAddress(factory, { x, y, salt }), intercomToken, expires);
+    const intercom = startInactiveSpan({ name: "intercom.login", op: "intercom.login", parentSpan: trace });
+    await loginIntercom(deriveAddress(factory, { x, y, salt }), intercomToken, expires)
+      .then((logged) => intercom.setAttribute("intercom.logged", logged))
+      .finally(() => intercom.end());
     issued = { at: Date.now(), expires: parse(Auth, expires) };
+    root?.setStatus({ code: 1 });
     return issued.expires;
-  },
+  } catch (error) {
+    const { bundleCancelled, network, passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
+    const cancelled = bundleCancelled || passkeyCancelled || passkeyNotAllowed || walletRejected;
+    const message = cancelled ? "cancelled" : network === undefined ? "internal_error" : "unavailable";
+    root?.setStatus({ code: 2, message });
+    if (error instanceof Error && !requestSpans.has(error)) requestSpans.set(error, trace);
+    throw error;
+  } finally {
+    root?.end();
+  }
+}
+queryClient.setQueryDefaults<number | undefined>(["auth"], {
+  retry: (count, error) => count === 0 && error instanceof Error && "abandoned" in error,
+  retryDelay: 0,
+  enabled: false,
+  staleTime: AUTH_EXPIRY,
+  gcTime: isServer ? Infinity : AUTH_EXPIRY,
+  queryFn: authenticate,
   meta: {
     dropError: (error) => {
       if (error instanceof ValiError || (error instanceof APIError && error.text === "other tenant")) return true;
@@ -132,6 +180,7 @@ export function isUnlinked(error: unknown) {
 const api = hc<ExaAPI>(base, {
   init: { credentials: "include" },
   fetch: async (input: Request | string | URL, init?: RequestInit) => {
+    const parent = getActiveSpan();
     const headers = new Headers(init?.headers);
     if (Platform.OS !== "web" && i18n.language) headers.set("Accept-Language", i18n.language);
     if (Platform.OS === "ios") headers.set("Client-Platform", Platform.OS);
@@ -144,7 +193,7 @@ const api = hc<ExaAPI>(base, {
     const method = init?.method ?? "GET";
     const url = input instanceof Request ? input.url : String(input);
     const expires = queryClient.getQueryData<number>(["auth"]);
-    const root = getActiveSpan()
+    const root = parent
       ? undefined
       : startNewTrace(() =>
           startInactiveSpan({
@@ -153,11 +202,10 @@ const api = hc<ExaAPI>(base, {
             attributes: { [SEMANTIC_ATTRIBUTE_SENTRY_SOURCE]: "url" },
           }),
         );
-    const response = await (
-      root
-        ? withActiveSpan(root, () => [fetch(input, { ...init, headers })] as const)[0]
-        : fetch(input, { ...init, headers })
-    ).catch(async (error: unknown) => {
+    const response = await withActiveSpan(
+      parent ?? root ?? null,
+      () => [fetch(input, { ...init, headers })] as const,
+    )[0].catch(async (error: unknown) => {
       const timeout = init?.signal && expired.has(init.signal);
       if (timeout) root?.setStatus({ code: 2, message: "deadline_exceeded" });
       else root?.setStatus({ code: 2, message: init?.signal?.aborted ? "cancelled" : "internal_error" });
@@ -497,17 +545,17 @@ export async function startApplication() {
   return response.json();
 }
 
-export async function getCredential() {
+export async function getCredential(trace?: Span) {
   const cached = queryClient.getQueryData<Credential>(["credential"]);
   if (cached) return cached;
-  await auth();
+  await auth(trace);
   const credential = queryClient.getQueryData<Credential>(["credential"]);
   if (!credential) throw new Error("missing credential");
   return credential;
 }
 
-export function createCredential(hints?: string[]) {
-  return register(hints).catch(async (error: unknown) => {
+export function createCredential(hints: string[] | undefined, trace: Span) {
+  return register(hints, trace).catch(async (error: unknown) => {
     if (
       Platform.OS !== "android" ||
       !(error instanceof Error && "code" in error && error.code === "Passkey Create" && error.message === "Interrupted")
@@ -524,33 +572,42 @@ export function createCredential(hints?: string[]) {
         });
       });
     }
-    return register(hints);
+    return register(hints, trace);
   });
 }
 
-async function register(hints?: string[]) {
+async function register(hints: string[] | undefined, trace: Span) {
   const method = queryClient.getQueryData<AuthMethod>(["method"]);
   const credentialId = method === "siwe" ? getConnection(ownerConfig).address : undefined;
   if (method === "siwe" && !credentialId) throw new Error("invalid operation");
   const chainId = credentialId ? walletChainId() : undefined;
-  const get = await api.auth.registration.$get(
-    { query: { credentialId, ...(chainId && { chainId: String(chainId) }) } },
-    { init: { signal: deadline() } },
-  );
+  const get = await withActiveSpan(
+    trace,
+    () =>
+      [
+        api.auth.registration.$get(
+          { query: { credentialId, ...(chainId && { chainId: String(chainId) }) } },
+          { init: { signal: deadline() } },
+        ),
+      ] as const,
+  )[0];
   if (!get.ok) {
     const { code } = await get.json();
+    trace.setAttribute("auth.error", code);
     throw new APIError("GET", get, code);
   }
   const sessionId = get.headers.get("x-session-id");
   const options = await get.json();
-  const json: InferRequestType<typeof api.auth.registration.$post>["json"] =
+  const op = options.method === "siwe" ? "wallet.sign" : "auth.passkey";
+  const prompt = startInactiveSpan({ name: op, op, parentSpan: trace });
+  const json: InferRequestType<typeof api.auth.registration.$post>["json"] = await (
     options.method === "siwe"
-      ? {
+      ? signMessage(ownerConfig, { account: options.address, message: options.message }).then((signature) => ({
           method: options.method,
           id: options.address,
-          signature: await signMessage(ownerConfig, { account: options.address, message: options.message }),
-        }
-      : await Promise.resolve({
+          signature,
+        }))
+      : Promise.resolve({
           ...options,
           ...(hints && { hints }),
           extensions: options.extensions as Record<string, unknown> | undefined,
@@ -565,19 +622,37 @@ async function register(hints?: string[]) {
                 throw error;
               }
               reportError(error);
+              prompt.setAttribute("auth.passkey.retried", true);
               return create(request);
             }),
           )
           .then((attestation) => {
             if (!attestation) throw new Error("bad attestation");
+            prompt.setAttribute("auth.passkey.attachment", attestation.authenticatorAttachment);
             return attestation;
-          });
-  const post = await api.auth.registration.$post(
-    { json },
-    { init: { signal: deadline() }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
-  );
+          })
+  )
+    .catch((error: unknown) => {
+      const { passkeyCancelled, passkeyNotAllowed, walletRejected } = classifyError(error);
+      const message = passkeyCancelled || passkeyNotAllowed || walletRejected ? "cancelled" : "internal_error";
+      if (error instanceof Error && "abandoned" in error) prompt.setAttribute("auth.passkey.abandoned", true);
+      prompt.setStatus({ code: 2, message });
+      throw error;
+    })
+    .finally(() => prompt.end());
+  const post = await withActiveSpan(
+    trace,
+    () =>
+      [
+        api.auth.registration.$post(
+          { json },
+          { init: { signal: deadline() }, ...(sessionId && { headers: { "x-session-id": sessionId } }) },
+        ),
+      ] as const,
+  )[0];
   if (!post.ok) {
     const body = await post.json();
+    trace.setAttribute("auth.error", body.code);
     throw Object.assign(new APIError("POST", post, body.code), {
       attestation: json.id,
       attachment: "authenticatorAttachment" in json ? json.authenticatorAttachment : undefined,
@@ -585,11 +660,14 @@ async function register(hints?: string[]) {
     });
   }
   const { auth: expires, intercomToken, ...credential } = await post.json();
+  const intercom = startInactiveSpan({ name: "intercom.login", op: "intercom.login", parentSpan: trace });
   await loginIntercom(
     deriveAddress(credential.factory, { x: credential.x, y: credential.y, salt: credential.salt }),
     intercomToken,
     expires,
-  );
+  )
+    .then((logged) => intercom.setAttribute("intercom.logged", logged))
+    .finally(() => intercom.end());
   issued = { at: Date.now(), expires: parse(Auth, expires) };
   await queryClient.setQueryData(["auth"], issued.expires);
   return parse(Credential, credential);
@@ -650,13 +728,16 @@ export async function getStatementActivity(maturity: number) {
 }
 
 let authenticating: Promise<void> | undefined;
-export async function auth() {
+let authTrace: Span | undefined;
+export async function auth(trace?: Span) {
   if (authenticating) return authenticating;
   if (safeParse(Auth, queryClient.getQueryData<number | undefined>(["auth"])).success) return;
+  authTrace = trace;
   await (authenticating = queryClient
     .fetchQuery({ ...queryClient.getQueryDefaults(["auth"]), queryKey: ["auth"], staleTime: 0 })
     .finally(() => {
       authenticating = undefined;
+      authTrace = undefined;
     }));
 }
 
