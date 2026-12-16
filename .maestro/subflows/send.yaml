@@ -121,8 +121,8 @@ onFlowComplete:
     commands:
       - assertVisible: Couldn't load asset details. Please try again.
       - assertTrue: '${http.post("http://localhost:3000/e2e/lifi/outage", { body: "off" }).ok}'
-      - tapOn: Try again
-- tapOn: Review
+      - extendedWaitUntil: { visible: { text: Review, enabled: true }, timeout: 30000 }
+- tapOn: { text: Review, enabled: true }
 - runFlow:
     when: { true: "${!!pay && (pay !== asset || !!destination) && !output.swapSheet}" }
     commands:
