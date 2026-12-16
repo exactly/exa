@@ -236,9 +236,8 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
       if (written.length > 0) throw error;
       reportError(error);
     });
-    const held = Platform.OS === "ios";
     if ((fixed || !route || current === at) && !busy() && away()) {
-      if (held) {
+      if (Platform.OS === "ios") {
         hold(true);
         hidden = true;
         if (!idle) {
@@ -248,12 +247,11 @@ async function restart(route: string | undefined, fixed: boolean, boot: boolean,
         }
         await new Promise((resolve) => setTimeout(resolve, boot && !background ? 0 : 600)); // HACK react/react-native#56573
       }
-      if (!busy() && (held || away())) {
-        const { backgroundColor, image } = screen();
+      if (!busy() && (hidden || away())) {
         await reloadAsync({
           reloadScreenOptions: {
-            backgroundColor,
-            ...(Platform.OS === "ios" && { image, imageResizeMode: "contain" }),
+            backgroundColor: screen().backgroundColor,
+            ...(Platform.OS === "ios" && { image: screen().image, imageResizeMode: "contain" }),
           },
         });
         return true;

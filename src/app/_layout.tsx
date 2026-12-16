@@ -339,7 +339,15 @@ export default wrap(function RootLayout() {
                     />
                   )}
                 >
-                  {held ? <Splash /> : <Navigator />}
+                  {held ? (
+                    <Image
+                      source={screen().image}
+                      resizeMode="contain"
+                      style={{ flex: 1, width: "100%", backgroundColor: screen().backgroundColor }}
+                    />
+                  ) : (
+                    <Navigator />
+                  )}
                 </ErrorBoundary>
               </ThemeProvider>
             </SafeAreaProvider>
@@ -457,9 +465,4 @@ function Navigator() {
       <WalletSwitchSheet />
     </>
   );
-}
-
-function Splash() {
-  const { backgroundColor, image } = screen();
-  return <Image source={image} resizeMode="contain" style={{ flex: 1, width: "100%", backgroundColor }} />;
 }
