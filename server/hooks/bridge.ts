@@ -198,7 +198,7 @@ export default function hook({
           }),
         }),
       ]),
-      validatorHook({ code: "bad bridge", status: 200, debug }),
+      validatorHook({ code: "invalid bridge payload", status: 200, debug }),
     ),
     (c, next) => {
       const payload = c.req.valid("json");

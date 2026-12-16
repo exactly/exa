@@ -347,7 +347,7 @@ export default function hook({
           }),
         }),
       }),
-      validatorHook({ code: "bad persona", status: 200 }),
+      validatorHook({ code: "invalid persona payload", status: 200 }),
     ),
     async (c) => {
       const payload = c.req.valid("json").data.attributes.payload;

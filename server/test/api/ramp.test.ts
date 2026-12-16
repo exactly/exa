@@ -2174,7 +2174,10 @@ describe("ramp api", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "bad onboarding", legacy: "bad onboarding" });
+        await expect(response.json()).resolves.toMatchObject({
+          code: "invalid onboarding",
+          legacy: "invalid onboarding",
+        });
       });
 
       it("returns 400 when country is denylisted", async () => {

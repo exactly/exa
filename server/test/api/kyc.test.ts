@@ -3755,14 +3755,14 @@ describe("authenticated", () => {
             chainId: mainnet.id,
             edit: (message: string) => message,
             status: 400,
-            body: { code: "bad chain", message: `unsupported chain ${mainnet.id}` },
+            body: { code: "unsupported chain", message: `unsupported chain ${mainnet.id}` },
           },
           {
             name: "no chain",
             chainId: chain.id,
             edit: (message: string) => message.replace(/^Chain ID: \d+\n/m, ""),
             status: 400,
-            body: { code: "bad chain", message: "unsupported chain none" },
+            body: { code: "unsupported chain", message: "unsupported chain none" },
           },
         ])("answers $status to signatures for $name", async ({ chainId, edit, status, body }) => {
           await database.update(credentials).set({ source: null }).where(eq(credentials.id, account));

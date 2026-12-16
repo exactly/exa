@@ -175,7 +175,7 @@ export default function hook({
         }),
       }),
       validatorHook({
-        code: "bad alchemy",
+        code: "invalid alchemy payload",
         status: 200,
         filter: ({ event }) => event.data.block.logs.length > 0,
         debug,

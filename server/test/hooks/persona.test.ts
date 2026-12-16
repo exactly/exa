@@ -550,13 +550,13 @@ describe("with reference", () => {
       const response = await appClient.index.$post({ ...personaPayload, json: body() });
 
       expect(captureException).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ message: "bad persona" }),
+        expect.objectContaining({ message: "invalid persona payload" }),
         expect.anything(),
       );
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual({
-        code: "bad persona",
-        legacy: "bad persona",
+        code: "invalid persona payload",
+        legacy: "invalid persona payload",
         message: [
           "data/attributes/payload Invalid type: Expected Object but received Object",
           message,
@@ -1231,7 +1231,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
+      expect.objectContaining({ message: "invalid persona payload" }),
       expect.anything(),
     );
     expect(panda.updateCard).not.toHaveBeenCalled();
@@ -1258,7 +1258,7 @@ describe("card limit case", () => {
 
     expect(response.status).toBe(200);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
+      expect.objectContaining({ message: "invalid persona payload" }),
       expect.anything(),
     );
     expect(panda.updateCard).not.toHaveBeenCalled();
@@ -1546,7 +1546,7 @@ describe("business representative", () => {
 
     expect(response.status).toBe(200);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
+      expect.objectContaining({ message: "invalid persona payload" }),
       expect.anything(),
     );
     expect(panda.createCard).not.toHaveBeenCalled();
@@ -1565,14 +1565,14 @@ describe("business representative", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad persona",
-      legacy: "bad persona",
+      code: "invalid persona payload",
+      legacy: "invalid persona payload",
       message: expect.arrayContaining([
         'data/attributes/fields/authUserEmail/value Invalid email: Received "not an email"',
       ]) as unknown,
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
+      expect.objectContaining({ message: "invalid persona payload" }),
       expect.anything(),
     );
     expect(panda.getCompanyApplication).not.toHaveBeenCalled();
@@ -1596,14 +1596,14 @@ describe("business representative", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad persona",
-      legacy: "bad persona",
+      code: "invalid persona payload",
+      legacy: "invalid persona payload",
       message: expect.arrayContaining([
         `data/attributes/fields/${field}/value Invalid length: Expected !0 but received 0`,
       ]) as unknown,
     });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "bad persona" }),
+      expect.objectContaining({ message: "invalid persona payload" }),
       expect.anything(),
     );
     expect(panda.getCompanyApplication).not.toHaveBeenCalled();

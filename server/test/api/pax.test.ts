@@ -58,6 +58,6 @@ describe("/pax GET", () => {
     );
 
     expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toStrictEqual({ code: "no pax" });
+    await expect(response.json()).resolves.toStrictEqual({ code: "pax disabled" });
   });
 });

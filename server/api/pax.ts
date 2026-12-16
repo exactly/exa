@@ -36,7 +36,7 @@ export default function route({
         404: {
           description: "Pax disabled",
           content: {
-            "application/json": { schema: resolver(object({ code: literal("no pax") })) },
+            "application/json": { schema: resolver(object({ code: literal("pax disabled") })) },
           },
         },
         500: {
@@ -48,7 +48,7 @@ export default function route({
       },
     }),
     async (c) => {
-      if (!pax) return c.json({ code: "no pax" }, 404);
+      if (!pax) return c.json({ code: "pax disabled" }, 404);
       const credential = await database.query.credentials.findFirst({
         where: eq(credentials.id, c.req.valid("cookie").credentialId),
         columns: { account: true },

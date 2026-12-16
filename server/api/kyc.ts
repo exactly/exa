@@ -879,7 +879,10 @@ The admin should add a member using [addMember method](https://www.better-auth.c
               "application/json": {
                 schema: resolver(
                   union([
-                    object({ code: picklist(["invalid encryption", "no account", "bad chain"]), message: string() }),
+                    object({
+                      code: picklist(["invalid encryption", "no account", "unsupported chain"]),
+                      message: string(),
+                    }),
                     object({
                       ...buildBaseResponse("bad request").entries,
                       message: optional(array(string())),
@@ -999,7 +1002,10 @@ The admin should add a member using [addMember method](https://www.better-auth.c
           return c.json({ code: "no permission", message: "invalid domain" }, 403);
 
         if (!siweMessage.chainId || !chains.has(siweMessage.chainId))
-          return c.json({ code: "bad chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` }, 400);
+          return c.json(
+            { code: "unsupported chain", message: `unsupported chain ${siweMessage.chainId ?? "none"}` },
+            400,
+          );
 
         const { verify, ...body } = payload;
         const hash =

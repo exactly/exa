@@ -327,7 +327,7 @@ export default function hook({
   const app = new Hono().post(
     "/",
     headerValidator(mantecaWebhookKey),
-    vValidator("json", Payload, validatorHook({ code: "bad manteca", status: 200, debug })),
+    vValidator("json", Payload, validatorHook({ code: "invalid manteca payload", status: 200, debug })),
     (c, next) => {
       const payload = c.req.valid("json");
       const client = getClient();

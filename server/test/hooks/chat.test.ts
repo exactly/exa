@@ -49,7 +49,7 @@ describe("chat hook", () => {
   it("rejects an incomplete verification", async () => {
     const response = await chatHook.app.request("/?hub.mode=unsubscribe&hub.verify_token=verify");
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ code: "bad verification" });
+    await expect(response.json()).resolves.toMatchObject({ code: "invalid verification" });
   });
 
   it("rejects an invalid signature", async () => {
@@ -99,7 +99,7 @@ describe("chat hook", () => {
   it("rejects an unknown payload", async () => {
     const response = await request(JSON.stringify({}));
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ code: "bad chat" });
+    await expect(response.json()).resolves.toMatchObject({ code: "invalid chat payload" });
     expect(add).not.toHaveBeenCalled();
   });
 

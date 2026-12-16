@@ -192,7 +192,7 @@ export default function route({
               "application/json": {
                 schema: resolver(
                   object({
-                    code: picklist(["bad credential"]),
+                    code: picklist(["invalid credential"]),
                     legacy: optional(string()),
                     message: optional(array(string())),
                   }),
@@ -217,7 +217,7 @@ export default function route({
             chainId: optional(WalletChain),
           }),
         ),
-        validatorHook({ code: "bad credential" }),
+        validatorHook({ code: "invalid credential" }),
       ),
       async (c) => {
         const timeout = 5 * 60_000;
@@ -293,10 +293,10 @@ export default function route({
                 schema: resolver(
                   object({
                     code: picklist([
-                      "bad session",
-                      "bad headers",
-                      "bad factory",
-                      "bad registration",
+                      "invalid session",
+                      "invalid headers",
+                      "invalid factory",
+                      "invalid registration",
                       "no registration",
                       "backup eligibility required",
                     ]),
@@ -316,7 +316,7 @@ export default function route({
             description: "Internal server error",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["ouch"]), legacy: optional(string()) })),
+                schema: resolver(object({ code: picklist(["unexpected error"]), legacy: optional(string()) })),
               },
             },
           },
@@ -324,7 +324,7 @@ export default function route({
         tags: ["Credential"],
       }),
       // http-only cookie
-      vValidator("cookie", Cookie, validatorHook({ code: "bad session" })),
+      vValidator("cookie", Cookie, validatorHook({ code: "invalid session" })),
       vValidator(
         "header",
         optional(
@@ -334,7 +334,7 @@ export default function route({
             "x-session-id": optional(Base64URL),
           }),
         ),
-        validatorHook({ code: "bad headers" }),
+        validatorHook({ code: "invalid headers" }),
       ),
       vValidator(
         "query",
@@ -343,7 +343,7 @@ export default function route({
             factory: optional(pipe(Address, title("Factory"), description("Account factory address."))),
           }),
         ),
-        validatorHook({ code: "bad factory" }),
+        validatorHook({ code: "invalid factory" }),
       ),
       vValidator(
         "json",
@@ -403,7 +403,7 @@ export default function route({
             title("WebAuthn"),
           ),
         ]),
-        validatorHook({ code: "bad registration" }),
+        validatorHook({ code: "invalid registration" }),
       ),
       async (c) => {
         const attestation = c.req.valid("json");
@@ -411,8 +411,8 @@ export default function route({
         const headers = c.req.valid("header");
         setContext("auth", attestation);
         const sessionId = headers?.["x-session-id"] ?? c.req.valid("cookie").session_id;
-        if (!sessionId) return c.json({ code: "bad session" }, 400);
-        if (factory && !factories.versions.includes(factory)) return c.json({ code: "bad factory" }, 400);
+        if (!sessionId) return c.json({ code: "invalid session" }, 400);
+        if (factory && !factories.versions.includes(factory)) return c.json({ code: "invalid factory" }, 400);
         const challenge = await redis.getdel(`session:${sessionId}`);
         if (!challenge) return c.json({ code: "no registration", legacy: "no registration" }, 400);
 
@@ -437,7 +437,7 @@ export default function route({
                   signature: attestation.signature,
                 }))
               ) {
-                return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+                return c.json({ code: "invalid registration", legacy: "invalid registration" }, 400);
               }
               break;
             }
@@ -456,7 +456,7 @@ export default function route({
                 expectedChallenge: challenge,
                 supportedAlgorithmIDs: [cose.COSEALG.ES256],
               });
-              if (!verified) return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+              if (!verified) return c.json({ code: "invalid registration", legacy: "invalid registration" }, 400);
               const { aaguid, credential, credentialDeviceType } = registrationInfo;
               getActiveSpan()?.setAttributes({
                 "webauthn.aaguid": aaguid,
@@ -467,7 +467,7 @@ export default function route({
                 isAddress(attestation.id, { strict: false }) ||
                 !onCurve(credential.publicKey)
               ) {
-                return c.json({ code: "bad registration", legacy: "bad registration" }, 400);
+                return c.json({ code: "invalid registration", legacy: "invalid registration" }, 400);
               }
               if (credentialDeviceType !== "multiDevice") {
                 return c.json(
@@ -486,7 +486,7 @@ export default function route({
           }
         } catch (error) {
           captureException(error, { level: "error", tags: { unhandled: true } });
-          return c.json({ code: "ouch", legacy: "ouch" }, 500);
+          return c.json({ code: "unexpected error", legacy: "unexpected error" }, 500);
         }
 
         const allowedOrigin = origin(c.req.raw);
@@ -520,7 +520,7 @@ export default function route({
             return c.json({ code: "already registered" }, 409);
           }
           captureException(error, { level: "error", tags: { unhandled: true } });
-          return c.json({ code: "ouch", legacy: "ouch" }, 500);
+          return c.json({ code: "unexpected error", legacy: "unexpected error" }, 500);
         }
       },
     );

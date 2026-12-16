@@ -295,14 +295,14 @@ describe("authentication", () => {
       );
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toStrictEqual({
-        code: "bad credential",
-        legacy: "bad credential",
+        code: "invalid credential",
+        legacy: "invalid credential",
         message: [message],
       });
       expect(response.headers.get("x-session-id")).toBeNull();
       expect(response.headers.get("set-cookie")).toBeNull();
-      expect(captureException).toHaveBeenLastCalledWith(new Error("bad credential"), {
-        fingerprint: ["{{ default }}", "bad credential"],
+      expect(captureException).toHaveBeenLastCalledWith(new Error("invalid credential"), {
+        fingerprint: ["{{ default }}", "invalid credential"],
         contexts: { validation: expect.objectContaining({ success: false }) as unknown },
       });
     }
@@ -591,12 +591,12 @@ describe("authentication", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      legacy: "bad headers",
+      code: "invalid headers",
+      legacy: "invalid headers",
       message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
-      fingerprint: ["{{ default }}", "bad headers"],
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid headers"), {
+      fingerprint: ["{{ default }}", "invalid headers"],
       contexts: { validation: expect.objectContaining({ success: false }) as unknown },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();
@@ -845,7 +845,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "unexpected error" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
@@ -884,7 +884,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
     expect(identify).not.toHaveBeenCalled();
@@ -924,7 +924,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
     expect(identify).not.toHaveBeenCalled();
@@ -946,7 +946,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "unexpected error" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
@@ -1029,12 +1029,12 @@ describe("authentication", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      legacy: "bad headers",
+      code: "invalid headers",
+      legacy: "invalid headers",
       message: [message],
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
-      fingerprint: ["{{ default }}", "bad headers"],
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid headers"), {
+      fingerprint: ["{{ default }}", "invalid headers"],
       contexts: { validation: expect.objectContaining({ success: false }) as unknown },
     });
     expect(verify).not.toHaveBeenCalled();
@@ -1382,7 +1382,7 @@ describe("authentication", () => {
       { headers: { cookie: "session_id=test-session", origin: consumer } },
     );
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await response.json()).toEqual(expect.objectContaining({ code: "invalid authentication" }));
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -1400,7 +1400,7 @@ describe("authentication", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid authentication" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no authentication" }));
   });
@@ -1425,7 +1425,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad authentication" }));
+    expect(await response.json()).toEqual(expect.objectContaining({ code: "invalid authentication" }));
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(identify).not.toHaveBeenCalled();
   });
@@ -1462,7 +1462,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad factory" }));
+    expect(await response.json()).toEqual(expect.objectContaining({ code: "invalid factory" }));
     await expect(redis.exists("session:test-session")).resolves.toBe(0);
   });
 
@@ -1528,7 +1528,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual(expect.objectContaining({ code: "bad factory" }));
+    expect(await response.json()).toEqual(expect.objectContaining({ code: "invalid factory" }));
     await expect(
       database.query.credentials.findMany({ where: eq(credentials.publicKey, new Uint8Array(hexToBytes(id))) }),
     ).resolves.toStrictEqual([]);
@@ -1676,7 +1676,7 @@ describe("authentication", () => {
     );
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(await response.json()).toStrictEqual({ code: "unexpected error", legacy: "unexpected error" });
     expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith("credential_id="))).toBe(false);
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
@@ -1832,7 +1832,7 @@ describe("registration", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toStrictEqual({ code: "bad factory" });
+    expect(await response.json()).toStrictEqual({ code: "invalid factory" });
     await expect(redis.get("session:test-session")).resolves.toBe("test-challenge");
     await expect(
       database.query.credentials.findMany({ where: eq(credentials.publicKey, new Uint8Array(hexToBytes(id))) }),
@@ -1858,7 +1858,7 @@ describe("registration", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toStrictEqual({ code: "bad factory" });
+    expect(await response.json()).toStrictEqual({ code: "invalid factory" });
     await expect(redis.get("session:test-session")).resolves.toBe("test-challenge");
     expect(verifyRegistrationResponse).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
@@ -1892,7 +1892,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "unexpected error" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -1906,7 +1906,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid registration" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -1917,7 +1917,10 @@ describe("registration", () => {
     const response = await postRegistrationWebauthn({ id, rawId: id });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration", legacy: "bad registration" });
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "invalid registration",
+      legacy: "invalid registration",
+    });
     await expect(database.query.credentials.findFirst({ where: eq(credentials.id, id) })).resolves.toBeUndefined();
   });
 
@@ -1939,7 +1942,10 @@ describe("registration", () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ code: "bad registration", legacy: "bad registration" });
+    await expect(response.json()).resolves.toStrictEqual({
+      code: "invalid registration",
+      legacy: "invalid registration",
+    });
     await expect(
       database.query.credentials.findFirst({ where: eq(credentials.id, "YXV0aDpyZWdpc3RyYXRpb24tY3VydmU") }), // cspell:ignore Wdpc Vydm
     ).resolves.toBeUndefined();
@@ -1962,7 +1968,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid registration" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2013,7 +2019,7 @@ describe("registration", () => {
     const response = await postRegistrationWebauthn();
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toStrictEqual({ code: "ouch", legacy: "ouch" });
+    expect(await response.json()).toStrictEqual({ code: "unexpected error", legacy: "unexpected error" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error", tags: { unhandled: true } });
   });
 
@@ -2026,7 +2032,7 @@ describe("registration", () => {
     const secondResponse = await postRegistrationWebauthn();
 
     expect(firstResponse.status).toBe(500);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "ouch" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "unexpected error" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2180,7 +2186,7 @@ describe("registration", () => {
     );
 
     expect(firstResponse.status).toBe(400);
-    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "bad registration" }));
+    expect(await firstResponse.json()).toEqual(expect.objectContaining({ code: "invalid registration" }));
     expect(secondResponse.status).toBe(400);
     expect(await secondResponse.json()).toEqual(expect.objectContaining({ code: "no registration" }));
   });
@@ -2277,12 +2283,12 @@ describe("registration", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      legacy: "bad headers",
+      code: "invalid headers",
+      legacy: "invalid headers",
       message: [message],
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
-      fingerprint: ["{{ default }}", "bad headers"],
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid headers"), {
+      fingerprint: ["{{ default }}", "invalid headers"],
       contexts: { validation: expect.objectContaining({ success: false }) as unknown },
     });
     expect(verifyRegistrationResponse).not.toHaveBeenCalled();
@@ -2336,12 +2342,12 @@ describe("registration", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toStrictEqual({
-      code: "bad headers",
-      legacy: "bad headers",
+      code: "invalid headers",
+      legacy: "invalid headers",
       message: ['client-platform Invalid type: Expected "ios" but received "desktop"'],
     });
-    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("bad headers"), {
-      fingerprint: ["{{ default }}", "bad headers"],
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("invalid headers"), {
+      fingerprint: ["{{ default }}", "invalid headers"],
       contexts: { validation: expect.objectContaining({ success: false }) as unknown },
     });
     expect(sardineCustomer).not.toHaveBeenCalled();

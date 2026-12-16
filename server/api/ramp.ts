@@ -521,7 +521,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                     code: picklist([
                       "already onboarded",
                       "bad kyb",
-                      "bad onboarding",
+                      "invalid onboarding",
                       "bad request",
                       "denylisted country",
                       "email already exists",
@@ -557,7 +557,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
           object({ provider: literal("bridge"), acceptedTermsId: string() }),
           object({ provider: literal("manteca") }),
         ]),
-        validatorHook({ code: "bad onboarding" }),
+        validatorHook({ code: "invalid onboarding" }),
       ),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");

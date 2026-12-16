@@ -3880,7 +3880,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      await expect(response.json()).resolves.toMatchObject({ code: "invalid manteca payload" });
       expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     });
@@ -4036,7 +4036,7 @@ describe("manteca hook", () => {
       });
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ code: "bad manteca" });
+      await expect(response.json()).resolves.toMatchObject({ code: "invalid manteca payload" });
       expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.withdrawBalance).not.toHaveBeenCalled();
     });
@@ -4898,11 +4898,11 @@ describe("manteca hook", () => {
 
       await expect(
         deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile({ [key]: undefined }) }),
-      ).resolves.toMatchObject({ code: "bad manteca" });
+      ).resolves.toMatchObject({ code: "invalid manteca payload" });
 
       expect(captureRejection).toHaveBeenCalledExactlyOnceWith(
-        new Error("bad manteca"),
-        expect.objectContaining({ fingerprint: ["{{ default }}", "bad manteca"] }),
+        new Error("invalid manteca payload"),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "invalid manteca payload"] }),
       );
       expect(captureException).not.toHaveBeenCalled();
       expect(findFirst).not.toHaveBeenCalled();
@@ -4986,12 +4986,12 @@ describe("manteca hook", () => {
       vi.spyOn(segment, "track").mockReturnValue();
 
       await expect(deliver({ event: "USER_ONBOARDING_UPDATE", data: "update" })).resolves.toMatchObject({
-        code: "bad manteca",
+        code: "invalid manteca payload",
       });
 
       expect(captureRejection).toHaveBeenCalledExactlyOnceWith(
-        new Error("bad manteca"),
-        expect.objectContaining({ fingerprint: ["{{ default }}", "bad manteca"] }),
+        new Error("invalid manteca payload"),
+        expect.objectContaining({ fingerprint: ["{{ default }}", "invalid manteca payload"] }),
       );
       expect(findFirst).not.toHaveBeenCalled();
       expect(setUser).not.toHaveBeenCalled();

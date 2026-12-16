@@ -297,7 +297,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
               "application/json": {
                 schema: resolver(
                   object({
-                    code: picklist(["bad request", "bad session id"]),
+                    code: picklist(["bad request", "invalid session id"]),
                     legacy: optional(string()),
                     message: optional(array(string())),
                   }),
@@ -332,7 +332,7 @@ function decrypt(base64Secret: string, base64Iv: string, secretKey: string): str
       vValidator(
         "header",
         object({ sessionid: optional(string()) }),
-        validatorHook({ code: "bad session id", status: 400 }),
+        validatorHook({ code: "invalid session id", status: 400 }),
       ),
       vValidator(
         "query",
@@ -845,7 +845,7 @@ Update the card status, installments mode, or PIN, or submit a signed challenge 
 
 **Submitting a signature**
 
-Use \`method: "siwe"\` or \`method: "webauthn"\` to verify the \`challenge\` previously obtained from \`GET /?scope=...\`. On success the response is \`{ "verification": "OK" }\`; an invalid or unverifiable signature returns \`{ "code": "bad signature" }\` with HTTP 400.
+Use \`method: "siwe"\` or \`method: "webauthn"\` to verify the \`challenge\` previously obtained from \`GET /?scope=...\`. On success the response is \`{ "verification": "OK" }\`; an invalid or unverifiable signature returns \`{ "code": "invalid signature" }\` with HTTP 400.
 
 - **siwe**: Sign the SIWE message with the account's wallet and submit \`{ method: "siwe", message, signature }\`. The server checks the message's \`statement\`, \`domain\`, and \`chainId\` against the expected values, validates the signature on-chain, and forwards it to the provider.
 - **webauthn**: Sign the statement with a passkey and submit \`{ method: "webauthn", assertion }\`, where \`assertion\` is the WebAuthn assertion (\`id\`, \`rawId\`, \`response\`, \`clientExtensionResults\`, \`type\`).
@@ -897,7 +897,7 @@ async function encryptPIN(pin: string) {
                 schema: resolver(
                   union([
                     object({ code: literal("bad request") }),
-                    object({ code: literal("bad signature") }),
+                    object({ code: literal("invalid signature") }),
                     object({ code: literal("already set"), mode: number() }),
                     object({ code: literal("already set"), status: picklist(["ACTIVE", "DELETED", "FROZEN"]) }),
                     object({ code: literal("too many installments"), max: number() }),
@@ -1038,7 +1038,7 @@ async function encryptPIN(pin: string) {
                         captureException(error, { level: "error" });
                         return false;
                       });
-                    if (!verified) return c.json({ code: "bad signature" }, 400);
+                    if (!verified) return c.json({ code: "invalid signature" }, 400);
                     try {
                       await panda.verify(credential.pandaId, {
                         message: patch.message,
@@ -1047,7 +1047,7 @@ async function encryptPIN(pin: string) {
                       });
                     } catch (error) {
                       if (error instanceof ServiceError && error.status === 401) {
-                        return c.json({ code: "bad signature" }, 400);
+                        return c.json({ code: "invalid signature" }, 400);
                       }
                       throw error;
                     }
@@ -1069,7 +1069,7 @@ async function encryptPIN(pin: string) {
                       });
                     } catch (error) {
                       if (error instanceof ServiceError && error.status === 401) {
-                        return c.json({ code: "bad signature" }, 400);
+                        return c.json({ code: "invalid signature" }, 400);
                       }
                       throw error;
                     }

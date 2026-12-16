@@ -34,7 +34,7 @@ export default function chat({
           "hub.verify_token": v.string(),
           "hub.challenge": v.string(),
         }),
-        validatorHook({ code: "bad verification" }),
+        validatorHook({ code: "invalid verification" }),
       ),
       (c) =>
         c.req.valid("query")["hub.verify_token"] === whatsappVerifyToken
@@ -46,7 +46,7 @@ export default function chat({
       validator("header", async ({ "x-hub-signature-256": signature }, c) => {
         if (!verify(await c.req.text(), whatsappSecret, signature)) return c.json({ code: "invalid signature" }, 401);
       }),
-      vValidator("json", event, validatorHook({ code: "bad chat" })),
+      vValidator("json", event, validatorHook({ code: "invalid chat payload" })),
       async (c) => {
         const delivered = parse(c.req.valid("json"));
         const foreign = [...new Set(delivered.map(({ phoneNumberId }) => phoneNumberId))].filter(

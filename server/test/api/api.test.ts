@@ -402,13 +402,13 @@ describe("api", () => {
 
   it("types validator hook codes", () => {
     expectTypeOf<
-      Extract<InferResponseType<ReturnType<typeof hc<ExaAPI>>["ramp"]["$post"], 400>, { code: "bad onboarding" }>
+      Extract<InferResponseType<ReturnType<typeof hc<ExaAPI>>["ramp"]["$post"], 400>, { code: "invalid onboarding" }>
     >().not.toBeNever();
   });
 
   it("narrows every error code", () => {
     expectTypeOf<WideCodes<ExaAPI extends Hono<Env, infer S> ? S : never>>().toBeNever();
-    expectTypeOf<"bad onboarding">().toExtend<ErrorCode>();
+    expectTypeOf<"invalid onboarding">().toExtend<ErrorCode>();
   });
 });
 

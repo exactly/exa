@@ -338,7 +338,7 @@ describe("card operations", () => {
         });
 
         expect(response.status).not.toBe(200);
-        expect(captureException).toHaveBeenCalledWith(new Error("bad panda"), expect.anything());
+        expect(captureException).toHaveBeenCalledWith(new Error("invalid panda payload"), expect.anything());
       });
 
       it("authorizes credit", async () => {
@@ -1023,7 +1023,7 @@ describe("card operations", () => {
 
         expect(response.status).toBe(569);
         await expect(response.json()).resolves.toStrictEqual({
-          code: "ouch",
+          code: "unexpected error",
           rejectionCode: "UNKNOWN",
         });
       });

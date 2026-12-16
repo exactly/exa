@@ -158,7 +158,7 @@ export default function hook({
       if (keys.some((signingKey) => verifySignature({ ...r.output, signingKey, payload }))) return;
       return c.text("unauthorized", 401);
     }),
-    vValidator("json", Payload, validatorHook({ code: "bad panda", status: 400, debug })),
+    vValidator("json", Payload, validatorHook({ code: "invalid panda payload", status: 400, debug })),
     (c, next) => {
       const payload = c.req.valid("json");
       const client = getClient();
@@ -625,7 +625,7 @@ export default function hook({
 
             await reject(payload, jsonBody, "unexpected error");
 
-            return c.json({ code: "ouch", rejectionCode: "UNKNOWN" }, 569 as UnofficialStatusCode);
+            return c.json({ code: "unexpected error", rejectionCode: "UNKNOWN" }, 569 as UnofficialStatusCode);
           }
         }
         case "completed":

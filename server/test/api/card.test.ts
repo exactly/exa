@@ -2804,7 +2804,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).not.toHaveBeenCalled();
       });
 
@@ -2841,7 +2841,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).not.toHaveBeenCalled();
       });
 
@@ -2878,7 +2878,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).not.toHaveBeenCalled();
       });
 
@@ -2916,7 +2916,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).not.toHaveBeenCalled();
       });
 
@@ -2991,7 +2991,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).toHaveBeenCalledWith("siwe-panda-401-panda", { message, signature, authType: "siwe" });
       });
 
@@ -3231,7 +3231,7 @@ describe("authenticated", () => {
         });
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toStrictEqual({ code: "bad signature" });
+        await expect(response.json()).resolves.toStrictEqual({ code: "invalid signature" });
         expect(verifySpy).toHaveBeenCalledWith("webauthn-panda-401-panda", {
           authType: "webauthn",
           credential: { publicKey: { type: "Buffer", data: [1, 2, 3] }, transports: ["internal"] },

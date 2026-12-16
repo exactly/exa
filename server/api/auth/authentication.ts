@@ -204,7 +204,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
               "application/json": {
                 schema: resolver(
                   object({
-                    code: picklist(["bad credential"]),
+                    code: picklist(["invalid credential"]),
                     legacy: optional(string()),
                     message: optional(array(string())),
                   }),
@@ -234,7 +234,7 @@ When called with an Ethereum address as \`credentialId\`, this endpoint creates 
           ),
           chainId: optional(WalletChain),
         }),
-        validatorHook({ code: "bad credential" }),
+        validatorHook({ code: "invalid credential" }),
       ),
       async (c) => {
         const timeout = 10 * 60_000;
@@ -317,10 +317,10 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 schema: resolver(
                   object({
                     code: picklist([
-                      "bad session",
-                      "bad headers",
-                      "bad factory",
-                      "bad authentication",
+                      "invalid session",
+                      "invalid headers",
+                      "invalid factory",
+                      "invalid authentication",
                       "no authentication",
                       "no credential",
                       "other tenant",
@@ -336,7 +336,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             description: "Internal server error",
             content: {
               "application/json": {
-                schema: resolver(object({ code: picklist(["ouch"]), legacy: optional(string()) })),
+                schema: resolver(object({ code: picklist(["unexpected error"]), legacy: optional(string()) })),
               },
             },
           },
@@ -344,7 +344,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         tags: ["Credential"],
       }),
       // http-only cookie
-      vValidator("cookie", Cookie, validatorHook({ code: "bad session" })),
+      vValidator("cookie", Cookie, validatorHook({ code: "invalid session" })),
       vValidator(
         "header",
         optional(
@@ -354,7 +354,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             "x-session-id": optional(Base64URL),
           }),
         ),
-        validatorHook({ code: "bad headers" }),
+        validatorHook({ code: "invalid headers" }),
       ),
       vValidator(
         "query",
@@ -363,7 +363,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             factory: optional(pipe(Address, title("Factory"), description("Account factory address."))),
           }),
         ),
-        validatorHook({ code: "bad factory" }),
+        validatorHook({ code: "invalid factory" }),
       ),
       vValidator(
         "json",
@@ -428,7 +428,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
             title("WebAuthn"),
           ),
         ]),
-        validatorHook({ code: "bad authentication" }),
+        validatorHook({ code: "invalid authentication" }),
       ),
       async (c) => {
         const assertion = c.req.valid("json");
@@ -436,7 +436,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
         const factory = c.req.valid("query")?.factory ?? undefined;
         setContext("auth", assertion);
         const sessionId = headers?.["x-session-id"] ?? c.req.valid("cookie").session_id;
-        if (!sessionId) return c.json({ code: "bad session" }, 400);
+        if (!sessionId) return c.json({ code: "invalid session" }, 400);
         const allowedOrigin = origin(c.req.raw);
         const salt = parse(
           Address,
@@ -502,9 +502,9 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 signature: assertion.signature,
               }))
             ) {
-              return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
+              return c.json({ code: "invalid authentication", legacy: "invalid authentication" }, 400);
             }
-            if (factory && !factories.versions.includes(factory)) return c.json({ code: "bad factory" }, 400);
+            if (factory && !factories.versions.includes(factory)) return c.json({ code: "invalid factory" }, 400);
             const create = () =>
               createCredential(c, assertion.id, {
                 factory,
@@ -532,12 +532,12 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
               credential = await database.query.credentials.findFirst({ columns, where });
             } else {
               captureException(error, { level: "error", tags: { unhandled: true } });
-              return c.json({ code: "ouch", legacy: "ouch" }, 500);
+              return c.json({ code: "unexpected error", legacy: "unexpected error" }, 500);
             }
           }
           if (!credential) return c.json({ code: "no credential" }, 400);
         }
-        if (factory && factory !== parse(Address, credential.factory)) return c.json({ code: "bad factory" }, 400);
+        if (factory && factory !== parse(Address, credential.factory)) return c.json({ code: "invalid factory" }, 400);
         setUser({ id: parse(Address, credential.account) });
 
         let rp: string | undefined;
@@ -561,7 +561,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                   signature: assertion.signature,
                 }))
               ) {
-                return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
+                return c.json({ code: "invalid authentication", legacy: "invalid authentication" }, 400);
               }
               break;
             }
@@ -579,7 +579,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
                 },
               });
               if (!verified || authenticationInfo.credentialID !== assertion.id) {
-                return c.json({ code: "bad authentication", legacy: "bad authentication" }, 400);
+                return c.json({ code: "invalid authentication", legacy: "invalid authentication" }, 400);
               }
               rp = authenticationInfo.rpID;
               tags = passkey({
@@ -592,7 +592,7 @@ Submit the signed SIWE message to prove ownership of an Ethereum address. The se
           }
         } catch (error) {
           captureException(error, { level: "error", tags: { unhandled: true } });
-          return c.json({ code: "ouch", legacy: "ouch" }, 500);
+          return c.json({ code: "unexpected error", legacy: "unexpected error" }, 500);
         }
 
         const sessionKey = randomUUID();

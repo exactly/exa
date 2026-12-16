@@ -136,7 +136,7 @@ export default function hook({
           ),
         }),
       }),
-      validatorHook({ code: "bad alchemy", status: 200, debug }),
+      validatorHook({ code: "invalid alchemy payload", status: 200, debug }),
     ),
     async (c) => {
       const payload = c.req.valid("json");
