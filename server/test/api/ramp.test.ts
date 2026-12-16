@@ -118,7 +118,6 @@ const app = route({
   segment: createSegment("segment"),
 });
 const appClient = testClient(app);
-
 describe("ramp api", () => {
   const owner = privateKeyToAddress(padHex("0xdef"));
   const factory = exaAccountFactoryAddress;
@@ -3133,13 +3132,18 @@ describe("ramp api", () => {
       live = [] as (typeof synthetic)[],
       crypto = { USDC: "0" } as null | Record<string, string>,
       group = "CRYPTO_ARG",
+      wallet = { USDC: "0" } as null | Record<string, string>,
     } = {}) {
       vi.spyOn(manteca, "balances").mockResolvedValueOnce(
         parse(BalancesResponse, {
           userId: "user123",
           userNumberId: "456",
           balance: {},
-          balances: { WALLET_ARG: { USDC: "0" }, CRYPTO_GLOBAL: { USDC: "0" }, ...(crypto && { [group]: crypto }) },
+          balances: {
+            CRYPTO_GLOBAL: { USDC: "0" },
+            ...(crypto && { [group]: crypto }),
+            ...(wallet && { WALLET_ARG: wallet }),
+          },
           updatedAt: "2026-12-10T00:00:00Z",
         }),
       );
@@ -3260,6 +3264,16 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("ignores usdc in the argentine third-party entity", async () => {
+        const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(real);
+
+        const response = await post({ currency: "BRL", destination: pix }, { ...options, wallet: { USDC: "1.5" } });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "BRL", price: "5.42" });
+        expect(create).toHaveBeenCalledOnce();
+      });
+
       it("returns 409 with the usdc left in the brazilian balance", async () => {
         const create = vi.spyOn(manteca, "createOfframp");
 
@@ -3300,6 +3314,47 @@ describe("ramp api", () => {
               ]
             : [],
         );
+      });
+
+      it("pays out to a confirmed pix holder with third-party payouts", async () => {
+        const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(real);
+        const holder = { ...preview, recipientName: "GOMEZ PEDRO", recipientLegalId: "987******09" };
+        prepare({ ...options, destination: holder });
+
+        const response = await appClient.off.$post(
+          {
+            json: {
+              id,
+              currency: "BRL",
+              amount: "2",
+              destination: pix,
+              recipient: { name: holder.recipientName, legalId: holder.recipientLegalId },
+            },
+          },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "BRL", price: "5.42" });
+        expect(create).toHaveBeenCalledExactlyOnceWith({
+          externalId,
+          userAnyId,
+          asset: "USDC",
+          against: "BRL",
+          assetAmount: "2",
+          disallowDebt: true,
+          useOverflow: false,
+          originDeclaration: {
+            ownerCategory: "NON_VASP",
+            type: "SELF_CUSTODY",
+            holder: { personType: "REAL", isNational: true, legalId: "12345678909" },
+          },
+          destination: { address: pix, network: "PIX" },
+          sender: { legalIdNationality: "BRAZIL", legalId: "12345678909", name: "Juan", surname: "Pérez" },
+          recipient: { legalIdNationality: "BRAZIL" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith("offramp third party", { "ramp.id": externalId, reason: "tin" });
       });
 
       it.each([
@@ -3388,6 +3443,42 @@ describe("ramp api", () => {
         });
         expect(manteca.getDestination).toHaveBeenCalledWith(key, "COLOMBIA");
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("pays out to a confirmed bre-b holder with third-party payouts", async () => {
+        const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(peso);
+        const holder = { ...preview, recipientName: "GOMEZ PEDRO", recipientLegalId: "52******45" };
+        prepare({ ...options, destination: holder });
+
+        const response = await appClient.off.$post(
+          {
+            json: {
+              id,
+              currency: "COP",
+              amount: "2",
+              destination: key,
+              recipient: { name: holder.recipientName, legalId: holder.recipientLegalId },
+            },
+          },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ...offramp, currency: "COP", price: "3950" });
+        expect(create).toHaveBeenCalledExactlyOnceWith({
+          externalId,
+          userAnyId,
+          asset: "USDC",
+          against: "COP",
+          assetAmount: "2",
+          disallowDebt: true,
+          useOverflow: false,
+          destination: { address: key, network: "BREB" },
+          sender: { legalIdNationality: "COLOMBIA", legalId: "1012345645", name: "Juan", surname: "Pérez" },
+          recipient: { legalIdNationality: "COLOMBIA" },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith("offramp third party", { "ramp.id": externalId, reason: "tin" });
       });
 
       it("returns 409 with the usdc left in the colombian balance", async () => {
@@ -4108,6 +4199,19 @@ describe("ramp api", () => {
       expect(create).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["the third-party entity", { wallet: { USDC: "1.5" } }, "1.5"],
+      ["both entities", { crypto: { USDC: "1.5" }, wallet: { USDC: "0.25" } }, "1.75"],
+    ])("returns 409 with the usdc left in %s", async (_, balances, amount) => {
+      const create = vi.spyOn(manteca, "createOfframp");
+
+      const response = await post({}, balances);
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toStrictEqual({ code: "balance pending", amount });
+      expect(create).not.toHaveBeenCalled();
+    });
+
     it("returns 409 with the usdc left in the manteca balance before the destination resolves", async () => {
       const create = vi.spyOn(manteca, "createOfframp");
       vi.spyOn(manteca, "getDestination").mockRejectedValueOnce(new Error("timeout"));
@@ -4120,12 +4224,14 @@ describe("ramp api", () => {
     });
 
     it.each([
-      ["usdc below one unit", { USDC: "0.00000001" }],
-      ["a missing usdc balance", {}],
-    ])("counts %s in the manteca balance as empty", async (_, crypto) => {
+      ["usdc below one unit", { crypto: { USDC: "0.00000001" } }],
+      ["a missing usdc balance", { crypto: {} }],
+      ["a missing third-party entity", { wallet: null }],
+      ["usdc below one unit in each entity", { crypto: { USDC: "0.0000006" }, wallet: { USDC: "0.0000006" } }],
+    ])("counts %s in the manteca balance as empty", async (_, balances) => {
       const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
 
-      const response = await post({}, { crypto });
+      const response = await post({}, balances);
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toStrictEqual(offramp);
@@ -4409,6 +4515,30 @@ describe("ramp api", () => {
           "max_length",
         ],
         ["an unknown currency", { currency: "USD" }, "currency", "variant"],
+        [
+          "an empty recipient name",
+          { recipient: { name: "", legalId: "27*******81" } },
+          "recipient.name",
+          "min_length",
+        ],
+        [
+          "an empty recipient tax id",
+          { recipient: { name: "GOMEZ PEDRO", legalId: "" } },
+          "recipient.legalId",
+          "min_length",
+        ],
+        [
+          "a recipient name over 100 characters",
+          { recipient: { name: "A".repeat(101), legalId: "27*******81" } },
+          "recipient.name",
+          "max_length",
+        ],
+        [
+          "a recipient tax id over 20 characters",
+          { recipient: { name: "GOMEZ PEDRO", legalId: "2".repeat(21) } },
+          "recipient.legalId",
+          "max_length",
+        ],
       ])("%s", async (_, json, path, type) => {
         const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
         const response = await appClient.off.$post(
@@ -4653,6 +4783,144 @@ describe("ramp api", () => {
         });
       });
 
+      describe("with third-party payouts", () => {
+        const stranger = {
+          exchange: "ARGENTINA",
+          asset: "ARS",
+          destination: cbu,
+          recipientName: "GOMEZ PEDRO",
+          recipientLegalId: "27*******81",
+          accountType: "CVU",
+        };
+        const confirmed = { name: stranger.recipientName, legalId: stranger.recipientLegalId };
+
+        it.each([
+          ["another tax id", stranger],
+          ["the same masked tax id", { ...stranger, recipientLegalId: "20*******89" }],
+        ])("pays out to a holder with %s from the user", async (_, destination) => {
+          const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
+          prepare({ destination });
+
+          const response = await appClient.off.$post(
+            {
+              json: {
+                id,
+                currency: "ARS",
+                amount: "2",
+                destination: cbu,
+                recipient: { name: destination.recipientName, legalId: destination.recipientLegalId },
+              },
+            },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toStrictEqual(offramp);
+          expect(create).toHaveBeenCalledExactlyOnceWith({
+            externalId,
+            userAnyId,
+            asset: "USDC",
+            against: "ARS",
+            assetAmount: "2",
+            disallowDebt: true,
+            useOverflow: false,
+            destination: { address: cbu, network: "BANK_TRANSFER" },
+            sender: { legalIdNationality: "ARGENTINA", legalId: "20123456789", name: "Juan", surname: "Pérez" },
+            recipient: { legalIdNationality: "ARGENTINA" },
+          });
+          expect(captureException).not.toHaveBeenCalled();
+          expect(logger.info).toHaveBeenCalledWith("offramp third party", {
+            "ramp.id": externalId,
+            reason: destination.recipientLegalId === "20*******89" ? "name" : "tin",
+          });
+          await expect(stored()).resolves.toStrictEqual({
+            id: externalId,
+            cardId: null,
+            credentialId: "ramp-test",
+            hashes: [],
+            payload: {
+              type: "offramp",
+              address,
+              at: expect.any(Number) as number,
+              expireAt: new Date(expireAt).getTime(),
+            },
+          });
+        });
+
+        it("pays out to an account of the user as its own", async () => {
+          const create = vi.spyOn(manteca, "createOfframp").mockResolvedValueOnce(synthetic);
+          prepare();
+
+          const response = await appClient.off.$post(
+            { json: { id, currency: "ARS", amount: "2", destination: cbu, recipient: confirmed } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(200);
+          expect(create).toHaveBeenCalledExactlyOnceWith({
+            externalId,
+            userAnyId,
+            asset: "USDC",
+            against: "ARS",
+            assetAmount: "2",
+            disallowDebt: true,
+            useOverflow: false,
+            destination: { address: cbu, network: "BANK_TRANSFER" },
+          });
+          await expect(response.json()).resolves.toStrictEqual(offramp);
+          expect(captureException).not.toHaveBeenCalled();
+          expect(logger.info).not.toHaveBeenCalledWith("offramp third party", expect.anything());
+          await expect(stored()).resolves.toMatchObject({ id: externalId, payload: { type: "offramp", address } });
+        });
+
+        it.each([
+          ["without a confirmed recipient", stranger, {}],
+          ["for another confirmed name", stranger, { recipient: { ...confirmed, name: "GOMEZ JUAN" } }],
+          ["for another confirmed tax id", stranger, { recipient: { ...confirmed, legalId: "27*******82" } }],
+          ["for a holder without tax id", { ...stranger, recipientLegalId: undefined }, { recipient: confirmed }],
+          ["for a holder with an empty name", { ...stranger, recipientName: "" }, { recipient: confirmed }],
+        ])("keeps not owner %s", async (_, destination, json) => {
+          const create = vi.spyOn(manteca, "createOfframp");
+          prepare({ destination });
+
+          const response = await appClient.off.$post(
+            { json: { id, currency: "ARS", amount: "2", destination: cbu, ...json } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code: "not owner" });
+          expect(create).not.toHaveBeenCalled();
+          expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("offramp destination not owned"), {
+            level: "warning",
+            tags: { reason: "tin" },
+            contexts: { offramp: { accountType: "CVU", reason: "tin" } },
+          });
+          expect(logger.info).not.toHaveBeenCalledWith("offramp third party", expect.anything());
+        });
+
+        it.each([
+          ["blocked uif", "offramp held"],
+          ["third party refused", "not owner"],
+        ])("maps %s from manteca to %s", async (message, code) => {
+          const setAttribute = vi.fn<Span["setAttribute"]>();
+          vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttribute } as unknown as Span);
+          vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(new Error(message));
+          prepare({ destination: stranger });
+
+          const response = await appClient.off.$post(
+            { json: { id, currency: "ARS", amount: "2", destination: cbu, recipient: confirmed } },
+            { headers: { "test-credential-id": "ramp-test" } },
+          );
+
+          expect(response.status).toBe(400);
+          await expect(response.json()).resolves.toStrictEqual({ code });
+          expect(setAttribute).toHaveBeenCalledWith("offramp.code", code);
+          expect(captureException).not.toHaveBeenCalled();
+          await expect(stored()).resolves.toBeUndefined();
+        });
+      });
+
       it("an unexpected persona account without its values", async () => {
         const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
         prepare();
@@ -4741,6 +5009,17 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: message });
+      });
+
+      it("maps blocked uif from manteca to offramp held", async () => {
+        vi.spyOn(manteca, "createOfframp").mockRejectedValueOnce(new Error("blocked uif"));
+
+        const response = await post();
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "offramp held" });
+        expect(captureException).not.toHaveBeenCalled();
+        await expect(stored()).resolves.toBeUndefined();
       });
 
       it("fails on another manteca error", async () => {

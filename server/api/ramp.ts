@@ -23,6 +23,7 @@ import {
   is,
   literal,
   maxLength,
+  minLength,
   nonEmpty,
   object,
   optional,
@@ -44,7 +45,7 @@ import {
   type InferInput,
   type InferOutput,
 } from "valibot";
-import { isAddressEqual, parseUnits } from "viem";
+import { formatUnits, isAddressEqual, parseUnits } from "viem";
 
 import chain, {
   exaPreviewerAbi,
@@ -1113,7 +1114,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's.
+Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL (cpf, phone with \`+55\`, email or random key), or a bre-b key for COP (\`@\` alias, id number, phone with \`+57\` or email). A phone key needs its country code: without it, it reads as an id number. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's. A request may pay out to an account held by someone else, as a transfer from the user to its holder, by sending as \`recipient\` the holder's \`name\` and masked \`legalId\` exactly as manteca resolves them for \`destination\`, once the user confirmed them: when the holder resolved for \`destination\` is another one, or has no name or tax id, it returns \`not owner\`, as it does while manteca doesn't enable third-party payouts. When manteca's compliance holds the payout, such as one over the user's remittance limit or one that needs proof of the funds' origin, it returns \`400\` with \`offramp held\`.
 
 The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in \`currency\` per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
 
@@ -1141,6 +1142,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
                       "not active",
                       "not owner",
                       "not supported",
+                      "offramp held",
                     ]),
                   }),
                   { errorMode: "ignore" },
@@ -1179,6 +1181,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             currency: literal("ARS"),
             amount: Amount,
             destination: pipe(string(), trim(), regex(/^(?:(?!000)\d{22}|000\d{19}|[\d.a-z-]{6,20})$/i)),
+            recipient: Recipient,
           }),
           object({
             id: pipe(string(), uuid(), toLowerCase()),
@@ -1194,6 +1197,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
                 ),
               ),
             ),
+            recipient: Recipient,
           }),
           object({
             id: pipe(string(), uuid(), toLowerCase()),
@@ -1205,6 +1209,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
               maxLength(92),
               check((key) => /^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,18}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(compact(key))),
             ),
+            recipient: Recipient,
           }),
         ]),
         (result, c) => {
@@ -1319,10 +1324,15 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
         using tip = overlap([publicClient.getBlock({ blockTag: "latest" })]);
         const [balanceRead] = await funds.settled;
         const { balances } = unwrap(balanceRead);
-        const free = balances[offramps[request.currency].group]?.USDC ?? "0";
-        if (withdrawable(parseUnits(free, 18)) > 0n) {
+        const free =
+          withdrawable(parseUnits(balances[offramps[request.currency].group]?.USDC ?? "0", 18)) +
+          (request.currency === "ARS" ? withdrawable(parseUnits(balances.WALLET_ARG?.USDC ?? "0", 18)) : 0n);
+        if (free > 0n) {
           root?.setAttribute("offramp.code", "balance pending");
-          return c.json({ code: "balance pending", amount: free } satisfies InferOutput<typeof BalancePending>, 409);
+          return c.json(
+            { code: "balance pending", amount: formatUnits(free, 18) } satisfies InferOutput<typeof BalancePending>,
+            409,
+          );
         }
         const [pendingRead, quoteRead] = await safety.settled;
         const pending = unwrap(pendingRead);
@@ -1406,7 +1416,12 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
             : !named(last.value, recipient) || !named(first.value, recipient)
               ? "name"
               : undefined;
-        if (reason) {
+        if (
+          reason &&
+          (!request.recipient ||
+            request.recipient.name !== destination.recipientName ||
+            request.recipient.legalId !== destination.recipientLegalId)
+        ) {
           captureException(new Error("offramp destination not owned"), {
             level: "warning",
             tags: { reason },
@@ -1415,6 +1430,7 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           root?.setAttribute("offramp.code", "not owner");
           return c.json({ code: "not owner" }, 400);
         }
+        if (reason) logger.info("offramp third party", { "ramp.id": externalId, reason });
 
         try {
           const created = await manteca.createOfframp({
@@ -1433,6 +1449,15 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
               },
             }),
             destination: { address: payee, network: offramps[request.currency].network },
+            ...(reason && {
+              sender: {
+                legalIdNationality: offramps[request.currency].exchange,
+                legalId: tin,
+                name: first.value,
+                surname: last.value,
+              },
+              recipient: { legalIdNationality: offramps[request.currency].exchange },
+            }),
           });
           return await respond(created, "existing" in created ? undefined : request);
         } catch (error) {
@@ -1442,6 +1467,14 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
           ) {
             root?.setAttribute("offramp.code", error.message);
             return c.json({ code: error.message }, 400);
+          }
+          if (error instanceof Error && error.message === "third party refused") {
+            root?.setAttribute("offramp.code", "not owner");
+            return c.json({ code: "not owner" }, 400);
+          }
+          if (error instanceof Error && error.message === "blocked uif") {
+            root?.setAttribute("offramp.code", "offramp held");
+            return c.json({ code: "offramp held" }, 400);
           }
           throw error;
         }
@@ -2379,6 +2412,9 @@ const PayBodies = object({
   ),
 });
 
+const Recipient = optional(
+  object({ name: pipe(string(), minLength(1), maxLength(100)), legalId: pipe(string(), minLength(1), maxLength(20)) }),
+);
 const BalancePending = object({ code: literal("balance pending"), amount: string() });
 
 const PayPending = object({ code: literal("payment pending"), userOpHash: Hash });

@@ -2980,6 +2980,95 @@ describe("manteca utils", () => {
       await expect(manteca.createOfframp(request)).rejects.toThrow(message);
     });
 
+    it("throws blocked uif on a third-party payout", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(400, JSON.stringify({ internalStatus: "BLOCKED_UIF" })));
+      const payout = {
+        ...request,
+        sender: { legalIdNationality: "ARGENTINA", legalId: "20123456789", name: "Juan", surname: "Perez" },
+        recipient: { legalIdNationality: "ARGENTINA" },
+      } as const;
+
+      await expect(manteca.createOfframp(payout)).rejects.toThrow("blocked uif");
+      expect(fetchSpy.mock.calls[0]?.[1]?.body).toBe(JSON.stringify(payout));
+    });
+
+    it("throws blocked uif on an own payout", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, JSON.stringify({ internalStatus: "BLOCKED_UIF", message: "Needs fund origin." })),
+      );
+
+      await expect(manteca.createOfframp(request)).rejects.toThrow("blocked uif");
+    });
+
+    it.each([
+      ["a server error", 500, { internalStatus: "BLOCKED_UIF" }],
+      ["another refusal", 400, { internalStatus: "BAD_REQUEST", message: "BLOCKED_UIF" }],
+    ])("rethrows %s that mentions BLOCKED_UIF as a manteca error", async (_, status, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, JSON.stringify(body)));
+
+      await expect(manteca.createOfframp(request)).rejects.toThrow(ServiceError);
+    });
+
+    it("throws third party refused when manteca has not enabled third-party payouts", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(403, JSON.stringify({ internalStatus: "PERMISSIONS" })),
+      );
+
+      await expect(
+        manteca.createOfframp({
+          ...request,
+          sender: { legalIdNationality: "ARGENTINA", legalId: "20123456789", name: "Juan", surname: "Perez" },
+          recipient: { legalIdNationality: "ARGENTINA" },
+        }),
+      ).rejects.toThrow(new Error("third party refused", { cause: expect.any(ServiceError) }));
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["offramp-third-party-refused"],
+      });
+    });
+
+    it("throws PERMISSIONS on an own payout as a manteca error", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(403, JSON.stringify({ internalStatus: "PERMISSIONS" })),
+      );
+
+      await expect(manteca.createOfframp(request)).rejects.toThrow(ServiceError);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["PERMISSIONS that is not a 403", 400, JSON.stringify({ internalStatus: "PERMISSIONS" })],
+      ["another 403", 403, JSON.stringify({ internalStatus: "FORBIDDEN" })],
+      ["a 403 without json", 403, "forbidden"],
+    ])("throws %s on a third-party payout as a manteca error", async (_, status, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(status, body));
+
+      await expect(
+        manteca.createOfframp({
+          ...request,
+          sender: { legalIdNationality: "ARGENTINA", legalId: "20123456789", name: "Juan", surname: "Perez" },
+          recipient: { legalIdNationality: "ARGENTINA" },
+        }),
+      ).rejects.toThrow(ServiceError);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("throws another refusal of a third-party payout as a manteca error", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        mockFetchError(400, JSON.stringify({ internalStatus: "INVALID_COUNTERPARTY_LEGAL_ID" })),
+      );
+
+      await expect(
+        manteca.createOfframp({
+          ...request,
+          sender: { legalIdNationality: "ARGENTINA", legalId: "2012345678", name: "Juan", surname: "Perez" },
+          recipient: { legalIdNationality: "ARGENTINA" },
+        }),
+      ).rejects.toThrow(ServiceError);
+    });
+
     it("throws a used external id without its offramp", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchError(409, JSON.stringify({ internalStatus: "SYNTHETIC_EXISTS" })))

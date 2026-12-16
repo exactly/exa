@@ -182,6 +182,19 @@ export default function manteca(key: string, url: string) {
     return await request(OfframpSynthetic, "/crypto/v2/synthetics/ramp-off", {}, ramp, "POST", 10_000).catch(
       async (error: unknown) => {
         if (!(error instanceof ServiceError)) return shapeless(error);
+        if (error.status < 500) {
+          const refusal = safeParse(pipe(string(), parseJson(), object({ internalStatus: string() })), error.cause);
+          if (refusal.success && refusal.output.internalStatus === "BLOCKED_UIF") throw new Error("blocked uif");
+          if (
+            ramp.recipient &&
+            error.status === 403 &&
+            refusal.success &&
+            refusal.output.internalStatus === "PERMISSIONS"
+          ) {
+            captureException(error, { level: "warning", fingerprint: ["offramp-third-party-refused"] });
+            throw new Error("third party refused", { cause: error });
+          }
+        }
         const cause = String(error.cause);
         if (cause.includes("SYNTHETIC_EXISTS")) {
           const synthetic = await getOfframp(ramp.externalId);
@@ -1271,6 +1284,7 @@ const Amount = pipe(
   check((value) => Number.isFinite(Number(value)) && Number(value) > 0),
 );
 
+const Nationality = picklist(["ARGENTINA", "BRAZIL", "COLOMBIA"]);
 export const Offramp = object({
   externalId: string(),
   userAnyId: string(),
@@ -1287,6 +1301,15 @@ export const Offramp = object({
     }),
   ),
   destination: object({ address: string(), network: picklist(["BANK_TRANSFER", "BREB", "PIX"]) }),
+  sender: optional(
+    object({
+      legalIdNationality: Nationality,
+      legalId: string(),
+      name: string(),
+      surname: string(),
+    }),
+  ),
+  recipient: optional(object({ legalIdNationality: Nationality })),
 });
 
 export const offramps = {
