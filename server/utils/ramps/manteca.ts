@@ -69,6 +69,7 @@ export default function manteca(key: string, url: string) {
   let minimum: undefined | { expiry: number; response: Promise<undefined | { at: number; value?: string }> };
   let principals: undefined | { expiry: number; response: Promise<string[]> };
   let live: undefined | { at: number; value: string[] };
+  const quotes = new Map<string, Quote>();
   let sampled = 0;
   return {
     acceptTermsAndConditions,
@@ -455,22 +456,28 @@ export default function manteca(key: string, url: string) {
     );
   }
   async function getQuote(coinPair: string) {
-    const quote = await request(
-      QuoteResponse,
-      `/crypto/v2/prices/direct/${coinPair}`,
-      {},
-      undefined,
-      "GET",
-      10_000,
-    ).catch((error: unknown) => {
-      if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("PRICE_NF")) {
-        captureException(error, { level: "warning", fingerprint: ["{{ default }}", "PRICE_NF"] });
-        throw new Error("not supported currency", { cause: error });
-      }
-      captureException(error, { level: "error" });
-    });
-    if (!quote) return;
-    return { buyRate: quote.buy, sellRate: quote.sell };
+    const cached = quotes.get(coinPair);
+    if (cached && Date.now() < cached.expiry) return await cached.response;
+    const entry: Quote = {
+      expiry: Date.now() + 60_000,
+      response: request(QuoteResponse, `/crypto/v2/prices/direct/${coinPair}`, {}, undefined, "GET", 10_000).then(
+        (quote) => {
+          const value = { buyRate: quote.buy, sellRate: quote.sell };
+          expiries.set(value, entry.expiry);
+          return value;
+        },
+        (error: unknown): undefined => {
+          if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("PRICE_NF")) {
+            captureException(error, { level: "warning", fingerprint: ["{{ default }}", "PRICE_NF"] });
+            throw new Error("not supported currency", { cause: error });
+          }
+          captureException(error, { level: "error" });
+          entry.expiry = Date.now() + 10_000;
+        },
+      ),
+    };
+    quotes.set(coinPair, entry);
+    return await entry.response;
   }
   async function getSettlement(currency: string) {
     const { [entityOf(currency)]: settlements } = await getSettlements();
@@ -1883,3 +1890,9 @@ function legalId(value: string) {
 }
 
 const nonceKeyPrefix = stringToHex("exa", { size: 8 });
+
+type Quote = { expiry: number; response: Promise<undefined | { buyRate: string; sellRate: string }> };
+const expiries = new WeakMap<object, number>();
+export function quoteExpiry(quote: object) {
+  return expiries.get(quote) ?? Date.now() + 60_000;
+}

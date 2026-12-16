@@ -22,6 +22,7 @@ import createManteca, {
   payerDocuments,
   payFailure,
   payStep,
+  quoteExpiry,
   refundCurrencies,
   taxCountries,
   withLicenses,
@@ -356,7 +357,7 @@ describe("manteca utils", () => {
         }),
       );
 
-      const result = await manteca.getQuote("USDC_ARS");
+      const result = await createManteca("manteca", "https://manteca.test").getQuote("USDC_ARS");
 
       expect(result).toEqual({
         buyRate: "1000.00",
@@ -367,7 +368,7 @@ describe("manteca utils", () => {
     it("returns undefined on error", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockFetchError(500, "error"));
 
-      const result = await manteca.getQuote("USDC_ARS");
+      const result = await createManteca("manteca", "https://manteca.test").getQuote("USDC_ARS");
 
       expect(result).toBeUndefined();
     });
@@ -377,7 +378,113 @@ describe("manteca utils", () => {
         mockFetchError(404, JSON.stringify({ internalStatus: "PRICE_NF", message: "Price not found" })),
       );
 
-      await expect(manteca.getQuote("USDC_XYZ")).rejects.toThrow(new Error("not supported currency"));
+      await expect(createManteca("manteca", "https://manteca.test").getQuote("USDC_XYZ")).rejects.toThrow(
+        new Error("not supported currency"),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "PRICE_NF"],
+      });
+    });
+
+    it("shares the quote of a coin pair for a minute", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const quotes = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ticker: "USDC_ARS", timestamp: "2024-01-01T00:00:00Z", buy: "1000.00", sell: "990.00" }),
+        )
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ticker: "USDC_BRL", timestamp: "2024-01-01T00:00:00Z", buy: "5.52", sell: "5.41" }),
+        )
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ticker: "USDC_ARS", timestamp: "2024-01-01T00:01:00Z", buy: "1010.00", sell: "1000.00" }),
+        );
+
+      await expect(
+        Promise.all([quotes.getQuote("USDC_ARS"), quotes.getQuote("USDC_ARS"), quotes.getQuote("USDC_BRL")]),
+      ).resolves.toStrictEqual([
+        { buyRate: "1000.00", sellRate: "990.00" },
+        { buyRate: "1000.00", sellRate: "990.00" },
+        { buyRate: "5.52", sellRate: "5.41" },
+      ]);
+      vi.setSystemTime(59_999);
+      const cached = await quotes.getQuote("USDC_ARS");
+      expect(cached).toStrictEqual({ buyRate: "1000.00", sellRate: "990.00" });
+      expect(quoteExpiry(cached ?? {})).toBe(60_000);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      vi.setSystemTime(60_000);
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(captureException).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("gives a quote from elsewhere a minute", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(1000);
+      expect(quoteExpiry({ buyRate: "1", sellRate: "1" })).toBe(61_000);
+      vi.useRealTimers();
+    });
+
+    it("fetches the quote again 10 seconds after an error", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const quotes = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(500, "error"))
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ticker: "USDC_ARS", timestamp: "2024-01-01T00:00:00Z", buy: "1000.00", sell: "990.00" }),
+        );
+
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toBeUndefined();
+      vi.setSystemTime(9999);
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      vi.setSystemTime(10_000);
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1000.00", sellRate: "990.00" });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), { level: "error" });
+      vi.useRealTimers();
+    });
+
+    it("keeps a newer quote when an expired request fails", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(0);
+      const quotes = createManteca("manteca", "https://manteca.test");
+      const { promise, reject } = Promise.withResolvers<Response>();
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockReturnValueOnce(promise)
+        .mockResolvedValueOnce(
+          mockFetchResponse({ ticker: "USDC_ARS", timestamp: "2024-01-01T00:01:00Z", buy: "1010.00", sell: "1000.00" }),
+        );
+
+      const expired = quotes.getQuote("USDC_ARS");
+      vi.setSystemTime(60_000);
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      reject(new Error("network"));
+      await expect(expired).resolves.toBeUndefined();
+      await expect(quotes.getQuote("USDC_ARS")).resolves.toStrictEqual({ buyRate: "1010.00", sellRate: "1000.00" });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("network"), { level: "error" });
+      vi.useRealTimers();
+    });
+
+    it("shares an unsupported currency for a minute", async () => {
+      const quotes = createManteca("manteca", "https://manteca.test");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchError(404, JSON.stringify({ internalStatus: "PRICE_NF", message: "Price not found" })),
+        );
+
+      await expect(quotes.getQuote("USDC_XYZ")).rejects.toThrow(new Error("not supported currency"));
+      await expect(quotes.getQuote("USDC_XYZ")).rejects.toThrow(new Error("not supported currency"));
+      expect(fetchSpy).toHaveBeenCalledOnce();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.any(ServiceError), {
         level: "warning",
         fingerprint: ["{{ default }}", "PRICE_NF"],

@@ -438,6 +438,7 @@ describe("ramp api", () => {
         );
 
         expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
         await expect(response.json()).resolves.toStrictEqual({
           quote: { buyRate: "5.52", sellRate: "5.41" },
           depositInfo: [],
@@ -450,17 +451,125 @@ describe("ramp api", () => {
         expect(captureException).not.toHaveBeenCalled();
       });
 
+      it("returns the pay quote without authentication", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockResolvedValue({ buyRate: "5.52", sellRate: "5.41" });
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+        const getUser = vi.spyOn(manteca, "getUser");
+
+        const response = await appClient.quote.$get({
+          query: { provider: "manteca", currency: "BRL", direction: "pay" },
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("public, max-age=60, must-revalidate");
+        await expect(response.json()).resolves.toStrictEqual({
+          quote: { buyRate: "5.52", sellRate: "5.41" },
+          depositInfo: [],
+          min: "0.1",
+        });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_BRL");
+        expect(getUser).not.toHaveBeenCalled();
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("caches the pay quote only for what is left of the memo", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(0);
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+          Response.json({ ticker: "USDC_BRL", timestamp: "2024-01-01T00:00:00Z", buy: "5.52", sell: "5.41" }),
+        );
+        vi.spyOn(manteca, "getMinimum")
+          .mockResolvedValueOnce("0.1")
+          .mockResolvedValueOnce("0.1")
+          .mockImplementationOnce(() => {
+            vi.setSystemTime(61_000);
+            return Promise.resolve("0.1");
+          });
+        const query = { provider: "manteca", currency: "BRL", direction: "pay" } as const;
+
+        const first = await appClient.quote.$get({ query });
+        vi.setSystemTime(45_000);
+        const second = await appClient.quote.$get({ query });
+        vi.setSystemTime(59_000);
+        const third = await appClient.quote.$get({ query });
+
+        expect([first, second, third].map(({ status }) => status)).toStrictEqual([200, 200, 200]);
+        expect([first, second, third].map(({ headers }) => headers.get("cache-control"))).toStrictEqual([
+          "public, max-age=60, must-revalidate",
+          "public, max-age=15, must-revalidate",
+          "public, max-age=0, must-revalidate",
+        ]);
+        await expect(third.json()).resolves.toStrictEqual({
+          quote: { buyRate: "5.52", sellRate: "5.41" },
+          depositInfo: [],
+          min: "0.1",
+        });
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+        vi.useRealTimers();
+      });
+
+      it.each(["provider=manteca&currency=ARS", "provider=bridge&currency=USD&direction=pay"])(
+        "requires authentication for a quote that isn't for pay (%s)",
+        async (query) => {
+          const getQuote = vi.spyOn(manteca, "getQuote");
+
+          const response = await app.request(`/quote?${query}`);
+
+          expect(response.status).toBe(401);
+          await expect(response.json()).resolves.toStrictEqual({ code: "unauthorized", legacy: "unauthorized" });
+          expect(getQuote).not.toHaveBeenCalled();
+        },
+      );
+
       it("returns 400 for a pay currency without a quote", async () => {
-        vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("not supported currency"));
+        const getQuote = vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("not supported currency"));
         vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
 
         const response = await appClient.quote.$get(
-          { query: { provider: "manteca", currency: "XYZ", direction: "pay" } },
+          { query: { provider: "manteca", currency: "ZAR", direction: "pay" } },
           { headers: { "test-credential-id": "ramp-test" } },
         );
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ZAR");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it.each(["XYZ", "USX", "XAU"])("returns 400 for %s without asking for a pay quote", async (currency) => {
+        const getQuote = vi.spyOn(manteca, "getQuote");
+
+        const response = await appClient.quote.$get({ query: { provider: "manteca", currency, direction: "pay" } });
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "unsupported currency" });
+        expect(getQuote).not.toHaveBeenCalled();
+      });
+
+      it("rethrows an unexpected pay quote error", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockRejectedValueOnce(new Error("unexpected"));
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        const response = await appClient.quote.$get({
+          query: { provider: "manteca", currency: "ARS", direction: "pay" },
+        });
+
+        expect(response.status).toBe(500);
+        await expect(response.text()).resolves.toBe("Internal Server Error");
+        expect(response.headers.get("cache-control")).toBeNull();
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("rethrows a pay quote rejection that isn't an error", async () => {
+        const getQuote = vi.spyOn(manteca, "getQuote").mockRejectedValueOnce("unexpected");
+        vi.spyOn(manteca, "getMinimum").mockResolvedValueOnce("0.1");
+
+        await expect(
+          appClient.quote.$get({ query: { provider: "manteca", currency: "ARS", direction: "pay" } }),
+        ).rejects.toBe("unexpected");
+        expect(getQuote).toHaveBeenCalledExactlyOnceWith("USDC_ARS");
         expect(captureException).not.toHaveBeenCalled();
       });
 

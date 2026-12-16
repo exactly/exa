@@ -7,9 +7,9 @@ import {
   spanToJSON,
   startInactiveSpan,
 } from "@sentry/core";
-import { getCountryCode } from "@vvo/tzdb";
+import { getCountryCode, rawTimeZones } from "@vvo/tzdb";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Next } from "hono";
 import { describeRoute, resolver } from "hono-openapi";
 import {
   array,
@@ -84,6 +84,7 @@ import {
   payDocument,
   payerDocuments,
   payStep,
+  quoteExpiry,
   taxCountries,
   userStatuses,
   withLicenses,
@@ -222,13 +223,19 @@ export default function route({
     )
     .get(
       "/quote",
-      auth,
+      Object.assign(
+        (c: Parameters<Auth>[0], next: Next) =>
+          c.req.query("provider") === "manteca" && c.req.query("direction") === "pay"
+            ? next().then(() => c.res)
+            : auth(c, next),
+        auth,
+      ) satisfies Auth,
       describeRoute({
         summary: "Get ramp quote",
         description:
-          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`.",
+          "Get the quote and the deposit details of `currency` in `provider` for the authenticated user. A currency the provider doesn't support returns `400` with `unsupported currency`. The `pay` quote is the same for every user, has no deposit details and needs no authentication. It is at most 1 minute old, and shared caches keep it only for what is left of that minute.",
         tags: ["Ramp"],
-        security: [{ credentialAuth: [] }],
+        security: [{ credentialAuth: [] }, {}],
         responses: {
           200: {
             description: "Quote and deposit details",
@@ -338,6 +345,28 @@ export default function route({
       ),
       async (c) => {
         const query = c.req.valid("query");
+        if (query.provider === "manteca" && query.direction === "pay") {
+          if (
+            !Intl.supportedValuesOf("currency").includes(query.currency) ||
+            !rawTimeZones.some(({ countryCode }) => countryCode === payCountry(query.currency))
+          ) {
+            return c.json({ code: "unsupported currency" }, 400);
+          }
+          try {
+            const [quote, min] = await Promise.all([manteca.getQuote(`USDC_${query.currency}`), manteca.getMinimum()]);
+            if (!quote) return c.json({ code: "no quote" }, 503);
+            c.header(
+              "Cache-Control",
+              `public, max-age=${Math.max(0, Math.ceil((quoteExpiry(quote) - Date.now()) / 1000))}, must-revalidate`,
+            );
+            return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
+          } catch (error) {
+            if (error instanceof Error && error.message === "not supported currency") {
+              return c.json({ code: "unsupported currency" }, 400);
+            }
+            throw error;
+          }
+        }
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
@@ -349,21 +378,6 @@ export default function route({
 
         switch (query.provider) {
           case "manteca": {
-            if (query.direction === "pay") {
-              try {
-                const [quote, min] = await Promise.all([
-                  manteca.getQuote(`USDC_${query.currency}`),
-                  manteca.getMinimum(),
-                ]);
-                if (!quote) return c.json({ code: "no quote" }, 503);
-                return c.json({ quote, depositInfo: [], min } satisfies InferOutput<typeof RampResponse>, 200);
-              } catch (error) {
-                if (error instanceof Error && error.message === "not supported currency") {
-                  return c.json({ code: "unsupported currency" }, 400);
-                }
-                throw error;
-              }
-            }
             const mantecaUser = await manteca.getUser(account);
             if (!mantecaUser) return c.json({ code: "not started" }, 400);
             if (classify("user", userStatuses, mantecaUser.status, "UNKNOWN") !== "ACTIVE") {
