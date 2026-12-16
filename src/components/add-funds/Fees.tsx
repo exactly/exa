@@ -43,7 +43,7 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
   const [acknowledged, setAcknowledged] = useState(true);
   const feeRows = rows(provider, currency, network, t);
 
-  const { handleContinue, handleTOSRedirect, isPending, providerTOSLink, redirectURL, setTOSLink, tosLink } =
+  const { closeTOS, handleContinue, handleTOSRedirect, isPending, providerTOSLink, redirectURL, tosLink } =
     useRampOnboarding(direction);
 
   const [locale = "en"] = language.split("-");
@@ -61,17 +61,14 @@ export default function Fees({ direction }: { direction: "offramp" | "onramp" })
     return (
       <SafeView fullScreen>
         <View padded alignSelf="flex-start">
-          <IconButton icon={ArrowLeft} aria-label={t("Back")} onClose={() => setTOSLink(undefined)} />
+          <IconButton icon={ArrowLeft} aria-label={t("Back")} onClose={() => closeTOS()} />
         </View>
         <RampWebView
           uri={tosLink}
           redirectURL={redirectURL}
-          onRedirect={(url) => {
-            setTOSLink(undefined);
-            handleTOSRedirect(url);
-          }}
+          onRedirect={handleTOSRedirect}
           onError={() => {
-            setTOSLink(undefined);
+            closeTOS(true);
             toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
           }}
         />

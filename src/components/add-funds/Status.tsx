@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 
@@ -7,6 +7,8 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { toast } from "@tamagui/toast";
 import { ScrollView, Spinner, YStack } from "tamagui";
 
+import { spanToJSON, startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
@@ -57,6 +59,35 @@ export default function Status() {
   const typedProvider = offramp || provider === "bridge" ? "bridge" : "manteca";
 
   const [timedOut, setTimedOut] = useState(!isPending);
+  const traceRef = useRef<Span>(undefined);
+  useEffect(() => {
+    const key = ["ramp", "trace", typedProvider, ramp];
+    const link = queryClient.getQueryData<Span>(key);
+    queryClient.removeQueries({ queryKey: key, exact: true });
+    if (!isOnboarding && !isPending && status !== "CONTACT_SUPPORT") return;
+    const attributes = {
+      "ramp.provider": typedProvider,
+      "ramp.direction": ramp,
+      "ramp.currency": currency,
+      "ramp.network": network,
+      "ramp.status": status,
+      "ramp.pending": isPending,
+    };
+    const root = link
+      ? startInactiveSpan({
+          name: "ramp.status",
+          op: "ramp.status",
+          attributes,
+          parentSpan: link,
+          forceTransaction: true,
+        })
+      : startNewTrace(() => startInactiveSpan({ name: "ramp.status", op: "ramp.status", attributes }));
+    traceRef.current = root;
+    return () => {
+      if (!spanToJSON(root).status) root.setStatus({ code: 2, message: "cancelled" });
+      root.end();
+    };
+  }, []); // eslint-disable-line @eslint-react/exhaustive-deps -- one trace per visit
   const [verificationURI, setVerificationURI] = useState<string>();
   useEffect(() => {
     if (!verificationURI) return;
@@ -83,7 +114,7 @@ export default function Status() {
               acceptedTermsId,
               network,
               offramp ? "offramp" : "onramp",
-              { poll: true, signal },
+              { poll: true, signal, trace: traceRef.current },
             )) ?? null
         : skipToken,
     gcTime: 0,
@@ -139,8 +170,10 @@ export default function Status() {
 
   useEffect(() => {
     if ((isOnboarding || isPending) && providerStatus === "ACTIVE" && currency) {
+      if ((offramp || (!isCrypto && typedProvider === "bridge")) && !bridgeAvailable) return;
+      const root = traceRef.current;
+      root?.setAttribute("ramp.state", "active").setStatus({ code: 1 }).end();
       if (offramp) {
-        if (!bridgeAvailable) return;
         router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
       } else if (isCrypto) {
         router.replace({
@@ -148,7 +181,7 @@ export default function Status() {
           params: { provider: typedProvider, currency, network },
         });
       } else {
-        if (typedProvider === "bridge" && !bridgeAvailable) return;
+        if (root) queryClient.setQueryData(["ramp", "trace", typedProvider, "onramp"], root);
         router.replace({ pathname: "/add-funds/ramp", params: { currency, provider: typedProvider } });
       }
     }
@@ -166,6 +199,18 @@ export default function Status() {
   ]);
 
   const ready = !isPending || (timedOut && !isFetching);
+  const shown = needsMoreInfo
+    ? "needs info"
+    : inReview
+      ? "in review"
+      : needsSupport
+        ? "support"
+        : isOnboarding
+          ? "waiting"
+          : "failed";
+  useEffect(() => {
+    if (ready) traceRef.current?.setAttribute("ramp.state", shown);
+  }, [ready, shown]);
 
   const { mutate: openKYC, isPending: openingKYC } = useMutation({
     mutationFn: () => getBridgeLink(providersOptions, (item) => ("kycLink" in item ? item.kycLink : undefined)),
@@ -191,12 +236,14 @@ export default function Status() {
           uri={verificationURI}
           redirectURL={redirectURL}
           onRedirect={(_, completed) => {
+            traceRef.current?.setAttribute("ramp.link", completed ? "complete" : "exit");
             setVerificationURI(undefined);
             if (!completed || providerStatus !== "ACTIVE") return;
             queryClient.setQueryData(repairKey, "review");
             setTimeout(() => queryClient.setQueryData(repairKey, "done"), 60_000);
           }}
           onError={() => {
+            traceRef.current?.setAttribute("ramp.link", "error");
             setVerificationURI(undefined);
             toast.error(t("Something went wrong. Please try again."), { duration: 1000 });
           }}

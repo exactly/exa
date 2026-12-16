@@ -1,8 +1,12 @@
 import type { Router } from "expo-router";
 
-import queryClient from "./queryClient";
+import { setHttpStatus } from "@sentry/browser";
+
+import queryClient, { APIError } from "./queryClient";
 import reportError from "./reportError";
 import { startRampOnboarding } from "./server";
+
+import type { Span } from "@sentry/react-native";
 
 export default async function completeOnboarding(
   router: Router,
@@ -11,27 +15,42 @@ export default async function completeOnboarding(
   acceptedTermsId?: string,
   network?: string,
   direction: "offramp" | "onramp" = "onramp",
-  { poll, resume, signal }: { poll?: boolean; resume?: boolean; signal?: AbortSignal } = {},
+  { poll, resume, signal, trace }: { poll?: boolean; resume?: boolean; signal?: AbortSignal; trace?: Span } = {},
 ) {
   const offramp = direction === "offramp";
   try {
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
       provider === "bridge" ? { provider: "bridge", acceptedTermsId: acceptedTermsId ?? "" } : { provider: "manteca" };
-    const result = await startRampOnboarding(onboarding);
+    const result = await startRampOnboarding(onboarding, trace);
+    trace?.setAttribute("ramp.answer", result.code);
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
-    if (signal?.aborted) return;
+    if (signal?.aborted) {
+      trace?.setStatus({ code: 2, message: "cancelled" });
+      return;
+    }
     if ("inquiryId" in result) {
       const { code, inquiryId, sessionToken } = result;
       queryClient.setQueryData(["ramp", "kyc-tokens", provider, direction], { inquiryId, sessionToken });
       if (resume) return { code, inquiryId, sessionToken };
+      trace?.setStatus({ code: 1 });
+      if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
       router.replace({
         pathname: offramp ? "/send-funds/kyc" : "/add-funds/kyc",
-        params: { currency, provider, network, kycCode: result.code, acceptedTermsId, direction },
+        params: {
+          currency,
+          provider,
+          network,
+          kycCode: result.code,
+          acceptedTermsId,
+          direction,
+        },
       });
       return;
     }
     if (poll && result.code === "pending") return "pending";
+    trace?.setStatus({ code: 1 });
+    if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
       pathname: offramp ? "/send-funds/status" : "/add-funds/status",
       params: {
@@ -47,10 +66,23 @@ export default async function completeOnboarding(
     });
   } catch (error) {
     reportError(error);
+    if (trace) {
+      trace.setAttribute("ramp.answer", error instanceof APIError ? (error.text ?? String(error.code)) : "error");
+      if (signal?.aborted) trace.setStatus({ code: 2, message: "cancelled" });
+      else if (error instanceof APIError) setHttpStatus(trace, error.code);
+      else trace.setStatus({ code: 2, message: "internal_error" });
+    }
     if (signal?.aborted) return;
+    if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
       pathname: offramp ? "/send-funds/status" : "/add-funds/status",
-      params: { status: "error", currency, provider, network, direction },
+      params: {
+        status: "error",
+        currency,
+        provider,
+        network,
+        direction,
+      },
     });
   }
 }

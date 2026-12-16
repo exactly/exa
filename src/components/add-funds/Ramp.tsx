@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "react-native";
 import { LinearTransition } from "react-native-reanimated";
@@ -10,6 +10,8 @@ import { toast } from "@tamagui/toast";
 import { ScrollView, Separator, Spinner, XStack, YStack } from "tamagui";
 
 import { getPixKeyType, staticPixSchema, toStaticPix } from "@pix.js/qrcode";
+import { setHttpStatus, startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseISO } from "date-fns";
 
@@ -53,6 +55,26 @@ export default function Ramp() {
 
   const typedCurrency = isValidCurrency(currency) ? currency : undefined;
   const typedProvider = provider === "bridge" || provider === "manteca" ? provider : undefined;
+  const traceRef = useRef<Span>(undefined);
+  useEffect(() => {
+    const key = ["ramp", "trace", typedProvider, "onramp"];
+    const link = queryClient.getQueryData<Span>(key);
+    queryClient.removeQueries({ queryKey: key, exact: true });
+    const attributes = { "ramp.provider": typedProvider, "ramp.direction": "onramp", "ramp.currency": typedCurrency };
+    const root = link
+      ? startInactiveSpan({
+          name: "ramp.details",
+          op: "ramp.details",
+          attributes,
+          parentSpan: link,
+          forceTransaction: true,
+        })
+      : startNewTrace(() => startInactiveSpan({ name: "ramp.details", op: "ramp.details", attributes }));
+    traceRef.current = root;
+    return () => {
+      if (root.isRecording()) root.setStatus({ code: 2, message: "cancelled" }).end();
+    };
+  }, []); // eslint-disable-line @eslint-react/exhaustive-deps -- one trace per visit
 
   const { data: countryCode } = useQuery<string>({ queryKey: ["user", "country"] });
 
@@ -65,6 +87,7 @@ export default function Ramp() {
     errorUpdatedAt,
     isFetching,
     refetch,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the quote
   } = useQuery({
     queryKey: ["ramp", "quote", typedProvider, typedCurrency],
     queryFn: () =>
@@ -74,6 +97,7 @@ export default function Ramp() {
           : ({ provider: "manteca", currency: typedCurrency, direction: "onramp" } as Parameters<
               typeof getRampQuote
             >[0]),
+        traceRef.current?.isRecording() ? traceRef.current : undefined,
       ),
     enabled: !!typedCurrency && !!typedProvider,
     refetchInterval: (query) => (blocked(query.state.error) ? false : refresh),
@@ -100,6 +124,19 @@ export default function Ramp() {
   );
 
   const deposits = unavailable ? [] : (data?.depositInfo ?? []);
+  useEffect(() => {
+    const root = traceRef.current;
+    if (!root?.isRecording()) return;
+    if (data && !unavailable) {
+      root.setAttribute("ramp.methods", data.depositInfo.length).setStatus({ code: 1 }).end();
+    } else if (isError || unavailable) {
+      const api = quoteError instanceof APIError ? quoteError : undefined;
+      root.setAttribute("ramp.answer", api ? api.text : unavailable ? "unavailable" : "error");
+      if (api) setHttpStatus(root, api.code);
+      else root.setStatus({ code: 2, message: unavailable ? "permission_denied" : "internal_error" });
+      root.end();
+    }
+  }, [data, isError, quoteError, unavailable]);
   const quote = data?.quote;
   const deposit = deposits.at(0);
   const pixDeposit = deposits.find((d) => d.network === "PIX" || d.network === "PIX-BR");

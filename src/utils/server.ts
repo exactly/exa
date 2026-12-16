@@ -426,13 +426,16 @@ export async function getKYCTokens(
 export async function getKYCStatus(
   scope: InferRequestType<typeof api.kyc.$get>["query"]["scope"] = "basic",
   includeCountryCode?: boolean,
+  parent?: Span,
 ) {
   await auth();
   const query: InferRequestType<typeof api.kyc.$get>["query"] = {
     scope,
     countryCode: includeCountryCode ? "true" : undefined,
   };
-  const response = await api.kyc.$get({ query });
+  const response = await traceRequest(parent, `GET ${api.kyc.$url().href}`, "http.client", (headers) =>
+    api.kyc.$get({ query }, { headers }),
+  );
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
@@ -759,9 +762,14 @@ export async function startPayDocument() {
   return response.json();
 }
 
-export async function getRampQuote(query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"]) {
+export async function getRampQuote(
+  query: NonNullable<Parameters<typeof api.ramp.quote.$get>[0]>["query"],
+  parent?: Span,
+) {
   await auth();
-  const response = await api.ramp.quote.$get({ query });
+  const response = await traceRequest(parent, `GET ${api.ramp.quote.$url().href}`, "http.client", (headers) =>
+    api.ramp.quote.$get({ query }, { headers }),
+  );
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
@@ -828,9 +836,11 @@ export async function getPayment(userOpHash: Hex, parent?: Span) {
   return response.json();
 }
 
-export async function startRampOnboarding(onboarding: InferRequestType<typeof api.ramp.$post>["json"]) {
+export async function startRampOnboarding(onboarding: InferRequestType<typeof api.ramp.$post>["json"], parent?: Span) {
   await auth();
-  const response = await api.ramp.$post({ json: onboarding });
+  const response = await traceRequest(parent, `POST ${api.ramp.$url().href}`, "http.client", (headers) =>
+    api.ramp.$post({ json: onboarding }, { headers }),
+  );
   if (!response.ok) {
     const body = await response.json();
     if (

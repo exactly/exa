@@ -177,6 +177,7 @@ const dehydrateOptions = {
       queryKey[0] === "ramp" &&
       (queryKey[1] === "kyc-tokens" ||
         queryKey[1] === "repair" ||
+        queryKey[1] === "trace" ||
         (queryKey[1] === "pay" && queryKey[2] !== "available"))
     ) &&
     !(queryKey[0] === "readContract" && (queryKey[1] as { functionName?: string }).functionName === "prices") &&

@@ -5,6 +5,8 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, YStack } from "tamagui";
 
+import { spanToJSON, startNewTrace } from "@sentry/browser";
+import { startInactiveSpan, type Span } from "@sentry/react-native";
 import { useMutation } from "@tanstack/react-query";
 
 import BridgeDisclaimer from "./BridgeDisclaimer";
@@ -45,16 +47,45 @@ export default function KYC() {
   const update = !!kycCode && kycCode !== "missing fields";
   const undocumented = kycCode === "no document";
   const abortRef = useRef<AbortController>(undefined);
+  const linkRef = useRef<Span>(undefined);
+  useEffect(() => {
+    const key = ["ramp", "trace", provider, directionKey];
+    linkRef.current = queryClient.getQueryData<Span>(key);
+    queryClient.removeQueries({ queryKey: key, exact: true });
+  }, [provider, directionKey]);
+  const traceRef = useRef<Span>(undefined);
   useEffect(() => {
     const controller = new AbortController();
     abortRef.current = controller;
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      const root = traceRef.current;
+      if (root?.isRecording() && !spanToJSON(root).status) root.setStatus({ code: 2, message: "cancelled" }).end();
+    };
   }, []);
 
   const { mutateAsync: handleContinue, isPending } = useMutation({
     mutationKey: ["kyc", "complete", provider],
     async mutationFn() {
       if (typeof currency !== "string") return;
+      traceRef.current?.setStatus({ code: 2, message: "cancelled" }).end();
+      const attributes = {
+        "ramp.provider": isBridge ? "bridge" : "manteca",
+        "ramp.direction": directionKey,
+        "ramp.currency": currency,
+        "ramp.network": typeof network === "string" ? network : undefined,
+        "ramp.kyc": typeof kycCode === "string" ? kycCode : "not started",
+      };
+      const root = linkRef.current
+        ? startInactiveSpan({
+            name: "ramp.verify",
+            op: "ramp.verify",
+            attributes,
+            parentSpan: linkRef.current,
+            forceTransaction: true,
+          })
+        : startNewTrace(() => startInactiveSpan({ name: "ramp.verify", op: "ramp.verify", attributes }));
+      traceRef.current = root;
 
       function fail() {
         queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
@@ -73,7 +104,7 @@ export default function KYC() {
           typeof acceptedTermsId === "string" ? acceptedTermsId : undefined,
           typeof network === "string" ? network : undefined,
           directionKey,
-          { resume, signal: abortRef.current?.signal },
+          { resume, signal: abortRef.current?.signal, trace: root },
         );
       }
 
@@ -81,22 +112,41 @@ export default function KYC() {
       let tokens = storedTokens;
       if (!tokens && kycCode) {
         const resumed = await onboard(true);
-        if (typeof resumed !== "object") return;
+        if (typeof resumed !== "object") {
+          root.end();
+          return;
+        }
         ({ code: reason, ...tokens } = resumed);
       }
+      const inquiry = startInactiveSpan({ name: "ramp.inquiry", op: "ramp.inquiry", parentSpan: root });
       const result = await (reason === "invalid address" ? startAddressKYC : startMantecaKYC)(tokens).catch(
         (error: unknown) => {
           if (error instanceof APIError && error.text === "already approved") return { status: "complete" as const };
+          inquiry.setStatus({ code: 2, message: "internal_error" }).end();
+          root.setStatus({ code: 2, message: "internal_error" }).end();
           throw error;
         },
       );
-      if (result.status === "cancel") return;
+      inquiry
+        .setStatus(
+          result.status === "complete"
+            ? { code: 1 }
+            : { code: 2, message: result.status === "cancel" ? "cancelled" : "internal_error" },
+        )
+        .end();
+      root.setAttribute("ramp.inquiry", result.status);
+      if (result.status === "cancel") {
+        root.setStatus({ code: 2, message: "cancelled" }).end();
+        return;
+      }
       if (result.status !== "complete") {
+        root.setStatus({ code: 2, message: "internal_error" }).end();
         fail();
         return;
       }
       queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
       await onboard();
+      root.end();
     },
   });
 
