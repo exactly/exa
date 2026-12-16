@@ -490,7 +490,8 @@ export default function Pay() {
     (!!tracked && !completed && !refunding && !refunded && now - tracked.submittedAt > CONFIRM_TIMEOUT);
   const shown = { ...display, recipient };
   const rejection = submitted !== undefined && lockError instanceof APIError ? lockError.text : undefined;
-  const invalid = rejection === "invalid amount" || rejection === "invalid order size" || rejection === "max amount";
+  const invalid =
+    rejection === "invalid amount" || rejection === "invalid order size" || rejection === "amount too high";
   const waiting = locking && lockFailure instanceof APIError && lockFailure.text === "missing amount";
   const refused = lockError instanceof APIError ? (lockError.text ?? String(lockError.code)) : lockError?.name;
   const stage =
@@ -572,12 +573,12 @@ export default function Pay() {
               ? t("The ID on your account can't pay this QR code.")
               : lockError instanceof APIError && lockError.text === "merchant blocked"
                 ? t("This merchant can't receive payments. Pay another way.")
-                : lockError instanceof APIError && lockError.text === "max amount"
+                : lockError instanceof APIError && lockError.text === "amount too high"
                   ? t("This QR code is for more than the maximum payment.")
                   : lockError instanceof APIError && lockError.text === "pay unavailable"
                     ? t("Payments are paused for a moment. Try again in a few minutes.")
                     : lockError instanceof APIError &&
-                        (lockError.text === "not supported currency" || lockError.text === "not available")
+                        (lockError.text === "unsupported currency" || lockError.text === "not available")
                       ? t("Paying QR codes from this country isn't available yet.")
                       : lockError instanceof APIError && lockError.text === "invalid order size"
                         ? minimum
@@ -1047,7 +1048,7 @@ export default function Pay() {
                     ? t("The minimum payment is {{amount}}. Try a higher amount.", { amount: minimum })
                     : rejection === "invalid order size"
                       ? t("This amount is below the minimum. Try a higher amount.")
-                      : rejection === "max amount"
+                      : rejection === "amount too high"
                         ? t("This amount is above the maximum. Try a lower amount.")
                         : t("This amount can't be paid. Try a different one.")}
                 </Text>
@@ -1179,12 +1180,12 @@ function rejected(error: unknown) {
 }
 
 const rejections = new Set<string | undefined>([
+  "amount too high",
   "bad pay",
   "expired pay",
   "invalid amount",
   "invalid order size",
   "invalid pay",
-  "max amount",
   "merchant blocked",
   "pay unavailable",
 ]);
