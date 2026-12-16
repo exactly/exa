@@ -142,7 +142,6 @@ function module(
                   ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
-            { name: "DEBUG", value: "exa:*" },
             ...(kind === "api" && appOrigins ? [{ name: "APP_ORIGINS", value: appOrigins }] : []),
             ...(features.length > 0 ? [{ name: "DISABLED_MODULES", value: features.join(",") }] : []),
             { name: "NODE_ENV", value: "production" },
