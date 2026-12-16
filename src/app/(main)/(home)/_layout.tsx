@@ -1,6 +1,6 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform } from "react-native";
+import { Platform, type View as NativeView } from "react-native";
 import {
   cancelAnimation,
   Easing,
@@ -14,6 +14,7 @@ import {
   withTiming,
 } from "react-native-reanimated";
 
+import { BlurTargetView } from "expo-blur";
 import { selectionAsync } from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -28,6 +29,7 @@ import TabBarContext from "../../../components/context/TabBarContext";
 import { availabilityOptions, flag } from "../../../components/qr/RateSheet";
 import AnimatedView from "../../../components/shared/AnimatedView";
 import Animation from "../../../components/shared/Animation";
+import ProgressiveBlur from "../../../components/shared/ProgressiveBlur";
 import StatusIndicator from "../../../components/shared/StatusIndicator";
 import Text from "../../../components/shared/Text";
 import View from "../../../components/shared/View";
@@ -119,6 +121,7 @@ export default function HomeLayout() {
   });
   const insets = useInsets();
   const [height, setHeight] = useState(0);
+  const blurRef = useRef<ComponentRef<typeof NativeView>>(null);
   const [width, setWidth] = useState(0);
   const focused = tabs.findIndex(({ name }) => name === state.routes[state.index]?.name);
   const introducing =
@@ -302,9 +305,12 @@ export default function HomeLayout() {
       )}
       <NavigationContent>
         <View flex={1}>
-          <TabBarContext value={height}>
-            <TabSlot style={{ flex: 1 }} />
-          </TabBarContext>
+          <BlurTargetView ref={blurRef} style={{ flex: 1 }}>
+            <TabBarContext value={height}>
+              <TabSlot style={{ flex: 1 }} />
+            </TabBarContext>
+          </BlurTargetView>
+          {height > 0 && <ProgressiveBlur height={height + 24} color="backgroundMild" target={blurRef} />}
           <YStack
             position="absolute"
             bottom="s0"
