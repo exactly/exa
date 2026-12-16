@@ -349,6 +349,128 @@ describe("fault tolerance", () => {
     expect(traceTransaction).toHaveBeenCalledExactlyOnceWith(receipt?.transactionHash);
   });
 
+  it("fails at once when the node refuses the send for insufficient funds", async () => {
+    const unfunded = new InvalidInputRpcError(
+      new RpcRequestError({
+        body: {},
+        url: "",
+        error: { code: -32_000, message: "Insufficient funds for gas * price + value" },
+      }),
+    );
+    const receiptWait = vi.spyOn(publicClient, "waitForTransactionReceipt");
+    const hardReset = vi.spyOn(nonceManager, "hardReset");
+    const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction").mockRejectedValueOnce(unfunded);
+
+    await expect(
+      keeper.exaSend(
+        { name: "test transfer", op: "test.transfer" },
+        { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+      ),
+    ).rejects.toBe(unfunded);
+    await expect(receiptWait.mock.results[0]?.value).rejects.toBe(unfunded);
+
+    expect(sendRawTransaction).toHaveBeenCalledOnce();
+    expect(hardReset).toHaveBeenCalledExactlyOnceWith({ address: keeper.account.address, chainId: keeper.chain.id });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(unfunded, {
+      level: "error",
+      fingerprint: ["{{ default }}", "unknown"],
+    });
+  });
+
+  it("rebroadcasts sends the node refuses for funds held by pending transactions", async () => {
+    const queued = new InvalidInputRpcError(
+      new RpcRequestError({
+        body: {},
+        url: "",
+        error: {
+          code: -32_000,
+          message: "insufficient funds for gas * price + value: balance 2, queued cost 2, tx cost 1, overshot 1",
+        },
+      }),
+    );
+    const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
+      waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
+    );
+    const getTransactionCount = publicClient.getTransactionCount;
+    vi.spyOn(publicClient, "getTransactionCount").mockImplementationOnce(
+      async (parameters) => (await getTransactionCount(parameters)) - 1,
+    );
+    const hardReset = vi.spyOn(nonceManager, "hardReset");
+    const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction").mockRejectedValueOnce(queued);
+    const receipt = await keeper.exaSend(
+      { name: "test transfer", op: "test.transfer" },
+      { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+    );
+
+    expect(receipt?.status).toBe("success");
+    expect(sendRawTransaction.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(hardReset).not.toHaveBeenCalled();
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(queued, { level: "error" });
+  });
+
+  it("rebroadcasts sends the node refuses for funds after the first send", async () => {
+    const lost = new HttpRequestError({ body: {}, url: "" });
+    const unfunded = new InvalidInputRpcError(
+      new RpcRequestError({
+        body: {},
+        url: "",
+        error: { code: -32_000, message: "Insufficient funds for gas * price + value" },
+      }),
+    );
+    const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
+      waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
+    );
+    const hardReset = vi.spyOn(nonceManager, "hardReset");
+    const sendRawTransaction = vi
+      .spyOn(publicClient, "sendRawTransaction")
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(unfunded);
+    const receipt = await keeper.exaSend(
+      { name: "test transfer", op: "test.transfer" },
+      { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+    );
+
+    expect(receipt?.status).toBe("success");
+    expect(sendRawTransaction.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(hardReset).not.toHaveBeenCalled();
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+      [lost, { level: "error" }],
+      [unfunded, { level: "error" }],
+    ]);
+  });
+
+  it("rebroadcasts sends the node refuses for funds when the nonce read fails", async () => {
+    const unfunded = new InvalidInputRpcError(
+      new RpcRequestError({
+        body: {},
+        url: "",
+        error: { code: -32_000, message: "Insufficient funds for gas * price + value" },
+      }),
+    );
+    const failure = new Error("nonce read");
+    const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
+    vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
+      waitForTransactionReceipt({ ...parameters, checkReplacement: false, pollingInterval: 10, retryDelay: 10 }),
+    );
+    vi.spyOn(publicClient, "getTransactionCount").mockRejectedValueOnce(failure);
+    const hardReset = vi.spyOn(nonceManager, "hardReset");
+    const sendRawTransaction = vi.spyOn(publicClient, "sendRawTransaction").mockRejectedValueOnce(unfunded);
+    const receipt = await keeper.exaSend(
+      { name: "test transfer", op: "test.transfer" },
+      { address: auditorAddress, abi: auditorAbi, functionName: "enterMarket", args: [marketUSDCAddress] },
+    );
+
+    expect(receipt?.status).toBe("success");
+    expect(sendRawTransaction.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(hardReset).not.toHaveBeenCalled();
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([
+      [failure, { level: "error" }],
+      [unfunded, { level: "error" }],
+    ]);
+  });
+
   it("times out if can't send transaction", async () => {
     const waitForTransactionReceipt = publicClient.waitForTransactionReceipt;
     vi.spyOn(publicClient, "waitForTransactionReceipt").mockImplementation((parameters) =>
