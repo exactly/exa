@@ -618,6 +618,10 @@ export async function getRouteFrom({
   if (getAddress(estimate.approvalAddress) !== transaction.to) {
     throw mismatch("approval address mismatch", transaction.to, estimate.approvalAddress);
   }
+  const target = lifiContracts[chain.id] ? lifiContracts[request.fromChain] : swapperAddress;
+  if (!target || !isAddressEqual(transaction.to, target)) {
+    throw mismatch("route target mismatch", target ?? "none", transaction.to);
+  }
   return {
     ...transaction,
     spend: { amount: BigInt(estimate.fromAmount), token: getAddress(fromTokenAddress) },
@@ -1057,6 +1061,50 @@ const QuoteEstimate = object({
   feeCosts: optional(array(object({ amountUSD: pipe(string(), decimal()), percentage: pipe(string(), decimal()) }))),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+const lifiContracts: Partial<Record<number, Address>> = {
+  ...Object.fromEntries(
+    [
+      1, 10, 25, 30, 56, 100, 122, 137, 146, 196, 252, 480, 1329, 5000, 8453, 13_371, 34_443, 42_161, 42_220, 43_114,
+      534_352,
+    ].map((id) => [id, "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE" as const]),
+  ),
+  14: "0x198FC70Dfe05E755C81e54bd67Bff3F729344B9b",
+  40: "0xa7cd44521903C65915648385E3FE881E49171582",
+  50: "0x055d4612Ec74aD799C6cB4dF72C0Ab8dbDBCBAfa",
+  88: "0x198FC70Dfe05E755C81e54bd67Bff3F729344B9b",
+  130: "0x864b314D4C5a0399368609581d3E8933a63b9232",
+  143: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  324: "0x341e94069f53234fe6dabef707ad424830525715",
+  747: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  988: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  999: "0x0a0758d937d1059c356D4714e57F5df0239bce1A",
+  1088: "0x24ca98fB6972F5eE05f0dB00595c7f68D9FaFd68",
+  1480: "0x198FC70Dfe05E755C81e54bd67Bff3F729344B9b",
+  1672: "0xFf70F4A1d11995621854F3692acF286d8aCd04b2",
+  1776: "0xeCeC3970Ca674278DA8D9B1c484ACaF6B20181F5",
+  1868: "0x864b314D4C5a0399368609581d3E8933a63b9232",
+  2020: "0x452Cf1B8597E6319Cd21abd847312bF17E26d8d1",
+  2818: "0xF7aB42D00D2399f8A4Fba2F15466Be40709fe307",
+  4217: "0x2cAcAE8e22418E65dcf7651c67aEbe6288EB8243",
+  4326: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  4663: "0xB477751B76CF82d00a686A1232f5fCD772414Af3",
+  5031: "0x0bc413CAe89C5b3Ba3AA87FB98dCA23425E1828f",
+  5042: "0xA4072583658Fae592A3506A42431cb6316a8d40b",
+  8217: "0x1255d17c1bc2f764d087536410879f2d0d8772fd",
+  9745: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  16_661: "0x213A83c67E1Fc0334eF684571ABCB820708A6536",
+  33_139: "0x2dea447e7dc6cd2f10b31bF10dCB30F87E838417",
+  42_170: "0xFf70F4A1d11995621854F3692acF286d8aCd04b2",
+  42_793: "0x977474593c982cFa8b197cAE302e6d01f789435b",
+  43_111: "0x026F252016A7C47CDEf1F05a3Fc9E20C92a49C37",
+  57_073: "0x864b314D4C5a0399368609581d3E8933a63b9232",
+  59_144: "0xde1e598b81620773454588b85d6b5d4eec32573e",
+  80_094: "0xf909c4Ae16622898b885B89d7F839E0244851c66",
+  98_866: "0x6f5C8Bb0C5Fe4ECeAC40EE1C238EaB6bbb29761c",
+  99_901: "0x24E6dA91AA4A8FEe2447F542c92E006243bd6Dc5",
+  747_474: "0xC59fe32C9549e3E8B5dCcdAbC45BD287Bd5bA2bc",
+};
 
 const QuoteTransaction = object({
   chainId: number(),
