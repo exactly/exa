@@ -423,6 +423,9 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: ~2.2.1
         version: 2.2.1(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))
+      '@react-native-masked-view/masked-view':
+        specifier: 0.3.2
+        version: 0.3.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@rive-app/canvas':
         specifier: ^2.60.0
         version: 2.61.0
@@ -519,6 +522,9 @@ importers:
       expo-asset:
         specifier: ~59.0.2
         version: 59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)
+      expo-blur:
+        specifier: ~59.0.1
+        version: 59.0.1(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       expo-camera:
         specifier: ~59.0.1
         version: 59.0.1(expo@59.0.5)(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
@@ -566,7 +572,7 @@ importers:
         version: 59.0.0(expo@59.0.5)(react@19.3.0)
       expo-router:
         specifier: ~59.0.5
-        version: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(da6a6ac172dd29236d4001e7432912b1)
+        version: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3)
       expo-secure-store:
         specifier: ~59.0.1
         version: 59.0.1(expo@59.0.5)
@@ -5837,6 +5843,12 @@ packages:
     resolution: {integrity: sha512-jbtOeR82ALggxdU1YdVeXrNXPdrWL3MdP+SpqS2as38FanEuFo82TuHkqcb7GGx8ni+ATyMSNB+92bWmN/TAkQ==}
     peerDependencies:
       react-native: ^0.0.0-0 || >=0.65 <1.0
+
+  '@react-native-masked-view/masked-view@0.3.2':
+    resolution: {integrity: sha512-XwuQoW7/GEgWRMovOQtX3A4PrXhyaZm0lVUiY8qJDvdngjLms9Cpdck6SmGAUNqQwcj2EadHC1HwL0bEyoa/SQ==}
+    peerDependencies:
+      react: '>=16'
+      react-native: '>=0.57'
 
   '@react-native/asset-utils@0.89.1':
     resolution: {integrity: sha512-AVQuCCxXJm1Z1AflcggZG1AMEEeq/2tM+BMAQ+eodvoBtBpmx6e564cz6AyEwe7TJ+CNYjo0xY5bsMb11+70xw==}
@@ -11282,6 +11294,13 @@ packages:
 
   expo-asset@59.0.2:
     resolution: {integrity: sha512-rLgtyH90ftJ258LtmQ2bZBJknQcjgbF9+foj3zbLZ0uqvYBImuG0WSoLfEsBJkPBrFmV4LEOP8OhrGVSlK/qVQ==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
+      react-native: '*'
+
+  expo-blur@59.0.1:
+    resolution: {integrity: sha512-AiYFNLXE/MvhXlTmE5mmPjeF4f1CCsxDIq+/VfMjMBjBfslwMKr6ibGY52rs0Xzrx/u5kYE1XpcE5Lcw76yrVw==}
     peerDependencies:
       expo: '*'
       react: '*'
@@ -19187,7 +19206,7 @@ snapshots:
       wrap-ansi: 7.0.0
       ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
     optionalDependencies:
-      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(da6a6ac172dd29236d4001e7432912b1)
+      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3)
       react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - '@expo/metro-runtime'
@@ -19482,7 +19501,7 @@ snapshots:
       react: 19.3.0
     optionalDependencies:
       '@expo/metro-runtime': 59.0.3(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
-      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(da6a6ac172dd29236d4001e7432912b1)
+      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3)
       react-dom: 19.3.0(react@19.3.0)
 
   '@expo/schema-utils@59.0.0': {}
@@ -21534,6 +21553,11 @@ snapshots:
       merge-options: 3.0.4
       react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
 
+  '@react-native-masked-view/masked-view@0.3.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
+
   '@react-native/asset-utils@0.89.1': {}
 
   '@react-native/babel-plugin-codegen@0.83.4(@babel/core@7.29.20)':
@@ -22438,7 +22462,7 @@ snapshots:
       '@expo/env': 2.7.0
       dotenv: 17.4.2
       expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
-      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(da6a6ac172dd29236d4001e7432912b1)
+      expo-router: 59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3)
       expo-updates: 59.0.1(expo-dev-client@59.0.2(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)))(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       metro-config: 0.88.2(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       open: 10.1.0
@@ -28985,6 +29009,12 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
+  expo-blur@59.0.1(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0):
+    dependencies:
+      expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
+      react: 19.3.0
+      react-native: 0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)
+
   expo-build-properties@59.0.2(expo@59.0.5):
     dependencies:
       '@expo/schema-utils': 59.0.0
@@ -29168,7 +29198,7 @@ snapshots:
       expo: 59.0.5(@babel/core@7.29.20)(@expo/metro-runtime@59.0.3)(bufferutil@4.1.0)(expo-router@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-webview@17.1.0(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@5.0.10)
       react: 19.3.0
 
-  expo-router@59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(da6a6ac172dd29236d4001e7432912b1):
+  expo-router@59.0.5(patch_hash=a4eda446b05a2f3bf3406b523429eb308aaececd5192a3d12357bbb370176f58)(c9b45f0956b288cb9800262903f40fe3):
     dependencies:
       '@expo/log-box': 59.0.3(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       '@expo/metro-runtime': 59.0.3(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
@@ -29192,6 +29222,7 @@ snapshots:
       standard-navigation: 0.0.5
     optionalDependencies:
       '@expo/ui': 59.0.4(@babel/core@7.29.20)(expo@59.0.5)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.22.0(@types/react@19.3.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native-worklets@0.14.1(@babel/core@7.29.20)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0))(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
+      '@react-native-masked-view/masked-view': 0.3.2(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       expo-symbols: 59.0.0(expo-font@59.0.1)(expo@59.0.5)(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
       react-dom: 19.3.0(react@19.3.0)
       react-native-gesture-handler: 3.5.1(react-native@0.89.1(@babel/core@7.29.20)(@types/react@19.3.4)(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10))(react@19.3.0)
