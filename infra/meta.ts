@@ -19,6 +19,7 @@ import { readdir } from "node:fs/promises";
 import process, { argv, stdout } from "node:process";
 import {
   array,
+  boolean,
   minValue,
   number,
   object,
@@ -29,6 +30,7 @@ import {
   regex,
   string,
   toNumber,
+  transform,
   union,
 } from "valibot";
 
@@ -83,6 +85,19 @@ const stacks = await Promise.all(
           ),
           settings.config?.["exa:databases"],
         ),
+        standby: parse(
+          optional(
+            union([
+              boolean(),
+              pipe(
+                picklist(["false", "true"]),
+                transform((value) => value === "true"),
+              ),
+            ]),
+            false,
+          ),
+          settings.config?.["exa:databasesStandby"],
+        ),
         indexer: !disabledModules.includes("indexer"),
         location,
         name,
@@ -114,7 +129,12 @@ for (const stack of stacks) {
   if (owner.project !== stack.project || owner.location !== stack.location) {
     throw new Error(`${stack.name} shares databases of ${owner.name} in another project or location`);
   }
-  if (stack.indexer) throw new Error(`${stack.name} shares the indexer database of ${owner.name}, disable its indexer`);
+  if (stack.standby !== owner.standby) {
+    throw new Error(`${stack.name} and ${owner.name} must switch databases together`);
+  }
+  if (stack.indexer && !stack.standby) {
+    throw new Error(`${stack.name} shares the indexer database of ${owner.name}, disable its indexer`);
+  }
 }
 for (const owner of stacks) {
   if (typeof owner.databases !== "object") continue;
@@ -585,7 +605,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                 { protect: false, provider },
               );
               for (const { id, [kind]: roles } of users) {
-                if (!roles) continue;
+                if (!roles || stack.standby) continue;
                 new sql.User(
                   `${id}-${kind}`,
                   {
@@ -649,7 +669,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                     diskType: "PD_SSD",
                     edition: "ENTERPRISE",
                     ipConfiguration: {
-                      ipv4Enabled: false,
+                      ipv4Enabled: kind === "database" && stack.standby,
                       privateNetwork: network,
                       ...(stacks.some(({ databases: shared }) => shared === stack.name) && {
                         pscConfigs: [{ allowedConsumerProjects: [project], pscEnabled: true }],
@@ -682,7 +702,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               }
             }
           }
-          if (stack.databases) {
+          if (stack.databases && (typeof stack.databases === "object" || !stack.standby)) {
             const owner = typeof stack.databases === "string" ? stack.databases : stack.name;
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
               for (const { account, id, ...roles } of users) {

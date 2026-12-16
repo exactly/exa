@@ -55,6 +55,7 @@ const databases = parse(
   ),
   config.get("databases"),
 );
+const connected = config.getBoolean("databasesStandby") ? undefined : databases;
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
@@ -149,12 +150,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(databases && (postgres || indexer)
+            ...(connected && (postgres || indexer)
               ? [
                   ...(postgres && indexer !== "only"
                     ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
                     : []),
-                  ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
+                  ...(typeof connected === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
                   ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
@@ -450,7 +451,7 @@ if (!disabled.has("indexer")) {
     workingDir: "/prod/indexer",
     envs: [
       { name: "APP_STACK", value: stack },
-      ...(databases
+      ...(connected
         ? [
             { name: "DATABASE_USER", value: user(indexer.email) },
             { name: "INDEXER_INSTANCE", value: instance("indexer") },
