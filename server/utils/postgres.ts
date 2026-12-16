@@ -45,11 +45,12 @@ async function connect(
 ) {
   if (!instance) return new Pool({ connectionString: await secret(`${name}-postgres-url`, secrets) });
   if (!env.DATABASE_USER) throw new Error("missing database user");
+  if (env.DATABASE_IP_TYPE && env.DATABASE_IP_TYPE !== "PSC") throw new Error("unknown database ip type");
   return new Pool({
     ...(await connector.getOptions({
       authType: AuthTypes.IAM,
       instanceConnectionName: instance,
-      ipType: IpAddressTypes.PRIVATE,
+      ipType: env.DATABASE_IP_TYPE === "PSC" ? IpAddressTypes.PSC : IpAddressTypes.PRIVATE,
     })),
     database,
     max: 5,
