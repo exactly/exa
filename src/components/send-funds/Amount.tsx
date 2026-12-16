@@ -7,7 +7,7 @@ import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ScrollView, XStack, YStack, type TamaguiElement } from "tamagui";
 
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { focusManager, useQueries, useQuery } from "@tanstack/react-query";
 import { safeParse } from "valibot";
 import { formatUnits, zeroAddress } from "viem";
 
@@ -85,6 +85,7 @@ export default function Amount() {
   const [unit, setUnit] = useState(0);
   const [payOpen, setPayOpen] = useState(false);
   const [swapOpen, setSwapOpen] = useState(false);
+  const [priceErrors] = useState<PriceErrors>(() => new WeakMap());
 
   const { address } = useAccount();
   const deposits = useWithdrawableDeposits();
@@ -173,14 +174,16 @@ export default function Amount() {
   const destinationStats = useQuery({
     ...statsOptions(destinationChain, typeof toToken === "string" ? toToken : zeroAddress),
     enabled: !!destinationToken && !direct,
-    refetchInterval: refetchOnExpiry,
-    retry: 1,
+    refetchInterval: (query) => refetchPrice(query, priceErrors),
+    refetchIntervalInBackground: true,
+    retry: retryPrice,
   });
   const payStats = useQuery({
     ...statsOptions(payChain, pay?.type === "external" ? pay.address : zeroAddress),
     enabled: pay?.type === "external" && (typeof toToken !== "string" || !!destinationToken),
-    refetchInterval: refetchOnExpiry,
-    retry: 1,
+    refetchInterval: (query) => refetchPrice(query, priceErrors),
+    refetchIntervalInBackground: true,
+    retry: retryPrice,
   });
   const payPrice = pay
     ? pay.type === "external"
@@ -269,7 +272,7 @@ export default function Amount() {
     ...(routed && entry.mode === "token" ? [destinationStats] : []),
     ...(!max && pay?.type === "external" && (routed || entry.mode === "usd") ? [payStats] : []),
   ].filter(({ data, isEnabled, isStale }) => isEnabled && (!data || isStale));
-  const priceFailed = expired.some(({ isError }) => isError);
+  const priceFailed = expired.some(({ isFetchedAfterMount, isSuccess }) => isFetchedAfterMount && !isSuccess);
   const unpriced =
     !priceFailed && !!destination && destination.price <= 0n && (mode === "usd" || entry.mode === "usd" || routed);
   const unpricedPay = !priceFailed && !unpriced && routed && !!paySymbol && payPrice <= 0n;
@@ -734,7 +737,17 @@ const empty: Entry = { mode: "usd", text: "" };
 
 type Entry = { mode: "max" | "token" | "usd"; text: string; typed?: boolean };
 
-function refetchOnExpiry({ state: { dataUpdatedAt } }: { state: { dataUpdatedAt: number } }) {
-  const left = dataUpdatedAt + priceAge - Date.now();
-  return left > 0 ? left : false;
+type PriceErrors = WeakMap<WeakKey, [dataUpdatedAt: number, errorUpdateCount: number]>;
+
+function refetchPrice(query: { state: { dataUpdatedAt: number; errorUpdateCount: number } }, priceErrors: PriceErrors) {
+  const { dataUpdatedAt, errorUpdateCount } = query.state;
+  const left = dataUpdatedAt + priceAge - 30_000 - Date.now();
+  if (left > 0) return left;
+  let since = priceErrors.get(query);
+  if (since?.[0] !== dataUpdatedAt) priceErrors.set(query, (since = [dataUpdatedAt, errorUpdateCount]));
+  return errorUpdateCount - since[1] < 30 && 10_000;
+}
+
+function retryPrice(failureCount: number) {
+  return failureCount < 1 && focusManager.isFocused();
 }
