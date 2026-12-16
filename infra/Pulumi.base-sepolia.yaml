@@ -5,6 +5,7 @@ config:
   exa:apiMinimum: 1
   exa:appOrigins: https://business.sandbox.exactly.app
   exa:blockMinimum: 1
+  exa:databases: sandbox
   exa:disabled: [chat, manteca, maturity, panda, pax, pay]
   exa:pandaSources: [34.29.33.187, 34.46.88.124, 34.66.230.233]
   exa:valkey: sandbox
