@@ -402,7 +402,7 @@ export default function hook({
             );
             const authorize = async () => {
               if (payload.body.id) {
-                await within(redis.set(`mode:${payload.body.id}`, card.mode, "EX", 2_592_000), "mode write timeout");
+                await within(redis.set(`mode:${payload.body.id}`, card.mode, "EX", 4_838_400), "mode write timeout");
               } else {
                 release();
               }
@@ -1401,9 +1401,8 @@ async function prepareCollection(
     if (card.mode === 0) {
       return { functionName: "collectDebit", args: [amount, BigInt(timestamp), signature] } as const;
     }
-    const nextMaturity = authorized - (authorized % MATURITY_INTERVAL) + MATURITY_INTERVAL;
-    const firstMaturity =
-      nextMaturity - authorized < MIN_BORROW_INTERVAL ? nextMaturity + MATURITY_INTERVAL : nextMaturity;
+    const now = Math.floor(Date.now() / 1000);
+    const firstMaturity = earliest(authorized) > now ? earliest(authorized) : earliest(now);
     if (card.mode === 1 || usdAmount < card.mode || payload.action === "requested") {
       return {
         functionName: "collectCredit",
@@ -1456,6 +1455,11 @@ async function prepareCollection(
       data: encodeFunctionData({ abi: exaPluginAbi, ...call }),
     } as const,
   };
+}
+
+function earliest(from: number) {
+  const nextMaturity = from - (from % MATURITY_INTERVAL) + MATURITY_INTERVAL;
+  return nextMaturity - from < MIN_BORROW_INTERVAL ? nextMaturity + MATURITY_INTERVAL : nextMaturity;
 }
 
 function within<T>(promise: Promise<T>, message: string) {

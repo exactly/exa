@@ -43,6 +43,7 @@ import {
   http,
   keccak256,
   padHex,
+  parseEventLogs,
   toBytes,
   toHex,
   zeroAddress,
@@ -71,6 +72,7 @@ import chain, {
   usdcAddress,
   wethAddress,
 } from "@exactly/common/generated/chain";
+import MIN_BORROW_INTERVAL from "@exactly/common/MIN_BORROW_INTERVAL";
 import ProposalType from "@exactly/common/ProposalType";
 import { Address, type Hash } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
@@ -2406,6 +2408,7 @@ describe("card operations", () => {
         const { input } = await publicClient.getTransaction({ hash: transaction?.hashes[0] as Hex });
 
         expect(requested.status).toBe(200);
+        await expect(redis.ttl(`mode:${cardId}`)).resolves.toBeGreaterThan(2_592_000);
         expect(response.status).toBe(200);
         expect(decodeFunctionData({ abi: exaPluginAbi, data: input }).functionName).toBe("collectDebit");
         expect(captureMessage).not.toHaveBeenCalledWith("authorized mode not found", expect.anything());
@@ -4413,6 +4416,114 @@ describe("card operations", () => {
           hashes: [expect.any(String)],
         });
         expect(spendFromPayload(transaction?.payload, "completed")).toMatchObject({ amount: capture });
+      });
+
+      it("force-captures credit after the authorized maturity", async () => {
+        const capture = 42;
+
+        const cardId = "force-capture-credit-matured";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "8888", mode: 1 }]);
+        const { authorizedAmount, ...spend } = authorization.json.body.spend;
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...spend,
+                amount: capture,
+                authorizedAt: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        expect(completeResponse.status).toBe(200);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(refund.enqueue).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).toHaveBeenCalledWith({
+          userId: account,
+          headings: t("Card purchase"),
+          contents: t("{{amount}} at {{merchantName}}. Paid in {{count}} installments", {
+            count: 1,
+            amount: f(spend.localAmount / 100, spend.localCurrency),
+            merchantName: spend.merchantName,
+          }),
+          idempotencyKey: v5(`https://exact.ly/card-purchase/${authorization.json.id}`, v5.URL),
+          topic: `card-purchase/${cardId}`,
+        });
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+
+        expect(usdcToCollector(receipt)).toBe(BigInt(capture * 1e4));
+        expect(borrowMaturities(receipt)).toStrictEqual([openMaturity()]);
+      });
+
+      it("force-captures installments after the authorized maturity", async () => {
+        const capture = 1200;
+
+        const cardId = "force-capture-installments-matured";
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "8888", mode: 3 }]);
+        const { authorizedAmount, ...spend } = authorization.json.body.spend;
+        const completeResponse = await appClient.index.$post({
+          ...authorization,
+          json: {
+            ...authorization.json,
+            action: "completed",
+            body: {
+              ...authorization.json.body,
+              id: cardId,
+              spend: {
+                ...spend,
+                amount: capture,
+                authorizedAt: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+                postedAt: new Date().toISOString(),
+                cardId,
+                status: "completed",
+              },
+            },
+          },
+        });
+
+        expect(completeResponse.status).toBe(200);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(refund.enqueue).not.toHaveBeenCalled();
+        expect(sendPushNotificationMock).toHaveBeenCalledWith({
+          userId: account,
+          headings: t("Card purchase"),
+          contents: t("{{amount}} at {{merchantName}}. Paid in {{count}} installments", {
+            count: 3,
+            amount: f(spend.localAmount / 100, spend.localCurrency),
+            merchantName: spend.merchantName,
+          }),
+          idempotencyKey: v5(`https://exact.ly/card-purchase/${authorization.json.id}`, v5.URL),
+          topic: `card-purchase/${cardId}`,
+        });
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: transaction?.hashes[0] as Hex,
+          confirmations: 0,
+        });
+
+        expect(usdcToCollector(receipt)).toBe(BigInt(capture * 1e4));
+        expect(borrowMaturities(receipt)).toStrictEqual(
+          [0, 1, 2].map((index) => openMaturity() + BigInt(index * MATURITY_INTERVAL)),
+        );
       });
 
       it("captures settlement feedback errors on over capture", async () => {
@@ -9131,6 +9242,18 @@ function usdcToAddress(purchaseReceipt: TransactionReceipt, address: Address) {
     .map((l) => decodeEventLog({ abi: erc20Abi, eventName: "Transfer", topics: l.topics, data: l.data }))
     .filter((l) => l.args.to === address)
     .reduce((total, l) => total + l.args.value, 0n);
+}
+
+function borrowMaturities(borrowReceipt: TransactionReceipt) {
+  return parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: borrowReceipt.logs })
+    .map(({ args }) => args.maturity)
+    .toSorted((a, b) => Number(a - b));
+}
+
+function openMaturity() {
+  const now = Math.floor(Date.now() / 1000);
+  const next = now - (now % MATURITY_INTERVAL) + MATURITY_INTERVAL;
+  return BigInt(next - now < MIN_BORROW_INTERVAL ? next + MATURITY_INTERVAL : next);
 }
 
 function usdcToCollector(purchaseReceipt: TransactionReceipt) {
