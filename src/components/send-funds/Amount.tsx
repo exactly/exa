@@ -28,7 +28,14 @@ import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import deployedOptions from "../../utils/deployedOptions";
 import floorCents from "../../utils/floorCents";
 import { presentArticle } from "../../utils/intercom";
-import { isSendable, lifiChainsOptions, lifiTokensOptions, reachOptions } from "../../utils/lifi";
+import {
+  isSendable,
+  lifiChainsOptions,
+  lifiTokensOptions,
+  priceAge,
+  reachOptions,
+  statsOptions,
+} from "../../utils/lifi";
 import networkOptions, { marketWETH } from "../../utils/networkOptions";
 import parseAmount from "../../utils/parseAmount";
 import reportError from "../../utils/reportError";
@@ -156,9 +163,30 @@ export default function Amount() {
   const { data: payMarkets } = useQuery({ ...networkOptions(address, payChain), select: ({ markets }) => markets });
   const paySymbol = pay?.symbol;
   const payDecimals = pay?.decimals ?? 18;
-  const payPrice = pay ? (pay.type === "external" ? parseAmount(pay.priceUSD, 18) : pay.usdPrice) : 0n;
   const payUnderlying = pay && (pay.type === "external" ? pay.address : pay.asset);
   const payDelivered = pay?.type === "protocol" && pay.market === marketWETH(payChain) ? zeroAddress : payUnderlying;
+  const direct =
+    !!payDelivered &&
+    destinationChain === payChain &&
+    typeof toToken === "string" &&
+    toToken.toLowerCase() === payDelivered.toLowerCase();
+  const destinationStats = useQuery({
+    ...statsOptions(destinationChain, typeof toToken === "string" ? toToken : zeroAddress),
+    enabled: !!destinationToken && !direct,
+    refetchInterval: refetchOnExpiry,
+    retry: 1,
+  });
+  const payStats = useQuery({
+    ...statsOptions(payChain, pay?.type === "external" ? pay.address : zeroAddress),
+    enabled: pay?.type === "external" && (typeof toToken !== "string" || !!destinationToken),
+    refetchInterval: refetchOnExpiry,
+    retry: 1,
+  });
+  const payPrice = pay
+    ? pay.type === "external"
+      ? parseAmount(payStats.data?.priceUSD ?? pay.priceUSD, 18)
+      : pay.usdPrice
+    : 0n;
   const payLogoURI = pay?.type === "external" ? pay.logoURI : undefined;
   const available = pay
     ? pay.type === "external"
@@ -169,18 +197,16 @@ export default function Amount() {
     : 0n;
   const payUSD = (available * payPrice) / 10n ** BigInt(payDecimals);
   const payMarket = pay?.type === "protocol" ? payMarkets?.find(({ market }) => market === pay.market) : undefined;
-  const direct =
-    !!payDelivered &&
-    destinationChain === payChain &&
-    typeof toToken === "string" &&
-    toToken.toLowerCase() === payDelivered.toLowerCase();
 
   const destination = destinationToken
     ? {
         address: destinationToken.address,
         decimals: destinationToken.decimals,
         logoURI: destinationToken.logoURI,
-        price: direct && payPrice > 0n ? payPrice : parseAmount(destinationToken.priceUSD, 18),
+        price:
+          direct && payPrice > 0n
+            ? payPrice
+            : parseAmount(destinationStats.data?.priceUSD ?? destinationToken.priceUSD, 18),
         symbol: destinationToken.symbol,
       }
     : payDelivered && paySymbol && (typeof toToken !== "string" || direct)
@@ -238,9 +264,18 @@ export default function Amount() {
   const exceeds = !!pay && fromAmount > available;
   const sentUSD = destination ? floorCents((destinationAmount * destination.price) / destinationUnit) : 0n;
   const coarse = entry.mode === "usd" && !routed && amount > 0n && sentUSD > amount;
-  const unpriced = !!destination && destination.price <= 0n && (mode === "usd" || entry.mode === "usd" || routed);
-  const unpricedPay = !unpriced && routed && !!paySymbol && payPrice <= 0n;
   const unavailable = typeof toToken === "string" && !isTokensPending && !destination;
+  const expired = [
+    ...(routed && entry.mode === "token" ? [destinationStats] : []),
+    ...(!max && pay?.type === "external" && (routed || entry.mode === "usd") ? [payStats] : []),
+  ].filter(({ data, isEnabled, isStale }) => isEnabled && (!data || isStale));
+  const priceFailed = expired.some(({ isError }) => isError);
+  const unpriced =
+    !priceFailed && !!destination && destination.price <= 0n && (mode === "usd" || entry.mode === "usd" || routed);
+  const unpricedPay = !priceFailed && !unpriced && routed && !!paySymbol && payPrice <= 0n;
+  const blocked = unavailable || priceFailed;
+  const failed = isTokensError || priceFailed;
+  const waiting = (typeof toToken === "string" && isTokensPending) || expired.length > 0;
 
   if (!payOverride && typeof toToken !== "string") return <Redirect href="/send-funds/asset" />;
 
@@ -257,7 +292,7 @@ export default function Amount() {
   }
 
   function proceed() {
-    if (!pay || !destination) return;
+    if (!pay || !destination || expired.length > 0) return;
     router.push({
       pathname: "/send-funds/confirm",
       params: {
@@ -591,7 +626,7 @@ export default function Amount() {
                   </Text>
                 </XStack>
               )}
-              {unavailable && (
+              {blocked && (
                 <XStack
                   gap="s4"
                   alignItems="center"
@@ -602,7 +637,7 @@ export default function Amount() {
                 >
                   <CircleX size={16} color="uiErrorSecondary" />
                   <Text caption2 color="uiErrorSecondary" flex={1}>
-                    {isTokensError
+                    {failed
                       ? t("Couldn't load asset details. Please try again.")
                       : t("This asset is no longer available on {{network}}. Choose another asset to send.", {
                           network: networkName,
@@ -612,32 +647,27 @@ export default function Amount() {
               )}
             </YStack>
           </ScrollView>
-          {unavailable && (
+          {blocked && (
             <Button
               primary
-              loading={isTokensError && isTokensFetching}
+              loading={priceFailed ? expired.some(({ isFetching }) => isFetching) : isTokensError && isTokensFetching}
               onPress={() => {
-                if (isTokensError) refetchTokens().catch(reportError);
+                if (priceFailed) for (const { refetch } of expired) refetch().catch(reportError);
+                else if (isTokensError) refetchTokens().catch(reportError);
                 else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType } });
               }}
             >
-              <Button.Text>{isTokensError ? t("Try again") : t("Change send asset")}</Button.Text>
+              <Button.Text>{failed ? t("Try again") : t("Change send asset")}</Button.Text>
               <Button.Icon>
                 <ArrowRight size={20} />
               </Button.Icon>
             </Button>
           )}
-          {!exceeds && !unpriced && !unpricedPay && !unavailable && (
+          {!exceeds && !unpriced && !unpricedPay && !blocked && (
             <Button
               primary
-              loading={typeof toToken === "string" && isTokensPending}
-              disabled={
-                destinationAmount <= 0n ||
-                fromAmount <= 0n ||
-                !pay ||
-                !destination ||
-                (typeof toToken === "string" && isTokensPending)
-              }
+              loading={waiting}
+              disabled={destinationAmount <= 0n || fromAmount <= 0n || !pay || !destination || waiting}
               onPress={() => {
                 if (routed && !swapSheetHidden) {
                   setSwapOpen(true);
@@ -703,3 +733,8 @@ function formatAmount(value: bigint, decimals: number, digits: number) {
 const empty: Entry = { mode: "usd", text: "" };
 
 type Entry = { mode: "max" | "token" | "usd"; text: string; typed?: boolean };
+
+function refetchOnExpiry({ state: { dataUpdatedAt } }: { state: { dataUpdatedAt: number } }) {
+  const left = dataUpdatedAt + priceAge - Date.now();
+  return left > 0 ? left : false;
+}

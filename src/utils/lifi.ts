@@ -113,6 +113,8 @@ export const reachOptions = queryOptions({
   },
 });
 
+export const priceAge = 5 * 60_000;
+
 export const lifiTokensOptions = queryOptions({
   queryKey: ["lifi", "tokens"],
   staleTime: Infinity,
@@ -148,7 +150,8 @@ export const lifiTokensOptions = queryOptions({
 export function statsOptions(chainId: number, address: string) {
   return queryOptions({
     queryKey: ["lifi", "stats", chainId, address.toLowerCase()],
-    staleTime: 5 * 60_000,
+    staleTime: priceAge,
+    meta: { reportOnce: true },
     queryFn: async () => {
       ensureConfig();
       return parse(
@@ -211,7 +214,7 @@ export function balancesOptions(account: Address | undefined) {
       initialValue: {} as Record<number, HeldToken[]>,
       reducer: (balances, chunk: Record<number, HeldToken[]>) =>
         Object.fromEntries(Object.entries({ ...balances, ...chunk }).filter(([, tokens]) => tokens.length > 0)),
-      async *streamFn({ signal }) {
+      async *streamFn({ queryKey, signal }) {
         if (!account) return;
         ensureConfig();
         const [chains, lifiTokens] = await Promise.all([config.getChains(), queryClient.fetchQuery(lifiTokensOptions)]);
@@ -219,17 +222,47 @@ export function balancesOptions(account: Address | undefined) {
           knownTokens.get(lifiTokens) ??
           new Map(lifiTokens.map((token) => [`${token.chainId}:${token.address.toLowerCase()}`, token]));
         knownTokens.set(lifiTokens, known);
-        const balances: Record<number, HeldToken[]> = {};
+        const list = queryClient.getQueryState(lifiTokensOptions.queryKey);
+        const listAt = list?.data === lifiTokens ? list.dataUpdatedAt : 0;
+        const fresh = Date.now() - listAt <= priceAge;
+        const saved =
+          (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) > listAt
+            ? queryClient.getQueryData<Record<number, HeldToken[]>>(queryKey)
+            : undefined;
+        const repricing: Promise<Record<number, HeldToken[]> | undefined>[] = [];
         for await (const [id, holdings, at] of getWalletBalances(account, lifiTokens, chains, signal)) {
-          balances[id] = holdings.flatMap(({ address, amount }) => {
+          const held = holdings.flatMap(({ address, amount }) => {
             const token = known.get(`${id}:${address.toLowerCase()}`);
-            return token ? [{ ...token, amount, at }] : [];
+            if (!token) return [];
+            if (fresh) return [{ ...token, amount, at }];
+            const priceUSD =
+              heldPrice(token) ??
+              saved?.[id]?.find((entry) => entry.address === token.address)?.priceUSD ??
+              token.priceUSD;
+            return [{ ...token, priceUSD, amount, at }];
           });
-          yield balances;
+          if (!fresh) {
+            repricing.push(
+              Promise.all(
+                held.map((token) => queryClient.prefetchQuery(statsOptions(token.chainId, token.address))),
+              ).then(() => {
+                const repriced = held.map((token) => ({ ...token, priceUSD: heldPrice(token) ?? token.priceUSD }));
+                return repriced.some(({ priceUSD }, index) => priceUSD !== held[index]?.priceUSD)
+                  ? { [id]: repriced }
+                  : undefined;
+              }),
+            );
+          }
+          yield { [id]: held };
         }
+        for (const chunk of await Promise.all(repricing)) if (chunk) yield chunk;
       },
     }),
   });
+}
+
+function heldPrice({ chainId, address }: { address: string; chainId: number }) {
+  return queryClient.getQueryData(statsOptions(chainId, address).queryKey)?.priceUSD;
 }
 
 export const trackable = !!lifiURL;

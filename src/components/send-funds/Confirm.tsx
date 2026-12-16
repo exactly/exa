@@ -65,6 +65,7 @@ import {
   lifiTokensOptions,
   quoteValidity,
   routeCalls,
+  statsOptions,
   statusOptions,
   trackable,
 } from "../../utils/lifi";
@@ -148,7 +149,6 @@ export default function Confirm() {
     paid ?? balances?.[payChain]?.find((token) => token.address.toLowerCase() === pay?.toLowerCase()) ?? null;
   const paySymbol = market ? (market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3)) : external?.symbol;
   const payDecimals = market?.decimals ?? external?.decimals ?? 18;
-  const payPrice = market ? market.usdPrice : parseAmount(external?.priceUSD, 18);
   const payUnderlying = market?.asset ?? external?.address;
   const payDelivered = market && market.market === marketWETH(payChain) ? zeroAddress : payUnderlying;
 
@@ -161,6 +161,18 @@ export default function Confirm() {
 
   const { data: chains } = useQuery(lifiChainsOptions);
   const { data: tokens, isFetching: isTokensFetching, refetch: refetchTokens } = useQuery(lifiTokensOptions);
+  const routed =
+    destinationChain !== payChain ||
+    (typeof toToken === "string" && toToken.toLowerCase() !== payDelivered?.toLowerCase());
+  const { data: destinationStats } = useQuery({
+    ...statsOptions(destinationChain, typeof toToken === "string" ? toToken : zeroAddress),
+    enabled: typeof toToken === "string" && routed && !!payDelivered,
+  });
+  const { data: payStats } = useQuery({
+    ...statsOptions(payChain, external?.address ?? zeroAddress),
+    enabled: !market && !!external,
+  });
+  const payPrice = market ? market.usdPrice : parseAmount(payStats?.priceUSD ?? external?.priceUSD, 18);
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
   const networkName =
     chains?.find((item) => item.id === destinationChain)?.name ??
@@ -192,16 +204,24 @@ export default function Confirm() {
         address: token.address,
         decimals: token.decimals,
         logoURI: token.logoURI,
-        price: parseAmount(token.priceUSD, 18),
+        price: parseAmount(destinationStats?.priceUSD ?? token.priceUSD, 18),
         symbol: token.symbol,
       };
     }
-  }, [toToken, tokens, destinationChain, payChain, payDelivered, paySymbol, payDecimals, payPrice, external?.logoURI]);
+  }, [
+    toToken,
+    tokens,
+    destinationStats?.priceUSD,
+    destinationChain,
+    payChain,
+    payDelivered,
+    paySymbol,
+    payDecimals,
+    payPrice,
+    external?.logoURI,
+  ]);
 
   const destinationAddress = destination?.address;
-  const routed =
-    destinationChain !== payChain ||
-    (typeof toToken === "string" && toToken.toLowerCase() !== payDelivered?.toLowerCase());
   const sponsored = payChain === chain.id;
   const [gasReserve, setGasReserve] = useState(0n);
   const [fit, setFit] = useState(false);
