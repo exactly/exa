@@ -4810,6 +4810,10 @@ describe("manteca hook", () => {
       status: "COMPLETED",
     };
 
+    beforeEach(() => {
+      vi.spyOn(manteca, "getAccountBalance").mockResolvedValue("150.00");
+    });
+
     it.each([
       ["completed deposit", { event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit }, "completed"],
       [
@@ -4842,6 +4846,50 @@ describe("manteca hook", () => {
       expect(
         spans.filter(({ op }) => op?.startsWith("manteca.")).map(({ data, op }) => ({ op, id: data["ramp.id"] })),
       ).toStrictEqual([{ op: `manteca.transfer.${status}`, id: `transfer-${deposit.id}` }]);
+    });
+
+    it("converts the whole account balance, earlier leftovers included", async () => {
+      const getAccountBalance = vi.spyOn(manteca, "getAccountBalance").mockResolvedValue("200.00");
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      const rampOn = vi.spyOn(manteca, "rampOn").mockResolvedValue(converting);
+
+      await expect(deliver({ event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(getAccountBalance).toHaveBeenCalledExactlyOnceWith(deposit.to, "BRL");
+      expect(rampOn).toHaveBeenCalledExactlyOnceWith(account, deposit.toLegalId, deposit.id, "BRL", "200.00");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("converts the deposit amount when the balance is below it", async () => {
+      vi.spyOn(manteca, "getAccountBalance").mockResolvedValue("100.00");
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      const rampOn = vi.spyOn(manteca, "rampOn").mockResolvedValue(converting);
+
+      await expect(deliver({ event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(rampOn).toHaveBeenCalledExactlyOnceWith(account, deposit.toLegalId, deposit.id, "BRL", "150.00");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("converts the deposit amount when the balance can't be read", async () => {
+      const failure = new Error("read failed");
+      vi.spyOn(manteca, "getAccountBalance").mockRejectedValue(failure);
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      const rampOn = vi.spyOn(manteca, "rampOn").mockResolvedValue(converting);
+
+      await expect(deliver({ event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(rampOn).toHaveBeenCalledExactlyOnceWith(account, deposit.toLegalId, deposit.id, "BRL", "150.00");
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "manteca virtual account balance"],
+      });
     });
 
     it("converts a completed deposit to USDC", async () => {
@@ -4940,7 +4988,7 @@ describe("manteca hook", () => {
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
         message: "MantecaTransferBelowMinimum",
         level: "warning",
-        contexts: { details: { id: deposit.id, currency: "BRL", amount: "150.00" } },
+        contexts: { details: { id: deposit.id, currency: "BRL", amount: "150.00", converted: "150.00" } },
       });
       expect(sendPushNotificationMock).toHaveBeenCalledExactlyOnceWith({
         userId: account,
@@ -4977,9 +5025,9 @@ describe("manteca hook", () => {
         v5(`https://exact.ly/manteca-minimum/${account}/2026-12-08`, v5.URL),
       ]);
       expect(vi.mocked(captureEvent).mock.calls.map(([event]) => event.contexts?.details)).toStrictEqual([
-        { id: deposit.id, currency: "BRL", amount: "150.00" },
-        { id: "64c3d4e5f6a7b8c9d0e1f2a4", currency: "BRL", amount: "150.00" },
-        { id: "64c3d4e5f6a7b8c9d0e1f2a5", currency: "BRL", amount: "150.00" },
+        { id: deposit.id, currency: "BRL", amount: "150.00", converted: "150.00" },
+        { id: "64c3d4e5f6a7b8c9d0e1f2a4", currency: "BRL", amount: "150.00", converted: "150.00" },
+        { id: "64c3d4e5f6a7b8c9d0e1f2a5", currency: "BRL", amount: "150.00", converted: "150.00" },
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -5002,7 +5050,7 @@ describe("manteca hook", () => {
         message: "MantecaTransferRejected",
         level: "error",
         tags: { code },
-        contexts: { details: { id: deposit.id, currency: "BRL", amount: "150.00" } },
+        contexts: { details: { id: deposit.id, currency: "BRL", amount: "150.00", converted: "150.00" } },
       });
       expect(sendPushNotificationMock.mock.calls).toStrictEqual(
         copy
@@ -5076,6 +5124,52 @@ describe("manteca hook", () => {
       expect(sendPushNotificationMock).not.toHaveBeenCalled();
     });
 
+    it("accepts a deposit rejected with no funds once another conversion took its money", async () => {
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      vi.spyOn(manteca, "rampOn").mockRejectedValue(new Error("no funds"));
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const getAccountBalance = vi
+        .spyOn(manteca, "getAccountBalance")
+        .mockResolvedValueOnce("150.00")
+        .mockResolvedValueOnce("0");
+
+      await expect(deliver({ event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(getAccountBalance).toHaveBeenCalledTimes(2);
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+        message: "MantecaTransferConversionSuperseded",
+        level: "warning",
+        contexts: { details: { id: deposit.id, currency: "BRL", amount: "150.00", converted: "150.00", left: "0" } },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("fails the delivery of a deposit rejected with no funds when the balance can't be read again", async () => {
+      const error = new Error("no funds");
+      const failure = new Error("read failed");
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      vi.spyOn(manteca, "rampOn").mockRejectedValue(error);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "getAccountBalance").mockResolvedValueOnce("150.00").mockRejectedValueOnce(failure);
+
+      const response = await appClient.index.$post({
+        header: {
+          "md-webhook-signature": createSignature({ event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit }),
+        },
+        json: { event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS", data: deposit } as never,
+      });
+
+      expect(response.status).toBe(500);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["{{ default }}", "no funds"],
+        contexts: { details: { id: deposit.id, code: "no funds" } },
+      });
+      expect(captureEvent).not.toHaveBeenCalled();
+    });
+
     it("reports a failed push for a deposit below the minimum", async () => {
       const error = new Error("onesignal down");
       vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
@@ -5130,6 +5224,29 @@ describe("manteca hook", () => {
         message: "MantecaVirtualAccountReverted",
         level: "error",
         tags: { converted: "ACTIVE" },
+        contexts: { details: { id: deposit.id, reversalId, currency: "BRL", amount: "150.00" } },
+      });
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("alerts a returned deposit whose balance another deposit may have converted", async () => {
+      vi.mocked(captureEvent).mockReturnValueOnce("event");
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "getOwner").mockResolvedValue(account);
+      const reversalId = "b2c3d4e5-0000-4000-8000-000000000005";
+
+      await expect(
+        deliver({
+          event: "VIRTUAL_ACCOUNT_TRANSFER_STATUS",
+          data: { ...deposit, status: "CANCELLED", filledAmount: "0", reversalId },
+        }),
+      ).resolves.toStrictEqual({ code: "ok" });
+
+      expect(setUser).toHaveBeenCalledWith({ id: account });
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith({
+        message: "MantecaVirtualAccountReverted",
+        level: "error",
+        tags: { converted: "unknown" },
         contexts: { details: { id: deposit.id, reversalId, currency: "BRL", amount: "150.00" } },
       });
       expect(captureException).not.toHaveBeenCalled();
@@ -5379,17 +5496,36 @@ describe("manteca hook", () => {
         expect(sendPushNotificationMock).not.toHaveBeenCalled();
       });
 
-      it("alerts a cancelled conversion", async () => {
+      it.each([
+        ["keeps funds", "150.00", "MantecaTransferConversionCancelled", "error"],
+        ["was taken by another conversion", "0", "MantecaTransferConversionSuperseded", "warning"],
+      ])("alerts a cancelled conversion whose account %s", async (_, balance, message, level) => {
         vi.mocked(captureEvent).mockReturnValueOnce("event").mockReturnValueOnce("event");
-        const getRampSynthetic = vi.spyOn(manteca, "getRampSynthetic");
+        const getRampSynthetic = vi
+          .spyOn(manteca, "getRampSynthetic")
+          .mockResolvedValue({ id: details.id, userExternalId, userNumberId: "1", details: {}, stages: {} });
+        const getVirtualAccount = vi
+          .spyOn(manteca, "getVirtualAccount")
+          .mockImplementation((_account, currency) =>
+            Promise.resolve(
+              (
+                { BRL: { address: "a1b2", externalId: `${userExternalId}-BRL`, status: "ACTIVE" } } as Record<
+                  string,
+                  undefined | { address: string; externalId: string; status: string }
+                >
+              )[currency] ?? null,
+            ),
+          );
+        const getAccountBalance = vi.spyOn(manteca, "getAccountBalance").mockResolvedValue(balance);
 
         await expect(
           deliver({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...details, status: "CANCELLED", userExternalId } }),
         ).resolves.toStrictEqual({ code: "ok" });
 
         expect(getRampSynthetic).not.toHaveBeenCalled();
+        expect(getVirtualAccount).toHaveBeenCalledWith(account, "BRL");
+        expect(getAccountBalance).toHaveBeenCalledWith("a1b2", "BRL");
         expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
-        expect(setUser).toHaveBeenCalledBefore(vi.mocked(captureEvent));
         expect(vi.mocked(captureEvent).mock.calls).toStrictEqual([
           [
             {
@@ -5398,15 +5534,67 @@ describe("manteca hook", () => {
               contexts: { details: { ...details, status: "CANCELLED" } },
             },
           ],
-          [
-            {
-              message: "MantecaTransferConversionCancelled",
-              level: "error",
-              contexts: { details: { ...details, status: "CANCELLED" } },
-            },
-          ],
+          [{ message, level, contexts: { details: { ...details, status: "CANCELLED" } } }],
         ]);
         expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("reads the owner of a cancelled conversion that names none", async () => {
+        const getRampSynthetic = vi
+          .spyOn(manteca, "getRampSynthetic")
+          .mockResolvedValue({ id: details.id, userExternalId, userNumberId: "1", details: {}, stages: {} });
+        const getVirtualAccount = vi.spyOn(manteca, "getVirtualAccount").mockResolvedValue(null);
+
+        await expect(
+          deliver({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...details, status: "CANCELLED" } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(getRampSynthetic).toHaveBeenCalledExactlyOnceWith(details.id);
+        expect(getVirtualAccount).toHaveBeenCalledWith(account, "BRL");
+        expect(captureEvent).toHaveBeenCalledWith({
+          message: "MantecaTransferConversionCancelled",
+          level: "error",
+          contexts: { details: { ...details, status: "CANCELLED" } },
+        });
+      });
+
+      it.each([
+        ["no virtual account", null],
+        ["a virtual account without address", { address: null, externalId: `${userExternalId}-BRL`, status: "ACTIVE" }],
+      ])("alerts a cancelled conversion of an owner with %s", async (_, virtual) => {
+        vi.spyOn(manteca, "getVirtualAccount").mockResolvedValue(virtual);
+        const getAccountBalance = vi.spyOn(manteca, "getAccountBalance");
+
+        await expect(
+          deliver({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...details, status: "CANCELLED", userExternalId } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(getAccountBalance).not.toHaveBeenCalled();
+        expect(captureEvent).toHaveBeenCalledWith({
+          message: "MantecaTransferConversionCancelled",
+          level: "error",
+          contexts: { details: { ...details, status: "CANCELLED" } },
+        });
+        expect(captureException).not.toHaveBeenCalled();
+      });
+
+      it("alerts a cancelled conversion whose account balance can't be read", async () => {
+        const failure = new Error("read failed");
+        vi.spyOn(manteca, "getVirtualAccount").mockRejectedValue(failure);
+
+        await expect(
+          deliver({ event: "SYNTHETIC_STATUS_UPDATE", data: { ...details, status: "CANCELLED", userExternalId } }),
+        ).resolves.toStrictEqual({ code: "ok" });
+
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, {
+          level: "warning",
+          fingerprint: ["{{ default }}", "manteca stranded balance"],
+        });
+        expect(captureEvent).toHaveBeenCalledWith({
+          message: "MantecaTransferConversionCancelled",
+          level: "error",
+          contexts: { details: { ...details, status: "CANCELLED" } },
+        });
       });
 
       it("waits for an active conversion", async () => {

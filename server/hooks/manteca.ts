@@ -86,6 +86,7 @@ import {
   userStatuses,
   virtualAccountId,
   virtualAccountStatuses,
+  virtualCurrencies,
   withdrawable,
   withdrawStatuses,
 } from "../utils/ramps/manteca";
@@ -682,13 +683,29 @@ export default function hook({
           return c.json({ code: "ok" }, 200);
         }
         if (type !== "DEPOSIT" || status !== "COMPLETED") return c.json({ code: "ok" }, 200);
-        const owner = to ? await manteca.getOwner(to) : undefined;
-        if (!owner || (currency === "BRL" && !toLegalId)) {
+        const [owner, read] = to
+          ? await Promise.all([
+              manteca.getOwner(to),
+              manteca.getAccountBalance(to, currency).then(
+                (value) => ({ value }),
+                (error: unknown) => ({ error }),
+              ),
+            ])
+          : [];
+        if (!to || !owner || !read || (currency === "BRL" && !toLegalId)) {
           captureException(new Error("unknown virtual account"), { level: "error", contexts: { details: { id } } });
           return c.json({ code: "unknown virtual account" }, 200);
         }
         setUser({ id: owner });
-        await manteca.rampOn(owner, toLegalId ?? undefined, id, currency, amount).catch(async (error: unknown) => {
+        if ("error" in read) {
+          captureException(read.error, {
+            level: "warning",
+            fingerprint: ["{{ default }}", "manteca virtual account balance"],
+          });
+        }
+        const balance = "value" in read ? read.value : amount;
+        const converted = Number(balance) > Number(amount) ? balance : amount;
+        await manteca.rampOn(owner, toLegalId ?? undefined, id, currency, converted).catch(async (error: unknown) => {
           if (
             error instanceof Error &&
             ["blocked uif", "user blocked", "user needs extra doc"].includes(error.message)
@@ -697,7 +714,7 @@ export default function hook({
               message: "MantecaTransferRejected",
               level: "error",
               tags: { code: error.message },
-              contexts: { details: { id, currency, amount } },
+              contexts: { details: { id, currency, amount, converted } },
             });
             if (error.message !== "user blocked") {
               notifyHeld(
@@ -711,7 +728,18 @@ export default function hook({
             return;
           }
           if (error instanceof Error && ["no funds", "operation blocked"].includes(error.message)) {
-            if (error.message === "no funds" && (await manteca.getSynthetic(`${transfer}${id}`))) return;
+            if (error.message === "no funds") {
+              if (await manteca.getSynthetic(`${transfer}${id}`)) return;
+              const left = await manteca.getAccountBalance(to, currency).catch(() => amount);
+              if (Number(left) < Number(amount)) {
+                captureEvent({
+                  message: "MantecaTransferConversionSuperseded",
+                  level: "warning",
+                  contexts: { details: { id, currency, amount, converted, left } },
+                });
+                return;
+              }
+            }
             captureException(error, {
               level: "warning",
               fingerprint: ["{{ default }}", error.message],
@@ -723,14 +751,14 @@ export default function hook({
           captureEvent({
             message: "MantecaTransferBelowMinimum",
             level: "warning",
-            contexts: { details: { id, currency, amount } },
+            contexts: { details: { id, currency, amount, converted } },
           });
           onesignal
             .sendPushNotification({
               userId: owner,
               headings: t("Deposit below minimum"),
               contents: t("{{amount}} {{asset}} is below the minimum to convert and stays in your bank account", {
-                amount: f(amount),
+                amount: f(converted),
                 asset: currency,
               }),
               idempotencyKey: v5(
@@ -895,7 +923,34 @@ export default function hook({
         }
         if (details.externalId?.startsWith(transfer)) {
           if (details.status === "CANCELLED") {
-            captureEvent({ message: "MantecaTransferConversionCancelled", level: "error", contexts: { details } });
+            let left = true;
+            try {
+              const known = safeParse(Address, `0x${userExternalId}`);
+              const account = known.success
+                ? known.output
+                : await manteca
+                    .getRampSynthetic(details.id)
+                    .then(({ userExternalId: owner }) => parse(Address, `0x${owner}`));
+              let funds = false;
+              let read = false;
+              for (const currency of virtualCurrencies) {
+                const virtual = await manteca.getVirtualAccount(account, currency);
+                if (!virtual) continue;
+                if (!virtual.address || Number(await manteca.getAccountBalance(virtual.address, currency)) > 0) {
+                  funds = true;
+                  break;
+                }
+                read = true;
+              }
+              left = funds || !read;
+            } catch (error: unknown) {
+              captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca stranded balance"] });
+            }
+            captureEvent({
+              message: left ? "MantecaTransferConversionCancelled" : "MantecaTransferConversionSuperseded",
+              level: left ? "error" : "warning",
+              contexts: { details },
+            });
           }
           if (details.status !== "COMPLETED") return c.json({ code: "ok" }, 200);
           const synthetic = await manteca.getRampSynthetic(details.id);
@@ -1901,8 +1956,8 @@ async function revert(
   if (owner) setUser({ id: owner });
   captureEvent({
     message: "MantecaVirtualAccountReverted",
-    level: synthetic ? "error" : "warning",
-    tags: { converted: synthetic?.status ?? "none" },
+    level: synthetic || owner ? "error" : "warning",
+    tags: { converted: synthetic?.status ?? (owner ? "unknown" : "none") },
     contexts: { details },
   });
 }
