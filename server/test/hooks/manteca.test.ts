@@ -3825,6 +3825,10 @@ describe("manteca hook", () => {
         "a cancelled pix withdrawal",
         { ...fiatWithdraw, asset: "BRL", destination: "juan@example.com", legalEntity: "CRYPTO_BRL", network: "PIX" },
       ],
+      [
+        "a cancelled bre-b withdrawal",
+        { ...fiatWithdraw, asset: "COP", destination: "@perez2025", legalEntity: "CRYPTO_GLOBAL", network: "BREB" },
+      ],
     ])("alerts %s without sweeping", async (_, withdraw) => {
       const metadata = vi.spyOn(getIsolationScope(), "setSDKProcessingMetadata");
       vi.spyOn(manteca, "withdrawBalance").mockResolvedValue();

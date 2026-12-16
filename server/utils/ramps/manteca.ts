@@ -1257,7 +1257,7 @@ export const Offramp = object({
   externalId: string(),
   userAnyId: string(),
   asset: literal("USDC"),
-  against: picklist(["ARS", "BRL"]),
+  against: picklist(["ARS", "BRL", "COP"]),
   assetAmount: string(),
   disallowDebt: literal(true),
   useOverflow: literal(false),
@@ -1268,12 +1268,13 @@ export const Offramp = object({
       holder: object({ personType: literal("REAL"), isNational: literal(true), legalId: string() }),
     }),
   ),
-  destination: object({ address: string(), network: picklist(["BANK_TRANSFER", "PIX"]) }),
+  destination: object({ address: string(), network: picklist(["BANK_TRANSFER", "BREB", "PIX"]) }),
 });
 
 export const offramps = {
   ARS: { exchange: "ARGENTINA", group: "CRYPTO_ARG", network: "BANK_TRANSFER" },
   BRL: { exchange: "BRAZIL", group: "CRYPTO_GLOBAL", network: "PIX" },
+  COP: { exchange: "COLOMBIA", group: "CRYPTO_GLOBAL", network: "BREB" },
 } as const satisfies Record<
   InferInput<typeof Offramp>["against"],
   { exchange: (typeof exchanges)[number]; group: string; network: InferInput<typeof Offramp>["destination"]["network"] }

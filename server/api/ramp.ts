@@ -1082,7 +1082,7 @@ Start or resume the persona inquiry where the authenticated user adds a national
       describeRoute({
         summary: "Start offramp",
         description: `
-Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, or a pix key for BRL. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL) can offramp, and only to an account whose holder tax id matches the user's.
+Start an offramp of \`amount\` USDC to \`currency\`, paid out to \`destination\`, an account of the authenticated user: a CBU, CVU or alias for ARS, a pix key for BRL, or a bre-b key for COP. Only users with an active manteca account in the country of \`currency\` (Argentina for ARS, Brazil for BRL, Colombia for COP) can offramp, and only to an account whose holder tax id matches the user's.
 
 The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the quoted \`price\` in \`currency\` per USDC and \`expireAt\`. A withdraw that executes later than ~30 s before \`expireAt\` is skipped and the funds stay in the account. One that executes before it sells at the market price, which may differ from the quoted one.
 
@@ -1165,6 +1165,18 @@ The response carries the \`address\` to withdraw exactly \`amount\` USDC to, the
               regex(
                 /^(?:\d{11}|\d{14}|\+55\d{10,11}|[\w.+-]+@[\w-]+\.[\w.-]+|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i,
               ),
+            ),
+          }),
+          object({
+            id: pipe(string(), uuid(), toLowerCase()),
+            currency: literal("COP"),
+            amount: Amount,
+            destination: pipe(
+              string(),
+              trim(),
+              transform((key) => (/^[\d\s()./+-]+$/.test(key) ? key.replaceAll(/[\s()./-]/g, "") : key)),
+              maxLength(92),
+              regex(/^(?:@[\da-z]{3,30}|\+57\d{10}|\d{5,15}|[\w.+-]+@[\w-]+\.[\w.-]+)$/i),
             ),
           }),
         ]),
@@ -2214,7 +2226,7 @@ const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), rege
 const OfframpResponse = object({
   address: Address,
   amount: string(),
-  currency: picklist(["ARS", "BRL"]),
+  currency: picklist(["ARS", "BRL", "COP"]),
   price: string(),
   expireAt: string(),
 });
