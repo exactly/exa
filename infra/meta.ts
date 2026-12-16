@@ -1,6 +1,7 @@
-// cspell:ignore autoresize cloudsql cloudsqlsuperuser maxmemory memorystore noeviction serviceconsumermanagement servicedirectory servicenetworking sqladmin
+// cspell:ignore autoresize cloudsql cloudsqlsuperuser maxmemory memorystore noeviction rrdatas serviceconsumermanagement servicedirectory servicenetworking sqladmin
 import {
   compute,
+  dns,
   iam,
   kms,
   logging,
@@ -190,7 +191,7 @@ const selected = await automation.LocalWorkspace.selectStack(
             { provider: stateProvider },
           ),
       );
-      const billingServices = ["servicenetworking", "sqladmin"].map(
+      const billingServices = ["dns", "servicenetworking", "sqladmin"].map(
         (api) =>
           new projects.Service(
             `billing-${api}`,
@@ -456,6 +457,7 @@ const selected = await automation.LocalWorkspace.selectStack(
           `${project}-preview`,
           {
             permissions: [
+              "cloudsql.instances.get",
               "iam.serviceAccounts.get",
               "memorystore.instances.get",
               "monitoring.notificationChannels.get",
@@ -604,8 +606,81 @@ const selected = await automation.LocalWorkspace.selectStack(
             }
             users.push({ account, id: identity, ...access(spec) });
           }
+          const directory =
+            typeof stack.databases === "string" || typeof stack.valkey === "string"
+              ? new projects.Service(
+                  `${stack.name}-servicedirectory`,
+                  { disableOnDestroy: false, service: "servicedirectory.googleapis.com" },
+                  { protect: false, provider },
+                )
+              : undefined;
           if (typeof stack.databases === "string") {
+            const network = `projects/${project}/global/networks/${stack.name}-network`;
+            const zones = new projects.Service(
+              `${stack.name}-dns`,
+              { disableOnDestroy: false, service: "dns.googleapis.com" },
+              { dependsOn: billingServices, protect: false, provider },
+            );
             for (const kind of ["database", "indexer"] as const) {
+              const instance = sql.getDatabaseInstanceOutput(
+                { name: `${stack.databases}-${kind}`, project },
+                { dependsOn: billingServices, provider },
+              );
+              const host = instance.apply(({ dnsName, dnsNames }) => {
+                const [psc] = dnsNames
+                  .filter(
+                    ({ connectionType, dnsScope }) =>
+                      connectionType === "PRIVATE_SERVICE_CONNECT" && dnsScope === "INSTANCE",
+                  )
+                  .map(({ name }) => name.toLowerCase().replace(/\.$/, ""))
+                  .toSorted(
+                    (a, b) =>
+                      Number(b.endsWith(".sql-psc.goog")) - Number(a.endsWith(".sql-psc.goog")) || a.localeCompare(b),
+                  );
+                return psc ? `${psc}.` : dnsName;
+              });
+              const endpoint = new compute.Address(
+                `${stack.name}-${kind}`,
+                {
+                  addressType: "INTERNAL",
+                  name: `${stack.name}-${kind}`,
+                  region: stack.location,
+                  subnetwork: `projects/${project}/regions/${stack.location}/subnetworks/${stack.name}-network`,
+                },
+                { protect: false, provider },
+              );
+              new compute.ForwardingRule(
+                `${stack.name}-${kind}`,
+                {
+                  ipAddress: endpoint.selfLink,
+                  loadBalancingScheme: "",
+                  name: `${stack.name}-${kind}`,
+                  network,
+                  region: stack.location,
+                  target: instance.pscServiceAttachmentLink,
+                },
+                { dependsOn: directory, protect: false, provider },
+              );
+              new dns.RecordSet(
+                `${stack.name}-${kind}`,
+                {
+                  managedZone: new dns.ManagedZone(
+                    `${stack.name}-${kind}`,
+                    {
+                      dnsName: host,
+                      name: `${stack.name}-${kind}`,
+                      privateVisibilityConfig: { networks: [{ networkUrl: network }] },
+                      visibility: "private",
+                    },
+                    { dependsOn: zones, protect: false, provider },
+                  ).name,
+                  name: host,
+                  rrdatas: [endpoint.address],
+                  ttl: 300,
+                  type: "A",
+                },
+                { protect: false, provider },
+              );
               for (const { id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
@@ -613,7 +688,7 @@ const selected = await automation.LocalWorkspace.selectStack(
                   {
                     databaseRoles: roles,
                     deletionPolicy: "ABANDON",
-                    instance: `${stack.databases}-${kind}`,
+                    instance: instance.name,
                     name: `${id}@${project}.iam`,
                     type: "CLOUD_IAM_SERVICE_ACCOUNT",
                   },
@@ -673,6 +748,9 @@ const selected = await automation.LocalWorkspace.selectStack(
                     ipConfiguration: {
                       ipv4Enabled: false,
                       privateNetwork: network,
+                      ...(stacks.some(({ databases: shared }) => shared === stack.name) && {
+                        pscConfigs: [{ allowedConsumerProjects: [project], pscEnabled: true }],
+                      }),
                       sslMode: "TRUSTED_CLIENT_CERTIFICATE_REQUIRED",
                     },
                     tier: stack.databases[kind].tier,
@@ -727,11 +805,6 @@ const selected = await automation.LocalWorkspace.selectStack(
           }
           if (typeof stack.valkey === "string") {
             const network = `projects/${project}/global/networks/${stack.name}-network`;
-            const directory = new projects.Service(
-              `${stack.name}-servicedirectory`,
-              { disableOnDestroy: false, service: "servicedirectory.googleapis.com" },
-              { protect: false, provider },
-            );
             const attachments = memorystore
               .getInstanceOutput(
                 { instanceId: `${stack.valkey}-valkey`, location: stack.location, project },
@@ -950,6 +1023,13 @@ const selected = await automation.LocalWorkspace.selectStack(
             { member: previewMember, project, role: preview.name },
             { provider },
           );
+          if (project !== "eexxxaa") {
+            new projects.IAMMember(
+              `${stack.name}-preview-billing`,
+              { member: previewMember, project: "eexxxaa", role: "roles/serviceusage.serviceUsageConsumer" },
+              { provider: stateProvider },
+            );
+          }
           new storage.BucketIAMMember(
             `${stack.name}-preview-state`,
             {
