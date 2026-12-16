@@ -6838,9 +6838,9 @@ describe("pay", () => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
 
-      await appClient.index.$post(withLogs([payment]));
-      expect(manteca.checkCredit).not.toHaveBeenCalled();
       resample();
+      await appClient.index.$post(withLogs([payment], timestamp + sampled));
+      expect(manteca.checkCredit).not.toHaveBeenCalled();
       vi.mocked(manteca.checkCredit).mockRestore();
       const reads = mockCredit(() => Promise.resolve(Response.json({ USDT: "1000000" })));
       await retry();
@@ -6863,8 +6863,8 @@ describe("pay", () => {
     ])("checks a payment when the credit reads %s", async (_, read, unavailable) => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       const getSynthetic = vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
-      await appClient.index.$post(withLogs([payment]));
       resample();
+      await appClient.index.$post(withLogs([payment], timestamp + sampled));
       vi.mocked(manteca.checkCredit).mockRestore();
       const reads = mockCredit(read);
       getSynthetic.mockClear();
@@ -6896,8 +6896,8 @@ describe("pay", () => {
     ])("keeps the check scope out of the pay credit %s events", async (name, answer) => {
       vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
       vi.spyOn(manteca, "getSynthetic").mockResolvedValue({ ...synthetic, status: "ACTIVE" });
-      await appClient.index.$post(withLogs([payment]));
       resample();
+      await appClient.index.$post(withLogs([payment], timestamp + sampled));
       vi.mocked(manteca.checkCredit).mockRestore();
       const answered = Promise.withResolvers<null>();
       const reads = mockCredit(() => answered.promise.then(answer));
