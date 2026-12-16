@@ -13,7 +13,7 @@ import {
 } from "@pulumi/gcp";
 import { automation, Config, getStack, interpolate } from "@pulumi/pulumi";
 import { hash } from "node:crypto";
-import { array, object, optional, parse, picklist, string } from "valibot";
+import { array, number, object, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
 
 import modules from "./utils/modules.ts";
 import rejectSecrets from "./utils/rejectSecrets.ts";
@@ -39,7 +39,22 @@ const disabled = new Set(
     config.getObject("disabled"),
   ),
 );
-const databases = parse(optional(object({ database: string(), indexer: string() })), config.getObject("databases"));
+const databases = parse(
+  optional(
+    union([
+      pipe(string(), regex(/^[a-z][\da-z-]*$/)),
+      pipe(
+        string(),
+        parseJson(),
+        object({
+          database: object({ connections: number(), tier: string() }),
+          indexer: object({ connections: number(), tier: string() }),
+        }),
+      ),
+    ]),
+  ),
+  config.get("databases"),
+);
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
@@ -82,7 +97,8 @@ const gateway = new compute.RouterNat("egress", {
 });
 export const egressIp = address.address;
 
-const instance = (name: "database" | "indexer") => `${project}:${location}:${stack}-${name}`;
+const instance = (name: "database" | "indexer") =>
+  `${project}:${location}:${typeof databases === "string" ? databases : stack}-${name}`;
 const user = (email: Output<string>) => email.apply((value) => value.replace(/\.gserviceaccount\.com$/, ""));
 
 const image = interpolate`${
@@ -183,7 +199,7 @@ function module(
   };
 }
 
-const pusher = databases && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
+const pusher = typeof databases === "object" && serviceaccount.getAccountOutput({ accountId: `${stack}-db-push` });
 const pushed = pusher
   ? [
       new cloudrunv2.Job(
