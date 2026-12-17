@@ -610,7 +610,7 @@ export async function getRouteFrom({
   assert(QuoteEstimate, estimate);
   const transaction = parse(QuoteTransaction, { chainId: request.fromChain, value: "0", ...transactionRequest });
   if (getAddress(estimate.approvalAddress) !== transaction.to) throw new Error("approval address mismatch");
-  const target = lifiContracts[chain.id] ? lifiContracts[request.fromChain] : swapperAddress;
+  const target = lifiContract(request.fromChain);
   if (!target || !isAddressEqual(transaction.to, target) || transaction.chainId !== request.fromChain) {
     throw new Error("route target mismatch");
   }
@@ -761,8 +761,8 @@ async function* getWalletBalances(account: Address, lifiTokens: Token[], chains:
   const failures: { active: boolean; error: unknown; id: number }[] = [];
   let scanned = 0;
   const pending = new Set(
-    chains.map(async ({ chainType, diamondAddress, id, mainnet, multicallAddress }) => {
-      if (!mainnet || chainType !== ChainType.EVM || !diamondAddress || !multicallAddress) return;
+    chains.map(async ({ chainType, id, mainnet, multicallAddress }) => {
+      if (!mainnet || chainType !== ChainType.EVM || !lifiContract(id) || !multicallAddress) return;
       if (id !== chain.id) scanned++;
       const at = Date.now();
       const url = alchemyURLs[id];
@@ -1070,6 +1070,10 @@ const QuoteEstimate = object({
   ),
   gasCosts: optional(array(object({ amount: pipe(string(), digits()), amountUSD: pipe(string(), decimal()) }))),
 });
+
+export function lifiContract(chainId: number) {
+  return lifiContracts[chain.id] ? lifiContracts[chainId] : swapperAddress;
+}
 
 const routeMismatches = new Set([
   "approval address mismatch",
