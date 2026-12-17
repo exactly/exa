@@ -19,6 +19,7 @@ export default async function logout() {
   queryClient.getMutationCache().clear();
   queryClient.removeQueries({ queryKey: ["auth"] });
   queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens"] });
+  queryClient.removeQueries({ queryKey: ["ramp", "onboarding-intent"] });
   queryClient.removeQueries({ queryKey: ["user", "name"] });
   await queryClient.resetQueries({ queryKey: ["credential"] });
   queryClient.unmount();

@@ -21,7 +21,7 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
-import completeOnboarding, { livenessResult } from "../../utils/completeOnboarding";
+import completeOnboarding, { livenessResult, onboardingIntentKey } from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import fundingExit from "../../utils/fundingExit";
 import { newMessage } from "../../utils/intercom";
@@ -41,18 +41,16 @@ export default function Status() {
   const { t } = useTranslation();
   const router = useRouter();
 
-  const { currency, network, status, pending, poll, provider, direction, acceptedTermsId, liveness } =
-    useLocalSearchParams<{
-      acceptedTermsId?: string;
-      currency?: string;
-      direction?: string;
-      liveness?: string;
-      network?: string;
-      pending?: string;
-      poll?: string;
-      provider?: string;
-      status: string;
-    }>();
+  const { currency, network, status, pending, poll, provider, direction, liveness } = useLocalSearchParams<{
+    currency?: string;
+    direction?: string;
+    liveness?: string;
+    network?: string;
+    pending?: string;
+    poll?: string;
+    provider?: string;
+    status: string;
+  }>();
   const validCurrency = isValidCurrency(currency);
   const isCrypto = !!network;
   const isOnboarding = status === "ONBOARDING";
@@ -60,6 +58,9 @@ export default function Status() {
   const offramp = direction === "offramp";
   const ramp = offramp ? "offramp" : "onramp";
   const typedProvider = offramp || provider === "bridge" ? "bridge" : "manteca";
+  const intentKey = onboardingIntentKey(typedProvider, ramp);
+  const intent = queryClient.getQueryData<{ acceptedTermsId?: string }>(intentKey);
+  const acceptedTermsId = intent?.acceptedTermsId;
 
   const [timedOut, setTimedOut] = useState(!isPending);
   const traceRef = useRef<Span>(undefined);
@@ -162,6 +163,7 @@ export default function Status() {
     isOnboarding &&
     typedProvider === "manteca" &&
     !opening &&
+    !!intent &&
     !!liveness &&
     (providerStatus === "NOT_STARTED" || (providerStatus === undefined && liveness === "required"));
   const { data: linkOpened } = useQuery<boolean>({
@@ -195,7 +197,7 @@ export default function Status() {
   const { data: onboarding } = useQuery({
     queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
     queryFn:
-      (poll === "true" || !!acceptedTermsId || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
+      ((poll === "true" && !!intent) || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
         ? async ({ signal }) => {
             const result =
               (await completeOnboarding(
@@ -233,6 +235,7 @@ export default function Status() {
       if ((offramp || (!isCrypto && typedProvider === "bridge")) && !bridgeAvailable) return;
       const root = traceRef.current;
       root?.setAttribute("ramp.state", "active").setStatus({ code: 1 }).end();
+      queryClient.removeQueries({ queryKey: onboardingIntentKey(typedProvider, offramp ? "offramp" : "onramp") });
       if (offramp) {
         router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
       } else if (isCrypto) {
@@ -322,6 +325,7 @@ export default function Status() {
   if (!validCurrency && !isCrypto) return <Redirect href={offramp ? "/send-funds" : "/add-funds"} />;
 
   function handleClose() {
+    queryClient.removeQueries({ queryKey: intentKey });
     router.dismissTo(fundingExit("/(main)/(home)"));
   }
 
@@ -360,6 +364,7 @@ export default function Status() {
               icon={ArrowLeft}
               aria-label={t("Back")}
               onBack={() => {
+                queryClient.removeQueries({ queryKey: intentKey });
                 if (router.canGoBack()) router.back();
                 else router.dismissTo("/(main)/(home)");
               }}

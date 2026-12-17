@@ -14,7 +14,7 @@ import MantecaDisclaimer from "./MantecaDisclaimer";
 import faceId from "../../assets/images/face-id.svg";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
-import completeOnboarding from "../../utils/completeOnboarding";
+import completeOnboarding, { onboardingIntentKey } from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import { startAddressKYC, startMantecaKYC } from "../../utils/persona";
 import queryClient, { APIError } from "../../utils/queryClient";
@@ -29,12 +29,13 @@ import View from "../shared/View";
 export default function KYC() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { currency, network, provider, kycCode, acceptedTermsId, direction } = useLocalSearchParams();
+  const { currency, network, provider, kycCode, direction } = useLocalSearchParams();
   const validCurrency = isValidCurrency(currency);
   const isCrypto = !!network;
   const isBridge = provider === "bridge";
   const offramp = direction === "offramp";
   const directionKey = offramp ? "offramp" : "onramp";
+  const intentKey = onboardingIntentKey(isBridge ? "bridge" : "manteca", directionKey);
   const isAddress = kycCode === "invalid address";
   const storedTokens = kycCode
     ? queryClient.getQueryData<{ inquiryId: string; sessionToken: string }>([
@@ -89,6 +90,7 @@ export default function KYC() {
 
       function fail() {
         queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
+        queryClient.removeQueries({ queryKey: intentKey });
         router.replace({
           pathname: offramp ? "/send-funds/status" : "/add-funds/status",
           params: { status: "error", currency, provider, network, direction },
@@ -101,7 +103,7 @@ export default function KYC() {
           router,
           currency,
           isBridge ? "bridge" : "manteca",
-          typeof acceptedTermsId === "string" ? acceptedTermsId : undefined,
+          queryClient.getQueryData<{ acceptedTermsId?: string }>(intentKey)?.acceptedTermsId,
           typeof network === "string" ? network : undefined,
           directionKey,
           { resume, signal: abortRef.current?.signal, trace: root },
@@ -111,6 +113,11 @@ export default function KYC() {
       let reason = kycCode;
       let tokens = storedTokens;
       if (!tokens && kycCode) {
+        if (!queryClient.getQueryData(intentKey)) {
+          root.setStatus({ code: 2, message: "permission_denied" }).end();
+          fail();
+          return;
+        }
         const resumed = await onboard(true);
         if (typeof resumed !== "object") {
           root.end();
@@ -166,6 +173,7 @@ export default function KYC() {
               aria-label={t("Back")}
               onBack={() => {
                 queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens", provider, directionKey] });
+                queryClient.removeQueries({ queryKey: intentKey });
                 if (router.canGoBack()) {
                   router.back();
                 } else {

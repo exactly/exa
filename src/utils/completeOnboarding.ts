@@ -26,6 +26,7 @@ export default async function completeOnboarding(
   const credentialId = queryClient.getQueryData<Credential>(["credential"])?.credentialId;
   const cancelled = () =>
     !!signal?.aborted || queryClient.getQueryData<Credential>(["credential"])?.credentialId !== credentialId;
+  const intentKey = onboardingIntentKey(provider, direction);
   try {
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
@@ -40,6 +41,7 @@ export default async function completeOnboarding(
     if ("inquiryId" in result) {
       const { code, inquiryId, sessionToken } = result;
       queryClient.setQueryData(["ramp", "kyc-tokens", provider, direction], { inquiryId, sessionToken });
+      queryClient.setQueryData(intentKey, { acceptedTermsId });
       if (resume) return { code, inquiryId, sessionToken };
       trace?.setStatus({ code: 1 });
       if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
@@ -50,7 +52,6 @@ export default async function completeOnboarding(
           provider,
           network,
           kycCode: result.code,
-          acceptedTermsId,
           direction,
         },
       });
@@ -60,6 +61,8 @@ export default async function completeOnboarding(
     const raw: string = result.code;
     if (!liveness && raw.startsWith("liveness")) throw new Error("bad liveness answer");
     const code = liveness?.code ?? result.code;
+    if (code === "pending" || liveness) queryClient.setQueryData(intentKey, { acceptedTermsId });
+    else queryClient.removeQueries({ queryKey: intentKey });
     if (poll && (code === "pending" || code === "liveness pending")) return code;
     if (liveness?.code === "liveness required") {
       queryClient.setQueryData(["ramp", "liveness", provider], liveness.url);
@@ -85,7 +88,6 @@ export default async function completeOnboarding(
         pending: code === "liveness required" ? undefined : "true",
         network,
         direction,
-        acceptedTermsId: code === "pending" ? acceptedTermsId : undefined,
         poll: code === "pending" || code === "liveness pending" ? "true" : undefined,
         liveness: code === "liveness pending" ? "pending" : code === "liveness required" ? "required" : undefined,
       },
@@ -98,6 +100,7 @@ export default async function completeOnboarding(
       else trace.setStatus({ code: 2, message: "internal_error" });
     }
     if (cancelled()) return;
+    queryClient.removeQueries({ queryKey: intentKey });
     reportError(error);
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
@@ -111,6 +114,10 @@ export default async function completeOnboarding(
       },
     });
   }
+}
+
+export function onboardingIntentKey(provider: "bridge" | "manteca", direction: "offramp" | "onramp") {
+  return ["ramp", "onboarding-intent", provider, direction] as const;
 }
 
 export function livenessResult(result: unknown) {
