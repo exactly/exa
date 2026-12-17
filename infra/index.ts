@@ -1,3 +1,4 @@
+// cspell:ignore memorystore
 import {
   artifactregistry,
   certificatemanager,
@@ -11,10 +12,11 @@ import {
 } from "@pulumi/gcp";
 import { automation, Config, getStack, interpolate } from "@pulumi/pulumi";
 import { hash } from "node:crypto";
-import { array, optional, parse, picklist } from "valibot";
+import { array, optional, parse, parseJson, picklist, pipe, regex, string, union } from "valibot";
 
 import modules from "./utils/modules.ts";
 import rejectSecrets from "./utils/rejectSecrets.ts";
+import valkey from "./utils/valkey.ts";
 
 import type { types } from "@pulumi/gcp";
 
@@ -33,6 +35,12 @@ const disabled = new Set(
     config.getObject("disabled"),
   ),
 );
+const memorystore = config.getBoolean("valkeyStandby")
+  ? undefined
+  : parse(
+      optional(union([pipe(string(), regex(/^[a-z][\da-z-]*$/)), pipe(string(), parseJson(), valkey)])),
+      config.get("valkey"),
+    );
 const features = modules.features.filter((feature) => disabled.has(feature));
 const enabled = <Spec>(specs: Readonly<Record<string, Spec>>) =>
   Object.entries(specs).filter(([name]) => !disabled.has(name));
@@ -515,7 +523,12 @@ const cremaConfig = JSON.stringify({
         triggers: (["wait", "active", "delayed", "prioritized"] as const).map((state) => ({
           type: "redis",
           name: state,
-          metadata: { enableTLS: "true", listLength: "1", listName: `bull:${name}:${state}` },
+          metadata: {
+            ...(typeof memorystore === "string" && { databaseIndex: "1" }),
+            ...(!memorystore && { enableTLS: "true" }),
+            listLength: "1",
+            listName: `bull:${name}:${state}`,
+          },
           authenticationRef: { name: "redis" },
         })),
       },
