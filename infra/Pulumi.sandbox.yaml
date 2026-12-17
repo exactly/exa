@@ -6,4 +6,6 @@ config:
   exa:blockMinimum: 1
   exa:disabled: [bridge, chat, maturity, panda, pax, pay]
   exa:environment: sandbox
+  exa:valkey: { nodeType: SHARED_CORE_NANO }
+  exa:valkeyStandby: true
   exa:whatsappPhoneNumberId: "1287864854409817"
