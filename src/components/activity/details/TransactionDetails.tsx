@@ -8,7 +8,7 @@ import { getTokens, Separator, XStack, YStack } from "tamagui";
 
 import { format } from "date-fns";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 
 import { Copy } from "../../../generated/icons/Copy";
@@ -29,6 +29,8 @@ export default function TransactionDetails({
   item: ActivityItem | CreditActivity | DebitActivity | InstallmentsActivity;
 }) {
   const { t } = useTranslation();
+  const [operation] = item.type === "pay" ? item.operations : [];
+  const network = (operation && chains.get(Number(operation.id.split(":")[0]))) ?? chain;
   return (
     <YStack gap="s4">
       <YStack gap="s4">
@@ -52,9 +54,9 @@ export default function TransactionDetails({
           </Text>
           <XStack gap="s3" alignItems="center">
             <Text callout color="uiNeutralPrimary" alignContent="center">
-              {chain.name}
+              {network.name}
             </Text>
-            <ChainLogo size={20} />
+            <ChainLogo chainId={network.id} size={20} />
           </XStack>
         </XStack>
         {item.type === "sent" && <AddressRow label={t("To")} address={item.receiver} />}
@@ -91,7 +93,7 @@ export default function TransactionDetails({
                 color="uiNeutralPrimary"
                 cursor="pointer"
                 onPress={() => {
-                  const explorerUrl = chain.blockExplorers?.default.url;
+                  const explorerUrl = network.blockExplorers?.default.url;
                   if (!explorerUrl) return;
                   openBrowser(`${explorerUrl}/tx/${item.transactionHash}`).catch(reportError);
                 }}
@@ -101,7 +103,7 @@ export default function TransactionDetails({
               <XStack
                 cursor="pointer"
                 onPress={() => {
-                  const explorerUrl = chain.blockExplorers?.default.url;
+                  const explorerUrl = network.blockExplorers?.default.url;
                   if (!explorerUrl) return;
                   setStringAsync(`${explorerUrl}/tx/${item.transactionHash}`)
                     .then(() => {
