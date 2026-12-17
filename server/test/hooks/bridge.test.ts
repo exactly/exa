@@ -5,7 +5,7 @@ import sardineCustomer from "../mocks/sardine";
 import * as segment from "../mocks/segment";
 import "../mocks/sentry";
 
-import { captureEvent, captureException, getClient, spanToJSON } from "@sentry/core";
+import { captureEvent, captureException, captureMessage, getClient, spanToJSON } from "@sentry/core";
 import { eq, inArray } from "drizzle-orm";
 import { testClient } from "hono/testing";
 import { createHash, createPrivateKey, createSign, generateKeyPairSync } from "node:crypto";
@@ -781,6 +781,39 @@ describe("bridge hook", () => {
       expect.objectContaining({ message: "credential not found" }),
       { level: "error", contexts: { details: { bridgeId: "business-orphan-bridge-id" } } },
     );
+  });
+
+  it("does not pair customer without type", async () => {
+    const getCustomer = vi.spyOn(bridge, "getCustomer");
+    const searchAccounts = vi.spyOn(persona, "searchAccounts");
+    const payload = {
+      ...statusTransitioned,
+      event_object: { id: "untyped-bridge-id", status: "active", client_reference_id: "unpaired-business-test" },
+    };
+    const response = await appClient.index.$post({
+      header: { "x-webhook-signature": createSignature(payload) },
+      json: payload as never,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "credential not found" });
+    expect(getCustomer).not.toHaveBeenCalled();
+    expect(searchAccounts).not.toHaveBeenCalled();
+    expect(captureEvent).not.toHaveBeenCalled();
+    expect(captureMessage).toHaveBeenCalledExactlyOnceWith("untyped bridge customer", {
+      level: "warning",
+      contexts: { details: { bridgeId: "untyped-bridge-id", type: undefined } },
+    });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "credential not found" }),
+      { level: "error", contexts: { details: { bridgeId: "untyped-bridge-id" } } },
+    );
+    await expect(
+      database.query.credentials.findFirst({
+        columns: { bridgeId: true },
+        where: eq(credentials.id, "unpaired-business-test"),
+      }),
+    ).resolves.toStrictEqual({ bridgeId: null });
   });
 
   it("does not pair consumer customer with a business credential", async () => {
@@ -2197,7 +2230,7 @@ const paymentProcessed = {
 
 const statusTransitioned = {
   event_type: "customer.updated.status_transitioned",
-  event_object: { id: "bridgeCustomerId", status: "active" },
+  event_object: { id: "bridgeCustomerId", status: "active", type: "individual" },
 };
 
 const drain = {

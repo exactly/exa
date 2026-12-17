@@ -2,6 +2,7 @@ import { vValidator } from "@hono/valibot-validator";
 import {
   captureEvent,
   captureException,
+  captureMessage,
   continueTrace,
   dynamicSamplingContextToSentryBaggageHeader,
   getActiveSpan,
@@ -292,7 +293,17 @@ export default function hook({
         columns: { id: true, account: true, salt: true, source: true },
         where: eq(credentials.bridgeId, bridgeId),
       });
-      if (!credential && payload.event_type === "customer.updated.status_transitioned") {
+      if (
+        !credential &&
+        payload.event_type === "customer.updated.status_transitioned" &&
+        payload.event_object.type !== "business" &&
+        payload.event_object.type !== "individual"
+      ) {
+        captureMessage("untyped bridge customer", {
+          level: "warning",
+          contexts: { details: { bridgeId, type: payload.event_object.type } },
+        });
+      } else if (!credential && payload.event_type === "customer.updated.status_transitioned") {
         const isBusiness = payload.event_object.type === "business";
         credential = await (
           isBusiness
