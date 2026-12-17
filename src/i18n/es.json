@@ -300,6 +300,7 @@
   "Copy as plain text": "Copiar como texto",
   "Copy": "Copiar",
   "Copy all": "Copiar todo",
+  "Copy address": "Copiar dirección",
   "Couldn't confirm send to <em>{{recipient}}</em>": "No pudimos confirmar el envío a <em>{{recipient}}</em>",
   "Couldn't create the account. Please try again.": "No se pudo crear la cuenta. Inténtalo de nuevo.",
   "Couldn't delete the contact. Please try again.": "No se pudo eliminar el contacto. Inténtalo de nuevo.",

@@ -11,9 +11,11 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { setStringAsync } from "expo-clipboard";
 import { impactAsync, ImpactFeedbackStyle, notificationAsync, NotificationFeedbackType } from "expo-haptics";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 
+import { toast } from "@tamagui/toast";
 import { AnimatePresence, ScrollView, Separator, Square, XStack, YStack } from "tamagui";
 
 import { ChainType } from "@lifi/sdk";
@@ -26,6 +28,7 @@ import {
   erc4626Abi,
   formatUnits,
   getAddress,
+  isAddress,
   isAddressEqual,
   maxUint256,
   parseAbi,
@@ -42,17 +45,19 @@ import shortenHex from "@exactly/common/shortenHex";
 import { Address } from "@exactly/common/validation";
 import { WAD, withdrawLimit } from "@exactly/lib";
 
+import { ArrowDown } from "../../generated/icons/ArrowDown";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Check } from "../../generated/icons/Check";
 import { CircleHelp } from "../../generated/icons/CircleHelp";
+import { Copy } from "../../generated/icons/Copy";
 import { Info } from "../../generated/icons/Info";
 import { OctagonX } from "../../generated/icons/OctagonX";
 import { TriangleAlert } from "../../generated/icons/TriangleAlert";
 import { X } from "../../generated/icons/X";
 import { estimateCalls } from "../../utils/accountClient";
 import decodeProposal from "../../utils/decodeProposal";
-import ensOptions, { ensName } from "../../utils/ensOptions";
+import ensOptions, { ensName, ensNameOptions } from "../../utils/ensOptions";
 import estimate from "../../utils/estimate";
 import executionOptions from "../../utils/executionOptions";
 import floorCents from "../../utils/floorCents";
@@ -138,6 +143,8 @@ export default function Confirm() {
   const { unsupported, isLoading: isGateLoading } = useDestinations(receiverParameter, remote);
   const blocked = unsupported.length > 0;
   const ens = name && resolved === receiverHex ? name : "";
+  const { data: reverse } = useQuery(ensNameOptions(name ? undefined : receiverHex, destinationChain));
+  const recipientName = ens || (reverse ?? undefined);
 
   const { data: balances } = useQuery(balancesOptions(address));
   const payNetworkOptions = networkOptions(address, payChain);
@@ -247,7 +254,6 @@ export default function Confirm() {
   const [confirmed, setConfirmed] = useState<Awaited<ReturnType<typeof getRouteFrom>>>();
   const [denied, setDenied] = useState<string[]>([]);
   const [enableSimulations, setEnableSimulations] = useState(true);
-  const [expanded, setExpanded] = useState(false);
   const [room, setRoom] = useState(0);
   const [longest, setLongest] = useState(0);
 
@@ -1085,40 +1091,17 @@ export default function Confirm() {
                     <Skeleton width={220} height={47} />
                   )}
                 </YStack>
+                <YStack alignItems="center" gap="s4">
+                  <Square size={36} borderRadius="r_0" backgroundColor="backgroundStrong">
+                    <ArrowDown size={20} color="uiNeutralSecondary" />
+                  </Square>
+                  <YStack alignSelf="stretch">
+                    <Recipient address={receiver} name={recipientName} />
+                  </YStack>
+                </YStack>
                 <YStack gap="s4">
                   <Separator borderColor="borderNeutralSoft" />
                   <YStack gap="s3_5">
-                    <XStack gap="s3_5" alignItems="center" justifyContent="space-between">
-                      <Text footnote secondary flexShrink={0}>
-                        {t("To")}
-                      </Text>
-                      <YStack
-                        flexShrink={1}
-                        maxWidth={expanded ? "50%" : undefined}
-                        alignItems="flex-end"
-                        cursor="pointer"
-                        opacity="press:0.7"
-                        role="button"
-                        aria-label={receiver}
-                        onPress={() => {
-                          setExpanded(!expanded);
-                        }}
-                      >
-                        <XStack gap="s3" alignItems="center">
-                          <View borderRadius="r_0" overflow="hidden">
-                            <Blocky seed={receiver} scale={2} />
-                          </View>
-                          <Text subHeadline primary mono={!ens} flexShrink={1} textAlign="right">
-                            {ens || (expanded ? receiver : shortenHex(receiver, 8, 10))}
-                          </Text>
-                        </XStack>
-                        {!!ens && (
-                          <Text caption2 secondary mono textAlign="right">
-                            {expanded ? receiver : shortenHex(receiver, 8, 10)}
-                          </Text>
-                        )}
-                      </YStack>
-                    </XStack>
                     <XStack gap="s3_5" alignItems="center">
                       <Text footnote secondary flex={1}>
                         {t("Network")}
@@ -1643,6 +1626,83 @@ export default function Confirm() {
         </YStack>
       )}
     </GradientScrollView>
+  );
+}
+
+function Recipient({ address, name }: { address: string; name?: null | string }) {
+  const { t } = useTranslation();
+  const [checksummed, groups] = useMemo(() => {
+    if (!isAddress(address, { strict: false })) return [address, undefined] as const;
+    const value = getAddress(address);
+    return [value, value.slice(2).match(/.{4}/g)] as const;
+  }, [address]);
+  const [width, setWidth] = useState(0);
+  const fontSize = width ? Math.min(18, Math.floor((width / (26 * 0.6)) * 2) / 2) : 14;
+  const lineHeight = `${Math.round(fontSize * 1.4)}px`;
+  return (
+    <XStack backgroundColor="backgroundSoft" borderRadius="r4" padding="s4" gap="s3_5" alignItems="center">
+      <View borderRadius="r_0" overflow="hidden">
+        <Blocky seed={address} scale={5} />
+      </View>
+      <YStack
+        flex={1}
+        gap="s2"
+        onLayout={({ nativeEvent }) => {
+          setWidth(nativeEvent.layout.width);
+        }}
+      >
+        {!!name && (
+          <Text headline emphasized primary numberOfLines={1}>
+            {name}
+          </Text>
+        )}
+        {groups?.length === 10 ? (
+          <YStack aria-label={checksummed}>
+            <Text
+              mono
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              maxFontSizeMultiplier={1}
+              numberOfLines={1}
+              color="uiNeutralPlaceholder"
+            >
+              <Text mono fontSize={fontSize} color="uiBrandPrimary">{`0x${groups[0]}`}</Text>
+              {` ${groups.slice(1, 5).join(" ")}`}
+            </Text>
+            <Text
+              mono
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              maxFontSizeMultiplier={1}
+              numberOfLines={1}
+              color="uiNeutralPlaceholder"
+            >
+              {`\u00A0\u00A0${groups.slice(5, 9).join(" ")} `}
+              <Text mono fontSize={fontSize} color="uiBrandPrimary">
+                {groups[9]}
+              </Text>
+            </Text>
+          </YStack>
+        ) : (
+          <Text mono fontSize={fontSize} lineHeight={lineHeight} secondary>
+            {checksummed}
+          </Text>
+        )}
+      </YStack>
+      <IconButton
+        icon={Copy}
+        size={20}
+        color="interactiveTextBrandDefault"
+        aria-label={t("Copy address")}
+        onPress={() => {
+          setStringAsync(checksummed)
+            .then(() => {
+              toast.success(t("Address copied!"), { duration: 1000 });
+            })
+            .catch(reportError);
+        }}
+      />
+    </XStack>
   );
 }
 
