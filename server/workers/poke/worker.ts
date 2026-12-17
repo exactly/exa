@@ -8,6 +8,7 @@ import { dataSuffix } from "@exactly/common/attribution";
 import exaChain, {
   activityChains,
   auditorAbi,
+  auditorAddress,
   chains,
   exaAccountFactoryAbi,
   exaPluginAbi,
@@ -28,6 +29,7 @@ import { emit } from "../../utils/events";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
+import { floor } from "../credit/job";
 import createCredit from "../credit/queue";
 import createWorker from "../worker";
 
@@ -186,6 +188,25 @@ export default function worker({
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
         let poked = false;
+        const unfunded =
+          chain.id === exaChain.id &&
+          !job.data.credit &&
+          balances.some(({ balance }) => balance > 0n) &&
+          (await publicClient
+            .readContract({
+              address: auditorAddress,
+              functionName: "accountLiquidity",
+              abi: auditorAbi,
+              args: [job.data.account, zeroAddress, 0n],
+            })
+            .then(
+              ([collateral]) => collateral < floor,
+              (error: unknown) => {
+                captureException(error, { level: "warning", tags: { queue: name, job: job.name } });
+                return true;
+              },
+            ));
+        if (unfunded) await job.updateData({ ...job.data, credit: true });
         for (const [index, { asset, balance }] of balances.entries()) {
           if (hasETH && asset === WETH) continue;
           if (balance === 0n) {
@@ -233,11 +254,8 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
-              ...(chain.id === exaChain.id && { credit: true as const }),
               poked: [...(job.data.poked ?? []), asset],
             });
-          } else if (chain.id === exaChain.id && !job.data.credit) {
-            await job.updateData({ ...job.data, credit: true });
           }
         }
         if (job.data.credit) await queueCredit(job);

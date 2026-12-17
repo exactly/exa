@@ -11,6 +11,7 @@ import createSardine from "../../utils/sardine";
 import secret from "../../utils/secret";
 import createSegment from "../../utils/segment";
 import createAllow from "../../workers/allow/queue";
+import createCredit from "../../workers/credit/queue";
 import persona from "../persona";
 
 const secrets = new SecretManagerServiceClient();
@@ -35,14 +36,15 @@ supervise(
     secret("persona-persona-webhook-secret", secrets),
     secret("redis-url", secrets)
       .then((url) => new Redis(url))
-      .then((redis) => [redis, createAllow(redis)] as const),
+      .then((redis) => [redis, createAllow(redis), createCredit(redis)] as const),
     Promise.all([secret("persona-sardine-api-key", secrets), secret("sardine-api-url", secrets)]).then(([key, url]) =>
       createSardine(key, url),
     ),
     secret("persona-segment-write-key", secrets).then((key) => createSegment(key)),
-  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow], sardine, segment]) => {
+  ]).then(([database, panda, pax, provider, personaWebhookSecret, [redis, allow, credit], sardine, segment]) => {
     const hook = persona({
       allow,
+      credit,
       database,
       panda,
       pax,
@@ -53,9 +55,9 @@ supervise(
       segment,
     });
     return own(
-      { ...hook, ready: Promise.all([hook.ready, allow.ready()]) },
+      { ...hook, ready: Promise.all([hook.ready, allow.ready(), credit.ready()]) },
       () => database.$client.end(),
-      () => allow.close().finally(() => redis.quit()),
+      () => Promise.allSettled([allow.close(), credit.close()]).finally(() => redis.quit()),
       () => secrets.close(),
       () => segment.close(),
     );

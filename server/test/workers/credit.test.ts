@@ -41,6 +41,7 @@ const account = derive("0xc12ed1");
 const debit = derive("0xc12ed2");
 const empty = derive("0xc12ed3");
 const unknown = derive("0xc12ed4");
+const dust = derive("0xc12ed5");
 const keeper = wallet(privateKeyToAccount(padHex("0x69")));
 const credit = createCredit(bullmq);
 const onesignal = createOnesignal("onesignal");
@@ -71,11 +72,13 @@ beforeAll(async () => {
     { id: "credit-worker", account, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-debit", account: debit, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
     { id: "credit-empty", account: empty, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
+    { id: "credit-dust", account: dust, factory: exaAccountFactoryAddress, publicKey: new Uint8Array() },
   ]);
   await database.insert(cards).values([
     { id: "credit-card", credentialId: "credit-worker", tenant: "OP", lastFour: "1234" },
     { id: "credit-debit-card", credentialId: "credit-debit", tenant: "OP", lastFour: "1234" },
     { id: "credit-empty-card", credentialId: "credit-empty", tenant: "OP", lastFour: "1234" },
+    { id: "credit-dust-card", credentialId: "credit-dust", tenant: "OP", lastFour: "1234" },
   ]);
   await Promise.all([
     collateralize("0xc12ed1", [wethAddress, marketWETHAddress, parseEther("1")]),
@@ -85,6 +88,7 @@ beforeAll(async () => {
       [usdcAddress, marketUSDCAddress, 1_000_000n],
     ),
     collateralize("0xc12ed4", [wethAddress, marketWETHAddress, parseEther("1")]),
+    collateralize("0xc12ed5", [wethAddress, marketWETHAddress, parseEther("0.000001")]),
   ]);
 });
 
@@ -107,8 +111,12 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await database.delete(cards).where(inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty"]));
-  await database.delete(credentials).where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty"]));
+  await database
+    .delete(cards)
+    .where(inArray(cards.credentialId, ["credit-worker", "credit-debit", "credit-empty", "credit-dust"]));
+  await database
+    .delete(credentials)
+    .where(inArray(credentials.id, ["credit-worker", "credit-debit", "credit-empty", "credit-dust"]));
   await Promise.all([queue.close(), events.close(), credit.close()]);
 });
 
@@ -213,6 +221,37 @@ describe("credit worker", () => {
     expect(pushes(debit)).toStrictEqual([]);
   });
 
+  it("keeps debit mode with dust deposits", async () => {
+    const setAttribute = await spySpanSetAttribute(dust);
+
+    await jobFinished(dust);
+
+    await expect(
+      database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-dust-card") }),
+    ).resolves.toStrictEqual({ mode: 0 });
+    expect(pushes(dust)).toStrictEqual([]);
+    expect(setAttribute.mock.calls.filter(([attribute]) => String(attribute).startsWith("exa."))).toStrictEqual([
+      ["exa.autoCredit", false],
+    ]);
+  });
+
+  it("keeps a mode the user picks while the collateral is read", async () => {
+    vi.spyOn(publicClient, "readContract").mockImplementation(async (parameters) => {
+      if (parameters.functionName === "accountLiquidity" && parameters.args?.[0] === account) {
+        await database.update(cards).set({ mode: 3 }).where(eq(cards.id, "credit-card"));
+      }
+      return readContract(parameters as never);
+    });
+
+    await jobFinished(account);
+
+    await expect(
+      database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
+    ).resolves.toStrictEqual({ mode: 3 });
+    expect(pushes(account)).toStrictEqual([]);
+    expect(captures()).toStrictEqual([]);
+  });
+
   it("does not change an existing credit mode", async () => {
     await database.update(cards).set({ mode: 1 }).where(eq(cards.id, "credit-card"));
 
@@ -287,7 +326,7 @@ describe("credit worker", () => {
     await jobFinished(account);
 
     expect(captures()).toStrictEqual([[error]]);
-    expect(reads(spy)).toHaveLength(1);
+    expect(reads(spy)).toHaveLength(2);
     await expect(
       database.query.cards.findFirst({ columns: { mode: true }, where: eq(cards.id, "credit-card") }),
     ).resolves.toStrictEqual({ mode: 1 });
@@ -298,7 +337,7 @@ describe("credit worker", () => {
 
     await jobFinished(account, { attempts: 2, backoff: { type: "fixed", delay: 1 } });
 
-    expect(reads(spy)).toHaveLength(2);
+    expect(reads(spy)).toHaveLength(3);
     expect(captures()).toStrictEqual([]);
   });
 

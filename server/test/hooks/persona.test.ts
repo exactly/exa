@@ -44,12 +44,15 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createAllow from "../../workers/allow/queue";
+import createCredit from "../../workers/credit/queue";
 import listen, { flush } from "../events";
 
 import type * as C from "@exactly/common/generated/chain";
 
 const queue = createAllow(redis);
 const allow = { ...queue, enqueue: vi.fn(queue.enqueue.bind(queue)) };
+const creditQueue = createCredit(redis);
+const credit = { ...creditQueue, enqueue: vi.fn(creditQueue.enqueue.bind(creditQueue)) };
 const pandaConfig = { key: "panda", url: "https://panda.test" };
 const paxConfig = { associateKey: "pax", key: "pax", url: "https://pax.test" };
 const personaConfig = { key: "persona", url: "https://persona.test" };
@@ -58,6 +61,7 @@ const persona = createPersona(personaConfig.key, personaConfig.url);
 const sardineConfig = { key: "sardine", url: "https://api.sardine.ai" };
 const personaHook = createPersonaHook({
   allow,
+  credit,
   database,
   panda,
   pax: createPax(paxConfig),
@@ -85,9 +89,10 @@ vi.mock("@exactly/common/generated/chain", async (importOriginal) => {
 beforeEach(() => {
   mocks.isBase.mockReset().mockImplementation((base) => base);
   allow.enqueue.mockReset();
+  credit.enqueue.mockReset();
 });
 
-afterAll(() => allow.close());
+afterAll(() => Promise.all([allow.close(), credit.close()]));
 describe("with reference", () => {
   const referenceId = "hook-persona";
   const owner = privateKeyToAddress(padHex("0x123"));
@@ -838,6 +843,7 @@ describe("persona hook", () => {
       testClient(
         createPersonaHook({
           allow,
+          credit,
           database,
           panda,
           persona,
@@ -893,6 +899,7 @@ describe("persona hook", () => {
     const client = testClient(
       createTenantHook({
         allow,
+        credit,
         database: tenantDatabase,
         panda,
         persona,
@@ -1578,6 +1585,7 @@ describe("business representative", () => {
         },
       ]),
     );
+    expect(credit.enqueue.mock.calls).toStrictEqual([[account]]);
     expect(setUser).toHaveBeenCalledExactlyOnceWith({ id: account });
     expect(segment.track).toHaveBeenCalledExactlyOnceWith({
       userId: account,
@@ -1597,6 +1605,36 @@ describe("business representative", () => {
     ).resolves.toStrictEqual([
       { id: "business-card", lastFour: "4321", productId: CLASSIC_PRODUCT_ID, status: "ACTIVE", tenant: "BASE" },
     ]);
+  });
+
+  it("captures a failed credit enqueue after issuing the card", async () => {
+    const error = new Error("credit unavailable");
+    await database.update(credentials).set({ pandaId: "business-user" }).where(eq(credentials.id, referenceId));
+    vi.mocked(panda.getCompanyApplication).mockResolvedValueOnce({ id: "company-id", applicationStatus: "approved" });
+    vi.mocked(panda.getCompanyUsers).mockResolvedValueOnce([]);
+    vi.mocked(panda.createCompanyUser).mockResolvedValueOnce(user);
+    vi.mocked(panda.createCard).mockResolvedValueOnce(card);
+    credit.enqueue.mockRejectedValueOnce(error);
+
+    const response = await appClient.index.$post({
+      header: { "persona-signature": "t=1,v1=sha256" },
+      json: representativePayload({ referenceId, status: "approved" }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+    expect(credit.enqueue.mock.calls).toStrictEqual([[account]]);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      level: "error",
+      tags: { queue: "credit", job: "credit" },
+      extra: { account },
+    });
+    await expect(
+      database.query.cards.findMany({
+        columns: { id: true, status: true },
+        where: eq(cards.credentialId, referenceId),
+      }),
+    ).resolves.toStrictEqual([{ id: "business-card", status: "ACTIVE" }]);
   });
 
   it("adopts the active card of the authorized user", async () => {
@@ -2081,6 +2119,7 @@ describe("business representative", () => {
       fingerprint: ["card-limit-reached"],
       extra: { referenceId, pandaId: "business-user" },
     });
+    expect(credit.enqueue).not.toHaveBeenCalled();
     await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
       [],
     );
@@ -2108,6 +2147,7 @@ describe("business representative", () => {
     ]);
     expect(errorConsole).toHaveBeenCalledWith(expect.any(ServiceError));
     expect(captureException).not.toHaveBeenCalled();
+    expect(credit.enqueue).not.toHaveBeenCalled();
     await expect(database.query.cards.findMany({ where: eq(cards.credentialId, referenceId) })).resolves.toStrictEqual(
       [],
     );
