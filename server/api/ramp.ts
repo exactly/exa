@@ -851,21 +851,33 @@ Whether the authenticated user can pay where the device is, and the currencies t
         });
         if (!credential) return c.json({ code: "no credential" }, 400);
         setUser({ id: parse(Address, credential.account) });
-        if ((!credential.pandaId && !credential.otherPandaId) || parse(Address, credential.salt) === business) {
+        const country = c.req.valid("header")?.["time-zone"];
+        const exit =
+          !credential.pandaId && !credential.otherPandaId
+            ? "kyc"
+            : parse(Address, credential.salt) === business
+              ? "business"
+              : undefined;
+        if (exit) {
+          getActiveSpan()?.setAttributes({ "pay.available": false, "pay.country": country, "pay.exit": exit });
           return c.json(availability([], []), 200);
         }
         const [live, account] = await Promise.allSettled([manteca.getPayCountries(), getBasicAccount(credentialId)]);
         if (live.status === "rejected") throw live.reason;
         if (account.status === "rejected") throw account.reason;
-        return c.json(
-          availability(
-            live.value,
-            await payDocuments(persona, live.value, account.value),
-            account.value,
-            c.req.valid("header")?.["time-zone"],
-          ),
-          200,
+        const result = availability(
+          live.value,
+          await payDocuments(persona, live.value, account.value),
+          account.value,
+          country,
         );
+        getActiveSpan()?.setAttributes({
+          "pay.available": result.available,
+          "pay.country": country,
+          "pay.currencies": result.currencies.join(","),
+          "pay.step": result.step,
+        });
+        return c.json(result, 200);
       },
     )
     .post(
@@ -1139,40 +1151,12 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const payment = c.req.valid("json");
-        const credential = await database.query.credentials.findFirst({
-          where: eq(credentials.id, credentialId),
-          columns: { account: true, salt: true },
-        });
-        if (!credential) return c.json({ code: "no credential" }, 400);
-        setUser({ id: parse(Address, credential.account) });
-        if (parse(Address, credential.salt) === business) return c.json({ code: "not supported" }, 400);
-
         const country = c.req.valid("header")?.["time-zone"] ?? "AR";
-        if (!country) return c.json({ code: "not available" }, 400);
-        const [account, countries] = await Promise.allSettled([
-          getBasicAccount(credentialId),
-          manteca.getPayCountries(),
-        ]);
-        if (countries.status === "rejected") throw countries.reason;
-        if (!countries.value.includes(country)) return c.json({ code: "not available" }, 400);
-        if (account.status === "rejected") throw account.reason;
-        const personaAccount = account.value;
-        if (!personaAccount) return c.json({ code: "no persona account", country }, 400);
-        const verified = payerDocuments(personaAccount);
-        const [licenses] = await Promise.allSettled([
-          withLicenses(persona, verified, ...countries.value.map((live) => [country, live])),
-        ]);
-        const documents = licenses.status === "fulfilled" ? licenses.value : verified;
-        const document = payDocument(documents, country, countries.value);
-        if (!document) {
-          if (licenses.status === "rejected") throw licenses.reason;
-          return c.json({ code: "no document", country }, 400);
-        }
-        if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
         const activeSpan = getActiveSpan();
         if (activeSpan) {
           const qr = parsePay(payment.pay);
           activeSpan.setAttributes({
+            "pay.country": country,
             "pay.input": payment.amount,
             "pay.qr.length": payment.pay.length,
             "pay.qr.valid": !!qr,
@@ -1181,6 +1165,51 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             "pay.qr.currencyCode": qr?.currencyCode,
           });
         }
+        const credential = await database.query.credentials.findFirst({
+          where: eq(credentials.id, credentialId),
+          columns: { account: true, salt: true },
+        });
+        if (!credential) {
+          activeSpan?.setAttributes({ "pay.exit": "no credential" });
+          return c.json({ code: "no credential" }, 400);
+        }
+        setUser({ id: parse(Address, credential.account) });
+        if (parse(Address, credential.salt) === business) {
+          activeSpan?.setAttributes({ "pay.exit": "not supported" });
+          return c.json({ code: "not supported" }, 400);
+        }
+
+        if (!country) {
+          activeSpan?.setAttributes({ "pay.exit": "not available" });
+          return c.json({ code: "not available" }, 400);
+        }
+        const [account, countries] = await Promise.allSettled([
+          getBasicAccount(credentialId),
+          manteca.getPayCountries(),
+        ]);
+        if (countries.status === "rejected") throw countries.reason;
+        if (!countries.value.includes(country)) {
+          activeSpan?.setAttributes({ "pay.exit": "not available" });
+          return c.json({ code: "not available" }, 400);
+        }
+        if (account.status === "rejected") throw account.reason;
+        const personaAccount = account.value;
+        if (!personaAccount) {
+          activeSpan?.setAttributes({ "pay.exit": "no persona account" });
+          return c.json({ code: "no persona account", country }, 400);
+        }
+        const verified = payerDocuments(personaAccount);
+        const [licenses] = await Promise.allSettled([
+          withLicenses(persona, verified, ...countries.value.map((live) => [country, live])),
+        ]);
+        const documents = licenses.status === "fulfilled" ? licenses.value : verified;
+        const document = payDocument(documents, country, countries.value);
+        if (!document) {
+          if (licenses.status === "rejected") throw licenses.reason;
+          activeSpan?.setAttributes({ "pay.exit": "no document" });
+          return c.json({ code: "no document", country }, 400);
+        }
+        if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
@@ -1229,10 +1258,14 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           let lock = locked.value;
           const asset = lock.paymentAsset;
           if (!is(payCurrencies, asset)) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "unsupported currency" });
             return c.json({ code: "unsupported currency" }, 400);
           }
           const currencyCountry = payCountry(asset);
-          if (!countries.value.includes(currencyCountry)) return c.json({ code: "not available" }, 400);
+          if (!countries.value.includes(currencyCountry)) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "not available" });
+            return c.json({ code: "not available" }, 400);
+          }
           const sent = documents.filter(
             ({ value }) =>
               value.id_number.value === document.legalId &&
@@ -1244,6 +1277,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
               if (licenses.status === "rejected" && licenseWins(verified, [country, currencyCountry])) {
                 throw new Error("license read failed", { cause: licenses.reason });
               }
+              getActiveSpan()?.setAttributes({ "pay.exit": "no document" });
               return c.json({ code: "no document", asset, country }, 400);
             }
             getActiveSpan()?.setAttributes({ "pay.relock": lock.code }); // cspell:ignore relock
@@ -1251,7 +1285,10 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             lock = await lockWith(sender);
             if (lock.paymentAsset !== asset) throw new Error("lock currency changed");
           }
-          if (!lock.code) return c.json({ recipient: lock.paymentRecipientName, asset, price: lock.paymentPrice }, 206);
+          if (!lock.code) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "no amount" });
+            return c.json({ recipient: lock.paymentRecipientName, asset, price: lock.paymentPrice }, 206);
+          }
           if (!lock.sender) throw new Error("lock without sender");
           if (!isSender(sender, lock.sender)) {
             getActiveSpan()?.setAttributes({ "pay.rejection": "SENDER_MISMATCH" });
@@ -1259,6 +1296,7 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
               level: "warning",
               fingerprint: ["pay-payer-rejected", "SENDER_MISMATCH"],
             });
+            getActiveSpan()?.setAttributes({ "pay.exit": "payer rejected" });
             return c.json({ code: "payer rejected" }, 400);
           }
           if (read.status === "rejected") throw read.reason;
@@ -1283,13 +1321,18 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             );
           });
           if (pending) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "payment pending" });
             return c.json(
               { code: "payment pending", userOpHash: parse(Hash, pending.id) } satisfies InferOutput<typeof PayPending>,
               409,
             );
           }
-          if (!min) return c.json({ code: "no quote" }, 503);
+          if (!min) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "no quote" });
+            return c.json({ code: "no quote" }, 503);
+          }
           if (parseUnits(lock.paymentAgainstAmount, 8) < parseUnits(min, 8)) {
+            getActiveSpan()?.setAttributes({ "pay.exit": "invalid order size" });
             return c.json({ code: "invalid order size" }, 400);
           }
           const attributes = {
@@ -1336,13 +1379,19 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
               error.message === "expired pay" ||
               error.message === "payer rejected")
           ) {
+            getActiveSpan()?.setAttributes({ "pay.exit": error.message });
             return c.json({ code: error.message }, 400);
           }
-          if (error instanceof Error && error.message === "max amount") return c.json({ code: "amount too high" }, 400);
+          if (error instanceof Error && error.message === "max amount") {
+            getActiveSpan()?.setAttributes({ "pay.exit": "amount too high" });
+            return c.json({ code: "amount too high" }, 400);
+          }
           if (error instanceof Error && error.message === "not supported currency") {
+            getActiveSpan()?.setAttributes({ "pay.exit": "unsupported currency" });
             return c.json({ code: "unsupported currency" }, 400);
           }
           if (error instanceof Error && error.message === "pay unavailable") {
+            getActiveSpan()?.setAttributes({ "pay.exit": error.message });
             return c.json({ code: error.message }, 503);
           }
           throw error;
