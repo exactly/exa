@@ -851,24 +851,62 @@ export default function hook({
                   (payload.action === "completed" &&
                     !(await isCreated(database, payload.body.id, payload.body.spend.cardId))),
             );
-            const mode = await within(redis.get(`mode:${payload.body.id}`), "mode read timeout");
+            const [mode, bodies] = await Promise.all([
+              within(redis.get(`mode:${payload.body.id}`), "mode read timeout"),
+              payload.action === "updated" && payload.body.spend.authorizationUpdateAmount > 0
+                ? database.query.transactions
+                    .findFirst({
+                      columns: { payload: true },
+                      where: and(
+                        eq(transactions.id, payload.body.id),
+                        eq(transactions.cardId, payload.body.spend.cardId),
+                      ),
+                    })
+                    .then((tx) =>
+                      tx
+                        ? v.parse(
+                            v.object({
+                              bodies: v.array(
+                                v.looseObject({
+                                  action: v.string(),
+                                  body: v.looseObject({ spend: v.looseObject({ amount: v.optional(v.number()) }) }),
+                                }),
+                              ),
+                            }),
+                            tx.payload,
+                          ).bodies
+                        : [],
+                    )
+                : undefined,
+            ]);
             if (payload.action === "created" && mode === null) {
               captureMessage("authorized mode not found", { level: "warning" });
             }
             const authorized = mode === null ? card : { ...card, mode: Number(mode) };
             if (
-              payload.action === "updated" &&
-              payload.body.spend.authorizationUpdateAmount > 0 &&
-              !(await isCreated(database, payload.body.id, payload.body.spend.cardId))
+              bodies?.some(
+                ({ action, body }) =>
+                  action === "completed" ||
+                  (action === "created" && (body.spend.amount ?? 0) >= payload.body.spend.amount),
+              )
             ) {
-              const timestamp = BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000));
-              const { free } = await findCollections(
+              collected = true;
+              return c.json({ code: "ok" });
+            }
+            if (
+              payload.action === "updated" &&
+              bodies &&
+              !bodies.some(({ action }) => action === "created") &&
+              (await findCollections(
                 database,
                 payload.body.id,
                 account,
-                (args) => args.timestamp === timestamp,
-              );
-              if (free.length === 0) return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
+                (args) =>
+                  args.timestamp === BigInt(Math.floor(new Date(payload.body.spend.authorizedAt).getTime() / 1000)),
+              ).then(({ free }) => free.length === 0))
+            ) {
+              captureMessage("panda increment before created", { level: "warning" });
+              return c.json({ code: "transaction not found" }, 553 as UnofficialStatusCode);
             }
             const { amount, call, hold } = await prepareCollection(
               authorized,
