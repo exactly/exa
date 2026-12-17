@@ -8896,10 +8896,11 @@ describe("ramp api", () => {
       expect(createSpy).not.toHaveBeenCalled();
     });
 
-    it("returns 500 when the offramp transfer fails", async () => {
+    it("removes the external account and returns 500 when the offramp transfer fails", async () => {
       vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
       vi.spyOn(bridge, "createExternalAccount").mockResolvedValue(externalAccount);
       vi.spyOn(bridge, "createOfframpTransfer").mockRejectedValue(new Error("boom"));
+      const removeSpy = vi.spyOn(bridge, "removeExternalAccount").mockResolvedValue();
 
       const response = await appClient["external-account"].$post(
         { json: input },
@@ -8907,6 +8908,27 @@ describe("ramp api", () => {
       );
 
       expect(response.status).toBe(500);
+      expect(removeSpy).toHaveBeenCalledExactlyOnceWith(bridgeCustomer, externalAccount.id);
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed removal and returns 500 when the offramp transfer fails", async () => {
+      const error = new Error("remove failed");
+      vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+      vi.spyOn(bridge, "createExternalAccount").mockResolvedValue(externalAccount);
+      vi.spyOn(bridge, "createOfframpTransfer").mockRejectedValue(new Error("boom"));
+      vi.spyOn(bridge, "removeExternalAccount").mockRejectedValue(error);
+
+      const response = await appClient["external-account"].$post(
+        { json: input },
+        { headers: { "test-credential-id": "ramp-bridge" } },
+      );
+
+      expect(response.status).toBe(500);
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "error",
+        contexts: { bridge: { id: externalAccount.id } },
+      });
     });
   });
 

@@ -2057,14 +2057,21 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         const payload = c.req.valid("json");
         try {
           const externalAccount = await bridge.createExternalAccount(bridgeUser, payload);
-          await bridge.createOfframpTransfer(
-            bridgeUser.id,
-            credential.account,
-            externalAccount.id,
-            externalAccount.currency,
-            payload.currency === "USD" ? payload.rail : undefined,
-            payload.reference,
-          );
+          await bridge
+            .createOfframpTransfer(
+              bridgeUser.id,
+              credential.account,
+              externalAccount.id,
+              externalAccount.currency,
+              payload.currency === "USD" ? payload.rail : undefined,
+              payload.reference,
+            )
+            .catch(async (error: unknown) => {
+              await bridge.removeExternalAccount(bridgeUser, externalAccount.id).catch((error_: unknown) => {
+                captureException(error_, { level: "error", contexts: { bridge: { id: externalAccount.id } } });
+              });
+              throw error;
+            });
           return c.json(externalAccount, 200);
         } catch (error) {
           if (
