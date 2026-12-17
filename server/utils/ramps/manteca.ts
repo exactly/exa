@@ -832,8 +832,8 @@ export default function manteca(key: string, url: string) {
     quotes.set(coinPair, entry);
     return await entry.response;
   }
-  async function getSettlement(currency: string, entity = entityOf(currency)) {
-    const { [entity]: settlements } = await getSettlements();
+  async function getSettlement(currency: string, chainId?: number, entity = entityOf(currency)) {
+    const { [entity]: settlements } = await getSettlements(chainId);
     if (!settlements) throw new Error("missing settlement");
     return settlements[0];
   }

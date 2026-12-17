@@ -53,8 +53,9 @@ import {
 } from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
 import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
+import { base, baseSepolia } from "viem/chains";
 
-import chain from "@exactly/common/generated/chain";
+import chain, { chains } from "@exactly/common/generated/chain";
 import parsePay from "@exactly/common/pay";
 import { business } from "@exactly/common/tenants";
 import { Address, BreBKey, CBUKey, Hash, Hex, PixKey } from "@exactly/common/validation";
@@ -113,7 +114,7 @@ import {
 import { session, signals } from "../utils/sardine";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
-import prepareUserOp, { UserOp } from "../utils/userOp";
+import prepareUserOp, { payAssets, UserOp } from "../utils/userOp";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/ramp/job";
@@ -1281,7 +1282,9 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
             });
           }),
         ]);
-        using settlement = overlap([manteca.getSettlement(request.currency, offramps[request.currency].group)]);
+        using settlement = overlap([
+          manteca.getSettlement(request.currency, undefined, offramps[request.currency].group),
+        ]);
         const [userRead, rowRead] = await eligibility.settled;
         const row = unwrap(rowRead);
         const previous = row && safeParse(OfframpQuote, row.payload);
@@ -1485,12 +1488,20 @@ The response locks the \`price\` in \`currency\` per USDC until \`expireAt\`. Pa
           const userOp = request.userOp
             ? await startSpan(
                 { name: "offramp userOp", op: "offramp.userOp", attributes: { "ramp.id": externalId } },
-                () =>
-                  prepareUserOp(
-                    credentialId,
-                    account,
-                    Promise.resolve(receiver),
-                  )({ amount: quoted.usdc, nonceKey, receiver }),
+                async () => {
+                  const plan = prepareUserOp(credentialId, account, publicClient.chain.id, Promise.resolve(receiver));
+                  const assets = payAssets(quoted.usdc);
+                  if ((await plan.balance()) < assets && (await plan.balance(true)) < assets) {
+                    throw new Error("pay userOp insufficient");
+                  }
+                  const [prepared] = await Promise.all([
+                    plan.build({ amount: quoted.usdc, nonceKey, receiver }),
+                    plan.nonce(nonceKey).then((sequence) => {
+                      if (sequence !== BigInt(nonceKey) << 64n) throw new Error("pay userOp nonce used");
+                    }),
+                  ]);
+                  return prepared;
+                },
               ).catch((error: unknown): undefined => {
                 const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
                 captureException(error, {
@@ -1537,7 +1548,7 @@ Lock the payment to the merchant destination \`to\` for the authenticated user, 
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`currency\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled, or in a currency manteca hasn't enabled for exa, returns \`400\` with \`unsupported currency\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`assets\` USDC, a decimal string, for \`amount\` in \`currency\`, the currency of the destination. Pay the lock with a user operation that sends at least \`assets\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce, by withdrawing it, by borrowing it at a fixed rate in installments, or both. The server executes the payment once the user operation is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and the USDC it sends as \`assets\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment withdrawn on the network its \`chainId\` names. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`assets\` USDC, a decimal string, for \`amount\` in \`currency\`, the currency of the destination. Pay the lock with a user operation that sends at least \`assets\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce, by withdrawing it, by borrowing it at a fixed rate in installments, or both. The server executes the payment once the user operation is onchain. With \`userOp\` set to \`true\` in the body, the lock carries \`operations\`, the user operations that pay it together. Each one withdraws its \`assets\` USDC to its \`receiver\` on the network in its \`chainId\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set its signature and send it on its network before its sponsorship expires. Today the list holds a single operation for all the \`assets\`, on the first network whose USDC deposits of the account cover them: Base first, then the others. Without \`operations\`, no network could pay the lock or one of them already paid it, and the client locks again.
 
 A lock whose \`assets\` are below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
@@ -1628,6 +1639,7 @@ A lock to the same recipient for the same \`amount\` in \`currency\` as a paymen
           activeSpan?.setAttributes({ "pay.exit": "not supported" });
           return c.json({ code: "not supported" }, 400);
         }
+        const payer = parse(Address, credential.account);
 
         if (!country) {
           activeSpan?.setAttributes({ "pay.exit": "not available" });
@@ -1682,17 +1694,23 @@ A lock to the same recipient for the same \`amount\` in \`currency\` as a paymen
           );
         }
         if (licenses.status === "rejected") captureException(licenses.reason, { level: "warning" });
-        const buildUserOp = payment.userOp
-          ? prepareUserOp(
-              credentialId,
-              parse(Address, credential.account),
-              manteca.getSettlements().then((settlements) => {
-                const [settlement] = Object.values(settlements).flat();
-                if (!settlement) throw new Error("missing settlement");
-                return settlement;
-              }),
-            )
-          : undefined;
+        const networks = payment.userOp
+          ? [...chains.keys()]
+              .toSorted((a, b) => Number(isBase(b)) - Number(isBase(a)))
+              .map((id) => ({
+                id,
+                ...prepareUserOp(
+                  credentialId,
+                  payer,
+                  id,
+                  manteca.getSettlements(id).then((settlements) => {
+                    const [settlement] = Object.values(settlements).flat();
+                    if (!settlement) throw new Error("missing settlement");
+                    return settlement;
+                  }),
+                ),
+              }))
+          : [];
         const name = personaAccount.attributes.fields.name.value;
         async function lockWith({ legalId, legalIdNationality }: NonNullable<typeof document>) {
           const locked = await manteca.lockPayment({
@@ -1856,19 +1874,59 @@ A lock to the same recipient for the same \`amount\` in \`currency\` as a paymen
             asset,
             assetAmount: lock.paymentAssetAmount,
           };
-          const userOp = buildUserOp
-            ? await startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
-                buildUserOp(paying),
-              ).catch((error: unknown): undefined => {
-                const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
-                captureException(error, {
-                  level: known ? "warning" : "error",
-                  fingerprint: known ? [known] : undefined,
-                  contexts: { pay: { code: lock.code } },
-                });
-              })
+          const operation = payment.userOp
+            ? await startSpan(
+                { name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } },
+                async () => {
+                  const nonces = Promise.allSettled(networks.map(({ nonce }) => nonce(paying.nonceKey)));
+                  const failures: { error: unknown; network?: number }[] = [];
+                  let planned: Omit<InferOutput<typeof Operation>, "assets"> | undefined;
+                  let candidates = networks;
+                  for (const again of [false, true]) {
+                    const short: typeof networks = [];
+                    const reads = candidates.map((network) => ({
+                      network,
+                      balances: Promise.allSettled([network.balance(again)]),
+                    }));
+                    for (const { network, balances } of reads) {
+                      try {
+                        const [balance] = await balances;
+                        if (unwrap(balance) < payAssets(paying.amount)) {
+                          short.push(network);
+                          continue;
+                        }
+                        const settlement = await manteca.getSettlement(asset, network.id);
+                        const userOp = await network.build({ ...paying, receiver: settlement });
+                        planned = { chainId: network.id, receiver: settlement, userOp };
+                        break;
+                      } catch (error) {
+                        if (error instanceof Error && error.message === "pay userOp insufficient") continue;
+                        failures.push({ error, network: network.id });
+                      }
+                    }
+                    if (planned) break;
+                    candidates = short;
+                  }
+                  if (!planned && failures.length === 0) {
+                    reportMiss(new Error("pay userOp insufficient"), paying.code);
+                    return;
+                  }
+                  const sequence = BigInt(paying.nonceKey) << 64n;
+                  const sequences = await nonces;
+                  if (sequences.some((entry) => entry.status === "fulfilled" && entry.value !== sequence)) {
+                    reportMiss(new Error("pay userOp nonce used"), paying.code);
+                    return;
+                  }
+                  for (const [index, entry] of sequences.entries()) {
+                    if (entry.status === "rejected")
+                      failures.push({ error: entry.reason, network: networks[index]?.id });
+                  }
+                  for (const { error, network } of failures) reportMiss(error, paying.code, network);
+                  if (planned) getActiveSpan()?.setAttributes({ "pay.chain": planned.chainId });
+                  return planned;
+                },
+              )
             : undefined;
-          const operation = userOp && { chainId: chain.id, receiver, userOp };
           if (legacy) {
             return c.json(
               {
@@ -2410,6 +2468,8 @@ const Amount = pipe(string(), maxLength(24), regex(/^\d+$|^\d+\.\d{1,6}$/), rege
 
 const OfframpCurrency = picklist(offrampFiats);
 
+const Operation = object({ chainId: number(), receiver: Address, assets: string(), userOp: UserOp });
+
 const OfframpResponse = object({
   receiver: Address,
   nonceKey: Hex,
@@ -2419,7 +2479,7 @@ const OfframpResponse = object({
   price: string(),
   expireAt: string(),
   chainId: number(),
-  operations: optional(array(object({ chainId: number(), receiver: Address, assets: string(), userOp: UserOp }))),
+  operations: optional(array(Operation)),
 });
 
 const PayLock = object({
@@ -2431,7 +2491,7 @@ const PayLock = object({
   expireAt: string(),
   recipient: optional(string()),
   receiver: Address,
-  operations: optional(array(object({ chainId: number(), receiver: Address, assets: string(), userOp: UserOp }))),
+  operations: optional(array(Operation)),
 });
 
 const LegacyPayLock = object({
@@ -2477,6 +2537,19 @@ const PayDestination = pipe(
 );
 
 const PayRequest = { amount: optional(pipe(string(), nonEmpty())), userOp: optional(boolean()) };
+
+function isBase(network: number) {
+  return network === base.id || network === baseSepolia.id;
+}
+
+function reportMiss(error: unknown, code: string, network?: number) {
+  const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
+  captureException(error, {
+    level: known ? "warning" : "error",
+    fingerprint: known ? [known] : undefined,
+    contexts: { pay: { code, network } },
+  });
+}
 
 const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
 
