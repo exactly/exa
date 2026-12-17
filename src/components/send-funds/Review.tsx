@@ -28,6 +28,7 @@ import { presentArticle } from "../../utils/intercom";
 import parseAmount from "../../utils/parseAmount";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import sameName from "../../utils/sameName";
 import { APIError, getRampQuote, listExternalAccounts } from "../../utils/server";
 import useAccount from "../../utils/useAccount";
 import useCover from "../../utils/useCover";
@@ -438,14 +439,6 @@ export default function Review() {
       />
     </SafeView>
   );
-}
-
-function sameName(a: string, b: string) {
-  return normalizeName(a) === normalizeName(b);
-}
-
-function normalizeName(name: string) {
-  return name.normalize("NFD").replaceAll(/\p{M}/gu, "").replaceAll(/\s+/g, " ").trim().toUpperCase();
 }
 
 function ReviewRow({ label, value }: { label: string; value: React.ReactNode }) {

@@ -19,6 +19,7 @@ import { bridgeMethods, isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
+import sameName from "../../utils/sameName";
 import { APIError, deleteExternalAccount, listExternalAccounts } from "../../utils/server";
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
@@ -238,6 +239,11 @@ function RecipientRow({
           <Text subHeadline primary>
             {recipient.verifiedName ?? recipient.ownerName}
           </Text>
+          {recipient.verifiedName && !sameName(recipient.verifiedName, recipient.ownerName) && (
+            <Text caption color="uiNeutralSecondary">
+              {t("Saved as {{name}}", { name: recipient.ownerName })}
+            </Text>
+          )}
           <Text caption color="uiNeutralSecondary">
             {recipient.verifiedBank ?? recipient.bankName ?? fallbackBank}
           </Text>
