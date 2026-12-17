@@ -19,3 +19,21 @@ env:
 - assertTrue: ${Math.round((output.balance - output.settled) * 100) === 966}
 - runFlow: { file: scrollTo.yaml, env: { element: Close } }
 - tapOn: Close
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- evalScript: ${output.held = output.balance}
+- runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- runFlow: { file: tapAria.yaml, env: { aria: Amount } }
+- inputText: "6660"
+- tapOn: { text: Pay, enabled: true }
+- runFlow: sign.yaml
+- assertVisible: "The merchant didn't receive the payment\\. We returned your USDC to your account\\."
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${output.account}" } }
+- assertTrue: ${Math.round((output.balance - output.held) * 100) === 459}
+- evalScript: ${output.deadline = Date.now() + 10000}
+- evalScript: '${output.refunded = http.get("http://localhost:3000/e2e/refunds").ok}'
+- repeat:
+    while: { true: "${!output.refunded && Date.now() < output.deadline}" }
+    commands: [{ evalScript: '${output.refunded = http.get("http://localhost:3000/e2e/refunds").ok}' }]
+- assertTrue: ${output.refunded}
+- runFlow: { file: scrollTo.yaml, env: { element: Close } }
+- tapOn: Close

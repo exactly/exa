@@ -34,6 +34,7 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
 import {
+  formatUnits,
   getAddress,
   isAddressEqual,
   keccak256,
@@ -76,6 +77,7 @@ import ServiceError from "../utils/ServiceError";
 import allowWorker from "../workers/allow/worker";
 import creditWorker from "../workers/credit/worker";
 import hookWorker from "../workers/hook/worker";
+import createPay from "../workers/pay/queue";
 import pokeWorker from "../workers/poke/worker";
 import refundWorker from "../workers/refund/worker";
 import subscribeWorker from "../workers/subscribe/worker";
@@ -106,6 +108,7 @@ describe("e2e", () => {
       const panda = createPanda({ key: "panda", url: "https://panda.test" });
       const sardine = createSardine("sardine", "https://sardine.test");
       const segment = createSegment("segment");
+      const checks = createPay(bullmq);
       const workers = [
         allowWorker({ allower: privateKeyToAccount(padHex("0xa11")), bullmq, database }),
         creditWorker({ bullmq, database, onesignal }),
@@ -226,6 +229,10 @@ describe("e2e", () => {
             synthetic.status = "COMPLETED";
             await pays.notify("SYNTHETIC_STATUS_UPDATE", synthetic);
           }
+          const job = await checks.getJob(args.userOpHash);
+          if (!job || !(await job.isDelayed())) continue;
+          await job.updateData({ ...job.data, expireAt: null });
+          await job.promote();
         }
       }
       async function sandboxRequest<T>(
@@ -317,6 +324,7 @@ describe("e2e", () => {
             closing ??= Promise.allSettled([
               Promise.allSettled(workers.map((worker) => worker.close())).then(() => bullmq.quit()),
               segment.close(),
+              checks.close(),
               Promise.resolve().then(() => unwatch?.()),
               stop(),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
@@ -428,6 +436,16 @@ describe("e2e", () => {
             if (!credential?.bridgeId) return c.json({ code: "no bridge customer" }, 404);
             customers.set(credential.bridgeId, { status: "offboarded" });
             return c.json({ code: "ok" });
+          });
+          app.get("/e2e/refunds", async (c) => {
+            const returns = await Promise.all(
+              [...pays.refunds.keys()].map((hash) =>
+                checks.getJob(hash).then((job): unknown => job?.finishedOn && job.returnvalue),
+              ),
+            );
+            return returns.length > 0 && returns.every((value) => value === "refunded")
+              ? c.json({ code: "ok" })
+              : c.json({ code: "not refunded", returns }, 409);
           });
           app.get("/e2e/session", auth(authSecret), (c) => c.json(c.req.valid("cookie")));
           app.route("/e2e/lifi", lifi(chains));
@@ -1276,7 +1294,9 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
 });
 
 const pays = vi.hoisted(() => ({
+  delivered: new Set<string>(),
   locks: new Map<string, InferOutput<typeof manteca.PaymentLockResponse>>(),
+  refunds: new Map<string, InferOutput<typeof manteca.WithdrawResponse> & { networkId: string }>(),
   settlement: "0x00000000000000000000000000000000000005e7" as Address,
   synthetics: new Map<string, InferOutput<typeof manteca.SyntheticResponse>>(),
   watch: undefined as (() => void) | undefined,
@@ -1299,15 +1319,20 @@ const pays = vi.hoisted(() => ({
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
-  const { locks, settlement, synthetics: payments } = pays;
+  const topUps = new Map<string, InferOutput<typeof manteca.WithdrawResponse>>();
+  const { delivered, locks, refunds, settlement, synthetics: payments } = pays;
   const rate = "1450";
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
+      checkCredit: vi.fn(),
       executePayment: vi.fn().mockImplementation((code: string, externalId: string) => {
         const lock = locks.get(code);
         if (!lock) return Promise.reject(new ServiceError("Manteca", 404, '{"internalStatus":"LOCK_NF"}'));
+        if (lock.paymentAssetAmount === "6660.00") {
+          return Promise.reject(new ServiceError("Manteca", 400, '{"internalStatus":"PAYMENT_REJECTED"}'));
+        }
         const synthetic = {
           id: `synthetic-${crypto.randomUUID()}`,
           numberId: lock.userNumberId,
@@ -1321,12 +1346,20 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
       getMinimum: vi.fn().mockResolvedValue("1"),
       getPayCountries: vi.fn().mockResolvedValue(["AR"]),
       getPaymentLock: vi.fn().mockImplementation((code: string) => Promise.resolve(locks.get(code))),
-      getRefund: vi.fn().mockResolvedValue(null),
+      getRefund: vi.fn().mockImplementation((userOpHash: string) => {
+        const refund = refunds.get(userOpHash);
+        return Promise.resolve(
+          refund
+            ? { ...refund, status: delivered.has(userOpHash) ? ("EXECUTED" as const) : ("PENDING" as const) }
+            : null,
+        );
+      }),
       getSettlement: vi.fn().mockResolvedValue(settlement),
       getSettlements: vi.fn().mockResolvedValue({ WALLET_ARG: [settlement] }),
       getSynthetic: vi
         .fn()
         .mockImplementation((externalId: string) => Promise.resolve(payments.get(externalId) ?? null)),
+      getTopUp: vi.fn().mockImplementation((userOpHash: string) => Promise.resolve(topUps.get(userOpHash) ?? null)),
       lockPayment: vi
         .fn()
         .mockImplementation(async ({ amount, paymentDestination, sender }: InferInput<typeof original.PaymentLock>) => {
@@ -1358,6 +1391,60 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
           locks.set(code, locked);
           return locked;
         }),
+      refundPayment: vi.fn().mockImplementation(async (userOpHash: string, address: Address, amount: bigint) => {
+        const existing = refunds.get(userOpHash);
+        let refund = existing;
+        if (!refund) {
+          const { default: client } = await import("./anvilClient");
+          const { usdcAddress } = await import("@exactly/common/generated/chain");
+          const minter = privateKeyToAccount(padHex("0xe2e"));
+          await client.setBalance({ address: minter.address, value: 10n ** 18n });
+          const { transactionHash } = await client.waitForTransactionReceipt({
+            hash: await client.writeContract({
+              account: minter,
+              address: usdcAddress,
+              abi: [
+                {
+                  type: "function",
+                  name: "mint",
+                  inputs: [{ type: "address" }, { type: "uint256" }],
+                  outputs: [],
+                  stateMutability: "nonpayable",
+                },
+              ],
+              functionName: "mint",
+              args: [address, amount],
+            }),
+          });
+          refund = {
+            id: `withdraw-${crypto.randomUUID()}`,
+            numberId: "1",
+            amount: formatUnits(amount, 6),
+            status: "EXECUTED" as const,
+            networkId: transactionHash,
+          };
+          refunds.set(userOpHash, refund);
+        }
+        if (!delivered.has(userOpHash)) {
+          await pays.notify("WITHDRAW_STATUS_UPDATE", {
+            ...refund,
+            externalId: `refund-${userOpHash}`,
+            asset: "USDC",
+            userExternalId: "Exactly-argentina",
+          });
+          delivered.add(userOpHash);
+        }
+        return { ...refund, created: !existing };
+      }),
+      topUp: vi.fn().mockImplementation((userOpHash: string, amount: bigint) => {
+        topUps.set(userOpHash, {
+          id: `topup-${userOpHash}`,
+          numberId: "1",
+          amount: formatUnits(amount, 6),
+          status: "EXECUTED",
+        });
+        return Promise.resolve();
+      }),
       getProvider: vi.fn().mockImplementation((account: string) =>
         Promise.resolve(
           users.has(account)
