@@ -122,6 +122,7 @@ import appOrigin from "../../utils/appOrigin";
 import ensClient from "../../utils/ensClient";
 import { refresh } from "../../utils/liquidity";
 import createOnesignal from "../../utils/onesignal";
+import createPanda from "../../utils/panda";
 import createPersona from "../../utils/persona";
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
@@ -7632,6 +7633,7 @@ describe("pay", () => {
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
+          panda: createPanda({ key: "panda", url: "https://panda.test" }),
           persona,
           pay,
           redis,
@@ -10955,6 +10957,7 @@ describe("pay", () => {
           bridge: createBridge("bridge", "https://bridge.test"),
           database,
           manteca,
+          panda: createPanda({ key: "panda", url: "https://panda.test" }),
           persona,
           pay,
           redis,

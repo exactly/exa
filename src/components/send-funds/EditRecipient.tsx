@@ -26,7 +26,8 @@ import { isValidCurrency } from "../../utils/currencies";
 import { presentArticle } from "../../utils/intercom";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { APIError, updateExternalAccount, type ErrorCode } from "../../utils/server";
+import routeErrors from "../../utils/routeErrors";
+import { APIError, updateExternalAccount, type ErrorCode, type listExternalAccounts } from "../../utils/server";
 import useDraft from "../../utils/useDraft";
 import useIsBusiness from "../../utils/useIsBusiness";
 import IconButton from "../shared/IconButton";
@@ -70,7 +71,7 @@ export default function EditRecipient() {
         },
       ]
     : [];
-  const address = addressFields(isUSD ? { optionalGroup: true } : {});
+  const address = addressFields(isUSD ? { optionalGroup: true, panda: provider === "panda" } : {});
   const fields = [...accountFields, ...address];
   const sections: { fields: FieldConfig[]; subtitle?: string; title?: string }[] = isUSD
     ? [
@@ -83,9 +84,23 @@ export default function EditRecipient() {
   const updateMutation = useMutation({
     mutationFn: (input: Parameters<typeof updateExternalAccount>[1]) =>
       updateExternalAccount(typeof id === "string" ? id : "", input),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
-      toast.success(t("Contact updated"), { duration: 2000 });
+      queryClient.setQueryData<Awaited<ReturnType<typeof listExternalAccounts>>>(
+        ["ramp", "external-accounts", provider === "panda" ? provider : undefined],
+        (accounts) =>
+          accounts?.flatMap((account) => (account.id === id ? [updated] : account.id === updated.id ? [] : [account])),
+      );
+      if ("inReview" in updated) {
+        toast.success(
+          t("Your new bank details are under review. You can send to this contact once they're approved."),
+          {
+            duration: 3000,
+          },
+        );
+      } else {
+        toast.success(t("Contact updated"), { duration: 2000 });
+      }
       router.dismissTo({ pathname: "/send-funds/recipients", params: { currency, provider } });
     },
     meta: {
@@ -96,6 +111,10 @@ export default function EditRecipient() {
     },
     onError: (error) => {
       if (!(error instanceof APIError && error.text && errorMessages[error.text])) reportError(error);
+      if (provider === "panda" && error instanceof APIError && error.text === "external account not found") {
+        queryClient.invalidateQueries({ queryKey: ["ramp", "external-accounts"] }).catch(reportError);
+        router.dismissTo({ pathname: "/send-funds/recipients", params: { currency, provider } });
+      }
     },
   });
 
@@ -105,7 +124,7 @@ export default function EditRecipient() {
     onSubmit: ({ value }) => {
       if (typeof currency !== "string") return;
       const stripped = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ""));
-      const payload = { currency, ...nest(stripped) };
+      const payload = { currency, ...nest(stripped), ...(provider === "panda" && { provider }) };
       updateMutation.mutate(payload as Parameters<typeof updateExternalAccount>[1]);
     },
   });
@@ -257,7 +276,11 @@ export default function EditRecipient() {
 
 const errorMessages: Partial<Record<ErrorCode, string>> = {
   "external account not found": "This contact no longer exists",
+  "external account not supported": "This contact can't be edited. Delete it and add it again.",
   "not approved": "Your KYC isn't approved for this currency",
-  "not started": "Bridge setup incomplete",
+  ...routeErrors,
+  "not started": "Bank transfers setup incomplete",
   "no credential": "Session expired, please log in again",
+  "invalid routing number": "Routing number not found, check it and try again",
+  "withdrawal in progress": "Can't edit this contact while a withdrawal is in progress.",
 };

@@ -16,8 +16,8 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Dollars from Argentina
 - assertVisible: USD 1 = USDC 0.93
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
-- tapOn: Dollars via ACH or WIRE
-- assertVisible: Turn USD transfers to onchain USDC
+- tapOn: Euros via SEPA
+- assertVisible: Receive USDC from euro transfers
 - tapOn: Continue
 - assertVisible: Open your Bridge virtual account
 - tapOn: { text: Accept and continue, enabled: true }
@@ -29,10 +29,9 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: Continue
 - assertVisible: Bridge verification 2
 - tapOn: Submit
-- assertVisible: .*USD account details
-- assertVisible: "900000000001"
+- assertVisible: .*EUR account details
+- assertVisible: DE89370400440532013000
 - runFlow: { file: scrollTo.yaml, env: { element: .*Banks don’t process transfers on weekends or holidays\. } }
-- evalScript: ${output.bridge = true}
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
