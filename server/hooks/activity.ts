@@ -112,6 +112,7 @@ export default function hook({
           activity: v.array(
             v.intersect([
               v.object({
+                blockNum: v.optional(Hex),
                 hash: Hash,
                 fromAddress: Address,
                 toAddress: Address,
@@ -344,7 +345,19 @@ export default function hook({
           }),
         ),
       );
-      for (const account of Object.keys(accounts)) emit(redis, v.parse(Address, account), "activity");
+      const blocks = new Map<Address, bigint>();
+      if (chain.id === exaChain.id) {
+        for (const { blockNum, toAddress } of transfers) {
+          if (!blockNum || blockNum === "0x") continue;
+          const block = hexToBigInt(blockNum);
+          const latest = blocks.get(toAddress);
+          if (latest === undefined || block > latest) blocks.set(toAddress, block);
+        }
+      }
+      for (const account of Object.keys(accounts)) {
+        const block = blocks.get(v.parse(Address, account));
+        emit(redis, v.parse(Address, account), "activity", block === undefined ? undefined : { block });
+      }
       return c.json({});
     },
   );
