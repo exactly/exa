@@ -80,6 +80,7 @@ import {
   offrampExpiry,
   offrampOrder,
   offrampPrice,
+  outflows,
   pay,
   refundCurrencies,
   refundCurrency,
@@ -204,29 +205,45 @@ export default function hook({
         return c.json({}, 200);
       }
 
-      const outflows = logs
+      const transfers = logs
         .filter(
-          ({ topics, account }) => topics[0] === withdrawTopic && isAddressEqual(account.address, marketUSDCAddress),
+          ({ topics, account }) =>
+            (topics[0] === withdrawTopic || topics[0] === borrowTopic) &&
+            isAddressEqual(account.address, marketUSDCAddress),
         )
-        .map(({ topics, data, transaction }) => ({
-          transaction,
-          ...decodeEventLog({ abi: marketAbi, eventName: "Withdraw", topics, data }),
-        }));
+        .map(({ topics, data, transaction }) => {
+          const event = decodeEventLog({
+            abi: marketAbi,
+            eventName: topics[0] === withdrawTopic ? "Withdraw" : "BorrowAtMaturity",
+            topics,
+            data,
+          });
+          return {
+            transaction,
+            args: {
+              owner: event.eventName === "Withdraw" ? event.args.owner : event.args.borrower,
+              receiver: event.args.receiver,
+              assets: event.args.assets,
+            },
+          };
+        });
       function settle() {
-        return (outflows.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
+        return (transfers.length > 0 ? manteca.getSettlements() : Promise.resolve({})).then(
           (settlements: Record<string, [Address, ...Address[]]>) => ({
             failure: undefined,
             settlements,
-            settled: outflows.filter(({ args }) =>
+            settled: transfers.filter(({ args }) =>
               Object.values(settlements)
                 .flat()
                 .some((settlement) => isAddressEqual(settlement, args.receiver)),
             ),
           }),
-          (error: unknown) => ({ failure: error, settlements: undefined, settled: outflows }),
+          (error: unknown) => ({ failure: error, settlements: undefined, settled: transfers }),
         );
       }
-      const payments = logs.every(({ topics }) => topics[0] === withdrawTopic) ? await settle() : undefined;
+      const payments = logs.every(({ topics }) => topics[0] === withdrawTopic || topics[0] === borrowTopic)
+        ? await settle()
+        : undefined;
       if (payments?.settled.length === 0) {
         setExtra("exa.ignore", true);
         return c.json({}, 200);
@@ -253,7 +270,7 @@ export default function hook({
           emit(redis, v.parse(Address, args.account), "proposal", { block: number });
         }
       }
-      if (proposalsBySignature.size === 0 && outflows.length === 0) {
+      if (proposalsBySignature.size === 0 && transfers.length === 0) {
         setExtra("exa.ignore", true);
         return c.json({}, 200);
       }
@@ -390,10 +407,7 @@ export default function hook({
                     failures.push(failure);
                     captureException(failure, { level: "error" });
                   }
-                  const outgoing = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: events }).filter(
-                    ({ address, args: { owner } }) =>
-                      isAddressEqual(address, marketUSDCAddress) && isAddressEqual(owner, sender),
-                  );
+                  const outgoing = outflows(events).filter(({ args: { owner } }) => isAddressEqual(owner, sender));
                   const sent = outgoing.map(({ args: { receiver, assets } }) => ({
                     receiver: v.parse(Address, receiver),
                     assets: String(assets),
@@ -1446,6 +1460,7 @@ function discoverEmitters(chainId: number) {
 }
 
 const withdrawTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "Withdraw" }));
+const borrowTopic = toEventSelector(getAbiItem({ abi: marketAbi, name: "BorrowAtMaturity" }));
 function decoded<T>(decode: () => T): T[] {
   try {
     return [decode()];
@@ -1462,7 +1477,11 @@ const proposalsQuery = logsQuery(
             "0x0c652a21d96e4efed065c3ef5961e4be681be99b95dd55126669ae9be95767e0" # Proposed (legacy)
             "${proposalNonceSetTopic}" # ProposalNonceSet`,
 );
-const withdrawalsQuery = logsQuery([marketUSDCAddress], `"${withdrawTopic}" # Withdraw`);
+const outflowsQuery = logsQuery(
+  [marketUSDCAddress],
+  `"${withdrawTopic}" # Withdraw
+            "${borrowTopic}" # BorrowAtMaturity`,
+);
 function logsQuery(addresses: string[], topics: string) {
   return `#graphql
 {
@@ -1503,7 +1522,7 @@ async function initializeAlchemy(alchemy: ReturnType<typeof createAlchemy>, sign
   const [url] = hooks[0]?.webhook_url.split("?") ?? [];
   if (!url) throw new Error("missing block webhook");
   for (const { signing_key } of hooks) signingKeys.add(signing_key);
-  const subscriptions = [proposalsQuery, withdrawalsQuery].map((query) => ({
+  const subscriptions = [proposalsQuery, outflowsQuery].map((query) => ({
     query,
     search: `?query=${createHash("sha256").update(query).digest("hex")}`,
   }));

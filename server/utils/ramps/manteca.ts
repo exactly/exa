@@ -2089,9 +2089,8 @@ export async function pay(
     outcome("reverted");
     return { code: "invalid payment" };
   }
-  const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs }).filter(
-    ({ address, args }) =>
-      isAddressEqual(address, marketUSDCAddress) &&
+  const withdraws = outflows(logs).filter(
+    ({ args }) =>
       isAddressEqual(args.owner, sender) &&
       Object.values(settlements)
         .flat()
@@ -2233,6 +2232,19 @@ export function extend(body: object) {
     hashes: sql`${transactions.hashes} || ARRAY[${zeroHash}]::text[]`,
     payload: sql`jsonb_set(${transactions.payload}, '{bodies}', COALESCE(${transactions.payload}->'bodies', '[]'::jsonb) || ${JSON.stringify([{ ...body, createdAt: new Date().toISOString() }])}::jsonb)`,
   };
+}
+
+export function outflows(logs: Log[]) {
+  return parseEventLogs({ abi: marketAbi, eventName: ["Withdraw", "BorrowAtMaturity"], logs })
+    .filter(({ address }) => isAddressEqual(address, marketUSDCAddress))
+    .map((log) => ({
+      ...log,
+      args: {
+        owner: log.eventName === "Withdraw" ? log.args.owner : log.args.borrower,
+        receiver: log.args.receiver,
+        assets: log.args.assets,
+      },
+    }));
 }
 
 export async function findOperation(hash: string | undefined) {

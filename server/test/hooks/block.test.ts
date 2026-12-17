@@ -106,6 +106,7 @@ import chain, {
 import ProposalType, { decodeWithdraw } from "@exactly/common/ProposalType";
 import shortenHex from "@exactly/common/shortenHex";
 import * as validation from "@exactly/common/validation";
+import { MATURITY_INTERVAL } from "@exactly/lib";
 import deploy from "@exactly/plugin/deploy.json";
 
 import activity from "../../api/activity";
@@ -125,6 +126,7 @@ import createBridge from "../../utils/ramps/bridge";
 import createManteca, {
   encodeNonceKey,
   entityOf,
+  outflows,
   refundCurrencies,
   UnexpectedResponse,
   type OfframpSynthetic,
@@ -311,6 +313,9 @@ describe("initialization", () => {
     expect(proposals).not.toContain(withdrawTopic);
     expect(withdrawals).toContain(`addresses: ${JSON.stringify([marketUSDCAddress])}`);
     expect(withdrawals).toContain(`"${withdrawTopic}" # Withdraw`);
+    expect(withdrawals).toContain(
+      `"${toEventSelector(getAbiItem({ abi: marketAbi, name: "BorrowAtMaturity" }))}" # BorrowAtMaturity`,
+    );
     expect(withdrawals).not.toContain("# Proposed");
   });
 
@@ -4797,6 +4802,99 @@ describe("pay", () => {
     expect(core.captureException).not.toHaveBeenCalled();
     expect(captureException).not.toHaveBeenCalled();
     expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
+  });
+
+  it.each([
+    ["one maturity", [2_449_218n], 0n],
+    ["installments", [816_406n, 816_406n, 816_406n], 0n],
+    ["installments and a withdraw", [1_000_000n, 1_000_000n], 449_218n],
+  ] as const)("executes a payment borrowed in %s onchain", async (_, amounts, withdrawn) => {
+    const id = `block-pay-borrow-${amounts.length}-${withdrawn}`;
+    const { account, receipt, operation } = await borrowOnchain(id, code, amounts, withdrawn);
+    const funding = outflows(receipt.logs);
+    vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    const getPaymentLock = vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock);
+    vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
+    const executePayment = vi.spyOn(manteca, "executePayment").mockResolvedValueOnce(synthetic);
+    const publish = vi.spyOn(redis, "publish");
+
+    const response = await appClient.index.$post(
+      withLogs(
+        funding.map(({ topics, data, address }) => ({
+          topics: topics as [Hex, ...Hex[]],
+          data,
+          account: { address },
+          transaction: { hash: receipt.transactionHash },
+        })),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    expect(funding.map(({ eventName }) => eventName)).toStrictEqual([
+      ...(withdrawn > 0n ? ["Withdraw"] : []),
+      ...amounts.map(() => "BorrowAtMaturity"),
+    ]);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      "pay",
+      payEvent(account, { userOpHash: operation.args.userOpHash, id: synthetic.id, status: synthetic.status }),
+    );
+    expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(code);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      {
+        account,
+        expireAt: lock.expireAt,
+        lockedAt: lock.creationTime,
+        amount: "2449218",
+        payment: summary,
+        code,
+        timestamp,
+        withdraws: funding.map(({ args: { assets } }) => ({ receiver: settlement, assets: String(assets) })),
+      },
+      operation.args.userOpHash,
+      900_000,
+    );
+    expect(executePayment).toHaveBeenCalledExactlyOnceWith(code, operation.args.userOpHash);
+    await expect(read(operation.args.userOpHash)).resolves.toMatchObject({
+      credentialId: id,
+      hashes: [receipt.transactionHash, zeroHash, zeroHash],
+      payload: {
+        type: "pay",
+        bodies: [
+          {
+            withdraws: funding.map(({ logIndex, args: { assets } }) => ({
+              id: `${chain.id}:${receipt.blockNumber}:${receipt.transactionIndex}:${logIndex}`,
+              assets: String(assets),
+            })),
+          },
+          { paymentAgainstAmount: lock.paymentAgainstAmount },
+          { synthetic: synthetic.id },
+        ],
+      },
+    });
+    expect(core.captureException).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    expect(setExtra).not.toHaveBeenCalledWith("exa.ignore", true);
+  });
+
+  it("ignores a borrow to a receiver other than a settlement", async () => {
+    const getSettlements = vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [settlement] });
+    const getPaymentLock = vi.spyOn(manteca, "getPaymentLock");
+
+    const response = await appClient.index.$post(
+      withLogs([
+        borrowLog({ receiver: stranger, borrower: payer, hash }),
+        borrowLog({ receiver: stranger, borrower: payer, hash }),
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({});
+    expect(getSettlements).toHaveBeenCalledOnce();
+    expect(getPaymentLock).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(setExtra).toHaveBeenCalledWith("exa.ignore", true);
+    expect(captureException).not.toHaveBeenCalled();
   });
 
   it("reads the status of a payment whose execution comes back cancelled", async () => {
@@ -9948,6 +10046,51 @@ describe("pay", () => {
       expect(setScopeUser).not.toHaveBeenCalled();
     });
 
+    it("refunds the usdc of a payment borrowed in installments onchain", { meta: { paid: true } }, async () => {
+      const { account, receipt, operation, borrows } = await borrowOnchain("block-pay-refund-installments", recorded, [
+        1_224_609n,
+        1_224_609n,
+      ]);
+      opHash = operation.args.userOpHash;
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValueOnce(lock).mockResolvedValue(null);
+      vi.spyOn(persona, "getAccount").mockResolvedValue(passportAccount);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+
+      const response = await appClient.index.$post(
+        withLogs(
+          borrows.map(({ address, topics, data }) => ({
+            topics: topics as [Hex, ...Hex[]],
+            data,
+            account: { address },
+            transaction: { hash: receipt.transactionHash },
+          })),
+        ),
+      );
+      await run();
+
+      expect(response.status).toBe(200);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+        {
+          account,
+          expireAt: lock.expireAt,
+          lockedAt: lock.creationTime,
+          amount: "2449218",
+          payment: summary,
+          code: recorded,
+          timestamp,
+          withdraws: [
+            { receiver: settlement, assets: "1224609" },
+            { receiver: settlement, assets: "1224609" },
+          ],
+        },
+        opHash,
+        900_000,
+      );
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 2_449_218n, "ARS");
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("refunds a payment made onchain", { meta: { paid: true } }, async () => {
       const { account, receipt, operation, withdraw: log } = await payOnchain("block-pay-refund", recorded);
       opHash = operation.args.userOpHash;
@@ -10674,6 +10817,117 @@ async function payFrom(
     );
     await anvilClient.setBalance({ address: sender, value: 10n ** 18n });
   }
+  const { receipt, operations } = await submit(
+    payments.map((payment) => ({
+      code: payment.code,
+      from: payment.from,
+      calls: payment.receivers.map(({ receiver, assets }) => ({
+        target: marketUSDCAddress,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: marketAbi,
+          functionName: "withdraw",
+          args: [assets, receiver, payment.from.account],
+        }),
+      })),
+    })),
+  );
+  const [operation] = operations;
+  const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
+  const [withdraw] = withdraws;
+  if (!operation || !withdraw) throw new Error("missing logs");
+  expect(withdraws.map(({ args }) => args)).toStrictEqual(
+    total.map(({ receiver, assets, from }, index) => ({
+      caller: from.account,
+      receiver,
+      owner: from.account,
+      assets,
+      shares: withdraws[index]?.args.shares,
+    })),
+  );
+  return { ...signer, receipt, operation, operations, withdraw, withdraws };
+}
+
+async function borrowOnchain(id: string, code: string, amounts: readonly bigint[], withdrawn = 0n) {
+  const signer = await createPayer(id);
+  const [router, { timestamp }] = await Promise.all([
+    publicClient.readContract({ address: exaPluginAddress, abi: exaPluginAbi, functionName: "INSTALLMENTS_ROUTER" }),
+    publicClient.getBlock(),
+  ]);
+  const maturity = (timestamp / BigInt(MATURITY_INTERVAL) + 1n) * BigInt(MATURITY_INTERVAL);
+  await keeper.exaSend(
+    { name: "mint usdc", op: "exa.usdc" },
+    {
+      address: usdcAddress,
+      abi: parseAbi(["function mint(address to, uint256 amount)"]),
+      functionName: "mint",
+      args: [signer.account, 10_000_000n],
+    },
+  );
+  await keeper.exaSend(
+    { name: "poke", op: "exa.poke" },
+    { address: signer.account, abi: exaPluginAbi, functionName: "poke", args: [marketUSDCAddress] },
+  );
+  await anvilClient.setBalance({ address: signer.account, value: 10n ** 18n });
+  const { receipt, operations } = await submit([
+    {
+      code,
+      from: signer,
+      calls: [
+        ...(withdrawn > 0n
+          ? [
+              {
+                target: marketUSDCAddress,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: marketAbi,
+                  functionName: "withdraw",
+                  args: [withdrawn, settlement, signer.account],
+                }),
+              },
+            ]
+          : []),
+        ...(amounts.length === 1
+          ? [
+              {
+                target: marketUSDCAddress,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: marketAbi,
+                  functionName: "borrowAtMaturity",
+                  args: [maturity, amounts[0] ?? 0n, maxUint256, settlement, signer.account],
+                }),
+              },
+            ]
+          : [
+              {
+                target: marketUSDCAddress,
+                value: 0n,
+                data: encodeFunctionData({ abi: marketAbi, functionName: "approve", args: [router, maxUint256] }),
+              },
+              {
+                target: router,
+                value: 0n,
+                data: encodeFunctionData({
+                  abi: installmentsRouterAbi,
+                  functionName: "borrow",
+                  args: [marketUSDCAddress, maturity, amounts, maxUint256, settlement],
+                }),
+              },
+            ]),
+      ],
+    },
+  ]);
+  const [operation] = operations;
+  const borrows = parseEventLogs({ abi: marketAbi, eventName: "BorrowAtMaturity", logs: receipt.logs });
+  if (!operation || borrows.length === 0) throw new Error("missing logs");
+  expect(borrows.map(({ args: { receiver, borrower, assets } }) => ({ receiver, borrower, assets }))).toStrictEqual(
+    amounts.map((assets) => ({ receiver: settlement, borrower: signer.account, assets })),
+  );
+  return { account: signer.account, receipt, operation, borrows };
+}
+
+async function submit(payments: readonly { calls: readonly Call[]; code?: string; from: Signer }[]) {
   const userOperations = await Promise.all(
     payments.map(async (payment, index) => {
       const userOperation = {
@@ -10695,19 +10949,9 @@ async function payFrom(
         callData: encodeFunctionData({
           abi: upgradeableModularAccountAbi,
           functionName: "executeBatch",
-          args: [
-            payment.receivers.map(({ receiver, assets }) => ({
-              target: marketUSDCAddress,
-              value: 0n,
-              data: encodeFunctionData({
-                abi: marketAbi,
-                functionName: "withdraw",
-                args: [assets, receiver, payment.from.account],
-              }),
-            })),
-          ],
+          args: [payment.calls],
         }),
-        callGasLimit: 1_000_000n * BigInt(payment.receivers.length),
+        callGasLimit: 1_000_000n * BigInt(payment.calls.length),
         verificationGasLimit: 1_000_000n,
         preVerificationGas: 100_000n,
         maxFeePerGas: 1_000_000_000n,
@@ -10747,25 +10991,17 @@ async function payFrom(
   );
   if (!receipt) throw new Error("missing receipt");
   const operations = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs });
-  const [operation] = operations;
-  const withdraws = parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs });
-  const [withdraw] = withdraws;
-  if (!operation || !withdraw) throw new Error("missing logs");
   expect(operations.map(({ args }) => args)).toMatchObject(
     userOperations.map(({ sender, nonce }) => ({ sender, nonce, success: true })),
   );
-  expect(withdraws.map(({ args }) => args)).toStrictEqual(
-    total.map(({ receiver, assets, from }, index) => ({
-      caller: from.account,
-      receiver,
-      owner: from.account,
-      assets,
-      shares: withdraws[index]?.args.shares,
-    })),
-  );
-  return { ...signer, receipt, operation, operations, withdraw, withdraws };
+  return { receipt, operations };
 }
 
+const installmentsRouterAbi = parseAbi([
+  "function borrow(address market, uint256 firstMaturity, uint256[] amounts, uint256 maxRepay, address receiver)",
+]);
+
+type Call = { data: Hex; target: Address; value: bigint };
 type Receiver = Address | { assets: bigint; receiver: Address };
 type Signer = { account: Address; owner: ReturnType<typeof privateKeyToAccount> };
 type Bundled = { code: string; from?: Signer; receivers: readonly Receiver[] };
@@ -11039,6 +11275,32 @@ function withdrawLog({
       ...Hex[],
     ],
     data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [assets, assets]),
+    account: { address: marketUSDCAddress },
+    ...(hash && { transaction: { hash } }),
+  };
+}
+
+function borrowLog({
+  receiver,
+  borrower,
+  hash,
+  assets = 2_449_218n,
+}: {
+  assets?: bigint;
+  borrower: Address;
+  hash?: Hex;
+  receiver: Address;
+}) {
+  return {
+    topics: encodeEventTopics({
+      abi: marketAbi,
+      eventName: "BorrowAtMaturity",
+      args: { maturity: BigInt(MATURITY_INTERVAL) * 30n, receiver, borrower },
+    }) as [Hex, ...Hex[]],
+    data: encodeAbiParameters(
+      [{ type: "address" }, { type: "uint256" }, { type: "uint256" }],
+      [borrower, assets, assets / 100n],
+    ),
     account: { address: marketUSDCAddress },
     ...(hash && { transaction: { hash } }),
   };
