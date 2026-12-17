@@ -1,7 +1,7 @@
 export default define({
   common: ["sentry-dsn"],
   crema: ["redis-address", "redis-password", "redis-username"],
-  features: ["business", "pax"],
+  features: ["business", "maturity", "pax"],
   services: {
     api: {
       concurrency: 1000,
@@ -10,6 +10,7 @@ export default define({
         "bridge-api-key",
         "intercom-identity-key",
         "manteca-api-key",
+        "onesignal-api-key",
         "panda-api-key",
         "pax-api-key",
         "persona-api-key",
