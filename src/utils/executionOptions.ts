@@ -1,10 +1,11 @@
 import { queryOptions, skipToken } from "@tanstack/react-query";
-import { getAbiItem } from "viem";
-import { getLogs } from "viem/actions";
+import { encodeFunctionData, getAbiItem, isAddressEqual } from "viem";
+import { getLogs, getTransaction } from "viem/actions";
 
 import chain from "@exactly/common/generated/chain";
-import { proposalManagerAbi } from "@exactly/common/generated/hooks";
+import { exaPluginAbi, marketAbi, proposalManagerAbi } from "@exactly/common/generated/hooks";
 
+import { marketWETH } from "./networkOptions";
 import exaConfig from "./wagmi/exa";
 
 import type { Address } from "viem";
@@ -24,14 +25,38 @@ export default function executionOptions(
     queryFn:
       account && proposalManager && nonce !== undefined && since !== undefined
         ? async () => {
-            const [log] = await getLogs(exaConfig.getClient({ chainId }), {
+            const client = exaConfig.getClient({ chainId });
+            const [log] = await getLogs(client, {
               address: proposalManager,
               event: getAbiItem({ abi: proposalManagerAbi, name: "ProposalNonceSet" }),
               args: { account, nonce: nonce + 1n },
               fromBlock: since,
               toBlock: "latest",
             });
-            return log ? { executed: !!log.args.executed, hash: log.transactionHash } : null;
+            if (!log) return null;
+            if (log.args.executed) return { executed: true, hash: log.transactionHash };
+            const market = marketWETH(chainId);
+            if (market) {
+              const withdraws = await getLogs(client, {
+                address: market,
+                event: getAbiItem({ abi: marketAbi, name: "Withdraw" }),
+                args: { owner: account },
+                fromBlock: since,
+                toBlock: log.blockNumber,
+              });
+              const execution = encodeFunctionData({
+                abi: exaPluginAbi,
+                functionName: "executeProposal",
+                args: [nonce],
+              });
+              for (const { transactionHash } of withdraws) {
+                const { input, to } = await getTransaction(client, { hash: transactionHash });
+                if (to && isAddressEqual(to, account) && input.startsWith(execution)) {
+                  return { executed: true, hash: transactionHash };
+                }
+              }
+            }
+            return { executed: false, hash: log.transactionHash };
           }
         : skipToken,
     refetchInterval: ({ state }) =>
