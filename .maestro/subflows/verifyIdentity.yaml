@@ -141,5 +141,13 @@ appId: ${APP_ID ?? "app.exactly"}
       - runScript:
           file: ../dist/approveKYC.js
           env: { credentialId: "${output.credential}" }
-- runFlow: { file: tapAria.yaml, env: { aria: Home } }
+      - runFlow:
+          when: { true: "${intro ?? false}" }
+          commands: [{ extendedWaitUntil: { visible: { id: "Pay with QR" }, timeout: 17000 } }]
+- runFlow: { when: { true: "${!(intro ?? false)}" }, file: tapAria.yaml, env: { aria: Home } }
+- runFlow:
+    when: { visible: Getting Started, true: "${intro ?? false}" }
+    commands:
+      - runFlow: { file: waitAriaGone.yaml, env: { aria: "Pay with QR in .*" } }
+      - runFlow: { file: tapAria.yaml, env: { aria: Home } }
 - assertNotVisible: Getting Started

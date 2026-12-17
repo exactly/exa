@@ -151,7 +151,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { flow: ach, method: webauthn, screen: 500x780 }
           - { flow: business, method: webauthn, screen: 500x900, app: "https://business.localhost" }
           - { flow: credit, method: webauthn, screen: 500x963 }
           - { flow: deposit, method: metamask, screen: 1920x1080 }
@@ -160,6 +159,7 @@ jobs:
           - { flow: onboarding, method: webauthn, screen: 500x1200 }
           - { flow: pix, method: webauthn, screen: 500x857 }
           - { flow: portfolio, method: webauthn, screen: 720x500 }
+          - { flow: ramp, method: webauthn, screen: 500x780 }
           - { flow: swap, method: webauthn, screen: 740x880 }
           - { flow: transfer, method: webauthn, screen: 760x600 }
     env:

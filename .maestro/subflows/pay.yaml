@@ -1,0 +1,21 @@
+appId: ${APP_ID ?? "app.exactly"}
+env:
+  settlement: "0x00000000000000000000000000000000000005e7"
+---
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}" } }
+- evalScript: ${output.settled = output.balance}
+- runFlow: { file: tapAria.yaml, env: { aria: Pay with QR } }
+- assertVisible: Pay Exa Coffee
+- runFlow: { file: tapAria.yaml, env: { aria: Amount } }
+- inputText: "1000"
+- assertVisible: "The minimum payment is .*\\. Try a higher amount\\."
+- assertVisible: { text: Pay, enabled: false }
+- eraseText
+- inputText: "14000"
+- tapOn: { text: Pay, enabled: true }
+- runFlow: sign.yaml
+- assertVisible: Paid to.*
+- runScript: { file: ../dist/getBalance.js, env: { asset: USDC, account: "${settlement}" } }
+- assertTrue: ${Math.round((output.balance - output.settled) * 100) === 966}
+- runFlow: { file: scrollTo.yaml, env: { element: Close } }
+- tapOn: Close
