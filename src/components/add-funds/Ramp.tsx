@@ -349,7 +349,17 @@ export default function Ramp() {
                   </XStack>
                 </YStack>
                 {Number.isFinite(rate) && rate > 0 ? (
-                  <YStack gap="s3_5" backgroundColor="backgroundSoft" padding="s4_5" borderRadius="r3">
+                  <XStack
+                    flexWrap="wrap"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    rowGap="s3_5"
+                    columnGap="s3_5"
+                    backgroundColor="backgroundSoft"
+                    paddingHorizontal="s4_5"
+                    paddingVertical="s4"
+                    borderRadius="r3"
+                  >
                     <Text emphasized subHeadline>
                       {typedCurrency === "USD" ? `USD 1 = USDC ${amount}` : `${typedCurrency} ${amount} = USDC 1`}
                     </Text>
@@ -359,24 +369,33 @@ export default function Ramp() {
                         <Countdown until={Math.max(dataUpdatedAt, errorUpdatedAt, mounted) + refresh} />
                       </XStack>
                     )}
-                  </YStack>
+                  </XStack>
                 ) : (
                   <XStack
-                    gap="s4"
+                    gap="s3_5"
                     alignItems="center"
                     backgroundColor="backgroundSoft"
-                    padding="s4_5"
+                    paddingHorizontal="s4_5"
+                    paddingVertical="s4"
                     borderRadius="r3"
                   >
-                    <YStack flex={1} gap="s3_5">
-                      <Text emphasized subHeadline aria-live="polite">
+                    <XStack flex={1} flexWrap="wrap" alignItems="center" rowGap="s3_5" columnGap="s3_5">
+                      <Text
+                        flexGrow={1}
+                        flexShrink={1}
+                        flexBasis={0}
+                        minWidth="s12"
+                        emphasized
+                        subHeadline
+                        aria-live="polite"
+                      >
                         {t("Exchange rate unavailable")}
                       </Text>
                       <XStack gap="s2" alignItems="center">
                         <Clock size={12} color="uiNeutralSecondary" />
                         <Countdown until={Math.max(dataUpdatedAt, errorUpdatedAt, mounted) + refresh} />
                       </XStack>
-                    </YStack>
+                    </XStack>
                     {isFetching ? (
                       <Spinner width="s5" height="s5" color="interactiveBaseBrandDefault" />
                     ) : (
