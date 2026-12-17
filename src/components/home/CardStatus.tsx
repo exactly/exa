@@ -273,7 +273,7 @@ export default function CardStatus({
   );
 }
 
-function PayModeToggle({
+export function PayModeToggle({
   mode,
   onInstallmentsPress,
   onModeChange,

@@ -12,6 +12,7 @@ export default function CardCarousel({
   cards,
   frozen,
   locked,
+  onModePress,
   onPress,
   onSelect,
   revealing,
@@ -20,6 +21,7 @@ export default function CardCarousel({
   cards: Cards;
   frozen: boolean;
   locked: boolean;
+  onModePress: (card: Cards[number]) => void;
   onPress: () => void;
   onSelect: (card: Cards[number]) => void;
   revealing: boolean;
@@ -49,6 +51,13 @@ export default function CardCarousel({
         frozen={frozen}
         revealing={revealing}
         onPress={onPress}
+        onModePress={
+          card
+            ? () => {
+                onModePress(card);
+              }
+            : undefined
+        }
       />
     );
   }
@@ -80,18 +89,24 @@ export default function CardCarousel({
             }, SETTLE_DELAY);
           }}
         >
-          {cards.map(({ cardId, lastFour, mode, productId, status }) => (
-            <View key={cardId} width={width}>
-              <ExaCard
-                productId={productId}
-                lastFour={lastFour}
-                mode={mode}
-                frozen={cardId === selected ? frozen : status === "FROZEN"}
-                revealing={cardId === selected && revealing}
-                onPress={cardId === selected ? onPress : undefined}
-              />
-            </View>
-          ))}
+          {cards.map((card) => {
+            const { cardId, lastFour, mode, productId, status } = card;
+            return (
+              <View key={cardId} width={width}>
+                <ExaCard
+                  productId={productId}
+                  lastFour={lastFour}
+                  mode={mode}
+                  frozen={cardId === selected ? frozen : status === "FROZEN"}
+                  revealing={cardId === selected && revealing}
+                  onPress={cardId === selected ? onPress : undefined}
+                  onModePress={() => {
+                    onModePress(card);
+                  }}
+                />
+              </View>
+            );
+          })}
         </ScrollView>
       )}
       <XStack justifyContent="center" alignItems="center" gap="s2">
