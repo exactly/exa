@@ -737,15 +737,45 @@ export { APIError, type ErrorCode } from "./queryClient";
 
 export async function getRampProviders(countryCode?: string, redirectURL?: string) {
   await auth();
-  const query = { countryCode, redirectURL };
-  const response = await api.ramp.$get({ query });
+  const response = await api.ramp.$get({
+    query: { countryCode, redirectURL, include: ["bridge-on", "bridge-off", "manteca-on", "manteca-off"] },
+  });
   if (!response.ok) {
     const { code } = await response.json();
     throw new APIError("GET", response, code);
   }
-  return response.json() as Promise<
-    Extract<Awaited<ReturnType<typeof response.json>>, { manteca: { onramp: unknown } }>
-  >;
+  const { manteca, bridge } = await response.json();
+  if (!manteca || !bridge) return badProviders();
+  const sided =
+    "onramp" in manteca
+      ? { provider: manteca.provider, status: manteca.status, on: manteca.onramp, off: { currencies: [] } }
+      : manteca.on && manteca.off
+        ? { ...manteca, on: manteca.on, off: manteca.off }
+        : badProviders();
+  if ("onramp" in bridge) {
+    const { onramp, offramp, ...legacy } = bridge;
+    return {
+      manteca: sided,
+      bridge: {
+        ...legacy,
+        on: onramp,
+        off: offramp,
+        kycCurrencies: "kycCurrencies" in legacy && legacy.kycCurrencies ? sides(legacy.kycCurrencies) : undefined,
+        reviewCurrencies:
+          "reviewCurrencies" in legacy && legacy.reviewCurrencies ? sides(legacy.reviewCurrencies) : undefined,
+      },
+    };
+  }
+  if (!bridge.on || !bridge.off) return badProviders();
+  return { manteca: sided, bridge: { ...bridge, on: bridge.on, off: bridge.off } };
+}
+
+function badProviders(): never {
+  throw new Error("bad ramp providers");
+}
+
+function sides<T>({ onramp, offramp }: { offramp: T; onramp: T }) {
+  return { on: onramp, off: offramp };
 }
 export type RampProviders = Awaited<ReturnType<typeof getRampProviders>>;
 queryClient.setQueryDefaults(["ramp", "providers"], {
@@ -900,6 +930,28 @@ export async function startRampOnboarding(
       return { code: body.code, inquiryId, sessionToken };
     }
     throw new APIError("POST", response, body.code);
+  }
+  return response.json();
+}
+
+export async function getRecipient(key: string, currency: "ARS" | "BRL" | "COP") {
+  await auth();
+  const response = await api.ramp.to.$get({ query: { currency, key } });
+  if (!response.ok) {
+    const { code } = await response.json();
+    throw new APIError("GET", response, code);
+  }
+  return response.json();
+}
+
+export async function startOfframp(
+  offramp: Extract<InferRequestType<typeof api.ramp.off.$post>["json"], { to: string }>,
+) {
+  await auth();
+  const response = await api.ramp.off.$post({ json: offramp });
+  if (!response.ok) {
+    const body = await response.json();
+    throw Object.assign(new APIError("POST", response, body.code), "amount" in body && { amount: body.amount });
   }
   return response.json();
 }

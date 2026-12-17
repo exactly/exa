@@ -163,6 +163,7 @@ const dehydrateOptions = {
       "deposits",
       "ens",
       "funding",
+      "offramp",
       "prices",
       "send",
       "sheets",
@@ -178,6 +179,7 @@ const dehydrateOptions = {
       queryKey[0] === "ramp" &&
       (queryKey[1] === "kyc-tokens" ||
         queryKey[1] === "liveness" ||
+        queryKey[1] === "off" ||
         queryKey[1] === "repair" ||
         queryKey[1] === "trace" ||
         (queryKey[1] === "pay" && queryKey[2] !== "available"))
@@ -237,6 +239,7 @@ queryClient.setQueryDefaults(["credential"], {
 });
 queryClient.setQueryDefaults(["deeplink"], { staleTime: Infinity, gcTime: isServer ? Infinity : 30 * 60_000 });
 queryClient.setQueryDefaults(["draft"], { gcTime: isServer ? Infinity : 30 * 60_000 });
+queryClient.setQueryDefaults(["offramp"], { gcTime: isServer ? Infinity : 30 * 60_000, queryFn: skipToken });
 queryClient.setQueryDefaults(["getBytecode"], { staleTime: (query) => (query.state.data ? Infinity : 0) });
 queryClient.setQueryDefaults(["funding"], { staleTime: Infinity, gcTime: Infinity, queryFn: skipToken });
 queryClient.setQueryDefaults(["intercom"], { gcTime: Infinity, queryFn: skipToken });
