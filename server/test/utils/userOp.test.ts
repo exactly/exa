@@ -3,31 +3,36 @@ import { setImmediate } from "node:timers/promises";
 import {
   BaseError,
   concatHex,
+  createWalletClient,
   encodeFunctionData,
   erc20Abi,
   formatUnits,
   hexToBigInt,
+  http,
   keccak256,
   maxUint192,
   numberToHex,
   padHex,
   parseAbi,
+  publicActions,
   RpcRequestError,
   TimeoutError,
+  toBytes,
   toHex,
   zeroHash,
   type Address,
   type Hex,
 } from "viem";
-import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
-import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import { entryPoint06Address } from "viem/account-abstraction";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
-import {
+import chain, {
   auditorAbi,
   auditorAddress,
+  chains,
   exaAccountFactoryAbi,
   exaAccountFactoryAddress,
   marketAbi,
@@ -37,7 +42,7 @@ import {
 } from "@exactly/common/generated/chain";
 import { LONGEST_ORIGIN, placeholderSignature, SPONSOR_SIGNATURE } from "@exactly/common/userOp";
 
-import prepareUserOp, { network } from "../../utils/userOp";
+import prepareUserOp, { networks } from "../../utils/userOp";
 import anvilClient from "../anvilClient";
 
 const owner = privateKeyToAddress(generatePrivateKey());
@@ -45,7 +50,13 @@ const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: z
 const receiver = padHex("0x5e7", { size: 20 });
 const nonceKey = "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a";
 const lock = { amount: "2.44921774", nonceKey, receiver } as const;
+const network = networks.get(chain.id);
+if (!network) throw new Error("missing network");
 const { bundler, client } = network;
+const firewallAbi = parseAbi([
+  "function firewall() view returns (address)",
+  "function allow(address account, bool allowed)",
+]);
 const longest = placeholderSignature(
   LONGEST_ORIGIN,
   `,"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"`,
@@ -80,7 +91,7 @@ describe("prepare user op", () => {
     const methods = mockRequest(answers);
     const getBlock = vi.spyOn(client, "getBlock");
 
-    const build = prepare();
+    const { build } = prepare();
     await vi.waitFor(() => expect(methods()).toHaveLength(3));
     await Promise.all(getBlock.mock.results.map(({ value }) => value as unknown));
 
@@ -150,8 +161,68 @@ describe("prepare user op", () => {
     ]);
   });
 
+  it("builds on the network it is asked for", async () => {
+    const [other, second] = [...networks].find(([id]) => id !== chain.id) ?? [];
+    if (!other || !second) throw new Error("missing network");
+    second.stub = undefined;
+    const signer = createWalletClient({
+      chain: chains.get(other),
+      transport: http(),
+      account: privateKeyToAccount(keccak256(toBytes("utils/userOp.test.ts"))),
+    }).extend(publicActions);
+    const firewall = await signer.readContract({ address: auditorAddress, abi: firewallAbi, functionName: "firewall" });
+    const asset = await signer.readContract({ address: second.market, abi: marketAbi, functionName: "asset" });
+    for (const [to, data] of [
+      [
+        exaAccountFactoryAddress,
+        encodeFunctionData({
+          abi: exaAccountFactoryAbi,
+          functionName: "createAccount",
+          args: [0n, [{ x: hexToBigInt(owner), y: 0n }]],
+        }),
+      ],
+      ...[signer.account.address, account].map(
+        (allowed) =>
+          [firewall, encodeFunctionData({ abi: firewallAbi, functionName: "allow", args: [allowed, true] })] as const,
+      ),
+      [
+        asset,
+        encodeFunctionData({
+          abi: parseAbi(["function mint(address to, uint256 amount)"]),
+          functionName: "mint",
+          args: [signer.account.address, 10_000_000n],
+        }),
+      ],
+      [asset, encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [second.market, 10_000_000n] })],
+      [second.market, encodeFunctionData({ abi: marketAbi, functionName: "deposit", args: [10_000_000n, account] })],
+    ] as const) {
+      const { status } = await signer.waitForTransactionReceipt({ hash: await signer.sendTransaction({ to, data }) });
+      if (status !== "success") throw new Error(`${to} write reverted`);
+    }
+    const methods = mockRequest(answers, second.bundler);
+    const first = vi.spyOn(bundler, "request");
+    const simulated = vi.spyOn(second.client, "simulateContract");
+
+    await expect(
+      prepareUserOp("passkey", account, other, Promise.resolve(receiver)).build(lock),
+    ).resolves.toMatchObject({ sender: account, callData: withdraw(2_449_218n), paymasterAndData: "0xbb" });
+
+    expect(
+      methods()
+        .filter(({ method }) => method.startsWith("pm_"))
+        .map(({ method, params }) => [method, (params as unknown[])[2]]),
+    ).toStrictEqual([
+      ["pm_getPaymasterStubData", numberToHex(other)],
+      ["pm_getPaymasterData", numberToHex(other)],
+    ]);
+    expect(simulated).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
+  });
+
   it("builds in a single trip after the lock, with the bundler calls in their own requests", async () => {
-    await prepare()(lock);
+    const { balance, build } = prepare();
+    await balance();
+    await build(lock);
     const fetched = vi.spyOn(globalThis, "fetch");
     const getBlock = vi.spyOn(client, "getBlock");
     const request = vi.spyOn(bundler, "request");
@@ -164,20 +235,21 @@ describe("prepare user op", () => {
     const early = batches(fetched);
     fetched.mockClear();
 
-    const operation = await estimated(lock);
+    const [operation, sequence] = await Promise.all([estimated.build(lock), estimated.nonce(nonceKey)]);
 
     expect(early).toStrictEqual([
       ["eth_call", "eth_getBlockByNumber"],
       ["eth_estimateUserOperationGas", "rundler_maxPriorityFeePerGas"], // cspell:ignore rundler
     ]);
     expect(batches(fetched)).toStrictEqual([["eth_call", "eth_simulateV1"], ["pm_getPaymasterData"]]);
+    expect(sequence).toBe(hexToBigInt(operation.nonce));
     expect(BigInt(operation.callGasLimit)).toBeGreaterThan(0n);
   });
 
   it("keeps the estimated verification gas for an ethereum owner", async () => {
     mockRequest(answers);
 
-    await expect(prepare(account, privateKeyToAddress(padHex("0xbee")))(lock)).resolves.toMatchObject({
+    await expect(prepare(account, privateKeyToAddress(padHex("0xbee"))).build(lock)).resolves.toMatchObject({
       verificationGasLimit: "0x20",
     });
   });
@@ -193,8 +265,8 @@ describe("prepare user op", () => {
   ])("asks for the stub paymaster data once after %s", async (_, estimates, estimated) => {
     const methods = mockRequest({ ...answers, eth_estimateUserOperationGas: estimated });
 
-    await Promise.allSettled([prepare()(lock)]);
-    await Promise.allSettled([prepare()(lock)]);
+    await Promise.allSettled([prepare().build(lock)]);
+    await Promise.allSettled([prepare().build(lock)]);
 
     expect(methods().filter(({ method }) => method === "eth_estimateUserOperationGas")).toHaveLength(estimates);
     expect(methods().filter(({ method }) => method === "pm_getPaymasterStubData")).toHaveLength(1);
@@ -207,12 +279,12 @@ describe("prepare user op", () => {
   ])("asks for the stub paymaster data again after an estimate fails with %s", async (failure) => {
     const methods = mockRequest({ ...answers, eth_estimateUserOperationGas: failure });
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(prepare().build(lock)).rejects.toBe(failure);
     expect(methods().map(({ method }) => method)).not.toContain("pm_getPaymasterData");
     vi.restoreAllMocks();
     const again = mockRequest(answers);
 
-    await expect(prepare()(lock)).resolves.toMatchObject({ paymasterAndData: "0xbb" });
+    await expect(prepare().build(lock)).resolves.toMatchObject({ paymasterAndData: "0xbb" });
     expect(again().map(({ method }) => method)).toContain("pm_getPaymasterStubData");
   });
 
@@ -220,11 +292,11 @@ describe("prepare user op", () => {
     "asks for the stub paymaster data again after it fails with %s",
     async (failure) => {
       mockRequest({ ...answers, pm_getPaymasterStubData: failure });
-      await expect(prepare()(lock)).rejects.toBe(failure);
+      await expect(prepare().build(lock)).rejects.toBe(failure);
       vi.restoreAllMocks();
       mockRequest(answers);
 
-      await expect(prepare()(lock)).resolves.toMatchObject({ paymasterAndData: "0xbb" });
+      await expect(prepare().build(lock)).resolves.toMatchObject({ paymasterAndData: "0xbb" });
     },
   );
 
@@ -246,64 +318,29 @@ describe("prepare user op", () => {
 
     await deposit(undeployed);
 
-    await expect(prepare(undeployed)(lock)).rejects.toThrow(new Error("pay userOp undeployed"));
+    await expect(prepare(undeployed).build(lock)).rejects.toThrow(new Error("pay userOp undeployed"));
   });
 
-  it("rejects a lock whose nonce is already used", async () => {
-    mockRequest(answers);
-    const used = "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77b";
-    await impersonated(account, () =>
-      anvilClient.writeContract({
-        account,
-        chain: anvilClient.chain,
-        address: entryPoint06Address,
-        abi: entryPoint06Abi,
-        functionName: "incrementNonce",
-        args: [hexToBigInt(used)],
-      }),
+  it("rejects an unknown network", () => {
+    expect(() => prepareUserOp("passkey", account, Number.MAX_SAFE_INTEGER, Promise.resolve(receiver))).toThrow(
+      new Error(`unknown network ${Number.MAX_SAFE_INTEGER}`),
     );
-
-    await expect(prepare()({ ...lock, nonceKey: used })).rejects.toThrow(new Error("pay userOp nonce used"));
   });
 
-  it("rejects a used nonce before a withdraw that no longer fits", async () => {
-    mockRequest(answers);
-    vi.spyOn(client, "simulateContract").mockRejectedValueOnce(new Error("socket closed"));
-    const readContract = client.readContract.bind(client);
-    vi.spyOn(client, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
-      parameters.functionName === "getNonce"
-        ? new Promise<bigint>((resolve) => {
-            setTimeout(() => resolve(1n), 50);
-          })
-        : readContract(parameters)) as unknown as typeof client.readContract);
-
-    await expect(prepare()(lock)).rejects.toThrow(new Error("pay userOp nonce used"));
-  });
-
-  it("rejects a lock the account can't cover without asking to sponsor it", async () => {
-    const methods = mockRequest(answers);
-
-    await expect(prepare()({ ...lock, amount: "10.01" })).rejects.toThrow(new Error("pay userOp insufficient"));
-    expect(methods().map(({ method }) => method)).not.toContain("pm_getPaymasterData");
-  });
-
-  it.each(["getNonce", "maxWithdraw"])("rethrows a failed %s read", async (functionName) => {
+  it("rethrows a read of the deposits that fails twice", async () => {
     mockRequest(answers);
     const failure = new Error("rpc down");
-    const readContract = client.readContract.bind(client);
-    vi.spyOn(client, "readContract").mockImplementation(((parameters: Parameters<typeof readContract>[0]) =>
-      parameters.functionName === functionName
-        ? Promise.reject(failure)
-        : readContract(parameters)) as typeof client.readContract);
+    const readContract = vi.spyOn(client, "readContract").mockRejectedValue(failure);
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(prepare().balance()).rejects.toBe(failure);
+    expect(readContract).toHaveBeenCalledTimes(2);
   });
 
   it("builds for an account whose debt still allows the withdraw", async () => {
     mockRequest(answers);
     const borrower = await indebted(1_000_000n);
 
-    await expect(prepare(borrower)({ ...lock, amount: "3" })).resolves.toMatchObject({
+    await expect(prepare(borrower).build({ ...lock, amount: "3" })).resolves.toMatchObject({
       sender: borrower,
       signature: "0x",
     });
@@ -313,36 +350,41 @@ describe("prepare user op", () => {
     mockRequest(answers);
     const borrower = await indebted(6_000_000n);
 
-    await expect(prepare(borrower)({ ...lock, amount: "3" })).rejects.toThrow(new Error("pay userOp insufficient"));
+    await expect(prepare(borrower).build({ ...lock, amount: "3" })).rejects.toThrow(
+      new Error("pay userOp insufficient"),
+    );
   });
 
   it("rejects a receiver the account can't withdraw to", async () => {
     mockRequest(answers);
 
-    await expect(prepare()({ ...lock, receiver: padHex("0xbad", { size: 20 }) })).rejects.toThrow(
+    await expect(prepare().build({ ...lock, receiver: padHex("0xbad", { size: 20 }) })).rejects.toThrow(
       new Error("pay userOp reverted"),
     );
   });
 
-  it("builds a lock whose first read of the deposits fails", async () => {
+  it("reads the deposits only once more after their first read fails", async () => {
     mockRequest(answers);
-    vi.spyOn(client, "readContract").mockRejectedValueOnce(new Error("rpc down"));
+    const readContract = vi.spyOn(client, "readContract").mockRejectedValueOnce(new Error("rpc down"));
+    const { balance } = prepare();
 
-    await expect(prepare()(lock)).resolves.toMatchObject({ callData: withdraw(2_449_218n) });
+    await expect(balance()).resolves.toBe(9_999_999n);
+    await expect(balance(true)).resolves.toBe(9_999_999n);
+    expect(readContract).toHaveBeenCalledTimes(2);
   });
 
-  it("builds a lock that a deposit during it covers", async () => {
+  it("reads a deposit made after the first read only when asked again", async () => {
     mockRequest(answers);
     const signer = privateKeyToAddress(generatePrivateKey());
     const depositor = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer), y: zeroHash });
     await fund(signer, depositor);
-    const read = vi.spyOn(client, "readContract");
-    const build = prepare(depositor);
-    await expect(read.mock.results[0]?.value).resolves.toBeLessThan(15_000_000n);
+    const { balance } = prepare(depositor);
+    const before = await balance();
 
     await deposit(depositor);
 
-    await expect(build({ ...lock, amount: "15" })).resolves.toMatchObject({ sender: depositor, signature: "0x" });
+    await expect(balance()).resolves.toBe(before);
+    await expect(balance(true)).resolves.toBeGreaterThan(15_000_000n);
   });
 
   it("reports a reverted withdraw when its deposits can't be read again", async () => {
@@ -354,7 +396,7 @@ describe("prepare user op", () => {
         ? Promise.reject(new Error("rpc down"))
         : readContract(parameters)) as typeof client.readContract);
 
-    await expect(prepare()({ ...lock, receiver: padHex("0xbad", { size: 20 }) })).rejects.toThrow(
+    await expect(prepare().build({ ...lock, receiver: padHex("0xbad", { size: 20 }) })).rejects.toThrow(
       new Error("pay userOp reverted"),
     );
     expect(reads).toBe(2);
@@ -366,7 +408,7 @@ describe("prepare user op", () => {
     const withdrawer = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer), y: zeroHash });
     await fund(signer, withdrawer);
     const read = vi.spyOn(client, "readContract");
-    const build = prepare(withdrawer);
+    const { build } = prepare(withdrawer);
     await expect(read.mock.results[0]?.value).resolves.toBeGreaterThan(5_000_000n);
 
     await impersonated(withdrawer, () =>
@@ -404,8 +446,9 @@ describe("prepare user op", () => {
     const { sender, nonce, initCode, callData, paymasterAndData, ...limits } = await prepareUserOp(
       "passkey",
       account,
+      chain.id,
       Promise.resolve(settlement),
-    )({ ...lock, amount: formatUnits(assets, 6), receiver: settlement });
+    ).build({ ...lock, amount: formatUnits(assets, 6), receiver: settlement });
 
     const request = bundler.request as unknown as (parameters: {
       method: string;
@@ -425,7 +468,12 @@ describe("prepare user op", () => {
   it("builds for its receiver when the account can't withdraw to the first settlement", async () => {
     const request = vi.spyOn(bundler, "request");
 
-    const operation = await prepareUserOp("passkey", account, Promise.resolve(padHex("0xbad", { size: 20 })))(lock);
+    const operation = await prepareUserOp(
+      "passkey",
+      account,
+      chain.id,
+      Promise.resolve(padHex("0xbad", { size: 20 })),
+    ).build(lock);
 
     expect(operation).toMatchObject({ callData: withdraw(2_449_218n) });
     expect(BigInt(operation.callGasLimit)).toBeGreaterThan(0n);
@@ -447,7 +495,7 @@ describe("prepare user op", () => {
     const empty = deriveAddress(exaAccountFactoryAddress, { x: padHex(signer), y: zeroHash });
     await deploy(signer);
     const request = vi.spyOn(bundler, "request");
-    const build = prepare(empty);
+    const { build } = prepare(empty);
     await vi.waitFor(() =>
       expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: "eth_estimateUserOperationGas" })),
     );
@@ -462,7 +510,7 @@ describe("prepare user op", () => {
     const failure = rpcError(-32_521, "execution reverted");
     const methods = mockRequest({ ...answers, eth_estimateUserOperationGas: failure });
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(prepare().build(lock)).rejects.toBe(failure);
     expect(methods().filter(({ method }) => method === "eth_estimateUserOperationGas")).toHaveLength(2);
   });
 
@@ -470,7 +518,7 @@ describe("prepare user op", () => {
     const failure = new TimeoutError({ body: {}, url: "http://localhost" });
     const methods = mockRequest({ ...answers, eth_estimateUserOperationGas: failure });
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(prepare().build(lock)).rejects.toBe(failure);
     expect(methods().filter(({ method }) => method === "eth_estimateUserOperationGas")).toHaveLength(1);
     expect(captureException).not.toHaveBeenCalled();
   });
@@ -481,8 +529,10 @@ describe("prepare user op", () => {
       cause: new TimeoutError({ body: {}, url: "http://localhost" }),
     });
     const readContract = vi.spyOn(client, "readContract").mockRejectedValueOnce(failure);
+    const { balance } = prepare();
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(balance()).rejects.toBe(failure);
+    await expect(balance(true)).rejects.toBe(failure);
     expect(readContract).toHaveBeenCalledOnce();
   });
 
@@ -491,7 +541,7 @@ describe("prepare user op", () => {
       ...answers,
       eth_estimateUserOperationGas: rpcError(-32_521, "execution reverted"),
     });
-    const build = prepareUserOp("passkey", account, Promise.resolve(padHex("0xdead", { size: 20 })));
+    const { build } = prepareUserOp("passkey", account, chain.id, Promise.resolve(padHex("0xdead", { size: 20 })));
 
     await expect(build({ ...lock, receiver: padHex("0xbad", { size: 20 }) })).rejects.toThrow(
       new Error("pay userOp reverted"),
@@ -509,14 +559,14 @@ describe("prepare user op", () => {
     const failure = new Error("block unavailable");
     vi.spyOn(client, "getBlock").mockRejectedValueOnce(failure);
 
-    await expect(prepare()(lock)).rejects.toBe(failure);
+    await expect(prepare().build(lock)).rejects.toBe(failure);
     expect(methods().map(({ method }) => method)).not.toContain("pm_getPaymasterData");
   });
 
   it("builds for its receiver when the first settlement can't be read", async () => {
     const methods = mockRequest(answers);
     const failure = new Error("company down");
-    const build = prepareUserOp("passkey", account, Promise.reject(failure));
+    const { build } = prepareUserOp("passkey", account, chain.id, Promise.reject(failure));
 
     await expect(build(lock)).resolves.toMatchObject({ paymasterAndData: "0xbb" });
     expect(captureException).toHaveBeenCalledExactlyOnceWith(failure, { level: "warning" });
@@ -531,7 +581,7 @@ describe("prepare user op", () => {
       mockRequest(answers);
       vi.spyOn(client, "simulateContract").mockRejectedValueOnce(failure);
 
-      await expect(prepare()(lock)).rejects.toBe(failure);
+      await expect(prepare().build(lock)).rejects.toBe(failure);
     },
   );
 
@@ -539,12 +589,12 @@ describe("prepare user op", () => {
     const refused = rpcError(-32_600, "policy rejected");
     mockRequest({ ...answers, pm_getPaymasterData: refused });
 
-    await expect(prepare()(lock)).rejects.toBe(refused);
+    await expect(prepare().build(lock)).rejects.toBe(refused);
   });
 });
 
 function prepare(sender = account, credentialId = "passkey") {
-  return prepareUserOp(credentialId, sender, Promise.resolve(receiver));
+  return prepareUserOp(credentialId, sender, chain.id, Promise.resolve(receiver));
 }
 
 function withdraw(assets: bigint, to: Address = receiver) {
@@ -582,11 +632,11 @@ function batches(fetched: MockInstance<typeof fetch>) {
     .toSorted();
 }
 
-function mockRequest(results: Record<string, unknown>) {
+function mockRequest(results: Record<string, unknown>, target = bundler) {
   const request = vi.fn(({ method }: { method: string; params?: unknown }) =>
     results[method] instanceof Error ? Promise.reject(results[method]) : Promise.resolve(results[method]),
   );
-  vi.spyOn(bundler, "request").mockImplementation(request as never);
+  vi.spyOn(target, "request").mockImplementation(request as never);
   return () => request.mock.calls.map(([call]) => call);
 }
 

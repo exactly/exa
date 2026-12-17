@@ -57,6 +57,7 @@ import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
 
 import fixedRate from "@exactly/common/fixedRate";
 import chain, {
+  chains,
   debtManagerAddress,
   exaPluginAbi,
   exaPreviewerAbi,
@@ -536,12 +537,13 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
       const loans = new Map(
         lent.map((loan) => [`${chain.id}:${loan.blockNumber}:${loan.transactionIndex}:${loan.logIndex}`, loan]),
       );
-      const pays: (Omit<InferOutput<typeof PayActivity>, "ids"> & {
+      const pays: (Omit<InferOutput<typeof PayActivity>, "withdraws"> & {
         credit: typeof lent;
-        funding: (typeof withdraws)[number][];
+        funding: (Omit<WithdrawActivity, "blockNumber" | "offramp" | "receiver" | "type"> & { blockNumber?: bigint })[];
         hash: string;
         id: string;
       })[] = [];
+      const usdc = market(marketUSDCAddress);
       for (const { id, hashes, payload } of credential.transactions) {
         if (is(OfframpRecord, payload)) continue;
         const pay = safeParse(PayActivity, payload);
@@ -552,8 +554,40 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           });
           continue;
         }
-        const { ids, ...details } = pay.output;
-        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) continue;
+        const { withdraws: recorded, ...details } = pay.output;
+        const ids = recorded.map(({ id: sent }) => sent);
+        const [hash] = hashes;
+        if (ids.length > 0 && ids.every((sent) => !sent.startsWith(`${chain.id}:`))) {
+          if (
+            hash &&
+            maturity === undefined &&
+            !ignore("pay") &&
+            [...chains.keys()].some((network) => ids.every((sent) => sent.startsWith(`${network}:`)))
+          ) {
+            const transactionHash = parse(Hash, hash);
+            const unit = 10 ** usdc.decimals;
+            pays.push({
+              ...details,
+              id,
+              hash,
+              funding: recorded.flatMap(({ id: sent, assets }) =>
+                assets === undefined
+                  ? []
+                  : [
+                      {
+                        id: sent,
+                        currency: usdc.symbol,
+                        amount: Number(assets) / unit,
+                        usdAmount: Number((BigInt(assets) * usdc.usdPrice) / WAD) / unit,
+                        transactionHash,
+                      },
+                    ],
+              ),
+              credit: [],
+            });
+          }
+          continue;
+        }
         const funding = ids.flatMap((sent) => {
           const send = sends.get(sent);
           return send && hashes.includes(send.transactionHash) ? [send] : [];
@@ -562,11 +596,16 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           const loan = loans.get(sent);
           return loan && hashes.includes(loan.transactionHash) ? [loan] : [];
         });
-        const [hash] = hashes;
         if (ignore("pay") || !hash) continue;
         for (const send of funding) sends.delete(send.id);
         if (maturity !== undefined && !credit.some(({ args }) => Number(args.maturity) === maturity)) continue;
-        pays.push({ ...details, id, hash, funding, credit });
+        pays.push({
+          ...details,
+          id,
+          hash,
+          funding: funding.map(({ offramp: _, receiver: __, type: ___, ...send }) => send),
+          credit,
+        });
       }
       const stored = new Set(credential.transactions.map(({ id }) => id));
       const batched = new Set(
@@ -589,13 +628,13 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
         if (funding.length === 0 && credit.length === 0) continue;
         for (const send of funding) sends.delete(send.id);
         if (maturity !== undefined && !credit.some(({ args: loan }) => Number(loan.maturity) === maturity)) continue;
-        const { ids: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
+        const { withdraws: _, ...pending } = parse(PayActivity, { type: "pay", bodies: [] });
         pays.push({
           ...pending,
           status: "COMPLETED",
           id: userOpHash,
           hash,
-          funding,
+          funding: funding.map(({ offramp: __, receiver: ___, type: ____, ...send }) => send),
           credit,
         });
       }
@@ -800,8 +839,8 @@ A withdraw that funded a cash-out carries it in \`offramp\`, as recorded when th
           const trimmed = maturity !== undefined && !pdf;
           const owed = credit.filter(({ args }) => !trimmed || Number(args.maturity) === maturity);
           const operations = [
-            ...(trimmed ? [] : funding).map(({ blockNumber, offramp: ___, receiver: _, type: __, ...send }) => {
-              const timestamp = timestamps.get(blockNumber);
+            ...(trimmed ? [] : funding).map(({ blockNumber, ...send }) => {
+              const timestamp = blockNumber === undefined ? undefined : timestamps.get(blockNumber);
               return {
                 ...send,
                 mode: 0,
@@ -1506,14 +1545,14 @@ const PayActivity = pipe(
         paymentRecipientName: optional(string()),
         refund: optional(picklist(withdrawStatuses)),
         status: optional(picklist(syntheticStatuses)),
-        withdraws: optional(array(object({ id: string() }))),
+        withdraws: optional(array(object({ id: string(), assets: optional(pipe(string(), digits())) }))),
       }),
     ),
   }),
   transform(({ bodies }) => {
     const latest = bodies.reduce<(typeof bodies)[number]>((merged, body) => ({ ...merged, ...body }), {});
     return {
-      ids: bodies.flatMap(({ withdraws }) => withdraws?.map(({ id }) => id) ?? []),
+      withdraws: bodies.flatMap(({ withdraws }) => withdraws ?? []),
       createdAt: bodies[0]?.createdAt,
       merchant: latest.paymentRecipientName ? { name: latest.paymentRecipientName } : undefined,
       amount: latest.paymentAssetAmount === undefined ? undefined : Number(latest.paymentAssetAmount),
