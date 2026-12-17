@@ -3092,6 +3092,11 @@ describe("ramp api", () => {
           "document",
         ],
       ])("answers for %s", async (_, zone, personaAccount, available, currencies, step?: string) => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR"]);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(personaAccount);
         vi.spyOn(persona, "getDocument").mockImplementation(licenseDocument);
@@ -3103,6 +3108,13 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available, currencies, ...(step && { step }) });
+        expect(setAttributes).toHaveBeenCalledWith(
+          expect.objectContaining({
+            "pay.available": available,
+            "pay.currencies": currencies.join(","),
+            "pay.step": step,
+          }),
+        );
         expect(captureException).not.toHaveBeenCalled();
       });
 
@@ -3195,6 +3207,11 @@ describe("ramp api", () => {
       });
 
       it("lists the currency of every live country", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         vi.spyOn(manteca, "getPayCountries").mockResolvedValueOnce(["AR", "BR", "PE"]);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
 
@@ -3205,11 +3222,22 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: true, currencies: [ar, br, "PEN"] });
+        expect(setAttributes).toHaveBeenCalledWith({
+          "pay.available": true,
+          "pay.country": "PE",
+          "pay.currencies": "ARS,BRL,PEN",
+          "pay.step": undefined,
+        });
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it("is not available for a business account", async () => {
         await setBridgeCredential({ salt: business });
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         const getPayCountries = vi.spyOn(manteca, "getPayCountries");
         const getAccount = vi.spyOn(persona, "getAccount");
 
@@ -3220,12 +3248,22 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(setAttributes).toHaveBeenCalledWith({
+          "pay.available": false,
+          "pay.country": "AR",
+          "pay.exit": "business",
+        });
         expect(getPayCountries).not.toHaveBeenCalled();
         expect(getAccount).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
       });
 
       it("is not available without kyc and calls no provider", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         await database.insert(credentials).values({
           id: "ramp-no-kyc",
           publicKey: new Uint8Array(hexToBytes(owner)),
@@ -3242,6 +3280,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ available: false, currencies: [] });
+        expect(setAttributes).toHaveBeenCalledWith({ "pay.available": false, "pay.country": "AR", "pay.exit": "kyc" });
         expect(getPayCountries).not.toHaveBeenCalled();
         expect(getAccount).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -3675,6 +3714,11 @@ describe("ramp api", () => {
 
       it("returns 400 for a business account", async () => {
         await setBridgeCredential({ salt: business });
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         const getAccount = vi.spyOn(persona, "getAccount");
         const lockPayment = vi.spyOn(manteca, "lockPayment");
 
@@ -3685,6 +3729,7 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "not supported" });
+        expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "not supported" });
         expect(getAccount).not.toHaveBeenCalled();
         expect(lockPayment).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
@@ -3785,6 +3830,7 @@ describe("ramp api", () => {
         expect(getMinimum).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -3963,6 +4009,7 @@ describe("ramp api", () => {
           });
           expect(setAttributes).toHaveBeenCalledTimes(2);
           expect(setAttributes).toHaveBeenNthCalledWith(1, {
+            "pay.country": "AR",
             "pay.input": undefined,
             "pay.qr.length": 3,
             "pay.qr.valid": false,
@@ -4237,6 +4284,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(4);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4305,6 +4353,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4374,6 +4423,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4438,6 +4488,7 @@ describe("ramp api", () => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
         vi.mocked(getActiveSpan)
           .mockReturnValueOnce({ setAttributes } as unknown as Span)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span)
           .mockReturnValueOnce({ setAttributes } as unknown as Span);
 
         const response = await appClient.pay.$post(
@@ -4453,8 +4504,9 @@ describe("ramp api", () => {
           against: "USDC",
           sender: { legalIdNationality: "BR", legalId: "BBB123456", name: "Jane", surname: "Doe" },
         });
-        expect(setAttributes).toHaveBeenCalledTimes(2);
+        expect(setAttributes).toHaveBeenCalledTimes(3);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4467,6 +4519,7 @@ describe("ramp api", () => {
           "pay.usdc": "2.44921774",
           "pay.expiry": lock.expireAt,
         });
+        expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.exit": "no document" });
         expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "warning" });
       });
 
@@ -4505,6 +4558,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "PE",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4564,6 +4618,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "BR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -4618,8 +4673,8 @@ describe("ramp api", () => {
       });
 
       it.each([
-        ["another number", { legalId: "99999999", exchange: "ARGENTINA" }, 3],
-        ["another exchange", { legalId: "30123456", exchange: "BRAZIL" }, 4],
+        ["another number", { legalId: "99999999", exchange: "ARGENTINA" }, 4],
+        ["another exchange", { legalId: "30123456", exchange: "BRAZIL" }, 5],
       ])("returns 400 when the lock has a sender with %s", async (_, sender, spans) => {
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const setAttributes = vi.fn<Span["setAttributes"]>();
@@ -4637,6 +4692,7 @@ describe("ramp api", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "payer rejected" });
         expect(setAttributes).toHaveBeenCalledWith({ "pay.rejection": "SENDER_MISMATCH" });
+        expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "payer rejected" });
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay sender mismatch"), {
           level: "warning",
@@ -4706,6 +4762,7 @@ describe("ramp api", () => {
         });
         expect(setAttributes).toHaveBeenCalledTimes(2);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "BR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -5006,6 +5063,7 @@ describe("ramp api", () => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
         vi.mocked(getActiveSpan)
           .mockReturnValueOnce({ setAttributes } as unknown as Span)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span)
           .mockReturnValueOnce({ setAttributes } as unknown as Span);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         vi.spyOn(manteca, "lockPayment").mockResolvedValueOnce({ ...lock, paymentAgainstAmount: "0.05839416" });
@@ -5022,8 +5080,9 @@ describe("ramp api", () => {
         expect(getMinimum).toHaveBeenCalledTimes(2);
         expect(logger.info).not.toHaveBeenCalledWith("pay lock", expect.anything());
         expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledTimes(2);
+        expect(setAttributes).toHaveBeenCalledTimes(3);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 3,
           "pay.qr.valid": false,
@@ -5036,6 +5095,7 @@ describe("ramp api", () => {
           "pay.usdc": "0.05839416",
           "pay.expiry": lock.expireAt,
         });
+        expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.exit": "invalid order size" });
       });
 
       it("returns 503 when the minimum is unavailable", async () => {
@@ -5058,6 +5118,7 @@ describe("ramp api", () => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
         vi.mocked(getActiveSpan)
           .mockReturnValueOnce({ setAttributes } as unknown as Span)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span)
           .mockReturnValueOnce({ setAttributes } as unknown as Span);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const { paymentPrice: _, ...unpriced } = lock;
@@ -5077,8 +5138,9 @@ describe("ramp api", () => {
         expect(response.status).toBe(206);
         await expect(response.json()).resolves.toStrictEqual({ recipient: "Ricardo Fort", asset: "ARS" });
         expect(getMinimum).toHaveBeenCalledExactlyOnceWith();
-        expect(setAttributes).toHaveBeenCalledTimes(2);
+        expect(setAttributes).toHaveBeenCalledTimes(3);
         expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": undefined,
           "pay.qr.length": 15,
           "pay.qr.valid": false,
@@ -5091,6 +5153,7 @@ describe("ramp api", () => {
           "pay.usdc": "0",
           "pay.expiry": lock.expireAt,
         });
+        expect(setAttributes).toHaveBeenNthCalledWith(3, { "pay.exit": "no amount" });
       });
 
       it("returns 400 for a destination without a currency code", async () => {
@@ -5136,6 +5199,11 @@ describe("ramp api", () => {
       });
 
       it("returns 400 without a persona account", async () => {
+        const setAttributes = vi.fn<Span["setAttributes"]>();
+        vi.mocked(getActiveSpan).mockReturnValue({ setAttributes } as unknown as Span);
+        onTestFinished(() => {
+          vi.mocked(getActiveSpan).mockReset();
+        });
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const lockPayment = vi.spyOn(manteca, "lockPayment");
 
@@ -5146,6 +5214,10 @@ describe("ramp api", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toStrictEqual({ code: "no persona account", country: "AR" });
+        expect(setAttributes).toHaveBeenCalledWith(
+          expect.objectContaining({ "pay.country": "AR", "pay.qr.length": 3, "pay.qr.valid": false }),
+        );
+        expect(setAttributes).toHaveBeenLastCalledWith({ "pay.exit": "no persona account" });
         expect(lockPayment).not.toHaveBeenCalled();
       });
 
@@ -5191,7 +5263,9 @@ describe("ramp api", () => {
         [503, "pay unavailable", "pay unavailable"],
       ] as const)("returns %s for %s", async (status, error, expected) => {
         const setAttributes = vi.fn<Span["setAttributes"]>();
-        vi.mocked(getActiveSpan).mockReturnValueOnce({ setAttributes } as unknown as Span);
+        vi.mocked(getActiveSpan)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span)
+          .mockReturnValueOnce({ setAttributes } as unknown as Span);
         vi.spyOn(persona, "getAccount").mockResolvedValueOnce(basicAccount);
         const lockPayment = vi.spyOn(manteca, "lockPayment").mockRejectedValueOnce(new Error(error));
         const getSettlement = vi.spyOn(manteca, "getSettlement");
@@ -5206,7 +5280,9 @@ describe("ramp api", () => {
         expect(lockPayment).toHaveBeenCalledOnce();
         expect(getSettlement).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
-        expect(setAttributes).toHaveBeenCalledExactlyOnceWith({
+        expect(setAttributes).toHaveBeenCalledTimes(2);
+        expect(setAttributes).toHaveBeenNthCalledWith(1, {
+          "pay.country": "AR",
           "pay.input": "0",
           "pay.qr.length": 54,
           "pay.qr.valid": true,
@@ -5214,6 +5290,7 @@ describe("ramp api", () => {
           "pay.qr.currency": "ARS",
           "pay.qr.currencyCode": "032",
         });
+        expect(setAttributes).toHaveBeenNthCalledWith(2, { "pay.exit": expected });
       });
 
       it.each([
