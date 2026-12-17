@@ -61,7 +61,13 @@ export default function RampButton({
         break;
       case "ACTIVE":
         router.push({
-          pathname: offramp ? "/send-funds/recipients" : isCrypto ? "/add-funds/add-crypto" : "/add-funds/ramp",
+          pathname: offramp
+            ? provider === "manteca"
+              ? "/send-funds/destination"
+              : "/send-funds/recipients"
+            : isCrypto
+              ? "/add-funds/add-crypto"
+              : "/add-funds/ramp",
           params,
         });
         break;

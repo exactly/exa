@@ -57,7 +57,7 @@ export default function Status() {
   const isPending = pending === "true";
   const offramp = direction === "offramp";
   const ramp = offramp ? "offramp" : "onramp";
-  const typedProvider = offramp || provider === "bridge" ? "bridge" : "manteca";
+  const typedProvider = provider === "bridge" || (offramp && provider !== "manteca") ? "bridge" : "manteca";
   const intentKey = onboardingIntentKey(typedProvider, ramp);
   const intent = queryClient.getQueryData<{ acceptedTermsId?: string }>(intentKey);
   const acceptedTermsId = intent?.acceptedTermsId;
@@ -123,10 +123,10 @@ export default function Status() {
     return {
       review:
         "reviewCurrencies" in data.bridge &&
-        !!(data.bridge.reviewCurrencies?.[ramp] as readonly string[] | undefined)?.includes(currency),
+        !!(data.bridge.reviewCurrencies?.[offramp ? "off" : "on"] as readonly string[] | undefined)?.includes(currency),
       kyc:
         "kycCurrencies" in data.bridge &&
-        !!(data.bridge.kycCurrencies?.[ramp] as readonly string[] | undefined)?.includes(currency),
+        !!(data.bridge.kycCurrencies?.[offramp ? "off" : "on"] as readonly string[] | undefined)?.includes(currency),
     };
   }
   const {
@@ -226,17 +226,19 @@ export default function Status() {
   const bridgeAvailable =
     !!currency &&
     !!bridge &&
-    bridge[offramp ? "offramp" : "onramp"].currencies.some(
+    bridge[offramp ? "off" : "on"].currencies.some(
       (item) => (typeof item === "string" ? item : item.currency) === currency,
     );
 
   useEffect(() => {
     if ((isOnboarding || isPending) && providerStatus === "ACTIVE" && currency) {
-      if ((offramp || (!isCrypto && typedProvider === "bridge")) && !bridgeAvailable) return;
+      if (typedProvider === "bridge" && (offramp || !isCrypto) && !bridgeAvailable) return;
       const root = traceRef.current;
       root?.setAttribute("ramp.state", "active").setStatus({ code: 1 }).end();
       queryClient.removeQueries({ queryKey: onboardingIntentKey(typedProvider, offramp ? "offramp" : "onramp") });
-      if (offramp) {
+      if (offramp && typedProvider === "manteca") {
+        router.replace({ pathname: "/send-funds/destination", params: { currency } });
+      } else if (offramp) {
         router.replace({ pathname: "/send-funds/recipients", params: { currency, provider: typedProvider } });
       } else if (isCrypto) {
         router.replace({
@@ -416,15 +418,21 @@ export default function Status() {
                             ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
                             : currency === "BRL"
                               ? t("Take a quick selfie so we can open an account in your name.")
-                              : t("Complete your verification to add funds.")
+                              : offramp
+                                ? t("Complete your verification to send funds.")
+                                : t("Complete your verification to add funds.")
                         : inReview
                           ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
                           : needsSupport
                             ? t("Reach out to our support team and we’ll get you back on track.")
                             : isOnboarding
                               ? opening && !!liveness
-                                ? t("We’re opening your account in your name. You’ll be able to add funds soon.")
-                                : t("We’re verifying your information. You’ll be able to add funds soon.")
+                                ? offramp
+                                  ? t("We’re opening your account in your name. You’ll be able to send funds soon.")
+                                  : t("We’re opening your account in your name. You’ll be able to add funds soon.")
+                                : offramp
+                                  ? t("We’re verifying your information. You’ll be able to send funds soon.")
+                                  : t("We’re verifying your information. You’ll be able to add funds soon.")
                               : t("There was an error verifying your information.")}
                   </Text>
                 </YStack>
@@ -432,7 +440,7 @@ export default function Status() {
             </YStack>
           </View>
         </ScrollView>
-        {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer />)}
+        {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer offramp={offramp} />)}
         {ready ? (
           needsLiveness ? (
             <Button
