@@ -57,7 +57,6 @@ import {
   concatHex,
   createClient,
   custom,
-  encodeAbiParameters,
   encodeFunctionData,
   encodePacked,
   erc20Abi,
@@ -77,6 +76,7 @@ import {
   serializeTransaction,
   size,
   sliceHex,
+  stringToHex,
   TimeoutError,
   trim,
   UnknownRpcError,
@@ -818,23 +818,36 @@ function webauthn({
   s: bigint;
   typeIndex: bigint;
 }) {
+  const json = stringToHex(clientDataJSON);
   return wrapSignature(
     0,
-    encodeAbiParameters(
+    encodePacked(
       [
-        {
-          type: "tuple",
-          components: [
-            { type: "bytes", name: "authenticatorData" },
-            { type: "string", name: "clientDataJSON" },
-            { type: "uint256", name: "challengeIndex" },
-            { type: "uint256", name: "typeIndex" },
-            { type: "uint256", name: "r" },
-            { type: "uint256", name: "s" },
-          ],
-        },
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "bytes",
+        "uint256",
+        "bytes",
       ],
-      [{ authenticatorData, clientDataJSON, challengeIndex, typeIndex, r, s }],
+      [
+        32n,
+        192n,
+        BigInt(224 + size(authenticatorData)),
+        challengeIndex,
+        typeIndex,
+        r,
+        s,
+        BigInt(size(authenticatorData)),
+        authenticatorData,
+        BigInt(size(json)),
+        json,
+      ],
     ),
   );
 }
