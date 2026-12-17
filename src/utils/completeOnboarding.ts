@@ -1,7 +1,11 @@
+import { Platform } from "react-native";
+
 import type { Router } from "expo-router";
 
 import { setHttpStatus } from "@sentry/browser";
+import { literal, object, pipe, safeParse, startsWith, string, union } from "valibot";
 
+import openBrowser from "./openBrowser";
 import queryClient, { APIError } from "./queryClient";
 import reportError from "./reportError";
 import { startRampOnboarding } from "./server";
@@ -22,7 +26,7 @@ export default async function completeOnboarding(
     if (provider === "bridge" && !acceptedTermsId) throw new Error("missing acceptedTermsId for bridge");
     const onboarding: Parameters<typeof startRampOnboarding>[0] =
       provider === "bridge" ? { provider: "bridge", acceptedTermsId: acceptedTermsId ?? "" } : { provider: "manteca" };
-    const result = await startRampOnboarding(onboarding, trace);
+    const result = await startRampOnboarding(onboarding, trace, { signal });
     trace?.setAttribute("ramp.answer", result.code);
     queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
     if (signal?.aborted) {
@@ -48,7 +52,24 @@ export default async function completeOnboarding(
       });
       return;
     }
-    if (poll && result.code === "pending") return "pending";
+    const liveness = livenessResult(result);
+    const raw: string = result.code;
+    if (!liveness && raw.startsWith("liveness")) throw new Error("bad liveness answer");
+    const code = liveness?.code ?? result.code;
+    if (poll && (code === "pending" || code === "liveness pending")) return code;
+    if (liveness?.code === "liveness required") {
+      queryClient.setQueryData(["ramp", "liveness", provider], liveness.url);
+      if (Platform.OS !== "web") {
+        await openBrowser(liveness.url).then(() => {
+          queryClient.setQueryData(["ramp", "liveness", "opened"], true);
+          queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }).catch(reportError);
+        }, reportError);
+      }
+    }
+    if (signal?.aborted) {
+      trace?.setStatus({ code: 2, message: "cancelled" });
+      return;
+    }
     trace?.setStatus({ code: 1 });
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
@@ -57,15 +78,15 @@ export default async function completeOnboarding(
         status: "ONBOARDING",
         currency,
         provider,
-        pending: "true",
+        pending: code === "liveness required" ? undefined : "true",
         network,
         direction,
-        acceptedTermsId: result.code === "pending" ? acceptedTermsId : undefined,
-        poll: result.code === "pending" ? "true" : undefined,
+        acceptedTermsId: code === "pending" ? acceptedTermsId : undefined,
+        poll: code === "pending" || code === "liveness pending" ? "true" : undefined,
+        liveness: code === "liveness pending" ? "pending" : code === "liveness required" ? "required" : undefined,
       },
     });
   } catch (error) {
-    reportError(error);
     if (trace) {
       trace.setAttribute("ramp.answer", error instanceof APIError ? (error.text ?? String(error.code)) : "error");
       if (signal?.aborted) trace.setStatus({ code: 2, message: "cancelled" });
@@ -73,6 +94,7 @@ export default async function completeOnboarding(
       else trace.setStatus({ code: 2, message: "internal_error" });
     }
     if (signal?.aborted) return;
+    reportError(error);
     if (trace) queryClient.setQueryData(["ramp", "trace", provider, direction], trace);
     router.replace({
       pathname: offramp ? "/send-funds/status" : "/add-funds/status",
@@ -86,3 +108,13 @@ export default async function completeOnboarding(
     });
   }
 }
+
+export function livenessResult(result: unknown) {
+  const parsed = safeParse(Liveness, result);
+  return parsed.success ? parsed.output : undefined;
+}
+
+const Liveness = union([
+  object({ code: literal("liveness required"), url: pipe(string(), startsWith("https://")) }),
+  object({ code: literal("liveness pending") }),
+]);

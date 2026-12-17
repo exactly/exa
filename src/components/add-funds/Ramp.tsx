@@ -102,7 +102,7 @@ export default function Ramp() {
     enabled: !!typedCurrency && !!typedProvider,
     refetchInterval: (query) => (blocked(query.state.error) ? false : refresh),
     staleTime: 10_000,
-    meta: { dropError: blocked },
+    meta: { dropError: (error) => blocked(error) || opening(error) },
   });
 
   const redirectURL = `${origin}/add-funds`;
@@ -430,7 +430,14 @@ export default function Ramp() {
               />
             )}
             {!unavailable && isError && !data && (
-              <InfoAlert exiting={null} title={t("Error loading account details. Please try again later.")} />
+              <InfoAlert
+                exiting={null}
+                title={
+                  opening(quoteError)
+                    ? t("We’re opening your account in your name. Your deposit details will show here soon.")
+                    : t("Error loading account details. Please try again later.")
+                }
+              />
             )}
           </AnimatedView>
         </YStack>
@@ -557,6 +564,12 @@ function depositRows(
 
 function blocked(error: unknown) {
   return error instanceof APIError && error.text === "not available";
+}
+
+function opening(error: unknown) {
+  if (!(error instanceof APIError)) return false;
+  const code: string | undefined = error.text;
+  return code === "account pending";
 }
 
 const refresh = 30_000;

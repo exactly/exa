@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 
@@ -21,13 +21,14 @@ import { ArrowLeft } from "../../generated/icons/ArrowLeft";
 import { ArrowRight } from "../../generated/icons/ArrowRight";
 import { Headset } from "../../generated/icons/Headset";
 import { X } from "../../generated/icons/X";
-import completeOnboarding from "../../utils/completeOnboarding";
+import completeOnboarding, { livenessResult } from "../../utils/completeOnboarding";
 import { isValidCurrency } from "../../utils/currencies";
 import fundingExit from "../../utils/fundingExit";
 import { newMessage } from "../../utils/intercom";
+import openBrowser from "../../utils/openBrowser";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { getBridgeLink, getRampProviders, origin, type RampProviders } from "../../utils/server";
+import { getBridgeLink, getRampProviders, origin, startRampOnboarding, type RampProviders } from "../../utils/server";
 import IconButton from "../shared/IconButton";
 import Image from "../shared/Image";
 import SafeView from "../shared/SafeView";
@@ -40,16 +41,18 @@ export default function Status() {
   const { t } = useTranslation();
   const router = useRouter();
 
-  const { currency, network, status, pending, poll, provider, direction, acceptedTermsId } = useLocalSearchParams<{
-    acceptedTermsId?: string;
-    currency?: string;
-    direction?: string;
-    network?: string;
-    pending?: string;
-    poll?: string;
-    provider?: string;
-    status: string;
-  }>();
+  const { currency, network, status, pending, poll, provider, direction, acceptedTermsId, liveness } =
+    useLocalSearchParams<{
+      acceptedTermsId?: string;
+      currency?: string;
+      direction?: string;
+      liveness?: string;
+      network?: string;
+      pending?: string;
+      poll?: string;
+      provider?: string;
+      status: string;
+    }>();
   const validCurrency = isValidCurrency(currency);
   const isCrypto = !!network;
   const isOnboarding = status === "ONBOARDING";
@@ -125,10 +128,13 @@ export default function Status() {
         !!(data.bridge.kycCurrencies?.[ramp] as readonly string[] | undefined)?.includes(currency),
     };
   }
-  const { data: providers, isFetching } = useQuery({
+  const {
+    data: providers,
+    isFetching,
+    isFetchedAfterMount,
+  } = useQuery({
     ...providersOptions,
     enabled: (isPending ? timedOut : isOnboarding) && !!countryCode,
-    meta: { events: ["ramp"] },
   });
   const bridge = providers?.bridge;
   const kycLink = bridge && "kycLink" in bridge ? bridge.kycLink : undefined;
@@ -143,27 +149,78 @@ export default function Status() {
     (providerStatus !== "ACTIVE" || !!blocking?.kyc);
   const needsSupport = status === "CONTACT_SUPPORT" || providerStatus === "CONTACT_SUPPORT";
   const [opening, setOpening] = useState(false);
-  if (!opening && isOnboarding && typedProvider === "manteca" && providerStatus === "ONBOARDING") setOpening(true);
+  if (
+    !opening &&
+    isOnboarding &&
+    typedProvider === "manteca" &&
+    providerStatus === "ONBOARDING" &&
+    (!liveness || isFetchedAfterMount)
+  ) {
+    setOpening(true);
+  }
+  const needsLiveness =
+    isOnboarding &&
+    typedProvider === "manteca" &&
+    !opening &&
+    !!liveness &&
+    (providerStatus === "NOT_STARTED" || (providerStatus === undefined && liveness === "required"));
+  const { data: linkOpened } = useQuery<boolean>({
+    queryKey: ["ramp", "liveness", "opened"],
+    queryFn: () => false,
+    initialData: false,
+    staleTime: Infinity,
+  });
+  const { data: isMiniApp } = useQuery<boolean>({ queryKey: ["is-miniapp"] });
+  const {
+    data: link,
+    dataUpdatedAt: linkUpdatedAt,
+    isFetching: fetchingLink,
+    isStale: staleLink,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
+  } = useQuery({
+    queryKey: ["ramp", "liveness", "manteca"],
+    queryFn: async ({ signal }) => {
+      const result = livenessResult(await startRampOnboarding({ provider: "manteca" }, undefined, { signal }));
+      if (result?.code === "liveness pending" && !signal.aborted)
+        router.setParams({ liveness: "pending", poll: "true" });
+      return result?.code === "liveness required" ? result.url : null;
+    },
+    enabled: Platform.OS === "web" && needsLiveness && liveness === "required" && !linkOpened,
+    staleTime: 60_000,
+  });
+  const livenessLink = staleLink ? undefined : link;
 
+  const pendingPollsRef = useRef(0);
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- router is stable
-  useQuery({
+  const { data: onboarding } = useQuery({
     queryKey: ["ramp", "onboarding", typedProvider, acceptedTermsId, currency, network, offramp],
     queryFn:
       (poll === "true" || !!acceptedTermsId || (opening && providerStatus === "NOT_STARTED")) && currency && timedOut
-        ? async ({ signal }) =>
-            (await completeOnboarding(
-              router,
-              currency,
-              typedProvider,
-              acceptedTermsId,
-              network,
-              offramp ? "offramp" : "onramp",
-              { poll: true, signal, trace: traceRef.current },
-            )) ?? null
+        ? async ({ signal }) => {
+            const result =
+              (await completeOnboarding(
+                router,
+                currency,
+                typedProvider,
+                acceptedTermsId,
+                network,
+                offramp ? "offramp" : "onramp",
+                { poll: true, signal, trace: traceRef.current },
+              )) ?? null;
+            pendingPollsRef.current = result === "liveness pending" ? pendingPollsRef.current + 1 : 0;
+            return result;
+          }
         : skipToken,
+    refetchInterval: ({ state }) =>
+      state.data === "liveness pending"
+        ? Math.min(5000 * 2 ** Math.max(pendingPollsRef.current - 1, 0), 60_000)
+        : false,
     gcTime: 0,
     meta: { events: ["kyc", "ramp"] },
   });
+  useEffect(() => {
+    if (onboarding === "liveness pending" && liveness !== "pending") router.setParams({ liveness: "pending" });
+  }, [onboarding, liveness, router]);
   const bridgeAvailable =
     !!currency &&
     !!bridge &&
@@ -201,7 +258,14 @@ export default function Status() {
     providerStatus,
   ]);
 
-  const ready = !isPending || (timedOut && !isFetching);
+  const abortRef = useRef<AbortController>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  const ready = !isPending || (timedOut && (!isFetching || isFetchedAfterMount));
   const shown = needsMoreInfo
     ? "needs info"
     : inReview
@@ -214,6 +278,38 @@ export default function Status() {
   useEffect(() => {
     if (ready) traceRef.current?.setAttribute("ramp.state", shown);
   }, [ready, shown]);
+
+  const { mutate: verify, isPending: verifying } = useMutation({
+    mutationFn: async (popup?: "browser" | null | Window) => {
+      const before = queryClient.getQueryState(["ramp", "liveness", "manteca"])?.dataUpdatedAt;
+      let url: string | undefined;
+      try {
+        if (!currency) return;
+        await completeOnboarding(router, currency, "manteca", undefined, network, ramp, {
+          signal: abortRef.current?.signal,
+        });
+        const state = queryClient.getQueryState<null | string>(["ramp", "liveness", "manteca"]);
+        if (state?.data && state.dataUpdatedAt !== before) url = state.data;
+      } finally {
+        if (popup === "browser") {
+          if (url) await openBrowser(url).then(setLinkOpened, reportError);
+        } else if (popup === null) {
+          if (url && openTab(url)) setLinkOpened();
+          else if (url) toast.error(t("Allow pop-ups for this site, then tap again."));
+        } else if (popup && url) {
+          setLinkOpened();
+          popup.opener = null;
+          popup.location.href = url;
+        } else popup?.close();
+      }
+    },
+  });
+
+  const { mutate: launch, isPending: launching } = useMutation({
+    mutationFn: (url: string) => openBrowser(url),
+    onSuccess: () => setLinkOpened(),
+    onError: (error) => reportError(error),
+  });
 
   const { mutate: openKYC, isPending: openingKYC } = useMutation({
     mutationFn: () => getBridgeLink(providersOptions, (item) => ("kycLink" in item ? item.kycLink : undefined)),
@@ -258,7 +354,7 @@ export default function Status() {
   return (
     <SafeView fullScreen>
       <View gap="s4_5" fullScreen padded>
-        {needsMoreInfo ? (
+        {needsMoreInfo || needsLiveness ? (
           <View alignItems="flex-start">
             <IconButton
               icon={ArrowLeft}
@@ -287,13 +383,15 @@ export default function Status() {
                   <Text title emphasized textAlign="center" color="interactiveTextBrandDefault">
                     {needsMoreInfo
                       ? t("Bridge needs more information")
-                      : inReview
-                        ? t("Verification in review")
-                        : needsSupport
-                          ? t("We couldn’t complete your verification")
-                          : isOnboarding
-                            ? t("Almost there!")
-                            : t("Verification failed")}
+                      : needsLiveness
+                        ? t("Verify your identity")
+                        : inReview
+                          ? t("Verification in review")
+                          : needsSupport
+                            ? t("We couldn’t complete your verification")
+                            : isOnboarding
+                              ? t("Almost there!")
+                              : t("Verification failed")}
                   </Text>
                   <Text
                     color={needsSupport || needsMoreInfo ? "uiNeutralSecondary" : "uiNeutralPlaceholder"}
@@ -304,13 +402,25 @@ export default function Status() {
                       ? providerStatus === "ACTIVE" && currency
                         ? t("Bridge needs a few more details to enable {{currency}}.", { currency })
                         : t("Bridge needs a few more details before creating your account.")
-                      : inReview
-                        ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
-                        : needsSupport
-                          ? t("Reach out to our support team and we’ll get you back on track.")
-                          : isOnboarding
-                            ? t("We’re verifying your information. You’ll be able to add funds soon.")
-                            : t("There was an error verifying your information.")}
+                      : needsLiveness
+                        ? liveness === "pending"
+                          ? Platform.OS === "web"
+                            ? t("Your selfie check is almost ready.")
+                            : t("Your selfie check is almost ready. It opens in a few seconds.")
+                          : linkOpened
+                            ? t("We’re checking your selfie. If you didn’t finish it, continue your verification.")
+                            : currency === "BRL"
+                              ? t("Take a quick selfie so we can open an account in your name.")
+                              : t("Complete your verification to add funds.")
+                        : inReview
+                          ? t("Bridge is reviewing your details. {{currency}} will be available soon.", { currency })
+                          : needsSupport
+                            ? t("Reach out to our support team and we’ll get you back on track.")
+                            : isOnboarding
+                              ? opening && !!liveness
+                                ? t("We’re opening your account in your name. You’ll be able to add funds soon.")
+                                : t("We’re verifying your information. You’ll be able to add funds soon.")
+                              : t("There was an error verifying your information.")}
                   </Text>
                 </YStack>
               </YStack>
@@ -319,7 +429,27 @@ export default function Status() {
         </ScrollView>
         {!needsSupport && (typedProvider === "bridge" ? <BridgeDisclaimer /> : <MantecaDisclaimer />)}
         {ready ? (
-          needsMoreInfo ? (
+          needsLiveness ? (
+            <Button
+              onPress={() => {
+                if (link && liveness === "required" && Date.now() - linkUpdatedAt < 60_000) {
+                  if (Platform.OS !== "web" || isMiniApp) launch(link);
+                  else if (openTab(link)) setLinkOpened();
+                  else toast.error(t("Allow pop-ups for this site, then tap again."));
+                  return;
+                }
+                verify(Platform.OS === "web" ? (isMiniApp ? "browser" : window.open("", "_blank")) : undefined);
+              }}
+              loading={verifying || launching || (fetchingLink && !livenessLink)}
+              disabled={verifying || launching || liveness === "pending" || (fetchingLink && !livenessLink)}
+              primary
+            >
+              <Button.Text>{t("Continue verification")}</Button.Text>
+              <Button.Icon>
+                <ArrowRight size={24} />
+              </Button.Icon>
+            </Button>
+          ) : needsMoreInfo ? (
             <Button
               onPress={() => {
                 openKYC();
@@ -369,4 +499,14 @@ export default function Status() {
       </View>
     </SafeView>
   );
+}
+
+function openTab(url: string) {
+  const tab = window.open(url, "_blank");
+  if (tab) tab.opener = null;
+  return !!tab;
+}
+
+function setLinkOpened() {
+  queryClient.setQueryData(["ramp", "liveness", "opened"], true);
 }
