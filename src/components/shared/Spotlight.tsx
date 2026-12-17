@@ -1,36 +1,22 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Modal,
-  Platform,
-  Pressable,
-  StatusBar,
-  StyleSheet,
-  useWindowDimensions,
-  type View as RNView,
-} from "react-native";
+import { Modal, Platform, Pressable, StatusBar, StyleSheet, useWindowDimensions } from "react-native";
 import SVG, { Defs, Mask, Rect } from "react-native-svg";
 
-import { Theme, useThemeName, View, YStack, type ScrollView, type TamaguiElement } from "tamagui";
-
-import Text from "./Text";
+import { Theme, useThemeName, View, YStack, type TamaguiElement } from "tamagui";
 
 export default function Spotlight({
   children,
   label,
   onDismiss,
   onPress,
-  scrollOffset,
-  scrollRef,
   targetRef,
 }: {
-  children?: React.ReactNode;
+  children: React.ReactNode;
   label: string;
   onDismiss: () => void;
   onPress?: () => void;
-  scrollOffset?: React.RefObject<number>;
-  scrollRef?: React.RefObject<null | ScrollView>;
-  targetRef: React.RefObject<null | RNView | TamaguiElement>;
+  targetRef: React.RefObject<null | TamaguiElement>;
 }) {
   const { t } = useTranslation();
   const theme = useThemeName();
@@ -39,7 +25,6 @@ export default function Spotlight({
   const screenHeight = windowHeight + statusBarHeight;
   const [target, setTarget] = useState<{ height: number; width: number; x: number; y: number }>();
   useEffect(() => {
-    let scrolled = false;
     let attempts = 0;
     let previous: undefined | { height: number; width: number; x: number; y: number };
     const id = setInterval(() => {
@@ -55,18 +40,10 @@ export default function Spotlight({
           return;
         }
         previous = valid ? { x, y, width, height } : undefined;
-        if (valid || scrolled || !scrollRef || !scrollOffset) return;
-        scrolled = true;
-        if (width > 0 && height > 0) {
-          const contentY = scrollOffset.current + y;
-          scrollRef.current?.scrollTo({ y: Math.max(0, contentY - screenHeight / 3), animated: true });
-        } else {
-          scrollRef.current?.scrollTo({ y: 0, animated: true });
-        }
       });
     }, 120);
     return () => clearInterval(id);
-  }, [screenHeight, scrollOffset, scrollRef, targetRef]);
+  }, [screenHeight, targetRef]);
   if (!target) return null;
   const cutout = {
     x: target.x - 8,
@@ -148,11 +125,7 @@ export default function Spotlight({
             borderRadius="r1"
             transform={[{ rotate: "45deg" }]}
           />
-          {children ?? (
-            <Text footnote textAlign="center">
-              {label}
-            </Text>
-          )}
+          {children}
         </YStack>
       </Theme>
     </Modal>

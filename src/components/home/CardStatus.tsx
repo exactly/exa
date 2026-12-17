@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, Pressable, StyleSheet, type View as RNView } from "react-native";
+import { Platform, Pressable, StyleSheet } from "react-native";
 import Animated, {
   Easing,
   FadeIn,
@@ -46,7 +46,6 @@ import Text from "../shared/Text";
 export default function CardStatus({
   collateral,
   creditLimit,
-  spotlightRef,
   mode,
   onCardPress,
   onCreditLimitInfoPress,
@@ -68,7 +67,6 @@ export default function CardStatus({
   onModeChange: (mode: number) => void;
   onSpendingLimitInfoPress: () => void;
   spendingLimit: bigint;
-  spotlightRef?: React.RefObject<null | RNView>;
 }) {
   const { t } = useTranslation();
   const { data: card } = useQuery<CardDetails>({ queryKey: ["card", "details"] });
@@ -255,12 +253,7 @@ export default function CardStatus({
         )}
         {!frozen && (
           <AnimatedView entering={FadeIn} exiting={FadeOut}>
-            <PayModeToggle
-              spotlightRef={spotlightRef}
-              mode={mode}
-              onInstallmentsPress={onInstallmentsPress}
-              onModeChange={onModeChange}
-            />
+            <PayModeToggle mode={mode} onInstallmentsPress={onInstallmentsPress} onModeChange={onModeChange} />
           </AnimatedView>
         )}
       </YStack>
@@ -281,7 +274,6 @@ export default function CardStatus({
 }
 
 function PayModeToggle({
-  spotlightRef,
   mode,
   onInstallmentsPress,
   onModeChange,
@@ -289,7 +281,6 @@ function PayModeToggle({
   mode: number;
   onInstallmentsPress: () => void;
   onModeChange: (mode: number) => void;
-  spotlightRef?: React.RefObject<null | RNView>;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -365,7 +356,6 @@ function PayModeToggle({
           </XStack>
         </Pressable>
         <Pressable
-          ref={spotlightRef}
           style={styles.segment}
           onPress={() => {
             selectionAsync().catch(reportError);

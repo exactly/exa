@@ -1,6 +1,5 @@
 import React, { use, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { View as RNView } from "react-native";
 import { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
 import { useFocusEffect, useRouter } from "expo-router";
@@ -73,7 +72,6 @@ import ProfileHeader from "../shared/ProfileHeader";
 import ProposalBanner from "../shared/ProposalBanner";
 import RefreshControl from "../shared/RefreshControl";
 import SafeView from "../shared/SafeView";
-import Spotlight from "../shared/Spotlight";
 import View from "../shared/View";
 import { defaultSwap, type Swap } from "../swaps/Swaps";
 
@@ -108,7 +106,6 @@ export default function Home() {
       };
     }, []),
   );
-  const spotlightRef = useRef<RNView>(null);
 
   const { address: account } = useAccount();
   const { data: bytecode, refetch: refetchBytecode } = useBytecode({
@@ -162,14 +159,11 @@ export default function Home() {
     processing: cardLimitProcessing,
     period: cardLimitPeriod,
   } = useCardLimit(card);
-  const { data: spotlightShown } = useQuery<boolean>({ queryKey: ["settings", "installments-spotlight"] });
   const { max: maxInstallments, last: lastInstallments } = useCardInstallments();
   const { data: promoSeen } = useQuery<boolean>({ queryKey: ["settings", "promo-seen", PROMO.id] });
   const { data: country } = useQuery<string>({ queryKey: ["user", "country"] });
   const stocksAvailable = !restrictedCountries.has(country ?? "");
-  const spotlightVisible = !!card && card.mode > 0 && !spotlightShown && focused;
-  const promoSheetOpen =
-    isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && !spotlightVisible && focused;
+  const promoSheetOpen = isPromoActive() && !promoSeen && !!card && card.status !== "FROZEN" && focused;
   const [abroad] =
     activity?.flatMap((item) =>
       item.type === "panda" && item.markup && item.usdAmount > 0 && item.status !== "declined" && item.merchant.country
@@ -180,7 +174,7 @@ export default function Home() {
     queryKey: ["settings", "local-currency", abroad],
     enabled: !!abroad,
   });
-  const localCurrencyOpen = !!abroad && localCurrencySeen === false && focused && !spotlightVisible && !promoSheetOpen;
+  const localCurrencyOpen = !!abroad && localCurrencySeen === false && focused && !promoSheetOpen;
   const { mutate: mutateMode } = useMutation({
     ...cardModeMutationOptions,
     onSuccess: (_data, mode) => {
@@ -213,7 +207,6 @@ export default function Home() {
   }
   function openInstallments() {
     if (!card || card.status === "FROZEN") return;
-    queryClient.setQueryData(["settings", "installments-spotlight"], true);
     const inNowMode = card.mode === 0;
     if (inNowMode && !manualRepaymentAcknowledged) {
       pendingSheetOpenRef.current = true;
@@ -236,7 +229,6 @@ export default function Home() {
   );
 
   const scrollRef = useRef<ScrollView>(null);
-  const scrollOffsetRef = useRef(0);
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["activity"], exact: true }),
@@ -266,10 +258,6 @@ export default function Home() {
           backgroundColor="transparent"
           contentContainerStyle={{ backgroundColor: "backgroundMild", paddingBottom: use(TabBarContext) }}
           showsVerticalScrollIndicator={false}
-          scrollEventThrottle={16}
-          onScroll={(event) => {
-            scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
-          }}
           refreshControl={<RefreshControl onRefresh={refresh} reloads />}
         >
           <ProfileHeader />
@@ -353,7 +341,6 @@ export default function Home() {
                   <CardStatus
                     collateral={portfolio.collateralUSD}
                     creditLimit={markets ? borrowLimit(markets, marketUSDCAddress) : 0n}
-                    spotlightRef={spotlightRef}
                     mode={card.mode}
                     onCardPress={() => {
                       router.push("/card");
@@ -460,7 +447,7 @@ export default function Home() {
             onClose={() => queryClient.setQueryData(["settings", "promo-seen", PROMO.id], true)}
             onActionPress={openInstallments}
           />
-          <ArrivalSheet focused={focused && !spotlightVisible && !promoSheetOpen && !localCurrencyOpen} />
+          <ArrivalSheet focused={focused && !promoSheetOpen && !localCurrencyOpen} />
           <CreditLimitSheet
             open={creditLimitSheetOpen}
             onClose={() => {
@@ -502,20 +489,6 @@ export default function Home() {
               setVisaSignatureModalOpen(false);
             }}
           />
-          {card && card.mode > 0 && !spotlightShown && focused && (
-            <Spotlight
-              label={t("Tap here to change the number of installments")}
-              scrollOffset={scrollOffsetRef}
-              scrollRef={scrollRef}
-              targetRef={spotlightRef}
-              onDismiss={() => {
-                queryClient.setQueryData(["settings", "installments-spotlight"], true);
-              }}
-              onPress={() => {
-                setInstallmentsSheetOpen(true);
-              }}
-            />
-          )}
         </ScrollView>
         <TimeToFullDisplay record={!!markets && !!activity} />
       </View>

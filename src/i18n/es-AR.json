@@ -176,7 +176,6 @@
   "Swap it to a collateral asset on {{chain}}.": "Hacé swap a un activo en garantía en {{chain}}.",
   "Swaps are provided via <provider>LI.FI</provider> on decentralized networks. Some assets may not be available in every country, so please check your local regulations before swapping.": "Los intercambios se realizan a través de <provider>LI.FI</provider> en redes descentralizadas. Algunos activos pueden no estar disponibles en todos los países, así que revisá las regulaciones locales antes de intercambiar.",
   "Taking longer than expected. You can close this screen safely.": "Está tardando más de lo esperado. Podés cerrar esta pantalla sin problema.",
-  "Tap here to change the number of installments": "Tocá aquí para cambiar la cantidad de cuotas",
   "Thanks for reaching out. Our team will reply soon. You can keep waiting while your card finishes setting up.": "Gracias por escribirnos. Nuestro equipo te responderá pronto. Podés seguir esperando mientras tu tarjeta termina de configurarse.",
   "The bank may use a different transfer type than the one you choose, which can change when your money arrives.": "El banco puede usar un tipo de transferencia distinto al que elijás, lo que puede cambiar cuándo llega tu dinero.",
   "This purchase was charged in dollars instead of local currency. Next time, choose local currency to pay about {{price}}.": "Esta compra se cobró en dólares en lugar de moneda local. La próxima vez, elegí moneda local para pagar unos {{price}}.",
