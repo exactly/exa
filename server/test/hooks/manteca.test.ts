@@ -22,13 +22,25 @@ import { Redis } from "ioredis";
 import { createHmac, randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { v5 } from "uuid";
-import { hexToBytes, keccak256, numberToHex, padHex, toBytes, zeroAddress, zeroHash, type Hash, type Hex } from "viem";
+import {
+  hexToBytes,
+  keccak256,
+  numberToHex,
+  padHex,
+  parseAbi,
+  toBytes,
+  zeroAddress,
+  zeroHash,
+  type Address,
+  type Hash,
+  type Hex,
+} from "viem";
 import { entryPoint06Address, UserOperationReceiptNotFoundError } from "viem/account-abstraction";
-import { privateKeyToAddress } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import { exaAccountFactoryAddress } from "@exactly/common/generated/chain";
+import { exaAccountFactoryAddress, usdcAddress, wethAddress } from "@exactly/common/generated/chain";
 
 import database, { cards, credentials, transactions } from "../../database";
 import createMantecaHook from "../../hooks/manteca";
@@ -41,6 +53,7 @@ import createSardine from "../../utils/sardine";
 import createSegment from "../../utils/segment";
 import ServiceError from "../../utils/ServiceError";
 import createPay from "../../workers/pay/queue";
+import anvilClient from "../anvilClient";
 import listen from "../events";
 
 const provider = { key: "manteca", url: "https://manteca.test" };
@@ -86,11 +99,15 @@ describe("manteca hook", () => {
       hashes: [zeroHash],
       payload: { type: "pay", bodies: [] },
     });
+    refundTransfer = await mint(1_000_000n, account);
+    ({ hash: otherAmount } = await mint(2_000_000n, account));
+    ({ hash: otherRecipient } = await mint(1_000_000n, padHex("0x0de", { size: 20 })));
+    ({ hash: otherToken } = await mint(1_000_000n, account, wethAddress));
   });
 
   beforeEach(() => {
     vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
-    vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
+    vi.spyOn(manteca, "getRefund").mockResolvedValue(executed(refundTransfer.hash));
     vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
   });
 
@@ -522,7 +539,7 @@ describe("manteca hook", () => {
       await vi.waitFor(() =>
         expect(events).toHaveBeenCalledExactlyOnceWith("pay", { userOpHash: reference, status: "REFUNDED" }),
       );
-      expect(getRefund).not.toHaveBeenCalled();
+      expect(getRefund).toHaveBeenCalledExactlyOnceWith(reference);
     });
 
     it("reads the refund of a pay when its webhook is pending", async () => {
@@ -647,6 +664,7 @@ describe("manteca hook", () => {
 
     it("reads the pay of a refund synthetic instead of sending its status", async () => {
       await pay.enqueue({ account, code, timestamp: Math.floor(Date.now() / 1000) }, reference, 3_600_000);
+      vi.spyOn(manteca, "getRefund").mockResolvedValue(null);
       const getSynthetic = vi.spyOn(manteca, "getSynthetic");
       const events = await listen(account);
       const update = {
@@ -2808,6 +2826,9 @@ describe("manteca hook", () => {
       ["an expired lock", { refundReason: "expired" }, "expired"],
       ["a job without a reason", {}, undefined],
     ])("tracks an executed automatic refund of %s", async (_, data, reason) => {
+      await mint(5_925_629n, payer).then(({ hash }) =>
+        vi.spyOn(manteca, "getRefund").mockResolvedValue({ ...executed(hash), amount: "5.925629" }),
+      );
       await enqueue(data);
       await post(withdraw({}));
 
@@ -4541,7 +4562,12 @@ describe("manteca hook", () => {
           bodies: appended([
             { status: "CANCELLED" },
             { refund: "PENDING", withdraw: "withdraw", amount: "1.0" },
-            { refund: status, withdraw: "withdraw", amount: "1.0" },
+            {
+              refund: status,
+              withdraw: "withdraw",
+              amount: "1.0",
+              ...(status === "EXECUTED" && { transfer: refundTransfer }),
+            },
           ]),
         },
       });
@@ -4561,6 +4587,158 @@ describe("manteca hook", () => {
             ]
           : []),
       ]);
+    });
+
+    it("stores the transfer of an executed refund once", async () => {
+      const id = padHex("0xc1", { size: 32 });
+      await seed(id);
+      const getRefund = vi.spyOn(manteca, "getRefund");
+
+      await reimburse(id.toUpperCase().replace("0X", "0x"), "PENDING");
+      await reimburse(id.toUpperCase().replace("0X", "0x"), "EXECUTED");
+      await reimburse(id, "EXECUTED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: {
+          type: "pay",
+          bodies: appended([
+            { refund: "PENDING", withdraw: "withdraw", amount: "1.0" },
+            { refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", transfer: refundTransfer },
+          ]),
+        },
+      });
+      expect(getRefund).toHaveBeenCalledExactlyOnceWith(id.toUpperCase().replace("0X", "0x"));
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["isn't a hash", "0xc2", (): string => "100028332"],
+      ["carries no usdc transfer of its amount", "0xc3", (): string => otherAmount],
+      ["carries no usdc transfer to the account", "0xc9", (): string => otherRecipient],
+      ["carries a transfer of another token", "0xcc", (): string => otherToken],
+    ] as const)("stores an executed refund whose transfer %s without it", async (_, hex, networkId) => {
+      const id = padHex(hex, { size: 32 });
+      await seed(id);
+      vi.spyOn(manteca, "getRefund").mockResolvedValue(executed(networkId()));
+
+      await reimburse(id, "EXECUTED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: { type: "pay", bodies: appended([{ refund: "EXECUTED", withdraw: "withdraw", amount: "1.0" }]) },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("refund transfer not found"), {
+        level: "warning",
+        fingerprint: ["pay-refund-transfer"],
+        contexts: { refund: { userOpHash: id, withdraw: "withdraw" } },
+      });
+    });
+
+    it.each([
+      ["isn't known yet", "0xc4", null, new Error("no refund transfer")],
+      ["has no transfer yet", "0xc5", executed(), new Error("no refund transfer")],
+      [
+        "isn't on chain yet",
+        "0xc6",
+        executed(padHex("0xc6", { size: 32 })),
+        expect.objectContaining({ name: "TransactionReceiptNotFoundError" }),
+      ],
+    ] as const)("asks for an executed refund again while its transfer %s", async (_, hex, withdraw, error) => {
+      const id = padHex(hex, { size: 32 });
+      await seed(id);
+      await reimburse(id, "PENDING");
+      vi.spyOn(manteca, "getRefund").mockResolvedValueOnce(withdraw);
+
+      const response = await reimburse(id, "EXECUTED", 503);
+      await reimburse(id, "EXECUTED");
+
+      await expect(response.json()).resolves.toStrictEqual({ code: "no transfer" });
+      await expect(read(id)).resolves.toMatchObject({
+        payload: {
+          type: "pay",
+          bodies: appended([
+            { refund: "PENDING", withdraw: "withdraw", amount: "1.0" },
+            { refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", transfer: refundTransfer },
+          ]),
+        },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["pay-refund-transfer"],
+        contexts: { refund: { userOpHash: id, withdraw: "withdraw" } },
+      });
+    });
+
+    it("asks for an executed refund again when its transfer lookup fails", async () => {
+      const id = padHex("0xc7", { size: 32 });
+      await seed(id);
+      await reimburse(id, "PENDING");
+      const error = new Error("unavailable");
+      vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
+
+      const response = await reimburse(id, "EXECUTED", 503);
+
+      await expect(response.json()).resolves.toStrictEqual({ code: "no transfer" });
+      await expect(read(id)).resolves.toMatchObject({
+        payload: { type: "pay", bodies: appended([{ refund: "PENDING", withdraw: "withdraw", amount: "1.0" }]) },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["pay-refund-transfer"],
+        contexts: { refund: { userOpHash: id, withdraw: "withdraw" } },
+      });
+    });
+
+    it("stores an executed refund without its transfer once its payment is quiet for six hours", async () => {
+      const id = padHex("0xca", { size: 32 });
+      await seed(id);
+      await reimburse(id, "PENDING");
+      const later = new Date(Date.parse(createdAt) + 21_600_001).toISOString();
+      vi.setSystemTime(new Date(later));
+      const error = new Error("unavailable");
+      vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
+
+      await reimburse(id, "EXECUTED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: {
+          type: "pay",
+          bodies: [
+            { refund: "PENDING", withdraw: "withdraw", amount: "1.0", createdAt },
+            { refund: "EXECUTED", withdraw: "withdraw", amount: "1.0", createdAt: later },
+          ],
+        },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["pay-refund-transfer"],
+        contexts: { refund: { userOpHash: id, withdraw: "withdraw" } },
+      });
+    });
+
+    it("stores an executed refund without its transfer when its payment has no time", async () => {
+      const id = padHex("0xcb", { size: 32 });
+      await seed(id);
+      const error = new Error("unavailable");
+      vi.spyOn(manteca, "getRefund").mockRejectedValueOnce(error);
+
+      await reimburse(id, "EXECUTED");
+
+      await expect(read(id)).resolves.toMatchObject({
+        payload: { type: "pay", bodies: appended([{ refund: "EXECUTED", withdraw: "withdraw", amount: "1.0" }]) },
+      });
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+        level: "warning",
+        fingerprint: ["pay-refund-transfer"],
+        contexts: { refund: { userOpHash: id, withdraw: "withdraw" } },
+      });
+    });
+
+    it("doesn't look up an executed refund without its transaction", async () => {
+      const getRefund = vi.spyOn(manteca, "getRefund");
+
+      await reimburse(padHex("0xc8", { size: 32 }), "EXECUTED");
+
+      expect(getRefund).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -5511,7 +5689,13 @@ function reimburse(externalId: string, status: string, code?: number) {
   return post(
     {
       event: "WITHDRAW_STATUS_UPDATE",
-      data: { id: "withdraw", externalId: `refund-${externalId}`, asset: "USDC", amount: "1.0", status },
+      data: {
+        id: "withdraw",
+        externalId: `refund-${externalId}`,
+        asset: "USDC",
+        amount: "1.0",
+        status,
+      },
     },
     code,
   );
@@ -5561,3 +5745,36 @@ function updated(externalId: string, status: string) {
 
 const createdAt = "2026-12-07T12:00:00.000Z";
 const appended = (bodies: object[]) => bodies.map((body) => ({ ...body, createdAt }));
+
+let refundTransfer: Awaited<ReturnType<typeof mint>>;
+let otherAmount: Hash;
+let otherRecipient: Hash;
+let otherToken: Hash;
+
+function executed(networkId?: string) {
+  return { id: "withdraw", numberId: "1", amount: "1.0", status: "EXECUTED" as const, networkId };
+}
+
+async function mint(value: bigint, to: Address, asset: Address = usdcAddress) {
+  const minter = privateKeyToAccount(generatePrivateKey());
+  await anvilClient.setBalance({ address: minter.address, value: 10n ** 18n });
+  const receipt = await anvilClient.waitForTransactionReceipt({
+    hash: await anvilClient.writeContract({
+      account: minter,
+      address: asset,
+      abi: parseAbi(["function mint(address, uint256)"]),
+      functionName: "mint",
+      args: [to, value],
+    }),
+  });
+  const [log] = receipt.logs;
+  if (receipt.status !== "success" || !log) throw new Error("mint failed");
+  return anvilClient.getBlock({ blockNumber: receipt.blockNumber }).then(({ timestamp }) => ({
+    hash: receipt.transactionHash,
+    block: String(receipt.blockNumber),
+    index: receipt.transactionIndex,
+    log: log.logIndex,
+    value: String(value),
+    timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+  }));
+}

@@ -43,14 +43,16 @@ import {
   variant,
   type InferInput,
 } from "valibot";
-import { formatUnits, isHash, keccak256, parseUnits, toBytes } from "viem";
+import { erc20Abi, formatUnits, isAddressEqual, isHash, keccak256, parseEventLogs, parseUnits, toBytes } from "viem";
 
+import { usdcAddress } from "@exactly/common/generated/chain";
 import { Address, Hash } from "@exactly/common/validation";
 
 import { credentials, transactions } from "../database/schema";
 import t, { f } from "../i18n";
 import { emit } from "../utils/events";
 import { inPayTrace, linked } from "../utils/payTrace";
+import publicClient from "../utils/publicClient";
 import {
   classify,
   CompanyUser,
@@ -806,8 +808,77 @@ export default function hook({
 
       if (payload.event === "WITHDRAW_STATUS_UPDATE" && payload.data.externalId?.startsWith("refund-")) {
         const userOpHash = payload.data.externalId.slice("refund-".length);
-        const body = { refund: payload.data.status, withdraw: payload.data.id, amount: payload.data.amount };
-        const saved = await append(database, userOpHash, "refund", body);
+        const pending =
+          payload.data.status === "EXECUTED" && isHash(userOpHash)
+            ? await database.query.transactions.findFirst({
+                columns: {},
+                extras: {
+                  touched: sql<
+                    null | string
+                  >`(SELECT max(body->>'createdAt') FROM jsonb_array_elements(${transactions.payload}->'bodies') AS entry(body))`.as(
+                    "touched",
+                  ),
+                },
+                with: { credential: { columns: { account: true } } },
+                where: and(
+                  eq(transactions.id, userOpHash.toLowerCase()),
+                  isNotNull(transactions.credentialId),
+                  sql`NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${transactions.payload}->'bodies') AS entry(body) WHERE body->>'refund' IN ('CANCELLED', 'COMPLETED', 'EXECUTED'))`,
+                ),
+              })
+            : undefined;
+        const recipient = pending?.credential?.account;
+        const lookup = recipient
+          ? await manteca
+              .getRefund(userOpHash)
+              .then(async (withdraw) => {
+                if (!withdraw?.networkId) throw new Error("no refund transfer");
+                if (!isHash(withdraw.networkId)) return;
+                const receipt = await publicClient.getTransactionReceipt({ hash: withdraw.networkId });
+                const value = parseUnits(payload.data.amount, 6);
+                const log = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs }).find(
+                  ({ address, args }) =>
+                    isAddressEqual(address, usdcAddress) &&
+                    isAddressEqual(args.to, parse(Address, recipient)) &&
+                    args.value === value,
+                );
+                if (!log) return;
+                return publicClient.getBlock({ blockNumber: receipt.blockNumber }).then(({ timestamp }) => ({
+                  transfer: {
+                    hash: receipt.transactionHash,
+                    block: String(receipt.blockNumber),
+                    index: receipt.transactionIndex,
+                    log: log.logIndex,
+                    value: String(value),
+                    timestamp: new Date(Number(timestamp) * 1000).toISOString(),
+                  },
+                }));
+              })
+              .catch((error: unknown) => {
+                captureException(error, {
+                  level: "warning",
+                  fingerprint: ["pay-refund-transfer"],
+                  contexts: { refund: { userOpHash, withdraw: payload.data.id } },
+                });
+                return null;
+              })
+          : undefined;
+        if (lookup === null && pending?.touched && Date.parse(pending.touched) > Date.now() - 21_600_000) {
+          return c.json({ code: "no transfer" }, 503);
+        }
+        if (recipient && lookup === undefined) {
+          captureException(new Error("refund transfer not found"), {
+            level: "warning",
+            fingerprint: ["pay-refund-transfer"],
+            contexts: { refund: { userOpHash, withdraw: payload.data.id } },
+          });
+        }
+        const saved = await append(database, userOpHash, "refund", {
+          refund: payload.data.status,
+          withdraw: payload.data.id,
+          amount: payload.data.amount,
+          ...lookup,
+        });
         if (!saved && payload.data.status !== "CANCELLED" && (await paying(c))) {
           return c.json({ code: "no transaction" }, 503);
         }
@@ -1186,7 +1257,14 @@ async function append(
   database: NodePgDatabase<typeof schema>,
   externalId: string | undefined,
   key: "refund" | "refundedAt" | "status",
-  body: { amount?: string; refund?: string; refundedAt?: string; status?: string; withdraw?: string },
+  body: {
+    amount?: string;
+    refund?: string;
+    refundedAt?: string;
+    status?: string;
+    transfer?: { block: string; hash: string; index: number; log: number; timestamp: string; value: string };
+    withdraw?: string;
+  },
 ) {
   const userOpHash = externalId?.toLowerCase();
   if (!userOpHash || !isHash(userOpHash)) return true;

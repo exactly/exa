@@ -1056,6 +1056,7 @@ export const WithdrawResponse = object({
   userExternalId: optional(string()),
   amount: string(),
   status: picklist(withdrawStatuses),
+  networkId: nullish(string()),
 });
 
 export const Order = object({
