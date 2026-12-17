@@ -5,15 +5,13 @@ import { XStack, YStack } from "tamagui";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { encodeEventTopics, formatLog, isAddressEqual, numberToHex, pad, parseEventLogs, zeroAddress } from "viem";
-import { anvil } from "viem/chains";
-import { toCoinType } from "viem/ens";
 
 import chain from "@exactly/common/generated/chain";
 import { marketAbi } from "@exactly/common/generated/hooks";
 import shortenHex from "@exactly/common/shortenHex";
 
 import TransactionDetails, { AddressRow } from "./TransactionDetails";
-import { client, ensName } from "../../../utils/ensOptions";
+import { ensNameOptions } from "../../../utils/ensOptions";
 import publicClient from "../../../utils/publicClient";
 import useAccount from "../../../utils/useAccount";
 import useMarkets from "../../../utils/useMarkets";
@@ -124,22 +122,7 @@ export default function ReceivedActivity({
     staleTime: ({ state }) => (state.data === null ? 60_000 : Infinity),
     meta: { warnError: () => true },
   });
-  const { data: name } = useQuery({
-    queryKey: ["ens", "primary", sender, chain.id],
-    queryFn: sender
-      ? chain.id === anvil.id
-        ? () => null
-        : async () => {
-            const primary =
-              (await client.getEnsName({ address: sender, coinType: toCoinType(chain.id) })) ??
-              (await client.getEnsName({ address: sender }));
-            return primary && ensName(primary) === primary ? primary : null;
-          }
-      : skipToken,
-    meta: { warnError: () => true },
-    retry: false,
-    staleTime: 60_000,
-  });
+  const { data: name } = useQuery(ensNameOptions(sender, chain.id));
   return (
     <>
       <YStack gap="s7" paddingBottom="s9">
@@ -147,15 +130,22 @@ export default function ReceivedActivity({
           <ActivityIcon item={item} variant="details" />
         </XStack>
         <YStack gap="s4_5" justifyContent="center" alignItems="center">
-          <Text secondary body textAlign="center">
-            {sender ? t("Received from") : t("Received")}
-            {sender && (
-              <Text emphasized primary body>
-                &nbsp;
-                {name ?? shortenHex(sender)}
+          <YStack gap="s2" alignItems="center">
+            <Text secondary body textAlign="center">
+              {sender ? t("Received from") : t("Received")}
+              {sender && (
+                <Text emphasized primary body>
+                  &nbsp;
+                  {name ?? shortenHex(sender)}
+                </Text>
+              )}
+            </Text>
+            {!!sender && !!name && (
+              <Text footnote secondary mono>
+                {shortenHex(sender)}
               </Text>
             )}
-          </Text>
+          </YStack>
           <Text title primary color="uiSuccessSecondary">
             {`$${usdAmount.toLocaleString(language, { style: "decimal", minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </Text>
