@@ -38,7 +38,7 @@ vi.mock("../../utils/wallet", async (importOriginal) => {
     return createWalletClient({ chain: network, transport: http(`${url}/${alchemyAPIKey}`), account })
       .extend(publicActions)
       .extend((wallet) => {
-        walletClient = wallet;
+        if (network.id === chain.id) walletClient = wallet;
         return original.extender(
           wallet,
           network.id === chain.id ? { publicClient } : { publicClient: wallet, traceClient: wallet.extend(trace) },

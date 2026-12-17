@@ -19,7 +19,7 @@ import {
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import deriveAddress from "@exactly/common/deriveAddress";
-import chain, { exaAccountFactoryAddress, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
+import chain, { chains, exaAccountFactoryAddress, marketAbi, marketUSDCAddress } from "@exactly/common/generated/chain";
 import { Address } from "@exactly/common/validation";
 import { MATURITY_INTERVAL } from "@exactly/lib";
 
@@ -34,9 +34,18 @@ import type * as sentry from "@sentry/node";
 
 const mocks = vi.hoisted(() => ({
   readContract: vi.fn(),
+  remote: vi.fn(),
 }));
 
-vi.mock("../../utils/publicClient", () => ({ default: { readContract: mocks.readContract } }));
+vi.mock("../../utils/publicClient", async () => {
+  const { chains: networks, default: home } = await import("@exactly/common/generated/chain");
+  return {
+    default: { readContract: mocks.readContract },
+    clients: new Map(
+      [...networks.keys()].map((id) => [id, { readContract: id === home.id ? mocks.readContract : mocks.remote }]),
+    ),
+  };
+});
 
 setup(createOnesignal('{"2f79a35c-8b11-4725-84d8-fc096f3f216e":"onesignal"}'));
 
@@ -80,10 +89,13 @@ function mockFixedBorrowPositions(account: Address, position: Position) {
   mockFixedBorrowPositionsMany([[account, position]]);
 }
 
-function mockFixedBorrowPositionsMany(entries: [Address, Position][]) {
+function mockFixedBorrowPositionsMany(entries: [Address, Position][], mock = mocks.readContract) {
+  mock.mockImplementation(aggregate(new Map(entries)));
+}
+
+function aggregate(positions: Map<Address, Position>) {
   const abi = [getAbiItem({ abi: marketAbi, name: "fixedBorrowPositions" })];
-  const positions = new Map(entries);
-  mocks.readContract.mockImplementation(({ args }: { args: readonly [readonly AggregateCall[]] }) =>
+  return ({ args }: { args: readonly [readonly AggregateCall[]] }) =>
     Promise.resolve(
       args[0].map(({ callData }) => {
         const callArguments = decodeFunctionData({ abi, data: callData }).args;
@@ -97,8 +109,7 @@ function mockFixedBorrowPositionsMany(entries: [Address, Position][]) {
           }),
         };
       }),
-    ),
-  );
+    );
 }
 
 async function readChain() {
@@ -184,6 +195,13 @@ async function coordinate(name: string, data: CheckDebts) {
   const done = finished(coordinatorEvents, jobId);
   await queue.add(name, data, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, jobId });
   await done;
+}
+
+async function scan(data: ScanChunk) {
+  const jobId = scanJobId(data.maturity, data.window, data.chunkIndex);
+  const done = finished(coordinatorEvents, jobId);
+  await queue.add("scan-chunk", data, { attempts: 3, backoff: { type: "exponential", delay: 1000 }, jobId });
+  return done;
 }
 
 async function checkDone(name: string, data: CheckDebts, wait = true) {
@@ -343,6 +361,7 @@ describe("worker", () => {
     );
     await Promise.all([queue.resume(), notificationQueue.resume()]);
     vi.clearAllMocks();
+    mocks.remote.mockImplementation(aggregate(new Map()));
     sendPushNotification.mockReset();
     sendPushNotification.mockResolvedValue({});
   });
@@ -615,6 +634,217 @@ describe("worker", () => {
     }
   });
 
+  it("enqueues reminder job with debt only on another network", async () => {
+    const account = parse(Address, "0x1234567890123456789012345678901234567890");
+    const window = "24h";
+    const maturity = nextMaturity();
+    const remote = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!remote) throw new Error("remote network missing");
+
+    await notificationQueue.pause();
+    await insertAccounts([account]);
+    mockFixedBorrowPositionsMany([]);
+    mockFixedBorrowPositionsMany([[account, [100n * USDC, 0n]]], mocks.remote);
+
+    await checkDoneAt("check-debts", maturity, window);
+
+    expect(mocks.remote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: chain.contracts.multicall3.address,
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        args: [
+          expect.arrayContaining([
+            {
+              target: remote.marketUSDC,
+              allowFailure: true,
+              callData: encodeFunctionData({
+                abi: marketAbi,
+                functionName: "fixedBorrowPositions",
+                args: [BigInt(maturity), account],
+              }),
+            },
+          ]),
+        ],
+      }),
+    );
+    expect(sendPushNotification).not.toHaveBeenCalled();
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe(reminderChunkJobId(maturity, window, 0));
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("adds debt across networks before checking the threshold", async () => {
+    const [due, small] = testAccounts(2);
+    if (!due || !small) throw new Error("accounts missing");
+    const window = "24h";
+    const maturity = nextMaturity();
+
+    await notificationQueue.pause();
+    await insertAccounts([due, small]);
+    mockFixedBorrowPositionsMany([
+      [due, [USDC, 0n]],
+      [small, [USDC, 0n]],
+    ]);
+    mockFixedBorrowPositionsMany(
+      [
+        [due, [USDC / 2n, USDC / 2n]],
+        [small, [USDC / 2n, USDC / 2n - 1n]],
+      ],
+      mocks.remote,
+    );
+
+    await checkDoneAt("check-debts", maturity, window);
+
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [due],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(captureException).not.toHaveBeenCalled();
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("keeps reminders from healthy networks when another network fails on the last attempt", async () => {
+    const account = parse(Address, "0x1234567890123456789012345678901234567890");
+    const window = "24h";
+    const maturity = maturityFor(window);
+    const remote = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!remote) throw new Error("remote network missing");
+
+    await notificationQueue.pause();
+    mockFixedBorrowPositionsMany([[account, [100n * USDC, 0n]]]);
+    mocks.remote.mockRejectedValue(new Error("remote down"));
+
+    await scan({ accounts: [account], chunkIndex: 0, maturity, window });
+
+    const failure = [
+      new AggregateError([new Error("remote down")], "fixed borrow position call failed"),
+      { level: "error", extra: { accounts: 1, chainIds: [remote.id], kind: "rpc", maturity, window } },
+    ];
+    const retry = [
+      new Error("rpc failed"),
+      { level: "error", extra: { job: { accounts: [account], chunkIndex: 0, maturity, window } } },
+    ];
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([failure, retry, failure, retry, failure]);
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe(reminderChunkJobId(maturity, window, 0));
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("fails when every network fails on the last attempt", async () => {
+    const account = parse(Address, "0x1234567890123456789012345678901234567890");
+    const window = "24h";
+    const maturity = maturityFor(window);
+
+    await notificationQueue.pause();
+    mocks.readContract.mockRejectedValue(new Error("home down"));
+    mocks.remote.mockRejectedValue(new Error("remote down"));
+
+    await expect(scan({ accounts: [account], chunkIndex: 0, maturity, window })).rejects.toThrow("rpc failed");
+    await vi.waitUntil(() => vi.mocked(captureException).mock.calls.length === 6, 5000);
+
+    const failure = [
+      new AggregateError(
+        [...chains.keys()].map((id) => new Error(id === chain.id ? "home down" : "remote down")),
+        "fixed borrow position call failed",
+      ),
+      {
+        level: "error",
+        extra: { accounts: 1, chainIds: [...chains.keys()].toSorted((a, b) => a - b), kind: "rpc", maturity, window },
+      },
+    ];
+    const retry = [
+      new Error("rpc failed"),
+      { level: "error", extra: { job: { accounts: [account], chunkIndex: 0, maturity, window } } },
+    ];
+    expect(vi.mocked(captureException).mock.calls).toStrictEqual([failure, retry, failure, retry, failure, retry]);
+    await expect(notificationJobs()).resolves.toHaveLength(0);
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it("publishes home debt after retrying a failing network", async () => {
+    const [account, failing] = testAccounts(2);
+    if (!account || !failing) throw new Error("accounts missing");
+    const window = "24h";
+    const maturity = maturityFor(window);
+    const remote = [...chains.values()].find(({ id }) => id !== chain.id);
+    if (!remote) throw new Error("remote network missing");
+
+    await notificationQueue.pause();
+    mocks.readContract.mockImplementation(({ args }: { args: readonly [readonly AggregateCall[]] }) =>
+      Promise.resolve(
+        args[0].map(({ callData }) => {
+          const callArguments = decodeFunctionData({ abi: marketAbi, data: callData }).args;
+          if (parse(Address, callArguments[1]) === failing) return { success: false, returnData: "0x" as const };
+          return {
+            success: true,
+            returnData: encodeFunctionResult({
+              abi: marketAbi,
+              functionName: "fixedBorrowPositions",
+              result: [100n * USDC, 0n],
+            }),
+          };
+        }),
+      ),
+    );
+    mocks.remote.mockRejectedValue(new Error("remote down"));
+
+    await scan({ accounts: [account, failing], chunkIndex: 0, maturity, window });
+
+    const { calls } = vi.mocked(captureException).mock;
+    expect(calls).toHaveLength(5);
+    expect(calls.filter(([error]) => error instanceof AggregateError)).toStrictEqual(
+      Array.from({ length: 3 }, () => [
+        new AggregateError([new Error("remote down")], "fixed borrow position call failed"),
+        {
+          level: "error",
+          extra: {
+            accounts: 2,
+            chainIds: [chain.id, remote.id].toSorted((a, b) => a - b),
+            kind: "rpc",
+            maturity,
+            window,
+          },
+        },
+      ]),
+    );
+    expect(captureException).toHaveBeenCalledWith(new Error("rpc failed"), {
+      level: "error",
+      extra: { job: { accounts: [account, failing], chunkIndex: 0, maturity, window } },
+    });
+    const jobs = await notificationJobs();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.data).toStrictEqual({
+      accounts: [account],
+      maturity,
+      sentryBaggage: expect.any(String) as string,
+      sentryTrace: expect.any(String) as string,
+      window,
+    });
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  });
+
   it("retries rpc failures without duplicating reminder jobs", async () => {
     const first = parse(Address, "0x1234567890123456789012345678901234567890");
     const second = parse(Address, "0x1234567890123456789012345678901234567891");
@@ -656,7 +886,7 @@ describe("worker", () => {
     expect(sendPushNotification).not.toHaveBeenCalled();
     expect(vi.mocked(captureException)).toHaveBeenCalledWith(expect.any(Error), {
       level: "error",
-      extra: { accounts: 2, kind: "rpc", maturity, window },
+      extra: { accounts: 2, chainIds: [chain.id], kind: "rpc", maturity, window },
     });
   });
 
