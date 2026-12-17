@@ -152,7 +152,7 @@ export default function route({
       honoOpenapi.describeRoute({
         summary: "Get KYC status",
         description: `
-Get the verification status of the authenticated user for \`scope\`, \`basic\` by default.
+Get the verification status of the authenticated user for \`scope\`, \`basic\` by default. The \`basic\` scope, and \`bridge\` or \`manteca\` while they still need its inquiry, need a personal account.
 
 With \`countryCode=true\`, the \`User-Country\` header carries the country of the user when it is known.
 
@@ -177,7 +177,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
             },
           },
           400: {
-            description: "Verification not approved",
+            description: "Verification not approved or not supported",
             content: {
               "application/json": {
                 schema: resolver(
@@ -231,6 +231,9 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
         if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
+        if (scope === "basic" && tenant(credential.salt) === "business") {
           return c.json({ code: "not supported" }, 400);
         }
 
@@ -347,6 +350,9 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           }
           throw error;
         }
+        if (inquiryTemplateId === PANDA_TEMPLATE && tenant(credential.salt) === "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         if (!inquiryTemplateId) {
           const countryCode =
             scope === "business"
@@ -408,7 +414,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
       honoOpenapi.describeRoute({
         summary: "Start KYC",
         description: `
-Start or resume the verification of the authenticated user for \`scope\`, \`basic\` by default.
+Start or resume the verification of the authenticated user for \`scope\`, \`basic\` by default. The \`basic\` scope, and \`bridge\` or \`manteca\` while they still need its inquiry, need a personal account.
 
 Returns the persona inquiry to complete, with its session token. The \`panda-business\` scope submits the company application and returns its state, or the next persona inquiry once the application is approved.
 
@@ -490,6 +496,9 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
         if (isBusinessScope(scope) && tenant(credential.salt) !== "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
+        if (scope === "basic" && tenant(credential.salt) === "business") {
           return c.json({ code: "not supported" }, 400);
         }
         const account = parse(Address, credential.account);
@@ -736,6 +745,9 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
           }
           throw error;
         }
+        if (inquiryTemplateId === PANDA_TEMPLATE && tenant(credential.salt) === "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         if (!inquiryTemplateId) {
           return c.json({ code: "already approved", legacy: "kyc already approved" }, 400);
         }
@@ -797,7 +809,7 @@ The \`business\` and \`panda-business\` scopes need a business account, and answ
       honoOpenapi.describeRoute({
         summary: "Submit KYC application",
         description: `
-Submit information for KYC application.
+Submit information for KYC application. A business account gets \`400 not supported\`.
 
 **Encrypted kyc payload**
 
@@ -906,6 +918,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                 schema: resolver(
                   union([
                     object({ code: picklist(["invalid encryption", "no account", "bad chain"]), message: string() }),
+                    object({ code: literal("not supported") }),
                     object({
                       ...buildBaseResponse("bad request").entries,
                       message: optional(array(string())),
@@ -1012,10 +1025,13 @@ The admin should add a member using [addMember method](https://www.better-auth.c
 
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, pandaId: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential" }, 500);
+        if (tenant(credential.salt) === "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
 
@@ -1075,7 +1091,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
       auth,
       honoOpenapi.describeRoute({
         summary: "Update KYC application",
-        description: "Update the KYC application",
+        description: "Update the KYC application. A business account gets `400 not supported`.",
         tags: ["KYC"],
         responses: {
           200: {
@@ -1093,6 +1109,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                 schema: resolver(
                   union([
                     buildBaseResponse("not started"),
+                    object({ code: literal("not supported") }),
                     object({
                       ...buildBaseResponse("bad request").entries,
                       legacy: optional(pipe(string(), metadata({ examples: ["bad request"] }))),
@@ -1118,10 +1135,13 @@ The admin should add a member using [addMember method](https://www.better-auth.c
         const { credentialId } = c.req.valid("cookie");
         const payload = c.req.valid("json");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, pandaId: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (tenant(credential.salt) === "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {
@@ -1143,7 +1163,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
       auth,
       honoOpenapi.describeRoute({
         summary: "Get KYC application status",
-        description: "Get the status of the KYC application",
+        description: "Get the status of the KYC application. A business account gets `400 not supported`.",
         tags: ["KYC"],
         responses: {
           200: {
@@ -1161,6 +1181,7 @@ The admin should add a member using [addMember method](https://www.better-auth.c
                 schema: resolver(
                   union([
                     buildBaseResponse("not started"),
+                    object({ code: literal("not supported") }),
                     object({
                       ...buildBaseResponse("bad request").entries,
                       message: optional(array(string())),
@@ -1183,10 +1204,13 @@ The admin should add a member using [addMember method](https://www.better-auth.c
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
-          columns: { id: true, account: true, pandaId: true },
+          columns: { id: true, account: true, pandaId: true, salt: true },
           where: eq(credentials.id, credentialId),
         });
         if (!credential) return c.json({ code: "no credential", legacy: "no credential" }, 500);
+        if (tenant(credential.salt) === "business") {
+          return c.json({ code: "not supported" }, 400);
+        }
         setUser({ id: parse(Address, credential.account) });
         setContext("exa", { credential });
         if (!credential.pandaId) {

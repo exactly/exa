@@ -2293,6 +2293,50 @@ describe("authenticated", () => {
       await database.delete(credentials).where(eq(credentials.id, businessId));
     });
 
+    it("rejects the basic scope for a business credential", async () => {
+      const headers = { "test-credential-id": businessId, SessionID: "fakeSession" };
+      const getUnknownAccount = vi.spyOn(persona, "getUnknownAccount");
+      const getPendingInquiryTemplate = vi.spyOn(persona, "getPendingInquiryTemplate");
+      const getInquiry = vi.spyOn(persona, "getInquiry");
+      const createInquiry = vi.spyOn(persona, "createInquiry");
+
+      const responses = await Promise.all([
+        appClient.index.$get({ query: {} }, { headers }),
+        appClient.index.$get({ query: { scope: "basic", countryCode: "true" } }, { headers }),
+        appClient.index.$post({ json: {} }, { headers }),
+        appClient.index.$post({ json: { scope: "basic" } }, { headers }),
+      ]);
+
+      expect(getUnknownAccount).not.toHaveBeenCalled();
+      expect(getPendingInquiryTemplate).not.toHaveBeenCalled();
+      expect(getInquiry).not.toHaveBeenCalled();
+      expect(createInquiry).not.toHaveBeenCalled();
+      await expect(
+        Promise.all(responses.map(async (response) => [response.status, await response.json()])),
+      ).resolves.toStrictEqual(Array.from({ length: 4 }, () => [400, { code: "not supported" }]));
+    });
+
+    it.each(["bridge", "manteca"] as const)(
+      "rejects the personal inquiry of the %s scope for a business credential",
+      async (scope) => {
+        const headers = { "test-credential-id": businessId, SessionID: "fakeSession" };
+        vi.spyOn(persona, "getPendingInquiryTemplate").mockResolvedValue(PANDA_TEMPLATE);
+        const getInquiry = vi.spyOn(persona, "getInquiry");
+        const createInquiry = vi.spyOn(persona, "createInquiry");
+
+        const responses = await Promise.all([
+          appClient.index.$get({ query: { scope } }, { headers }),
+          appClient.index.$post({ json: { scope } }, { headers }),
+        ]);
+
+        expect(getInquiry).not.toHaveBeenCalled();
+        expect(createInquiry).not.toHaveBeenCalled();
+        await expect(
+          Promise.all(responses.map(async (response) => [response.status, await response.json()])),
+        ).resolves.toStrictEqual(Array.from({ length: 2 }, () => [400, { code: "not supported" }]));
+      },
+    );
+
     it.each(["business", "panda-business"] as const)(
       "rejects the %s scope when business is disabled",
       async (scope) => {
@@ -3629,6 +3673,54 @@ describe("authenticated", () => {
           asResponse: true,
         });
         outsiderHeaders.set("cookie", response.headers.get("set-cookie") ?? "");
+      });
+
+      it("rejects a business credential", async () => {
+        const credential = await database.query.credentials.findFirst({
+          columns: { account: true, salt: true },
+          where: eq(credentials.id, account),
+        });
+        await database
+          .update(credentials)
+          .set({ salt: business, pandaId: "pandaId" })
+          .where(eq(credentials.id, account));
+        try {
+          const message = createSiweMessage({
+            statement: `I apply for KYC approval on behalf of address ${getAddress(credential?.account ?? "")} with payload hash ${sha256(Buffer.from(canonicalize(applicationPayload) ?? "", "utf8"))}`,
+            resources: ["https://exactly.github.io/exa"],
+            nonce: generateSiweNonce(),
+            uri: `https://${domain}`,
+            address: owner.address,
+            chainId: chain.id,
+            scheme: "https",
+            version: "1",
+            domain,
+          });
+          const verify = {
+            message,
+            signature: await owner.signMessage({ message }),
+            walletAddress: owner.address,
+            chainId: chain.id,
+          };
+          const headers = { "test-credential-id": account, SessionID: "fakeSession" };
+          const mockFetch = vi.spyOn(globalThis, "fetch");
+
+          const responses = await Promise.all([
+            appClient.application.$post({ json: { ...applicationPayload, verify } }, { headers }),
+            appClient.application.$patch({ json: { firstName: "john-updated" } }, { headers }),
+            appClient.application.$get({ query: {} }, { headers }),
+          ]);
+
+          expect(mockFetch).not.toHaveBeenCalled();
+          await expect(
+            Promise.all(responses.map(async (response) => [response.status, await response.json()])),
+          ).resolves.toStrictEqual(Array.from({ length: 3 }, () => [400, { code: "not supported" }]));
+        } finally {
+          await database
+            .update(credentials)
+            .set({ salt: credential?.salt, pandaId: null })
+            .where(eq(credentials.id, account));
+        }
       });
 
       describe("status", () => {
