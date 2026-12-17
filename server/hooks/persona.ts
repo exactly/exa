@@ -64,6 +64,7 @@ import {
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
 import validatorHook from "../utils/validatorHook";
+import { name as creditName } from "../workers/credit/job";
 
 import type * as schema from "../database/schema";
 import type createPanda from "../utils/panda";
@@ -72,6 +73,7 @@ import type createPersona from "../utils/persona";
 import type createSardine from "../utils/sardine";
 import type createSegment from "../utils/segment";
 import type createAllow from "../workers/allow/queue";
+import type createCredit from "../workers/credit/queue";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 import type { InferOutput } from "valibot";
@@ -99,6 +101,7 @@ const Session = pipe(
 
 export default function hook({
   allow,
+  credit,
   database,
   panda,
   pax,
@@ -109,6 +112,7 @@ export default function hook({
   segment,
 }: {
   allow: ReturnType<typeof createAllow>;
+  credit: ReturnType<typeof createCredit>;
   database: NodePgDatabase<typeof schema>;
   panda: ReturnType<typeof createPanda>;
   pax?: ReturnType<typeof createPax>;
@@ -634,6 +638,13 @@ export default function hook({
                   ),
               }),
             });
+            await credit.enqueue(account).catch((error: unknown) =>
+              captureException(error, {
+                level: "error",
+                tags: { queue: creditName, job: creditName },
+                extra: { account },
+              }),
+            );
             return c.json({ code: "ok" }, 200);
           } catch (error) {
             if (

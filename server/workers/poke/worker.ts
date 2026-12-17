@@ -28,6 +28,7 @@ import { emit } from "../../utils/events";
 import publicClient from "../../utils/publicClient";
 import revertFingerprint from "../../utils/revertFingerprint";
 import createWallet, { headroom } from "../../utils/wallet";
+import { floor } from "../credit/job";
 import createCredit from "../credit/queue";
 import createWorker from "../worker";
 
@@ -89,7 +90,8 @@ export default function worker({
         const wallet = createWallet(poker, chain);
         const isDeployed = !!(await wallet.getCode({ address: job.data.account }));
         span.setAttribute("exa.new", !isDeployed);
-        const exaPreviewer = chains.get(chain.id)?.exaPreviewer;
+        const contracts = chains.get(chain.id);
+        const exaPreviewer = contracts?.exaPreviewer;
         const client = chain.id === exaChain.id ? publicClient : wallet;
         const marketsByAsset = new Map<Address, Address>(
           exaPreviewer
@@ -181,11 +183,30 @@ export default function worker({
             properties: { source: job.data.source },
           });
         }
-        if (!exaPreviewer) return;
+        if (!contracts) return;
         const hasETH = balances.some(({ asset, balance }) => asset === ETH && balance > 0n);
         const notAllowed = `NotAllowed(${job.data.account})`;
         const pending: Address[] = [];
         let poked = false;
+        const unfunded =
+          chain.id === exaChain.id &&
+          !job.data.credit &&
+          balances.some(({ balance }) => balance > 0n) &&
+          (await publicClient
+            .readContract({
+              address: contracts.auditor,
+              functionName: "accountLiquidity",
+              abi: auditorAbi,
+              args: [job.data.account, zeroAddress, 0n],
+            })
+            .then(
+              ([collateral]) => collateral < floor,
+              (error: unknown) => {
+                captureException(error, { level: "warning", tags: { queue: name, job: job.name } });
+                return true;
+              },
+            ));
+        if (unfunded) await job.updateData({ ...job.data, credit: true });
         for (const [index, { asset, balance }] of balances.entries()) {
           if (hasETH && asset === WETH) continue;
           if (balance === 0n) {
@@ -233,11 +254,8 @@ export default function worker({
                   .map(({ asset: remaining }) => remaining)
                   .filter((remaining) => !(hasETH && remaining === WETH)),
               ],
-              ...(chain.id === exaChain.id && { credit: true as const }),
               poked: [...(job.data.poked ?? []), asset],
             });
-          } else if (chain.id === exaChain.id && !job.data.credit) {
-            await job.updateData({ ...job.data, credit: true });
           }
         }
         if (job.data.credit) await queueCredit(job);
