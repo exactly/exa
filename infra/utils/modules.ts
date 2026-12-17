@@ -88,6 +88,8 @@ export default define({
     },
     persona: {
       secrets: [
+        "bridge-api-key",
+        "manteca-api-key",
         "panda-api-key",
         "pax-api-key",
         "persona-api-key",
@@ -96,6 +98,8 @@ export default define({
         "sardine-api-key",
       ],
       shared: [
+        "bridge-api-url",
+        "manteca-api-url",
         "panda-api-url",
         "pax-api-url",
         "pax-associate-id-key",

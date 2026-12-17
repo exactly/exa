@@ -47,6 +47,7 @@ import createPersona, {
 import publicClient from "../../utils/publicClient";
 import createBridge from "../../utils/ramps/bridge";
 import createManteca, { encodeNonceKey } from "../../utils/ramps/manteca";
+import { started } from "../../utils/ramps/onboarding";
 import redis from "../../utils/redis";
 import createSardine, { session } from "../../utils/sardine";
 import ServiceError from "../../utils/ServiceError";
@@ -1294,6 +1295,51 @@ describe("ramp api", () => {
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
         expect(manteca.onboarding).toHaveBeenCalledWith(account, "ramp-test", persona);
+        await expect(redis.exists(started("ramp-test", "manteca"))).resolves.toBe(0);
+      });
+
+      it("keeps the pending onboarding after a temporary failure", async () => {
+        vi.spyOn(manteca, "onboarding").mockRejectedValueOnce(new ServiceError("Manteca", 500, "error"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        await expect(redis.get(started("ramp-test", "manteca"))).resolves.toBe(JSON.stringify({ provider: "manteca" }));
+        await redis.del(started("ramp-test", "manteca"));
+      });
+
+      it("remembers the onboarding while manteca runs", async () => {
+        let pending: null | string = null;
+        vi.spyOn(manteca, "onboarding").mockImplementation(async () => {
+          pending = await redis.get(started("ramp-test", "manteca"));
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(pending).toBe(JSON.stringify({ provider: "manteca" }));
+        await expect(redis.exists(started("ramp-test", "manteca"))).resolves.toBe(0);
+      });
+
+      it("keeps a pending bridge onboarding when manteca finishes", async () => {
+        vi.spyOn(manteca, "onboarding").mockResolvedValue();
+        const bridgeStart = JSON.stringify({ provider: "bridge", acceptedTermsId: "terms_123" });
+        await redis.set(started("ramp-test", "bridge"), bridgeStart);
+
+        const response = await appClient.index.$post(
+          { json: { provider: "manteca" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(redis.get(started("ramp-test", "bridge"))).resolves.toBe(bridgeStart);
+        await redis.del(started("ramp-test", "bridge"));
       });
 
       it("returns 400 when manteca refuses onboarding for an inactive user", async () => {
@@ -1473,6 +1519,7 @@ describe("ramp api", () => {
         await expect(response.json()).resolves.toStrictEqual({ code: "pending" });
         expect(createInquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
+        await expect(redis.get(started("ramp-test", "manteca"))).resolves.toBe(JSON.stringify({ provider: "manteca" }));
       });
 
       it.each(["completed", "needs_review"] as const)(
@@ -1955,6 +2002,7 @@ describe("ramp api", () => {
           persona,
           expect.any(Function),
         );
+        await expect(redis.exists(started("ramp-test", "bridge"))).resolves.toBe(0);
       });
 
       describe("screen", () => {
@@ -2055,17 +2103,20 @@ describe("ramp api", () => {
         });
       });
 
-      it("passes existing bridgeId as customerId", async () => {
-        vi.spyOn(bridge, "onboarding").mockResolvedValue();
+      it("screens a stored bridge customer that bridge no longer has", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        const onboarding = screening();
 
         const response = await appClient.index.$post(
           { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
-          { headers: { "test-credential-id": "ramp-bridge" } },
+          { headers: { "test-credential-id": "ramp-bridge", "accept-language": "es" } },
         );
 
         expect(response.status).toBe(200);
-        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
-        expect(bridge.onboarding).toHaveBeenCalledWith(
+        expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ device: { language: "es" } }),
+        );
+        expect(onboarding).toHaveBeenCalledWith(
           {
             accountType: "consumer",
             acceptedTermsId: "terms_456",
@@ -2076,6 +2127,58 @@ describe("ramp api", () => {
           persona,
           expect.any(Function),
         );
+      });
+
+      it("leaves no pending onboarding when the screen of a replaced customer times out", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
+        sardine.customer.mockResolvedValueOnce({ status: "Timeout", level: "low", sessionKey: "risk" });
+        const onboarding = vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(onboarding).not.toHaveBeenCalled();
+        await expect(redis.exists(started("ramp-bridge", "bridge"))).resolves.toBe(0);
+      });
+
+      it.each([new ServiceError("Bridge", 503, "unavailable"), new ServiceError("Bridge", 404, "page missing")])(
+        "keeps a pending onboarding when the stored customer lookup fails with $status",
+        async (error) => {
+          const pending = JSON.stringify({ provider: "bridge", acceptedTermsId: "terms_456" });
+          await redis.set(started("ramp-bridge", "bridge"), pending);
+          vi.spyOn(bridge, "getCustomer").mockRejectedValueOnce(error);
+          const onboarding = vi.spyOn(bridge, "onboarding");
+
+          const response = await appClient.index.$post(
+            { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
+            { headers: { "test-credential-id": "ramp-bridge" } },
+          );
+
+          expect(response.status).toBe(500);
+          expect(onboarding).not.toHaveBeenCalled();
+          await expect(redis.get(started("ramp-bridge", "bridge"))).resolves.toBe(pending);
+          await redis.del(started("ramp-bridge", "bridge"));
+        },
+      );
+
+      it("skips onboarding for a stored bridge customer", async () => {
+        const stored = vi.spyOn(bridge, "getCustomer").mockResolvedValue(bridgeCustomer);
+        const onboarding = vi.spyOn(bridge, "onboarding");
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_456" } },
+          { headers: { "test-credential-id": "ramp-bridge" } },
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+        expect(stored).toHaveBeenCalledExactlyOnceWith("bridge-customer-123");
+        expect(onboarding).not.toHaveBeenCalled();
+        expect(sardine.customer).not.toHaveBeenCalled();
+        await expect(redis.exists(started("ramp-bridge", "bridge"))).resolves.toBe(0);
       });
 
       it("onboards a business credential", async () => {
@@ -2178,6 +2281,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when country is denylisted", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("denylisted country"));
 
         const response = await appClient.index.$post(
@@ -2190,6 +2294,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when bridge is not enabled", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("not enabled"));
         vi.spyOn(persona, "getLatestInquiry");
 
@@ -2204,6 +2309,7 @@ describe("ramp api", () => {
       });
 
       it("returns 400 when bridge is not enabled and persona fails", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         const notEnabled = new Error("not enabled", { cause: "missing fields" });
         const personaError = new Error("persona unavailable");
         vi.spyOn(bridge, "onboarding").mockRejectedValue(notEnabled);
@@ -2227,6 +2333,7 @@ describe("ramp api", () => {
       });
 
       it("fails when fields are missing and persona fails", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
         vi.spyOn(persona, "getLatestInquiry").mockRejectedValue(new Error("persona unavailable"));
         vi.spyOn(persona, "createInquiry");
@@ -2243,6 +2350,7 @@ describe("ramp api", () => {
       });
 
       it("rethrows a non-error bridge rejection", async () => {
+        vi.spyOn(bridge, "getCustomer").mockResolvedValue(undefined); // eslint-disable-line unicorn/no-useless-undefined
         vi.spyOn(bridge, "onboarding").mockRejectedValue("unexpected bridge failure");
 
         await expect(
@@ -2534,6 +2642,90 @@ describe("ramp api", () => {
         expect(persona.createInquiry).not.toHaveBeenCalled();
         expect(persona.resumeInquiry).not.toHaveBeenCalled();
         expect(captureException).not.toHaveBeenCalled();
+        await expect(redis.get(started("ramp-test", "bridge"))).resolves.toBe(
+          JSON.stringify({ provider: "bridge", acceptedTermsId: "terms_123" }),
+        );
+      });
+
+      it("forgets a pending bridge onboarding when bridge refuses it", async () => {
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("not available"));
+        await redis.set(started("ramp-test", "bridge"), JSON.stringify({ provider: "bridge", acceptedTermsId: "old" }));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(redis.exists(started("ramp-test", "bridge"))).resolves.toBe(0);
+      });
+
+      it("scores the request device when persona lacks fields", async () => {
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
+        vi.spyOn(persona, "getLatestInquiry").mockResolvedValue({
+          id: "inq_fields_approved",
+          type: "inquiry" as const,
+          attributes: {
+            status: "approved" as const,
+            "reference-id": "ramp-test",
+            "decisioned-at": new Date(Date.now() - 10_000).toISOString(),
+          },
+        });
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-test", "accept-language": "es" } },
+        );
+
+        expect(response.status).toBe(200);
+        expect(sardine.customer).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ device: { language: "es" } }),
+        );
+        await expect(redis.get(started("ramp-test", "bridge"))).resolves.toBe(
+          JSON.stringify({ provider: "bridge", acceptedTermsId: "terms_123" }),
+        );
+        await redis.del(started("ramp-test", "bridge"));
+      });
+
+      it("answers not available when sardine rates a request without fields very high", async () => {
+        sardine.customer.mockResolvedValueOnce({ status: "Success", level: "very_high", sessionKey: "risk" });
+        vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toStrictEqual({ code: "not available" });
+        await expect(redis.exists(started("ramp-test", "bridge"))).resolves.toBe(0);
+      });
+
+      it("fails before onboarding when the pending onboarding cannot be stored", async () => {
+        screening();
+        vi.spyOn(redis, "set").mockRejectedValueOnce(new Error("redis down"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(bridge.onboarding).not.toHaveBeenCalled();
+      });
+
+      it("leaves no pending onboarding when the screen times out", async () => {
+        sardine.customer.mockResolvedValueOnce({ status: "Timeout", level: "low", sessionKey: "risk" });
+        const onboarding = vi.spyOn(bridge, "onboarding").mockRejectedValue(new Error("missing fields"));
+
+        const response = await appClient.index.$post(
+          { json: { provider: "bridge", acceptedTermsId: "terms_123" } },
+          { headers: { "test-credential-id": "ramp-test" } },
+        );
+
+        expect(response.status).toBe(500);
+        expect(onboarding).not.toHaveBeenCalled();
+        await expect(redis.exists(started("ramp-test", "bridge"))).resolves.toBe(0);
       });
 
       it("returns 400 with new id class inquiry for no document when none exists", async () => {

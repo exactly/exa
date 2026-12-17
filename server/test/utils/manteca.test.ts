@@ -1699,6 +1699,27 @@ describe("manteca utils", () => {
       expect(getDocument).not.toHaveBeenCalled();
     });
 
+    it("continues when a concurrent onboarding created the user first", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchError(404, "USER_NF"))
+        .mockResolvedValueOnce(mockFetchError(400, "USER_ALREADY_EXISTS"))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockActiveUser,
+            onboarding: {
+              IDENTITY_VALIDATION: { required: false, status: "PENDING" },
+              TYC_ACCEPTANCE: { required: true, status: "COMPLETED" },
+            },
+          }),
+        );
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it.each(["ONBOARDING", "ACTIVE"])("uploads documents and accepts terms for a new %s user", async (status) => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
@@ -1935,6 +1956,87 @@ describe("manteca utils", () => {
       vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
 
       await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+    });
+
+    it("retries only the onboarding steps manteca has not taken", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockOnboardingUser,
+            onboarding: {
+              ...mockOnboardingUser.onboarding,
+              IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse({}));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      const getDocument = vi.spyOn(persona, "getDocument");
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(getDocument).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        "https://manteca.test/crypto/v2/onboarding-actions/accept-tyc",
+        expect.anything(),
+      );
+    });
+
+    it("runs an onboarding step whose task status is unknown", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...mockOnboardingUser,
+            onboarding: {
+              IDENTITY_VALIDATION: { required: true, status: "COMPLETED" },
+              TYC_ACCEPTANCE: { required: true, status: "UNKNOWN_STATUS" },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse({}));
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).resolves.toBeUndefined();
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        "https://manteca.test/crypto/v2/onboarding-actions/accept-tyc",
+        expect.anything(),
+      );
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("unknown manteca value"), {
+        level: "warning",
+        fingerprint: ["{{ default }}", "task", "UNKNOWN_STATUS"],
+        contexts: { manteca: { field: "task", value: "UNKNOWN_STATUS" } },
+      });
+    });
+
+    it("throws when a required onboarding step fails", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.endsWith("/onboarding-actions/accept-tyc")) return Promise.resolve(mockFetchError(500, "error"));
+        if (url.includes("/onboarding-actions/upload-identity-image")) {
+          return Promise.resolve(mockFetchResponse({ url: "https://presigned.url/upload" }));
+        }
+        if (url.includes("/crypto/v2/users/")) return Promise.resolve(mockFetchResponse(mockOnboardingUser));
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          body: new ReadableStream(),
+          headers: new Headers(),
+        } as Response);
+      });
+      vi.spyOn(persona, "getAccount").mockResolvedValueOnce(mockPersonaAccount);
+      vi.spyOn(persona, "getDocumentForManteca").mockResolvedValueOnce(mockIdentityDocument);
+      vi.spyOn(persona, "getDocument").mockResolvedValueOnce(mockDocument);
+
+      await expect(manteca.onboarding(account, credentialId)).rejects.toThrow(
+        new AggregateError([new ServiceError("Manteca", 500, "error")], "manteca onboarding incomplete"),
+      );
     });
 
     it("handles female sex mapping", async () => {

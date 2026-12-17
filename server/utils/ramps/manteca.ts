@@ -667,6 +667,7 @@ export default function manteca(key: string, url: string) {
       });
     }
 
+    let tasks = mantecaUser?.onboarding;
     if (!mantecaUser) {
       const { user } = await initiateOnboarding({
         email: personaAccount.attributes["email-address"],
@@ -700,7 +701,14 @@ export default function manteca(key: string, url: string) {
         ) {
           throw new Error("invalid legal id", { cause: error });
         }
-        if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+        if (
+          !(
+            (error instanceof Error && error.name === "TimeoutError") ||
+            (error instanceof ServiceError && error.status >= 400 && error.status < 500)
+          )
+        ) {
+          throw error;
+        }
         const created = await getUser(account).catch((error_: unknown) => {
           captureException(error_, {
             level: "warning",
@@ -709,38 +717,42 @@ export default function manteca(key: string, url: string) {
           return null;
         });
         if (!created) throw error;
-        captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca onboarding timeout"] });
+        if (error instanceof Error && error.name === "TimeoutError") {
+          captureException(error, { level: "warning", fingerprint: ["{{ default }}", "manteca onboarding timeout"] });
+        }
         return { user: created };
       });
       const newStatus = classify("user", userStatuses, user.status, "UNKNOWN");
       if (newStatus === "ACTIVE" && onboarded(user)) return;
       if (newStatus === "INACTIVE" || newStatus === "UNKNOWN") throw new Error("manteca user inactive");
+      tasks = user.onboarding;
     }
 
-    const document = await persona.getDocument(identityDocument.id_document_id.value);
-    const frontDocumentURL = document.attributes["front-photo"]?.url;
-    if (!frontDocumentURL) throw new Error("front document URL not found");
-    const backDocumentURL = document.attributes["back-photo"]?.url;
-
-    const results = await Promise.allSettled([
-      uploadIdentityFile(
-        externalId,
-        "FRONT",
-        document.attributes["front-photo"]?.filename ?? "front-photo.jpg",
-        frontDocumentURL,
-      ),
-      uploadIdentityFile(
-        externalId,
-        "BACK",
-        document.attributes["back-photo"]?.filename ?? "back-photo.jpg",
-        backDocumentURL,
-      ),
-      acceptTermsAndConditions(externalId),
-    ]);
-
-    for (const result of results) {
-      result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
+    const steps: Promise<unknown>[] = [];
+    if (!progressing(tasks?.IDENTITY_VALIDATION)) {
+      const document = await persona.getDocument(identityDocument.id_document_id.value);
+      const frontDocumentURL = document.attributes["front-photo"]?.url;
+      if (!frontDocumentURL) throw new Error("front document URL not found");
+      steps.push(
+        uploadIdentityFile(
+          externalId,
+          "FRONT",
+          document.attributes["front-photo"]?.filename ?? "front-photo.jpg",
+          frontDocumentURL,
+        ),
+        uploadIdentityFile(
+          externalId,
+          "BACK",
+          document.attributes["back-photo"]?.filename ?? "back-photo.jpg",
+          document.attributes["back-photo"]?.url,
+        ),
+      );
     }
+    if (!progressing(tasks?.TYC_ACCEPTANCE)) steps.push(acceptTermsAndConditions(externalId));
+    const results = await Promise.allSettled(steps);
+
+    const failures = results.flatMap((result): unknown[] => (result.status === "rejected" ? [result.reason] : []));
+    if (failures.length > 0) throw new AggregateError(failures, "manteca onboarding incomplete");
   }
   async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
     const user = refundCurrencies.includes(currency) && principal(payCountry(currency));
@@ -1457,12 +1469,15 @@ function onboarded({
 }: {
   onboarding: Partial<Record<"IDENTITY_VALIDATION" | "TYC_ACCEPTANCE", { required?: boolean; status: string }>>;
 }) {
-  for (const task of [tasks.IDENTITY_VALIDATION, tasks.TYC_ACCEPTANCE]) {
-    if (!task?.required) continue;
-    const status = classify("task", onboardingTaskStatus, task.status, "IN_PROGRESS");
-    if (status !== "COMPLETED" && status !== "IN_PROGRESS") return false;
-  }
-  return true;
+  return [tasks.IDENTITY_VALIDATION, tasks.TYC_ACCEPTANCE].every(
+    (task) => !task?.required || progressing(task, "IN_PROGRESS"),
+  );
+}
+
+function progressing(task?: { status: string }, otherwise: (typeof onboardingTaskStatus)[number] = "PENDING") {
+  if (!task) return false;
+  const status = classify("task", onboardingTaskStatus, task.status, otherwise);
+  return status === "COMPLETED" || status === "IN_PROGRESS";
 }
 
 const onboardingTaskStatus = ["PENDING", "COMPLETED", "FAILED", "IN_PROGRESS", "EXPIRED"] as const;

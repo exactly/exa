@@ -533,7 +533,7 @@ describe("bridge utils", () => {
       ).resolves.toStrictEqual({ bridgeId: "customer-2" });
     });
 
-    it("keeps the stored customer when bridge fails to answer", async () => {
+    it("fails when bridge fails to answer for the stored customer", async () => {
       const getInquiry = vi.spyOn(persona, "getInquiry");
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(fetchError(500, "internal error"));
       vi.mocked(captureException).mockClear();
@@ -545,16 +545,13 @@ describe("bridge utils", () => {
           credentialId: "cred-1",
           customerId: "cust-1",
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toMatchObject({ message: "bridge customer lookup failed", cause: { status: 500 } });
       expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
         "https://bridge.test/customers/cust-1",
         expect.objectContaining({ method: "GET" }),
       );
       expect(getInquiry).not.toHaveBeenCalled();
-      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "internal error" }), {
-        contexts: { bridge: { credentialId: "cred-1", bridgeId: "cust-1" } },
-        level: "warning",
-      });
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it.each(["offboarded", "rejected", "paused"])("keeps a stored %s customer", async (status) => {

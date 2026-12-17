@@ -51,9 +51,6 @@ import { BusinessApplicationError } from "../utils/panda";
 import { inPayTrace, linked } from "../utils/payTrace";
 import {
   ADDRESS_TEMPLATE,
-  getAllowedMantecaIds,
-  idClassToBridge,
-  identificationClasses,
   isMissingOrNull,
   MANTECA_TEMPLATE_EXTRA_FIELDS,
   MANTECA_TEMPLATE_WITH_ID_CLASS,
@@ -88,7 +85,8 @@ import {
   userStatuses,
   withLicenses,
 } from "../utils/ramps/manteca";
-import { session, signals } from "../utils/sardine";
+import { documented, Onboarding, refused, screen, started, waiting } from "../utils/ramps/onboarding";
+import { signals } from "../utils/sardine";
 import ServiceError from "../utils/ServiceError";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
@@ -552,17 +550,10 @@ Returns \`pending\` while a verification is in review. When the provider needs m
           },
         },
       }),
-      vValidator(
-        "json",
-        variant("provider", [
-          object({ provider: literal("bridge"), acceptedTermsId: string() }),
-          object({ provider: literal("manteca") }),
-        ]),
-        validatorHook({ code: "bad onboarding" }),
-      ),
+      vValidator("json", Onboarding, validatorHook({ code: "bad onboarding" })),
       async (c) => {
         const { credentialId } = c.req.valid("cookie");
-        const onboarding = c.req.valid("json");
+        const start = c.req.valid("json");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true, salt: true },
@@ -572,12 +563,23 @@ Returns \`pending\` while a verification is in review. When the provider needs m
         setUser({ id: account });
 
         const accountType = parse(Address, credential.salt) === business ? "business" : "consumer";
-        switch (onboarding.provider) {
+        const headers = safeParse(clientIP({}), c.req.header());
+        const key = started(credentialId, start.provider);
+        const remember = () => redis.set(key, JSON.stringify(start), "EX", 604_800);
+        const settle = async (error?: unknown) => {
+          if (error !== undefined && (waiting(error) || !refused(error))) return;
+          await redis.del(key).catch((redisError: unknown) => {
+            captureException(redisError, { level: "error" });
+          });
+        };
+        switch (start.provider) {
           case "manteca":
             if (accountType === "business") return c.json({ code: "not supported" }, 400);
+            await remember();
             try {
               await manteca.onboarding(account, credentialId, persona);
             } catch (error) {
+              await settle(error);
               if (error instanceof Error && error.message === "manteca user inactive") {
                 return c.json({ code: "not approved" }, 400);
               }
@@ -628,13 +630,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                   }
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
-                    const idClass = verification?.attributes.fields?.["selected-id-class-1"];
-                    const documents = is(object({ country: string(), idClasses: array(string()) }), error.cause)
-                      ? error.cause
-                      : undefined;
-                    const allowed =
-                      !!documents && !!getAllowedMantecaIds(documents.country)?.some(({ id }) => id === idClass);
-                    const documented = allowed && verification?.attributes.status === "approved";
+                    const { allowed, idClass, issue } = documented("manteca", error, verification);
                     if (
                       ((verification?.attributes.status === "completed" ||
                         verification?.attributes.status === "needs_review") &&
@@ -643,13 +639,9 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                     ) {
                       return c.json({ code: "pending" }, 200);
                     }
-                    const message = documented
-                      ? typeof idClass === "string" && documents.idClasses.includes(idClass)
-                        ? "document unusable"
-                        : "document not added"
-                      : error.message;
-                    captureException(documented ? new Error(message, { cause: error }) : error, {
-                      level: documented ? "error" : "warning",
+                    const message = issue ?? error.message;
+                    captureException(issue ? new Error(message, { cause: error }) : error, {
+                      level: issue ? "error" : "warning",
                       fingerprint: ["{{ default }}", message],
                       contexts: {
                         credential,
@@ -673,36 +665,25 @@ Returns \`pending\` while a verification is in review. When the provider needs m
             }
             break;
           case "bridge":
+            if (credential.bridgeId && (await bridge.getCustomer(credential.bridgeId))) break;
             try {
-              await bridge.onboarding(
-                {
-                  accountType,
-                  acceptedTermsId: onboarding.acceptedTermsId,
+              if (accountType === "consumer") {
+                await screen(
+                  sardine,
+                  redis,
                   credentialId,
-                  customerId: credential.bridgeId,
-                },
+                  signals(c, headers.success ? headers.output.ip : undefined),
+                )();
+              }
+              await remember();
+              await bridge.onboarding(
+                { accountType, acceptedTermsId: start.acceptedTermsId, credentialId, customerId: credential.bridgeId },
                 database,
                 persona,
-                async () => {
-                  const headers = safeParse(clientIP({}), c.req.header());
-                  const device = signals(c, headers.success ? headers.output.ip : undefined);
-                  const sessionKey = await redis.get(session(credentialId)).catch((error: unknown) => {
-                    captureException(error, { level: "error" });
-                    return null;
-                  });
-                  const risk = await sardine.customer({
-                    flow: { name: "bridge onboarding", type: "onboarding" },
-                    checkpoints: ["onboarding"],
-                    ...(sessionKey && { sessionKey }),
-                    customer: { id: credentialId, type: "customer" },
-                    ...(device && { device }),
-                  });
-                  if (risk.status !== "Success") throw new Error("sardine timeout");
-                  getActiveSpan()?.setAttributes({ "exa.risk": risk.level, "exa.score": risk.customer?.score });
-                  if (risk.level === "very_high") throw new Error("not available");
-                },
+                () => Promise.resolve(),
               );
             } catch (error) {
+              await settle(error);
               if (error instanceof BusinessApplicationError) return c.json({ code: error.code }, 400);
               const inquiry =
                 error instanceof Error &&
@@ -747,31 +728,20 @@ Returns \`pending\` while a verification is in review. When the provider needs m
                   }
                   case "no document": {
                     const verification = await persona.getLatestInquiry(credentialId, MANTECA_TEMPLATE_WITH_ID_CLASS);
-                    const idClass = safeParse(
-                      picklist(identificationClasses),
-                      verification?.attributes.fields?.["selected-id-class-1"],
-                    );
-                    const documented =
-                      verification?.attributes.status === "approved" &&
-                      idClass.success &&
-                      !!idClassToBridge[idClass.output];
+                    const { idClass, issue } = documented("bridge", error, verification);
                     if (
                       verification?.attributes.status === "completed" ||
                       verification?.attributes.status === "needs_review" ||
-                      (documented && syncing(verification))
+                      (issue && syncing(verification))
                     ) {
                       return c.json({ code: "pending" }, 200);
                     }
-                    captureException(documented ? new Error("document not added", { cause: error }) : error, {
-                      level: documented ? "error" : "warning",
-                      fingerprint: ["{{ default }}", documented ? "document not added" : "no document"],
+                    captureException(issue ? new Error(issue, { cause: error }) : error, {
+                      level: issue ? "error" : "warning",
+                      fingerprint: ["{{ default }}", issue ?? "no document"],
                       contexts: {
                         credential,
-                        inquiry: {
-                          id: verification?.id,
-                          status: verification?.attributes.status,
-                          idClass: idClass.output,
-                        },
+                        inquiry: { id: verification?.id, status: verification?.attributes.status, idClass },
                       },
                     });
                     if (
@@ -814,6 +784,7 @@ Returns \`pending\` while a verification is in review. When the provider needs m
             }
             break;
         }
+        await settle();
         return c.json({ code: "ok" }, 200);
       },
     )

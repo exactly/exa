@@ -122,7 +122,9 @@ const hooks = {
   persona: () =>
     createPersonaHook({
       allow,
+      bridge,
       database,
+      manteca,
       panda,
       pax,
       persona,
