@@ -197,7 +197,7 @@ export default function BenefitsSection({
       case "exa":
         return isKYCApproved && isPromoActive() && !!onExaPress;
       case "accounts":
-        return !!providers?.bridge.onramp.currencies.some((item) => typeof item === "string");
+        return !!providers?.bridge.on.currencies.some((item) => typeof item === "string");
       case "stocks":
         return !!onStocksPress;
       default:

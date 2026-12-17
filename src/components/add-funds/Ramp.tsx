@@ -36,6 +36,7 @@ import { getBridgeLink, getRampProviders, getRampQuote, origin } from "../../uti
 import useInsets from "../../utils/useInsets";
 import useIsBusiness from "../../utils/useIsBusiness";
 import AnimatedView from "../shared/AnimatedView";
+import Countdown from "../shared/Countdown";
 import IconButton from "../shared/IconButton";
 import InfoAlert from "../shared/InfoAlert";
 import SafeView from "../shared/SafeView";
@@ -209,7 +210,7 @@ export default function Ramp() {
     );
   }
 
-  const mantecaOnramp = providers?.manteca.onramp;
+  const mantecaOnramp = providers?.manteca.on;
   const limits = mantecaOnramp && "limits" in mantecaOnramp ? mantecaOnramp.limits : undefined;
   const limitCurrency = limits?.monthly.symbol;
   const maxAmount = limits?.monthly.available ? Number(limits.monthly.available) : undefined;
@@ -494,20 +495,6 @@ export default function Ramp() {
         </YStack>
       </ScrollView>
     </SafeView>
-  );
-}
-
-function Countdown({ until }: { until: number }) {
-  const { t } = useTranslation();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <Text secondary caption>
-      {t("Updates in {{seconds}}s", { seconds: Math.max(0, Math.ceil((until - now) / 1000)) })}
-    </Text>
   );
 }
 
