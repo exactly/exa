@@ -40,7 +40,7 @@ export default function useDeposits() {
               symbol: market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3),
               type: "protocol" as const,
               usdValue:
-                Number((market.floatingDepositAssets * market.usdPrice) / 10n ** BigInt(market.decimals)) / 1e18,
+                Number((market.floatingDepositAssets * market.displayPrice) / 10n ** BigInt(market.decimals)) / 1e18,
             }));
         }),
       [previews.data],
@@ -60,7 +60,7 @@ export function useWithdrawableDeposits() {
         return {
           ...deposit,
           usdValue: network
-            ? Number((withdrawLimit(network, deposit.market) * deposit.usdPrice) / BigInt(10 ** deposit.decimals)) /
+            ? Number((withdrawLimit(network, deposit.market) * deposit.displayPrice) / BigInt(10 ** deposit.decimals)) /
               1e18
             : 0,
         };

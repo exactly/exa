@@ -21,7 +21,7 @@ export default function AssetList({ titled = false }: { titled?: boolean }) {
             ? undefined
             : rates.get(chainId)?.find(({ market: address }) => address === market.market)?.rate,
         symbol: market.symbol.slice(3) === "WETH" ? "ETH" : market.symbol.slice(3),
-        usdValue: Number((market.floatingDepositAssets * market.usdPrice) / BigInt(10 ** market.decimals)) / 1e18,
+        usdValue: Number((market.floatingDepositAssets * market.displayPrice) / BigInt(10 ** market.decimals)) / 1e18,
       })),
     )
     .filter(

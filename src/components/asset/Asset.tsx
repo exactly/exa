@@ -316,7 +316,7 @@ export default function Asset() {
                     amount={
                       (protocol
                         ? Number(
-                            (protocol.floatingDepositAssets * protocol.usdPrice) / 10n ** BigInt(protocol.decimals),
+                            (protocol.floatingDepositAssets * protocol.displayPrice) / 10n ** BigInt(protocol.decimals),
                           ) / 1e18
                         : 0) + (external?.usdValue ?? 0)
                     }

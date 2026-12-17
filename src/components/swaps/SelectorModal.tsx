@@ -78,7 +78,7 @@ function TokenListItem({
               {formatUSDValue(
                 matchingAsset?.type === "protocol"
                   ? Number(
-                      (matchingAsset.floatingDepositAssets * matchingAsset.usdPrice) /
+                      (matchingAsset.floatingDepositAssets * matchingAsset.displayPrice) /
                         BigInt(10 ** matchingAsset.decimals),
                     ) / 1e18
                   : (matchingAsset?.usdValue ?? 0),
