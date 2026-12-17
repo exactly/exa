@@ -37,7 +37,7 @@ import { refreshNetworks } from "../../utils/networkOptions";
 import { isPromoActive, PROMO } from "../../utils/promo";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
-import { cardModeMutationOptions, isUnavailable } from "../../utils/server";
+import { cardModeMutationOptions, isUnavailable, refusal } from "../../utils/server";
 import { check } from "../../utils/update";
 import useAccount from "../../utils/useAccount";
 import useBeginKYC from "../../utils/useBeginKYC";
@@ -76,7 +76,7 @@ import View from "../shared/View";
 import { defaultSwap, type Swap } from "../swaps/Swaps";
 
 import type { ActivityItem } from "../../utils/queryClient";
-import type { CardDetails } from "../../utils/server";
+import type { CardDetails, KYCStatus } from "../../utils/server";
 
 const HEALTH_FACTOR_THRESHOLD = (WAD * 11n) / 10n;
 
@@ -144,6 +144,14 @@ export default function Home() {
   } = useQuery<CardDetails>({
     queryKey: ["card", "details"],
     enabled: !!account && !!bytecode,
+  });
+  const {
+    data: application,
+    isFetched: applicationFetched,
+    failureCount: applicationFailures,
+  } = useQuery<KYCStatus>({
+    queryKey: ["kyc", "panda"],
+    enabled: !business && isKYCApproved && card === null,
   });
   const { current, approved, requirement, refresh: refreshBusiness } = useBusiness();
   useFocusEffect(refreshBusiness);
@@ -219,6 +227,7 @@ export default function Home() {
       queryClient.invalidateQueries({ queryKey: ["card", "details"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "cardLimit"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["kyc", "status"], exact: true }),
+      queryClient.invalidateQueries({ queryKey: ["kyc", "panda"], exact: true }),
       queryClient.invalidateQueries({ queryKey: ["ramp", "providers"] }),
       queryClient.invalidateQueries({ queryKey: balancesOptions(account).queryKey }),
       business ? queryClient.invalidateQueries({ queryKey: ["kyc", "panda-business"], exact: true }) : undefined,
@@ -299,15 +308,20 @@ export default function Home() {
                   />
                 </AnimatedView>
               )}
-              {!business && isKYCApproved && !!bytecode && card === null && (
-                <InfoAlert
-                  title={t("Your Exa Card is ready. Activate it to make your first purchase.")}
-                  actionText={t("Activate Exa Card")}
-                  onPress={() => {
-                    router.navigate({ pathname: "/card", params: { activate: "true" } });
-                  }}
-                />
-              )}
+              {!business &&
+                isKYCApproved &&
+                !!bytecode &&
+                card === null &&
+                (applicationFetched || applicationFailures > 0) &&
+                !refusal(application) && (
+                  <InfoAlert
+                    title={t("Your Exa Card is ready. Activate it to make your first purchase.")}
+                    actionText={t("Activate Exa Card")}
+                    onPress={() => {
+                      router.navigate({ pathname: "/card", params: { activate: "true" } });
+                    }}
+                  />
+                )}
               {deposits.failed.length > 0 && <DepositsAlert failed={deposits.failed} />}
               <AnimatedView layout={LinearTransition} gap="s5">
                 <PortfolioSummary

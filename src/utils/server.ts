@@ -456,8 +456,9 @@ export async function getKYCStatus(
     api.kyc.$get({ query }, { headers }),
   );
   if (!response.ok) {
-    const { code } = await response.json();
-    throw new APIError("GET", response, code);
+    const body = await response.json();
+    if (body.code === "denied") return body;
+    throw new APIError("GET", response, body.code);
   }
   if (includeCountryCode && queryClient.getQueryData<Credential>(["credential"])?.credentialId === credentialId) {
     const country = response.headers.get("User-Country");
@@ -504,6 +505,10 @@ queryClient.setQueryDefaults(["kyc", "cardLimit"], {
 });
 export type KYCStatus = Awaited<ReturnType<typeof getKYCStatus>> | { code: InferOutput<typeof KYCCode> };
 
+export function refusal(application?: KYCStatus | null) {
+  if (application?.code === "denied") return application.reason;
+}
+
 function kycFallback(error: unknown) {
   if (!(error instanceof APIError) || error.code !== 400) throw error;
   const result = safeParse(KYCCode, error.text);
@@ -547,6 +552,13 @@ const KYCCode = picklist([
   "representative",
   "terms",
 ]);
+
+queryClient.setQueryDefaults(["kyc", "panda"], {
+  meta: { events: ["kyc"] },
+  staleTime: 5 * 60_000,
+  gcTime: isServer ? Infinity : 60 * 60_000,
+  queryFn: () => getKYCStatus("panda").catch(kycFallback),
+});
 
 queryClient.setQueryDefaults(["kyc", "panda-business"], {
   meta: { events: ["kyc"] },
