@@ -19,12 +19,10 @@ appId: ${APP_ID ?? "app.exactly"}
 - assertVisible: Sell
 - runFlow: { file: tapAria.yaml, env: { aria: Send } }
 - runFlow:
-    when: { true: "${!output.introSheet}" }
+    when: { true: "${!output.sendSpotlight}" }
     commands:
-      - tapOn: Turn it on
       - runFlow: { file: tapAria.yaml, env: { aria: Dismiss } }
-      - assertVisible: Advanced mode on.
-      - evalScript: ${output.introSheet = output.advanced = true}
+      - evalScript: ${output.sendSpotlight = true}
 - assertVisible: Send to
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - runFlow: { file: scrollTo.yaml, env: { element: Balance } }

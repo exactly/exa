@@ -16,7 +16,6 @@ import chain from "@exactly/common/generated/chain";
 import shortenHex from "@exactly/common/shortenHex";
 import { Address } from "@exactly/common/validation";
 
-import AdvancedIntroSheet from "./AdvancedIntroSheet";
 import AdvancedSheet from "./AdvancedSheet";
 import ContactSheet from "./ContactSheet";
 import { ArrowLeft } from "../../generated/icons/ArrowLeft";
@@ -56,7 +55,6 @@ export default function ReceiverSelection() {
   const { receiver, asset, fromChain } = useLocalSearchParams();
 
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
-  const { data: introSeen } = useQuery<boolean>({ queryKey: ["settings", "advanced-intro"] });
   const { data: spotlightSeen } = useQuery<boolean>({ queryKey: ["settings", "advanced-spotlight"] });
   const { data: chains } = useQuery(lifiChainsOptions);
   const [settings, setSettings] = useState(false);
@@ -486,16 +484,6 @@ export default function ReceiverSelection() {
           </YStack>
         </ScrollView>
       </View>
-      <AdvancedIntroSheet
-        open={!introSeen}
-        onEnable={() => {
-          setAdvanced(true);
-          queryClient.setQueryData(["settings", "advanced-intro"], true);
-        }}
-        onDismiss={() => {
-          queryClient.setQueryData(["settings", "advanced-intro"], true);
-        }}
-      />
       <AdvancedSheet
         advanced={!!advanced}
         open={settings}
@@ -504,7 +492,7 @@ export default function ReceiverSelection() {
           setSettings(false);
         }}
       />
-      {introSeen && !spotlightSeen && (
+      {!spotlightSeen && (
         <Spotlight
           label={t("Turn on Advanced mode at any time")}
           targetRef={cogRef}

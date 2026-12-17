@@ -156,8 +156,6 @@
   "Select your funding installment plan": "Seleccioná tu plan de cuotas de financiamiento",
   "Send and receive USD and EUR": "Enviá y recibí USD y EUR",
   "Send any asset to any network, even ones you don't hold. We'll handle the swap or bridge and show the full cost before you confirm.": "Enviá cualquier activo a cualquier red, incluso los que no tenés. Nos encargamos del intercambio o la transferencia y te mostramos el costo total antes de confirmar.",
-  "Send anything, anywhere": "Enviá lo que sea, a donde sea",
-  "Send Bitcoin using your USDC balance. Choose what your recipient gets, pick what you pay with, and we'll find the best route.": "Enviá Bitcoin usando tu saldo en USDC. Elegí qué recibe el destinatario, elegí con qué pagás y encontramos la mejor ruta.",
   "Send funds only to {{chain}} addresses. Sending assets to any other network will cause irreversible loss of funds. Arrival time ≈ 5 min.<learn> Learn more about sending funds.</learn>": "Enviá fondos solo a direcciones de {{chain}}. Enviar activos a cualquier otra red causará una pérdida irreversible de fondos. Tiempo de llegada ≈ 5 min.<learn> Aprendé más sobre cómo enviar fondos.</learn>",
   "Send money in dollars, euros, and more": "Enviá dinero en dólares, euros y más",
   "Send {{crypto}} on {{network}} and receive funds in your Exa account.": "Enviá {{crypto}} en {{network}} y recibí fondos en tu cuenta Exa.",

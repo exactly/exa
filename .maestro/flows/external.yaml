@@ -22,7 +22,6 @@ env:
 - tapOn: USDT
 - runFlow: { file: ../subflows/scrollTo.yaml, env: { element: Send } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Send } }
-- tapOn: Not now
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Dismiss } }
 - tapOn: Enter ENS or wallet address
 - inputText: "0x000000000000000000000000000000000000dEaD"
@@ -42,7 +41,7 @@ env:
       asset: USDT
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Close } }
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: Home } }
-- evalScript: ${output.introSheet = true}
+- evalScript: ${output.sendSpotlight = true}
 - runFlow:
     file: ../subflows/send.yaml
     env: { asset: USDC, destination: Solana, to: 1nc1nerator11111111111111111111111111111111, amount: "5", pay: USDC } # cspell:ignore nerator

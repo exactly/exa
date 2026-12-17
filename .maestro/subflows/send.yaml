@@ -12,12 +12,10 @@ onFlowComplete:
 - tapOn: { text: Send, enabled: true }
 - tapOn: Digital assets
 - runFlow:
-    when: { true: "${!output.introSheet}" }
+    when: { true: "${!output.sendSpotlight}" }
     commands:
-      - assertVisible: Send anything, anywhere
-      - tapOn: "${pay ? 'Turn it on' : 'Not now'}"
       - runFlow: { file: tapAria.yaml, env: { aria: Dismiss } }
-      - evalScript: ${output.introSheet = true, output.advanced = !!pay}
+      - evalScript: ${output.sendSpotlight = true}
 - assertVisible: Send to
 - runFlow:
     when: { true: "${!!pay && !output.advanced && output.evm}" }

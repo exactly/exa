@@ -54,11 +54,10 @@ appId: ${APP_ID ?? "app.exactly"}
 - tapOn: { text: Send, enabled: true }
 - tapOn: Digital assets
 - runFlow:
-    when: { true: "${!output.introSheet}" }
+    when: { true: "${!output.sendSpotlight}" }
     commands:
-      - tapOn: Not now
       - runFlow: { file: tapAria.yaml, env: { aria: Dismiss } }
-      - evalScript: ${output.introSheet = true}
+      - evalScript: ${output.sendSpotlight = true}
 - tapOn: Enter ENS or wallet address
 - inputText: "0x000000000000000000000000000000000000dEaD"
 - hideKeyboard

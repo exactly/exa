@@ -261,13 +261,6 @@ queryClient.setQueryDefaults(["settings", "installments"], {
   gcTime: Infinity,
   queryFn: () => queryClient.getQueryData(["settings", "installments"]),
 });
-queryClient.setQueryDefaults<boolean>(["settings", "advanced-intro"], {
-  initialData: false,
-  retry: false,
-  staleTime: Infinity,
-  gcTime: Infinity,
-  queryFn: ({ queryKey }) => queryClient.getQueryData(queryKey) ?? false,
-});
 queryClient.setQueryDefaults<boolean>(["settings", "advanced-mode"], {
   initialData: false,
   retry: false,
