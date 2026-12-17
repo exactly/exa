@@ -1220,28 +1220,6 @@ describe("manteca utils", () => {
       });
     });
 
-    it.each([
-      ["an active user", mockActiveUser, [[mockActiveUser.numberId]]],
-      [
-        "an active crypto platform",
-        { ...mockActiveUser, platformStatus: { CRIPTO: "ACTIVE" } },
-        [[mockActiveUser.numberId]],
-      ],
-      ["an onboarding crypto platform", { ...mockActiveUser, platformStatus: { CRIPTO: "ONBOARDING" } }, []],
-      ["a null platform status", { ...mockActiveUser, platformStatus: null }, [[mockActiveUser.numberId]]],
-      ["a null crypto platform", { ...mockActiveUser, platformStatus: { CRIPTO: null } }, [[mockActiveUser.numberId]]],
-      ["an onboarding user", mockOnboardingUser, []],
-    ])("tells the caller about %s", async (_, user, calls) => {
-      vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(mockFetchResponse(user))
-        .mockResolvedValueOnce(mockFetchResponse(mockLimitsResponse));
-      const onActive = vi.fn<(userNumberId: string) => void>();
-
-      await manteca.getProvider(account, "AR", onActive);
-
-      expect(onActive.mock.calls).toStrictEqual(calls);
-    });
-
     it("returns no limits when limits response is empty", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(mockFetchResponse(mockActiveUser))

@@ -729,6 +729,11 @@ export default function hook({
               reclaimed: sql<boolean>`${transactions.payload} ? 'reclaimed'`,
             });
           if (account.success) emit(redis, account.output, "activity");
+          if (row?.credentialId && !reclaimable) {
+            await recoverFiat(database, manteca, row.credentialId, synthetic.userNumberId).catch((error: unknown) =>
+              captureException(error, { level: "error" }),
+            );
+          }
           return row;
         };
         let outcome: {
@@ -885,15 +890,17 @@ export default function hook({
               return c.json({ code: "ok" }, 200);
             }
             if (settled?.credentialId && reclaimable) {
-              recoverFiat(database, manteca, settled.credentialId, synthetic.userNumberId)
-                .then((reclaimed) => {
-                  if (reclaimed) refunded("info");
-                  else support();
-                })
-                .catch((error: unknown) => {
-                  captureException(error, { level: "error" });
-                  support();
-                });
+              const reclaimed = await recoverFiat(
+                database,
+                manteca,
+                settled.credentialId,
+                synthetic.userNumberId,
+              ).catch((error: unknown) => {
+                captureException(error, { level: "error" });
+                return false;
+              });
+              if (reclaimed) refunded("info");
+              else support();
               return c.json({ code: "ok" }, 200);
             }
             support();
@@ -901,7 +908,7 @@ export default function hook({
           }
           refunded("info");
           if (settled?.credentialId && reclaimable && !settled.reclaimed) {
-            recoverFiat(database, manteca, settled.credentialId, synthetic.userNumberId).catch((error: unknown) =>
+            await recoverFiat(database, manteca, settled.credentialId, synthetic.userNumberId).catch((error: unknown) =>
               captureException(error, { level: "error" }),
             );
           }
@@ -1271,7 +1278,7 @@ export default function hook({
             return c.json({ code: "ok" }, 200);
           }
           const user = payload.event === "USER_ONBOARDING_UPDATE" ? payload.data.user : payload.data;
-          recoverFiat(database, manteca, credential.id, user.id).catch((error: unknown) =>
+          await recoverFiat(database, manteca, credential.id, user.id).catch((error: unknown) =>
             captureException(error, { level: "error" }),
           );
           const id = v5(`https://exact.ly/manteca-user/${user.id}/active`, v5.URL);

@@ -1997,6 +1997,33 @@ describe("manteca hook", () => {
       expect(captureException).not.toHaveBeenCalled();
     });
 
+    it("converts fiat that waited on the offramp once it settles", async () => {
+      onTestFinished(async () => {
+        await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
+      });
+      await database.insert(transactions).values({
+        id: "offramp-123",
+        credentialId: "manteca-test",
+        hashes: [],
+        payload: { type: "offramp", address: account, at: 1, expireAt: 1, claim: "holder" },
+      });
+      const { withdrawBalance } = spies({ stages: offrampSynthetic.stages });
+      vi.mocked(captureEvent).mockReturnValueOnce("info").mockReturnValueOnce("refund");
+
+      const response = await postSynthetic();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toStrictEqual({ code: "ok" });
+      expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("100117212", {
+        claimed: true,
+        reclaimable: false,
+        settled: true,
+        synthetic: "offramp-123",
+      });
+      expect(withdrawBalance).toHaveBeenCalledOnce();
+      expect(captureException).not.toHaveBeenCalled();
+    });
+
     it("buys back an internal ars refund that comes with a usdc refund", async () => {
       onTestFinished(async () => {
         await database.delete(transactions).where(eq(transactions.id, "offramp-123"));
@@ -5815,6 +5842,96 @@ describe("manteca hook", () => {
       await expect(deliver(payload)).resolves.toStrictEqual({ code: "ok" });
 
       await vi.waitFor(() => expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("user123", null));
+    });
+
+    it.each([
+      [
+        "an offramp never funded",
+        "COMPLETED",
+        false,
+        { status: "COMPLETED" },
+        { claimed: false, reclaimable: false, settled: false, synthetic: 1 },
+      ],
+      [
+        "a funded offramp",
+        "COMPLETED",
+        true,
+        { status: "COMPLETED" },
+        { claimed: true, reclaimable: false, settled: false, synthetic: 1 },
+      ],
+      [
+        "an older funded offramp in flight",
+        undefined,
+        false,
+        { status: "COMPLETED" },
+        { claimed: true, reclaimable: false, settled: false, synthetic: 0 },
+      ],
+      [
+        "an older funded offramp active",
+        "ACTIVE",
+        false,
+        { status: "COMPLETED" },
+        { claimed: true, reclaimable: false, settled: false, synthetic: 0 },
+      ],
+      [
+        "an older funded offramp cancelled",
+        "CANCELLED",
+        false,
+        { status: "COMPLETED" },
+        { claimed: false, reclaimable: false, settled: false, synthetic: 1 },
+      ],
+      [
+        "a cancelled offramp left to reclaim",
+        "COMPLETED",
+        true,
+        { status: "CANCELLED", reclaimable: true },
+        { claimed: true, reclaimable: true, settled: true, synthetic: 1 },
+      ],
+      [
+        "a cancelled offramp already reclaimed",
+        "COMPLETED",
+        true,
+        { status: "CANCELLED", reclaimable: true, reclaimed: true },
+        { claimed: true, reclaimable: false, settled: true, synthetic: 1 },
+      ],
+    ])("converts fiat left in manteca when the user turns active with %s", async (_, older, claimed, flags, last) => {
+      const base = `offramp-${randomUUID()}`;
+      const ids = [`${base}-0`, `${base}-1`, `${base}-2`] as const;
+      onTestFinished(async () => {
+        await database.delete(transactions).where(inArray(transactions.id, ids));
+      });
+      await database.insert(transactions).values([
+        {
+          id: ids[0],
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: { type: "offramp", address: account, at: 3, expireAt: 2, claim: "holder", status: older },
+        },
+        {
+          id: ids[1],
+          credentialId: "manteca-test",
+          hashes: [],
+          payload: {
+            type: "offramp",
+            address: account,
+            at: 2,
+            expireAt: 2,
+            ...(claimed && { claim: "holder" }),
+            ...(flags.status === "CANCELLED" && flags),
+          },
+        },
+        { id: ids[2], credentialId: "manteca-test", hashes: [], payload: { type: "offramp", address: account } },
+      ]);
+      vi.spyOn(segment, "track").mockReturnValue();
+
+      await expect(deliver({ event: "USER_CRIPTO_STATUS_UPDATE", data: profile() })).resolves.toStrictEqual({
+        code: "ok",
+      });
+
+      expect(manteca.convertFiat).toHaveBeenCalledExactlyOnceWith("user123", {
+        ...last,
+        synthetic: ids[last.synthetic],
+      });
     });
 
     it("reports a failed conversion and still answers when the crypto platform becomes active", async () => {

@@ -432,7 +432,7 @@ export default function manteca(key: string, url: string) {
       },
     );
   }
-  async function getProvider(account: Address, countryCode?: string, onActive?: (userNumberId: string) => void) {
+  async function getProvider(account: Address, countryCode?: string) {
     if (supportedChains[chain.id] !== "OPTIMISM") {
       return { onramp: { currencies: [] }, offramp: { currencies: [] }, status: "NOT_AVAILABLE" as const };
     }
@@ -453,12 +453,6 @@ export default function manteca(key: string, url: string) {
     const sellable = { currencies: offrampCurrencies(mantecaUser.exchange) };
     const status = classify("user", userStatuses, mantecaUser.status, "UNKNOWN");
     if (status === "ACTIVE") {
-      if (
-        classify("crypto platform", userStatuses, mantecaUser.platformStatus?.CRIPTO ?? "ACTIVE", "UNKNOWN") ===
-        "ACTIVE"
-      ) {
-        onActive?.(mantecaUser.numberId);
-      }
       const exchange = mantecaUser.exchange;
       const limits = await getLimits(mantecaUser.numberId).catch((error: unknown) => {
         captureException(error, { level: "error" });
