@@ -133,6 +133,8 @@ function module(
   const account = serviceaccount.getAccountOutput({
     accountId: `${stack}-${name}${kind === "api" ? "" : `-${kind}`}`,
   });
+  const database = connected && postgres && indexer !== "only";
+  const views = databases && indexer && !disabled.has("indexer");
   return {
     name,
     template: {
@@ -150,14 +152,12 @@ function module(
           ],
           envs: [
             { name: "APP_DOMAIN", value: domain },
-            ...(connected && (postgres || indexer)
+            ...(database || views
               ? [
-                  ...(postgres && indexer !== "only"
-                    ? [{ name: "DATABASE_INSTANCE", value: instance("database") }]
-                    : []),
-                  ...(typeof connected === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
+                  ...(database ? [{ name: "DATABASE_INSTANCE", value: instance("database") }] : []),
+                  ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
                   { name: "DATABASE_USER", value: user(account.email) },
-                  ...(indexer ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
+                  ...(views ? [{ name: "INDEXER_INSTANCE", value: instance("indexer") }] : []),
                 ]
               : []),
             { name: "DEBUG", value: "exa:*" },
@@ -451,15 +451,16 @@ if (!disabled.has("indexer")) {
     workingDir: "/prod/indexer",
     envs: [
       { name: "APP_STACK", value: stack },
-      ...(connected
+      ...(databases
         ? [
+            ...(typeof databases === "string" ? [{ name: "DATABASE_IP_TYPE", value: "PSC" }] : []),
             { name: "DATABASE_USER", value: user(indexer.email) },
             { name: "INDEXER_INSTANCE", value: instance("indexer") },
           ]
         : []),
     ],
   };
-  const indexerAccess = modules.indexer.map(
+  const indexerAccess = (databases ? [] : modules.indexer).map(
     (secret) =>
       new secretmanager.SecretIamMember(`indexer-${secret}-access`, {
         member: interpolate`serviceAccount:${indexer.email}`,

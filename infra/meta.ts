@@ -132,9 +132,6 @@ for (const stack of stacks) {
   if (stack.standby !== owner.standby) {
     throw new Error(`${stack.name} and ${owner.name} must switch databases together`);
   }
-  if (stack.indexer && !stack.standby) {
-    throw new Error(`${stack.name} shares the indexer database of ${owner.name}, disable its indexer`);
-  }
 }
 for (const owner of stacks) {
   if (typeof owner.databases !== "object") continue;
@@ -500,9 +497,9 @@ const selected = await automation.LocalWorkspace.selectStack(
             { provider },
           );
           const users: { account: serviceaccount.Account; database?: string[]; id: string; indexer?: string[] }[] = [
-            ...(typeof stack.databases === "string"
-              ? []
-              : [{ account: indexer, id: `${stack.name}-indexer`, indexer: ["cloudsqlsuperuser"] }]),
+            ...(stack.indexer
+              ? [{ account: indexer, id: `${stack.name}-indexer`, indexer: ["cloudsqlsuperuser"] }]
+              : []),
           ];
           if (typeof stack.databases === "object") {
             const push = new serviceaccount.Account(
@@ -604,8 +601,15 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { protect: false, provider },
               );
+              if (kind === "indexer" && stack.indexer) {
+                new sql.Database(
+                  `${stack.name}-indexer-${stack.name}`,
+                  { instance: instance.name, name: stack.name },
+                  { protect: false, provider },
+                );
+              }
               for (const { id, [kind]: roles } of users) {
-                if (!roles || stack.standby) continue;
+                if (!roles || (kind === "database" && stack.standby)) continue;
                 new sql.User(
                   `${id}-${kind}`,
                   {
@@ -645,10 +649,7 @@ const selected = await automation.LocalWorkspace.selectStack(
               { network, reservedPeeringRanges: [range.name], service: "servicenetworking.googleapis.com" },
               { dependsOn: databaseServices, provider },
             );
-            for (const [kind, database] of [
-              ["database", "exa"],
-              ["indexer", "indexer"],
-            ] as const) {
+            for (const kind of ["database", "indexer"] as const) {
               const instance = new sql.DatabaseInstance(
                 `${stack.name}-${kind}`,
                 {
@@ -681,11 +682,14 @@ const selected = await automation.LocalWorkspace.selectStack(
                 },
                 { dependsOn: [...databaseServices, peering], provider },
               );
-              new sql.Database(
-                `${stack.name}-${kind}-${database}`,
-                { instance: instance.name, name: database },
-                { provider },
-              );
+              const database = { database: "exa", indexer: stack.indexer ? stack.name : undefined }[kind];
+              if (database) {
+                new sql.Database(
+                  `${stack.name}-${kind}-${database}`,
+                  { instance: instance.name, name: database },
+                  { provider },
+                );
+              }
               for (const { id, [kind]: roles } of users) {
                 if (!roles) continue;
                 new sql.User(
@@ -702,11 +706,14 @@ const selected = await automation.LocalWorkspace.selectStack(
               }
             }
           }
-          if (stack.databases && (typeof stack.databases === "object" || !stack.standby)) {
+          if (stack.databases) {
             const owner = typeof stack.databases === "string" ? stack.databases : stack.name;
+            const standby = typeof stack.databases === "string" && stack.standby;
             for (const role of ["roles/cloudsql.client", "roles/cloudsql.instanceUser"]) {
               for (const { account, id, ...roles } of users) {
-                const kinds = (["database", "indexer"] as const).filter((kind) => roles[kind]);
+                const kinds = (["database", "indexer"] as const).filter(
+                  (kind) => roles[kind] && !(standby && kind === "database"),
+                );
                 if (kinds.length === 0) continue;
                 new projects.IAMMember(
                   `${id}-${role.slice(role.indexOf(".") + 1)}`,

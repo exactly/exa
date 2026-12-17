@@ -8,5 +8,5 @@ config:
   exa:blockMinimum: 1
   exa:databases: sandbox
   exa:databasesStandby: true
-  exa:disabled: [chat, indexer, manteca, mockfi, panda, pax, pay]
+  exa:disabled: [chat, manteca, mockfi, panda, pax, pay]
   exa:whatsappPhoneNumberId: "1284591438064923"
