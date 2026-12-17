@@ -62,7 +62,7 @@
     "@vvo/tzdb": "^6.211.0",
     "async-mutex": "^0.5.0",
     "better-auth": "^1.6.25",
-    "bullmq": "^5.81.6",
+    "bullmq": "^6.7.15",
     "canonicalize": "^3.0.0",
     "cyrillic-to-translit-js": "^3.2.1",
     "debug": "^4.4.3",
