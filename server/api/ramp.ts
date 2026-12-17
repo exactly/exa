@@ -338,7 +338,7 @@ export default function route({
       ),
       async (c) => {
         const query = c.req.valid("query");
-        const { credentialId } = c.req.valid("cookie");
+        const { authenticatedAt, credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true },
@@ -402,6 +402,7 @@ export default function route({
                         query.network,
                         query.address,
                         parse(Address, credential.account),
+                        authenticatedAt,
                         bridgeUser,
                         query.network === "STELLAR" ? query.memo : undefined,
                       ),
@@ -425,6 +426,7 @@ export default function route({
                     depositInfo: await bridge.getOfframpDepositDetails(
                       query.externalAccountId,
                       credential.account,
+                      authenticatedAt,
                       bridgeUser,
                       query.currency,
                     ),
@@ -479,7 +481,12 @@ export default function route({
               return c.json(
                 {
                   quote,
-                  depositInfo: await bridge.getDepositDetails(query.currency, credential.account, bridgeUser),
+                  depositInfo: await bridge.getDepositDetails(
+                    query.currency,
+                    credential.account,
+                    authenticatedAt,
+                    bridgeUser,
+                  ),
                 } satisfies InferOutput<typeof RampResponse>,
                 200,
               );
@@ -1470,7 +1477,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
       }),
       vValidator("json", ExternalAccountInput, validatorHook()),
       async (c) => {
-        const { credentialId } = c.req.valid("cookie");
+        const { authenticatedAt, credentialId } = c.req.valid("cookie");
         const credential = await database.query.credentials.findFirst({
           where: eq(credentials.id, credentialId),
           columns: { account: true, bridgeId: true },
@@ -1489,6 +1496,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
           await bridge.createOfframpTransfer(
             bridgeUser.id,
             credential.account,
+            authenticatedAt,
             externalAccount.id,
             externalAccount.currency,
             payload.currency === "USD" ? payload.rail : undefined,

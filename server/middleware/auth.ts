@@ -21,7 +21,11 @@ export default function auth(secret: string): Auth {
           c.res = c.json({ code: "unauthorized", legacy: "unauthorized" }, 401);
           return;
         }
-        c.req.addValidatedData("cookie", { credentialId, expires: Number(expires) });
+        c.req.addValidatedData("cookie", {
+          authenticatedAt: new Date(Math.min(Date.now(), Number(expires) - AUTH_EXPIRY)),
+          credentialId,
+          expires: Number(expires),
+        });
         await next();
       });
       return c.res;
@@ -49,4 +53,4 @@ export type Auth = (<E extends Env = Env, P extends string = string, I extends I
 ) => Promise<Response | undefined>) &
   MiddlewareHandler<Env, string, AuthInput>;
 
-type AuthInput = { out: { cookie: { credentialId: string; expires: number } } };
+type AuthInput = { out: { cookie: { authenticatedAt: Date; credentialId: string; expires: number } } };
