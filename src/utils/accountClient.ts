@@ -1043,7 +1043,10 @@ export async function sendOwnerCalls({ chainId = chain.id, experimental_fallback
           account: zeroAddress,
           calls: parameters.calls.map(() => ({ to: zeroAddress })),
           capabilities: parameters.capabilities,
-          forceAtomic: parameters.forceAtomic && !error.walk((cause) => cause instanceof UnsupportedChainIdError),
+          forceAtomic:
+            experimental_fallback &&
+            parameters.forceAtomic &&
+            !error.walk((cause) => cause instanceof UnsupportedChainIdError),
           experimental_fallback: true,
           experimental_fallbackDelay: 0,
         },
