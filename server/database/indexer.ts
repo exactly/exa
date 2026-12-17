@@ -35,6 +35,14 @@ export const exaPlugins = indexer
   })
   .existing();
 
+export const proposalManagers = indexer
+  .view("proposal_managers", {
+    chainId: integer("chain_id").notNull(),
+    plugin: text("plugin").$type<Hex>().notNull(),
+    address: text("address").$type<Hex>().notNull(),
+  })
+  .existing();
+
 export const collectors = indexer
   .view("collectors", {
     chainId: integer("chain_id").notNull(),
@@ -157,6 +165,16 @@ export const swaps = indexer
     toAmount: numeric("to_amount", { mode: "bigint" }).notNull(),
     fromUsdPrice: numeric("from_usd_price", { mode: "bigint" }),
     toUsdPrice: numeric("to_usd_price", { mode: "bigint" }),
+  })
+  .existing();
+
+export const bridgeCompletions = indexer
+  .view("bridge_completions", {
+    ...log(),
+    transactionId: text("transaction_id").$type<Hex>().notNull(),
+    asset: text("asset").$type<Hex>().notNull(),
+    receiver: text("receiver").$type<Hex>().notNull(),
+    amount: numeric("amount", { mode: "bigint" }).notNull(),
   })
   .existing();
 
