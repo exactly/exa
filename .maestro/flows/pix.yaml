@@ -48,6 +48,7 @@ env:
 - assertVisible: The reference is saved with this contact\. .+
 - tapOn: { point: "50%,40%" }
 - assertVisible: Saved as Test <&> Co
+- assertVisible: Verified Bank
 - tapOn: { text: Confirm and send, enabled: true }
 - assertVisible: Sent to .*
 - assertVisible: .*TEST COMPANY
