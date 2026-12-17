@@ -8,3 +8,5 @@ config:
   exa:disabled: [bridge, chat, manteca, maturity, panda, pax, pay]
   exa:personaMinimum: 1
   exa:pokeMinimum: 1
+  exa:valkey: production
+  exa:valkeyStandby: true
