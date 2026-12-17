@@ -95,6 +95,10 @@ export default define({
       ],
       shared: ["panda-api-url", "panda-base-api-url", "redis-url", "sardine-api-url"],
       signers: ["settler", "issuer"],
+      sources: {
+        production: ["34.59.253.55", "34.67.3.60", "35.202.8.202"],
+        sandbox: ["34.29.33.187", "34.46.88.124", "34.66.230.233"],
+      },
     },
     persona: {
       secrets: [
