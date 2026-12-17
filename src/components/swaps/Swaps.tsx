@@ -8,12 +8,16 @@ import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 
 import { ScrollView, Separator, Spinner, XStack, YStack } from "tamagui";
 
+import { spanToTraceHeader, startNewTrace } from "@sentry/browser";
+import { timestampInSeconds } from "@sentry/core";
+import { startInactiveSpan, withActiveSpan, type Span } from "@sentry/react-native";
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { readContract } from "@wagmi/core/actions";
 import { parse, safeParse } from "valibot";
 import { BaseError, encodeFunctionData, erc20Abi, formatUnits, getAddress, maxUint256, zeroAddress } from "viem";
 import { base } from "viem/chains";
 import { useReadContract, useSimulateContract } from "wagmi";
+import { hashFn } from "wagmi/query";
 
 import chain, { alchemyChains } from "@exactly/common/generated/chain";
 import { auditorAbi, marketAbi, upgradeableModularAccountAbi } from "@exactly/common/generated/hooks";
@@ -499,8 +503,25 @@ export default function Swaps() {
     updateSwap((old) => ({ ...old, fromAmount: available, whole: available > 0n, denied: [] }));
   }
 
+  const traceRef = useRef<Span>(undefined);
+  const executionRef = useRef<Span>(undefined);
+  const mountedRef = useRef(false);
+  const quotedRef = useRef(new Set<string>());
+  const stageRef = useRef<"cancelled" | "sending" | "sent" | "unauthenticated">(undefined);
+  function step(op: "swap.estimate" | "swap.quote", queryKey: readonly unknown[], startTime: number, error?: unknown) {
+    const key = hashFn(queryKey);
+    if (!traceRef.current?.isRecording() || (error === undefined && quotedRef.current.has(key))) return;
+    if (error === undefined) quotedRef.current.add(key);
+    startInactiveSpan({ name: op, op, parentSpan: traceRef.current, startTime })
+      .setStatus(error === undefined ? { code: 1 } : { code: 2, message: "internal_error" })
+      .end();
+  }
   useEffect(() => {
+    mountedRef.current = true;
+    traceRef.current = startNewTrace(() => startInactiveSpan({ name: "swap", op: "swap" }));
     return () => {
+      mountedRef.current = false;
+      leave();
       queryClient.removeQueries({ queryKey: ["swap"] });
     };
   }, []);
@@ -513,15 +534,17 @@ export default function Swaps() {
     errorUpdateCount: routeErrors,
     isFetching: isRouteFetching,
     isLoading: isRouteLoading,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: ["lifi", "route", account, fromChain, fromToken, toChain, toToken, crossChain, fromAmount, denied],
-    queryFn: async () => {
+    queryFn: async ({ queryKey }) => {
       if (!account || !fromToken || !toToken) throw new Error("implementation error");
       const fromTokenAddress = parse(Address, fromToken.token.address);
       const toTokenAddress = parse(Address, toToken.token.address);
       const denyExchanges = denied.length > 0 ? Object.fromEntries(denied.map((item) => [item, true])) : undefined;
+      const started = timestampInSeconds();
       try {
-        return await getRouteFrom({
+        const quote = await getRouteFrom({
           fromChainId: fromChain,
           toChainId: toChain,
           fromTokenAddress,
@@ -533,11 +556,16 @@ export default function Swaps() {
           denyBridges: crossChain ? denied : undefined,
           denyExchanges: crossChain ? undefined : denyExchanges,
         });
+        step("swap.quote", queryKey, started);
+        return quote;
       } catch (error: unknown) {
-        reportError(error, {
-          level: "warning",
-          extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
-        });
+        step("swap.quote", queryKey, started, error);
+        withActiveSpan(traceRef.current ?? null, () =>
+          reportError(error, {
+            level: "warning",
+            extra: { lifi: (error as { cause?: { responseBody?: unknown } }).cause?.responseBody },
+          }),
+        );
         throw error;
       }
     },
@@ -673,23 +701,40 @@ export default function Swaps() {
     data: routedSwap,
     error: routedError,
     isPending: isSimulatingRouted,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: ["lifi", "route", "calls", account, fromChain, fromToken, route, settingUp],
     queryFn: async () => {
       if (!account || !fromToken || !route?.to) throw new Error("implementation error");
-      const calls = routeCalls(
-        route,
-        route.spend.token === zeroAddress
-          ? maxUint256
-          : await readContract(exaConfig, {
-              address: route.spend.token,
-              chainId: fromChain,
-              abi: erc20Abi,
-              functionName: "allowance",
-              args: [account, getAddress(route.estimate.approvalAddress)],
-            }),
-      );
-      return { calls, spend: route.spend, ...(await estimateCalls(exaConfig, fromChain, calls, route.spend)) };
+      const span = traceRef.current?.isRecording()
+        ? startInactiveSpan({ name: "swap.estimate", op: "swap.estimate", parentSpan: traceRef.current })
+        : undefined;
+      try {
+        const calls = routeCalls(
+          route,
+          route.spend.token === zeroAddress
+            ? maxUint256
+            : await readContract(exaConfig, {
+                address: route.spend.token,
+                chainId: fromChain,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [account, getAddress(route.estimate.approvalAddress)],
+              }),
+        );
+        const estimated = {
+          calls,
+          spend: route.spend,
+          ...(await estimateCalls(exaConfig, fromChain, calls, route.spend)),
+        };
+        span?.setStatus({ code: 1 });
+        return estimated;
+      } catch (error: unknown) {
+        span?.setStatus({ code: 2, message: "internal_error" });
+        throw error;
+      } finally {
+        span?.end();
+      }
     },
     enabled: () =>
       enableSimulations &&
@@ -717,11 +762,20 @@ export default function Swaps() {
     data: proposalEstimate,
     error: proposalEstimateError,
     isLoading: isEstimatingProposal,
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the trace only observes the query
   } = useQuery({
     queryKey: ["estimateCalls", fromChain, proposalCalls, proposalSpend],
-    queryFn: () => {
+    queryFn: async ({ queryKey }) => {
       if (!proposalCalls) throw new Error("no proposal calls");
-      return estimateCalls(exaConfig, fromChain, proposalCalls, proposalSpend);
+      const started = timestampInSeconds();
+      try {
+        const estimated = await estimateCalls(exaConfig, fromChain, proposalCalls, proposalSpend);
+        step("swap.estimate", queryKey, started);
+        return estimated;
+      } catch (error: unknown) {
+        step("swap.estimate", queryKey, started, error);
+        throw error;
+      }
     },
     enabled: enableSimulations && fromChain !== chain.id && !!proposalCalls,
     refetchInterval: ({ state }) => (state.error || state.data?.shortfall ? quoteValidity / 3 : false),
@@ -779,7 +833,7 @@ export default function Swaps() {
     if (!prepareError || queued || insufficientCollateral || undeployed) return;
     if (expired()) return;
     if (overdrawn && (verified !== prepareError || isInsufficientBalance)) return;
-    reportError(prepareError, { level: "warning" });
+    withActiveSpan(traceRef.current ?? null, () => reportError(prepareError, { level: "warning" }));
     if (!tool || stalled || prepareError === proposalEstimateError) return;
     updateSwap((old) => ({
       ...old,
@@ -871,6 +925,9 @@ export default function Swaps() {
   } = useSingleMutation({
     mutationFn() {
       if (!route) throw new Error("no route");
+      const root = traceRef.current;
+      stageRef.current = "sending";
+      root?.setAttribute("swap.quote.age", Date.now() - routeUpdatedAt);
       const calls = (() => {
         if (!fromToken?.external) {
           if (!proposalCalls) throw new Error("no swap proposal simulation");
@@ -885,20 +942,25 @@ export default function Swaps() {
         return routedSwap.calls;
       })();
       return sendCalls(calls, {
+        parent: root,
         onSent: (bundle) => {
           const { toAmount: amount, toToken: received, tool: used, duration: arrival } = resultRef.current;
           if (!account || !crossChain || !received) return;
-          track(account, {
-            amount,
-            bundle,
-            duration: arrival,
-            fromChain,
-            id: bundleId(bundle),
-            manager,
-            toChain,
-            tool: used || undefined,
-            toToken: received,
-          });
+          track(
+            account,
+            {
+              amount,
+              bundle,
+              duration: arrival,
+              fromChain,
+              id: bundleId(bundle),
+              manager,
+              toChain,
+              tool: used || undefined,
+              toToken: received,
+            },
+            { trace: root && { parent: spanToTraceHeader(root), start: Date.now() } },
+          );
         },
         onFailure: (bundle) => fail(account, bundleId(bundle)),
       });
@@ -922,13 +984,29 @@ export default function Swaps() {
         queryClient.invalidateQueries({ queryKey: networkOptions(account, id).queryKey }).catch(reportError);
       }
       updateSwap((old) => ({ ...old, fromAmount: 0n, toAmount: 0n, whole: false }));
+      stageRef.current = "sent";
+      traceRef.current?.setAttribute("swap.failure", undefined);
+      if (!mountedRef.current) traceRef.current?.setAttribute("swap.state", "processing").setStatus({ code: 1 }).end();
     },
     onSettled() {
       queryClient.removeQueries({ queryKey: ["lifi", "route"] });
       updateSwap((old) => ({ ...old, enableSimulations: true }));
     },
     onError(error) {
-      if (reportError(error).authKnown) resetSwap();
+      const { authKnown, passkeyCancelled, walletRejected, bundleCancelled } = withActiveSpan(
+        traceRef.current ?? null,
+        () => reportError(error),
+      );
+      stageRef.current = authKnown
+        ? passkeyCancelled || walletRejected || bundleCancelled
+          ? "cancelled"
+          : "unauthenticated"
+        : undefined;
+      traceRef.current
+        ?.setAttribute("swap.failure", authKnown ? "signature" : "send")
+        .setStatus({ code: 2, message: stageRef.current ?? "internal_error" });
+      if (!authKnown || !mountedRef.current) traceRef.current?.end();
+      if (authKnown) resetSwap();
     },
   });
 
@@ -960,6 +1038,47 @@ export default function Swaps() {
       queryClient.invalidateQueries({ queryKey: networkOptions(account, id).queryKey }).catch(reportError);
     }
   }, [executionHash, routeStatus?.status]); // eslint-disable-line @eslint-react/exhaustive-deps -- query key changes every render
+  useEffect(() => {
+    if (isSwapping || isSwapSuccess || !traceRef.current?.isRecording()) return;
+    traceRef.current.setAttributes({
+      "swap.mode": stocks ? "stocks" : "crypto",
+      "swap.operation": crossChain ? "bridge" : "swap",
+      "swap.source": fromToken?.external ? "wallet" : "deposit",
+      "swap.provider": tool || undefined,
+      "swap.from": fromChain,
+      "swap.to": toChain,
+      "swap.asset": fromToken?.token.symbol,
+      "swap.receive": toToken?.token.symbol,
+    });
+  }, [isSwapping, isSwapSuccess, stocks, crossChain, fromToken, tool, fromChain, toChain, toToken]);
+  useEffect(() => {
+    if (!proposal || executionRef.current?.isRecording() || !traceRef.current?.isRecording()) return;
+    executionRef.current = startInactiveSpan({
+      name: "proposal.execution",
+      op: "proposal.execution",
+      parentSpan: traceRef.current,
+      attributes: { "proposal.type": ProposalType[proposal.proposalType]?.toLowerCase() },
+    });
+  }, [proposal]);
+  useEffect(() => {
+    const root = traceRef.current;
+    if (!isSwapSuccess || !root?.isRecording()) return;
+    if (execution && executionRef.current?.isRecording()) {
+      executionRef.current.setStatus(execution.executed ? { code: 1 } : { code: 2, message: "internal_error" }).end();
+    }
+    if (execution?.executed === false || undelivered) {
+      root
+        .setAttributes({
+          "swap.failure": execution?.executed === false ? "execution" : "delivery",
+          "swap.state": routeStatus?.substatus,
+        })
+        .setStatus({ code: 2, message: "internal_error" })
+        .end();
+      return;
+    }
+    if ((proposal && !execution) || !delivered) return;
+    root.setAttribute("swap.state", routeStatus?.substatus).setStatus({ code: 1 }).end();
+  }, [isSwapSuccess, execution, proposal, delivered, undelivered, routeStatus?.substatus]);
 
   const projectedHealth = useMemo(() => {
     if (!fromMarkets || !fromToken || fromToken.external || fromAmount === 0n) return;
@@ -1031,6 +1150,40 @@ export default function Swaps() {
     toToken,
     t,
   ]);
+
+  const leave = useEffectEvent(() => {
+    const root = traceRef.current;
+    if (!root?.isRecording() || stageRef.current === "sending") return;
+    if (stageRef.current === "sent") {
+      if (executionRef.current?.isRecording()) executionRef.current.setStatus({ code: 2, message: "cancelled" }).end();
+      root.setAttribute("swap.state", "processing").setStatus({ code: 1 }).end();
+      return;
+    }
+    const reason =
+      unavailable && kycError
+        ? "unavailable"
+        : processing || failed || unverified || unavailable
+          ? "kyc"
+          : empty
+            ? "empty"
+            : balancesUnavailable || chainsUnavailable
+              ? "unavailable"
+              : (failure ?? (isInsufficientBalance ? "balance" : insufficientGas ? "gas" : undefined));
+    if (reason) root.setAttribute("swap.failure", reason);
+    root
+      .setStatus({
+        code: 2,
+        message:
+          reason === undefined
+            ? stageRef.current === "unauthenticated"
+              ? "unauthenticated"
+              : "cancelled"
+            : reason === "quote" || reason === "estimate" || reason === "unavailable"
+              ? "internal_error"
+              : "failed_precondition",
+      })
+      .end();
+  });
 
   const focused = useIsFocused();
   useCover(focused && (isSwapping || isSwapSuccess || !!writeContractError));
