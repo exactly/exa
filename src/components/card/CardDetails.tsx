@@ -23,6 +23,7 @@ import { Copy } from "../../generated/icons/Copy";
 import queryClient from "../../utils/queryClient";
 import reportError from "../../utils/reportError";
 import { isOffboarded } from "../../utils/server";
+import useConceal from "../../utils/useConceal";
 import IconButton from "../shared/IconButton";
 import ModalSheet from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
@@ -54,6 +55,7 @@ export default function CardDetails({
   useEffect(() => {
     if (offboarded) onOffboarded();
   }, [offboarded, onOffboarded]);
+  useConceal(open, onClose);
   const card = isPending ? { ...placeholder, ...details } : data;
   const corporate = card?.productId === CLASSIC_PRODUCT_ID;
   const banner = corporate || card?.productId === SIGNATURE_PRODUCT_ID || card?.productId === BASE_PRODUCT_ID;

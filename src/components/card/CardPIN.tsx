@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import reportError from "../../utils/reportError";
 import { isOffboarded } from "../../utils/server";
+import useConceal from "../../utils/useConceal";
 import ModalSheet, { Inset } from "../shared/ModalSheet";
 import SafeView from "../shared/SafeView";
 import Skeleton from "../shared/Skeleton";
@@ -32,6 +33,7 @@ export default function CardPIN({
   useEffect(() => {
     if (offboarded) onOffboarded();
   }, [offboarded, onOffboarded]);
+  useConceal(open, onClose);
   return (
     <ModalSheet open={open} onClose={onClose} backgroundColor="backgroundMild" scrollsUnderInset>
       <SafeView paddingTop="s0" fullScreen borderTopLeftRadius="r4" borderTopRightRadius="r4">
