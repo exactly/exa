@@ -1730,6 +1730,7 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
         payments.set(externalId, synthetic);
         return Promise.resolve(synthetic);
       }),
+      getAccountBalance: vi.fn().mockResolvedValue("0"),
       getOwner: vi
         .fn()
         .mockImplementation((address: string) => Promise.resolve(getAddress(`0x${address.slice(0, 40)}`))),

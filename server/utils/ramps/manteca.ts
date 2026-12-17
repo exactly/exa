@@ -92,6 +92,7 @@ export default function manteca(key: string, url: string) {
     createOrder,
     executePayment,
     getDeposit,
+    getAccountBalance,
     getDepositDetails,
     getDestination,
     getLimits,
@@ -659,6 +660,17 @@ export default function manteca(key: string, url: string) {
   }
   async function getOrder(orderAnyId: string) {
     return await request(PublicOrder, `/crypto/v2/orders/${orderAnyId}`, {}, undefined, "GET", 10_000);
+  }
+  async function getAccountBalance(address: string, currency: string) {
+    const { balance } = await request(
+      object({ balance: record(string(), string()) }),
+      `/wallet/v1/account-balances/${encodeURIComponent(address)}`,
+      {},
+      undefined,
+      "GET",
+      10_000,
+    );
+    return balance[currency] ?? "0";
   }
   async function getOwner(address: string) {
     const virtual = await request(
@@ -1805,6 +1817,7 @@ export const PublicOrder = object({
 export const DepositResponse = object({ network: nullish(string()) });
 
 const AccountResponse = object({
+  address: nullish(string()),
   externalId: nullish(string()),
   qrCode: nullish(string()),
   status: nullish(string()),
