@@ -3,6 +3,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { env } from "node:process";
 import { Pool } from "pg";
 
+import stack from "@exactly/common/stack";
+
 import secret from "./secret";
 import * as schema from "../database/schema";
 
@@ -22,7 +24,7 @@ export function primary(name: string, secrets: SecretManagerServiceClient) {
 }
 
 export function indexer(name: string, secrets: SecretManagerServiceClient) {
-  return connect(env.INDEXER_INSTANCE, "indexer", name, secrets);
+  return connect(env.INDEXER_INSTANCE, stack, name, secrets);
 }
 
 export async function databases(name: string, secrets: SecretManagerServiceClient) {
