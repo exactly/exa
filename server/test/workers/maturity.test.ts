@@ -1,8 +1,8 @@
 import sendPushNotificationMock from "../mocks/onesignal";
 import "../mocks/sentry";
 
-import { addBreadcrumb, captureException, spanToJSON, startSpan } from "@sentry/node";
-import { Queue, QueueEvents, type Job } from "bullmq";
+import { addBreadcrumb, captureException, getClient, spanToJSON, startSpan } from "@sentry/node";
+import { Job, Queue, QueueEvents } from "bullmq";
 import { inArray, like, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { literal, looseObject, number, parse, parseJson, pipe, safeParse, string } from "valibot";
@@ -30,6 +30,7 @@ import maturityWorker, { reminders } from "../../workers/maturity/worker";
 import { finished, tip } from "../redis";
 
 import type * as publicClientModule from "../../utils/publicClient";
+import type { Event } from "@sentry/core";
 import type * as sentry from "@sentry/node";
 
 const mocks = vi.hoisted(() => ({
@@ -408,6 +409,18 @@ describe("worker", () => {
     }
 
     expect(await queue.getJobSchedulers()).toHaveLength(0);
+  });
+
+  it("limits reminder jobs to three across workers", async () => {
+    await notificationQueue.removeGlobalConcurrency();
+    const started = maturityWorker({ bullmq, database, onesignal: createOnesignal("onesignal") });
+    try {
+      await started.ready;
+    } finally {
+      await started.close();
+    }
+
+    await expect(notificationQueue.getGlobalConcurrency()).resolves.toBe(3);
   });
 
   it("schedules maturity checks", async () => {
@@ -902,6 +915,111 @@ describe("worker", () => {
       level: "error",
       extra: { accounts: 2, chainIds: [chain.id], kind: "rpc", maturity, window },
     });
+  });
+
+  it("reports each failed job with its own breadcrumbs", async () => {
+    const accounts = testAccounts(2);
+    const window: Window = "24h";
+    const maturity = maturityFor(window);
+    const names = new Map(accounts.map((account, index) => [account, `job ${index}`]));
+    const name = ({ args }: { args: readonly [readonly AggregateCall[]] }) =>
+      args[0]
+        .map(({ callData }) =>
+          names.get(parse(Address, decodeFunctionData({ abi: marketAbi, data: callData }).args[1])),
+        )
+        .join(",");
+    const reported: Event[] = [];
+    const unsubscribe = getClient()?.on("beforeSendEvent", (event) => {
+      if (event.type === undefined) reported.push(event);
+    });
+    mocks.readContract.mockImplementation((call: Parameters<typeof name>[0]) => {
+      addBreadcrumb({ category: "maturity-test", message: name(call) });
+      return Promise.reject(new Error(`${name(call)} rpc down`));
+    });
+    mocks.remote.mockImplementation((call: Parameters<typeof name>[0]) =>
+      Promise.reject(new Error(`${name(call)} remote down`)),
+    );
+
+    try {
+      const jobs = accounts.map((account, index) => ({
+        name: "scan-chunk",
+        data: { accounts: [account], chunkIndex: index, maturity, window },
+        opts: { jobId: scanJobId(maturity, window, index), attempts: 3, backoff: { type: "exponential", delay: 1000 } },
+      }));
+      const outcomes = jobs.map(({ opts: { jobId } }) => finished(coordinatorEvents, jobId));
+      await queue.addBulk(jobs);
+      await Promise.all(outcomes.map((outcome) => expect(outcome).rejects.toThrow("rpc failed")));
+      const events = await vi.waitUntil(() => {
+        const failures = [...names.values()].map((job) =>
+          reported.filter(({ exception }) => exception?.values?.some(({ value }) => value === `${job} rpc down`)),
+        );
+        return failures.every((attempts) => attempts.length === 3) && failures;
+      }, 10_000);
+
+      expect(
+        events.map((attempts) =>
+          attempts.map((event) =>
+            event.breadcrumbs?.filter(({ category }) => category === "maturity-test").map(({ message }) => message),
+          ),
+        ),
+      ).toStrictEqual([...names.values()].map((job) => [[job], [job], [job]]));
+    } finally {
+      unsubscribe?.();
+    }
+  });
+
+  it("reports a job whose completion fails without a stored scope", async () => {
+    const [account] = testAccounts(1);
+    if (!account) throw new Error("account missing");
+    const window: Window = "24h";
+    const maturity = maturityFor(window);
+    const data = { accounts: [account], chunkIndex: 0, maturity, window };
+    const jobId = scanJobId(maturity, window, 0);
+    const lost = new Error("Missing lock for job lost. moveToFinished");
+    const moveToCompleted = vi.spyOn(Job.prototype, "moveToCompleted").mockRejectedValueOnce(lost);
+    await readChain();
+
+    try {
+      const outcome = finished(coordinatorEvents, jobId);
+      await queue.add("scan-chunk", data, { jobId, attempts: 3, backoff: { type: "exponential", delay: 1000 } });
+      await outcome;
+
+      expect(moveToCompleted).toHaveBeenCalledTimes(2);
+      expect(captureException).toHaveBeenCalledWith(lost, { level: "error", extra: { job: data } });
+    } finally {
+      moveToCompleted.mockRestore();
+    }
+  });
+
+  it("reports a job that rejects with a non-error without a stored scope", async () => {
+    const account = parse(Address, "0x1234567890123456789012345678901234567890");
+    const window: Window = "24h";
+    const maturity = maturityFor(window);
+    const data = { accounts: [account], maturity, window };
+    const jobId = reminderChunkJobId(maturity, window, 0);
+    const events = new QueueEvents("maturity-notifications", {
+      connection: bullmq,
+      lastEventId: await tip(bullmq, notificationQueue),
+    });
+    const updateData = vi.spyOn(Job.prototype, "updateData").mockRejectedValueOnce("valkey down");
+    sendPushNotification.mockRejectedValueOnce(new Error("onesignal error"));
+
+    try {
+      await events.waitUntilReady();
+      const outcome = finished(events, jobId);
+      await notificationQueue.add("send-maturity-reminders", data, {
+        jobId,
+        attempts: 3,
+        backoff: { type: "exponential", delay: 1000 },
+      });
+      await outcome;
+
+      expect(updateData).toHaveBeenCalledOnce();
+      expect(captureException).toHaveBeenCalledWith("valkey down", { level: "error", extra: { job: data } });
+    } finally {
+      updateData.mockRestore();
+      await events.close();
+    }
   });
 
   it("does not duplicate queued reminders on planner retry", async () => {
