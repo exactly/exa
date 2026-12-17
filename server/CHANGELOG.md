@@ -1,5 +1,53 @@
 # @exactly/server
 
+## 0.24.0
+
+### Minor Changes
+
+- [#2632](https://github.com/exactly/exa/pull/2632) [`9c572ca`](https://github.com/exactly/exa/commit/9c572cafaae547293fdb82aea9da571e360b8d5e) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ✨ make pay quote public
+
+- [#2532](https://github.com/exactly/exa/pull/2532) [`eba0539`](https://github.com/exactly/exa/commit/eba053930afcfe37f4e10a3732e1e8635cf75cb2) Thanks [@pikonha](https://github.com/pikonha)! - ✨ notify pay refunds
+
+- [#2638](https://github.com/exactly/exa/pull/2638) [`92ee5e4`](https://github.com/exactly/exa/commit/92ee5e4ba161704af630d440ea84f9eaa1302588) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 rename manteca error codes
+
+- [#2642](https://github.com/exactly/exa/pull/2642) [`c0dd24d`](https://github.com/exactly/exa/commit/c0dd24d4fffcd0b903f6647864f0eb8ae4e17526) Thanks [@pikonha](https://github.com/pikonha)! - ✨ add manteca offramp to brl and cop
+
+- [#2559](https://github.com/exactly/exa/pull/2559) [`136664d`](https://github.com/exactly/exa/commit/136664dd92ed70e631c1d5a7a5eab1f69b99fb59) Thanks [@pikonha](https://github.com/pikonha)! - ✨ refund pay by lock currency
+
+- [#2423](https://github.com/exactly/exa/pull/2423) [`3e1e20b`](https://github.com/exactly/exa/commit/3e1e20b5e180354dbc33d4de6f1fdb4879bdf944) Thanks [@pikonha](https://github.com/pikonha)! - ✨ add manteca offramp
+
+### Patch Changes
+
+- [#2658](https://github.com/exactly/exa/pull/2658) [`fb6ddc7`](https://github.com/exactly/exa/commit/fb6ddc7a749b5f2b7c96db2c5cf0382c225c8d4d) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 track business verifications
+
+- [#2658](https://github.com/exactly/exa/pull/2658) [`de4bab5`](https://github.com/exactly/exa/commit/de4bab5f7730559582c7a34f988623baea74adf1) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 track company applications
+
+- [#2648](https://github.com/exactly/exa/pull/2648) [`af8f462`](https://github.com/exactly/exa/commit/af8f4625cfc1475f8543e20ec264a6ba1c6f1db4) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade bullmq to 6
+
+- [#2656](https://github.com/exactly/exa/pull/2656) [`e734bfa`](https://github.com/exactly/exa/commit/e734bfa7baca6a71313d4847b337c75a3e416e59) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 end event streams after five minutes
+
+- [#2656](https://github.com/exactly/exa/pull/2656) [`ad6da6c`](https://github.com/exactly/exa/commit/ad6da6c15aeb15cf108eeba417a672e69ec97cff) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 end earlier event stream of same client
+
+- [#2626](https://github.com/exactly/exa/pull/2626) [`996f05a`](https://github.com/exactly/exa/commit/996f05a2e36abe5057bbf7cc140f9c5f007825e6) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 decode reverts on gas estimation
+
+- [#2673](https://github.com/exactly/exa/pull/2673) [`8577c48`](https://github.com/exactly/exa/commit/8577c48ba22b8405b853a6f95b67219fa6830e2e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace pay availability and every lock exit
+
+- [#2658](https://github.com/exactly/exa/pull/2658) [`ab9c60e`](https://github.com/exactly/exa/commit/ab9c60e946e42e78cd70c435b63fc99b6d34461a) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 track account creation
+
+- [#2665](https://github.com/exactly/exa/pull/2665) [`5cabba5`](https://github.com/exactly/exa/commit/5cabba5dc395210880e2435d5696f1438c37d817) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 rename manteca onboarding warnings
+
+- [#2641](https://github.com/exactly/exa/pull/2641) [`3bc3e41`](https://github.com/exactly/exa/commit/3bc3e4195a6fccc93530c1973d2e6e0e52e0ad92) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🥅 name the user on poke recheck failures
+
+- [#2651](https://github.com/exactly/exa/pull/2651) [`54ecc55`](https://github.com/exactly/exa/commit/54ecc55cbc9288e4dbd7f7d496515c32332c3cb3) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 collect late captures at open maturity
+
+- [#2618](https://github.com/exactly/exa/pull/2618) [`57585ea`](https://github.com/exactly/exa/commit/57585ea8198a18772c5d0be6ec999473aa089364) Thanks [@pikonha](https://github.com/pikonha)! - 🐛 skip pay providers for accounts without kyc
+
+- [#2650](https://github.com/exactly/exa/pull/2650) [`75576fb`](https://github.com/exactly/exa/commit/75576fbffd852aa1747bea8d347b6d6bcfb130fc) Thanks [@patitonar](https://github.com/patitonar)! - 🐛 recover card transactions after failed writes
+
+- [#2658](https://github.com/exactly/exa/pull/2658) [`f97323f`](https://github.com/exactly/exa/commit/f97323fe7762df92d139db1d32a4667ad8468da0) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 📈 track ramp onboarding
+
+- [#1659](https://github.com/exactly/exa/pull/1659) [`bf94d86`](https://github.com/exactly/exa/commit/bf94d8682142a304bc4effa42f6c810306c649fb) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 poke new deposits within seconds
+
 ## 0.23.1
 
 ### Patch Changes

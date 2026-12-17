@@ -1,5 +1,23 @@
 # @exactly/infra
 
+## 0.6.7
+
+### Patch Changes
+
+- [#2678](https://github.com/exactly/exa/pull/2678) [`79dceea`](https://github.com/exactly/exa/commit/79dceeace16f73d51ef676c19423ca4d0a53eeed) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 let crema confirm worker pool updates
+
+- [#2658](https://github.com/exactly/exa/pull/2658) [`fecb7b2`](https://github.com/exactly/exa/commit/fecb7b20f57b253c066671006cc61b1ca642589d) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 grant persona segment write key
+
+- [#2632](https://github.com/exactly/exa/pull/2632) [`a2858bb`](https://github.com/exactly/exa/commit/a2858bbf0537fe60f3fb4b4df3ca67865c1bc649) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 rate-limit api with cloud armor
+
+- [#2631](https://github.com/exactly/exa/pull/2631) [`eb5df86`](https://github.com/exactly/exa/commit/eb5df86e80e8d4c354227896573a900ab8769867) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 archive logs to cloud storage
+
+- [#2631](https://github.com/exactly/exa/pull/2631) [`5c98642`](https://github.com/exactly/exa/commit/5c9864213dc8764e48f1be199c7c9306ed8024bd) Thanks [@nfmelendez](https://github.com/nfmelendez)! - 🧱 exclude crema polling logs
+
+- [#2656](https://github.com/exactly/exa/pull/2656) [`bd9c07f`](https://github.com/exactly/exa/commit/bd9c07f11d48c275955458d3cdaa7829909279ae) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🧱 cut api request timeout to six minutes
+
+- [#2632](https://github.com/exactly/exa/pull/2632) [`7166ab7`](https://github.com/exactly/exa/commit/7166ab784399f173ee8bf7fc2b4cadedbcf36339) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⬆️ upgrade pulumi
+
 ## 0.6.6
 
 ### Patch Changes

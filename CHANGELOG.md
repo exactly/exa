@@ -1,5 +1,54 @@
 # @exactly/mobile
 
+## 1.2.90
+
+### Patch Changes
+
+- [#2634](https://github.com/exactly/exa/pull/2634) [`6b5013c`](https://github.com/exactly/exa/commit/6b5013c696172190f3acc8f83da2e2d79d2c3d9e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 price sends from fresh token prices
+
+- [#2672](https://github.com/exactly/exa/pull/2672) [`d29e884`](https://github.com/exactly/exa/commit/d29e88463206392281876afd85bad11a79ffba84) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 shape android placeholder like password manager
+
+- [#2590](https://github.com/exactly/exa/pull/2590) [`958d97a`](https://github.com/exactly/exa/commit/958d97acb95e328f2fcd99a1760383350e4d83ee) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 end hung android passkey requests
+
+- [#2664](https://github.com/exactly/exa/pull/2664) [`cd3dee1`](https://github.com/exactly/exa/commit/cd3dee1c9b929ebe529f1825cc88e7ba4a22e222) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 buffer pay call gas limit
+
+- [#2622](https://github.com/exactly/exa/pull/2622) [`bd63cb8`](https://github.com/exactly/exa/commit/bd63cb8b7cf14a86d02bfa31b3566779ff6a6d5e) Thanks [@dieguezguille](https://github.com/dieguezguille)! - ✨ redesign bank account details
+
+- [#2674](https://github.com/exactly/exa/pull/2674) [`63e3607`](https://github.com/exactly/exa/commit/63e3607f00e2c8f889b12802048c9c4f2d83b742) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 extend call gas buffer to all operations
+
+- [#2652](https://github.com/exactly/exa/pull/2652) [`91c571c`](https://github.com/exactly/exa/commit/91c571c7547e9e223c99a05193edce81e3891990) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 set http status on traced requests
+
+- [#2681](https://github.com/exactly/exa/pull/2681) [`d036f35`](https://github.com/exactly/exa/commit/d036f3528f3469d534191d4d97325c724ab0f4c9) Thanks [@franm91](https://github.com/franm91)! - ✨ show manteca liveness and pending account
+
+- [#2667](https://github.com/exactly/exa/pull/2667) [`77e55d0`](https://github.com/exactly/exa/commit/77e55d0d401cdf976aca13bdfb86946a23e0da29) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 repay with simulation from press
+
+- [#2652](https://github.com/exactly/exa/pull/2652) [`a573f92`](https://github.com/exactly/exa/commit/a573f92d1a151e9d3148698ce2a5e647e4306212) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace ramp onboarding end to end
+
+- [#2638](https://github.com/exactly/exa/pull/2638) [`0f14b54`](https://github.com/exactly/exa/commit/0f14b547dd264e6e7f3220c8dd686fb61ed48ce4) Thanks [@pikonha](https://github.com/pikonha)! - 🥅 read plain error codes
+
+- [#2681](https://github.com/exactly/exa/pull/2681) [`c1392be`](https://github.com/exactly/exa/commit/c1392be3ec71983d0bb6da3ce5c53b69c9b2567c) Thanks [@franm91](https://github.com/franm91)! - 🐛 follow manteca onboarding until account activates
+
+- [#2673](https://github.com/exactly/exa/pull/2673) [`b32118d`](https://github.com/exactly/exa/commit/b32118d554b55e076d99c66e3e1c927410bb3c13) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace why the pay amount step stops
+
+- [#2652](https://github.com/exactly/exa/pull/2652) [`76b1c51`](https://github.com/exactly/exa/commit/76b1c51616ec616a50275008d5d4a902034db105) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 keep traced request errors in their trace
+
+- [#2653](https://github.com/exactly/exa/pull/2653) [`5a642c3`](https://github.com/exactly/exa/commit/5a642c3fbee14bb7550fa3d83b889961fc669965) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 trace swaps
+
+- [#2690](https://github.com/exactly/exa/pull/2690) [`680b4f7`](https://github.com/exactly/exa/commit/680b4f74d4156224e6d6596bcc22a511c4e0a81f) Thanks [@franm91](https://github.com/franm91)! - 📈 attribute sign-ups to referral links
+
+- [#2656](https://github.com/exactly/exa/pull/2656) [`c99d3e9`](https://github.com/exactly/exa/commit/c99d3e97720d92475a0dcf873e327e73a6f28922) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - 🐛 name client on event streams
+
+- [#2655](https://github.com/exactly/exa/pull/2655) [`7fde105`](https://github.com/exactly/exa/commit/7fde1052dedf2e26f754ed8f6e9ac9610a3708cc) Thanks [@cruzdanilo](https://github.com/cruzdanilo)! - ⚡️ drop padding from passkey signatures
+
+- [#2558](https://github.com/exactly/exa/pull/2558) [`fe2bc7a`](https://github.com/exactly/exa/commit/fe2bc7aa2b85533dc09ed7c47439dc5a8408772d) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 📈 time spans on wall clock
+
+- [#2621](https://github.com/exactly/exa/pull/2621) [`80a0f24`](https://github.com/exactly/exa/commit/80a0f24ecbc649b3ebef360075467d9a019822a2) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 🐛 wait for scroll animations before ios reload
+
+- [#2683](https://github.com/exactly/exa/pull/2683) [`54b8dcd`](https://github.com/exactly/exa/commit/54b8dcd1ba70278b0c4d2007da8e53c70a22ca7f) Thanks [@dieguezguille](https://github.com/dieguezguille)! - 💄 show exchange rate in one row
+
+- Updated dependencies [[`fb6ddc7`](https://github.com/exactly/exa/commit/fb6ddc7a749b5f2b7c96db2c5cf0382c225c8d4d), [`de4bab5`](https://github.com/exactly/exa/commit/de4bab5f7730559582c7a34f988623baea74adf1), [`af8f462`](https://github.com/exactly/exa/commit/af8f4625cfc1475f8543e20ec264a6ba1c6f1db4), [`9c572ca`](https://github.com/exactly/exa/commit/9c572cafaae547293fdb82aea9da571e360b8d5e), [`e734bfa`](https://github.com/exactly/exa/commit/e734bfa7baca6a71313d4847b337c75a3e416e59), [`ad6da6c`](https://github.com/exactly/exa/commit/ad6da6c15aeb15cf108eeba417a672e69ec97cff), [`996f05a`](https://github.com/exactly/exa/commit/996f05a2e36abe5057bbf7cc140f9c5f007825e6), [`8577c48`](https://github.com/exactly/exa/commit/8577c48ba22b8405b853a6f95b67219fa6830e2e), [`ab9c60e`](https://github.com/exactly/exa/commit/ab9c60e946e42e78cd70c435b63fc99b6d34461a), [`eba0539`](https://github.com/exactly/exa/commit/eba053930afcfe37f4e10a3732e1e8635cf75cb2), [`92ee5e4`](https://github.com/exactly/exa/commit/92ee5e4ba161704af630d440ea84f9eaa1302588), [`5cabba5`](https://github.com/exactly/exa/commit/5cabba5dc395210880e2435d5696f1438c37d817), [`3bc3e41`](https://github.com/exactly/exa/commit/3bc3e4195a6fccc93530c1973d2e6e0e52e0ad92), [`54ecc55`](https://github.com/exactly/exa/commit/54ecc55cbc9288e4dbd7f7d496515c32332c3cb3), [`57585ea`](https://github.com/exactly/exa/commit/57585ea8198a18772c5d0be6ec999473aa089364), [`75576fb`](https://github.com/exactly/exa/commit/75576fbffd852aa1747bea8d347b6d6bcfb130fc), [`c0dd24d`](https://github.com/exactly/exa/commit/c0dd24d4fffcd0b903f6647864f0eb8ae4e17526), [`136664d`](https://github.com/exactly/exa/commit/136664dd92ed70e631c1d5a7a5eab1f69b99fb59), [`3e1e20b`](https://github.com/exactly/exa/commit/3e1e20b5e180354dbc33d4de6f1fdb4879bdf944), [`f97323f`](https://github.com/exactly/exa/commit/f97323fe7762df92d139db1d32a4667ad8468da0), [`bf94d86`](https://github.com/exactly/exa/commit/bf94d8682142a304bc4effa42f6c810306c649fb)]:
+  - @exactly/server@0.24.0
+
 ## 1.2.89
 
 ### Patch Changes
