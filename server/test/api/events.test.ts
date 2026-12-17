@@ -133,6 +133,25 @@ describe("events api", () => {
     await expect(stream.next()).resolves.toBeUndefined();
   });
 
+  it("ends the stream after its lifetime", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    onTestFinished(() => {
+      random.mockRestore();
+      vi.useRealTimers();
+    });
+    const stream = await open();
+    await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");
+
+    vi.advanceTimersByTime(269_999);
+    emit(redis, account, "pay");
+
+    await expect(stream.next()).resolves.toBe("event: pay\ndata: \n\n");
+    vi.advanceTimersByTime(1);
+    await expect(stream.next()).resolves.toBeUndefined();
+    expect(random).toHaveBeenCalled();
+  });
+
   it("sends a ready event after the subscriber reconnects", async () => {
     const stream = await open();
     await expect(stream.next()).resolves.toBe("event: ready\ndata: \n\n");

@@ -14,6 +14,9 @@ import type * as schema from "../database/schema";
 import type { Auth } from "../middleware/auth";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
+const LIFETIME = 5 * 60_000;
+const JITTER = 60_000;
+
 export default function events({ auth, database }: { auth: Auth; database: NodePgDatabase<typeof schema> }) {
   return new Hono().get(
     "/",
@@ -35,7 +38,7 @@ An event that carries data sends JSON with the new state in \`data\` and, for an
 
 \`pay\` data is the payment as \`GET /ramp/pay/{userOpHash}\` returns it, with its \`userOpHash\`. Statuses of one payment can arrive out of order: keep \`REFUNDED\` and \`FAILED\` over any later status, and \`COMPLETED\` over any later status but \`REFUNDING\` and \`REFUNDED\`, since a completed payment can be refunded.
 
-Get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event. A comment line is sent every 30 seconds to keep idle connections open. The stream ends when the session expires. Reconnect with backoff when the stream ends.
+Get everything again after every \`ready\`, since changes made while disconnected are not replayed. Changes driven only by time, such as a payment lock that expires, send no event. A comment line is sent every 30 seconds to keep idle connections open. The stream ends after four to five minutes, or earlier when the session expires. Reconnect with backoff when the stream ends.
       `,
       tags: ["Events"],
       security: [{ credentialAuth: [] }],
@@ -85,7 +88,7 @@ Get everything again after every \`ready\`, since changes made while disconnecte
             const heartbeat = setInterval(() => {
               stream.write(": \n\n").catch(end);
             }, 30_000);
-            const expiry = setTimeout(end, expires - Date.now());
+            const expiry = setTimeout(end, Math.min(expires - Date.now(), LIFETIME - Math.random() * JITTER));
             signal.addEventListener("abort", end);
             stream.writeSSE({ event: "ready", data: "" }).catch(end);
 
