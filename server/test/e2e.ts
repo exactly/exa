@@ -1075,6 +1075,7 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
               currency: input.currency,
               id: crypto.randomUUID(),
               ownerName: input.accountOwnerName,
+              ...(input.currency === "BRL" && { verifiedName: "TEST COMPANY", verifiedBank: "Test Bank" }),
             };
             accounts.set(customerId, [...(accounts.get(customerId) ?? []), account]);
             beneficiaries.set(account.id, input);

@@ -47,9 +47,10 @@ env:
 - runFlow: { file: ../subflows/tapAria.yaml, env: { aria: More info } }
 - assertVisible: The reference is saved with this contact\. .+
 - tapOn: { point: "50%,40%" }
+- assertVisible: Saved as Test <&> Co
 - tapOn: { text: Confirm and send, enabled: true }
 - assertVisible: Sent to .*
-- assertVisible: .*Test <&> Co
+- assertVisible: .*TEST COMPANY
 - runFlow: ../subflows/getAccount.yaml
 - runScript:
     file: ../dist/hookProposals.js
@@ -65,7 +66,7 @@ env:
 - tapOn: { text: Send, enabled: true }
 - tapOn: { text: Bank transfers, enabled: true }
 - tapOn: Reals via PIX
-- tapOn: Test <&> Co
+- tapOn: TEST COMPANY
 - tapOn: "0.00"
 - inputText: "108"
 - tapOn: { text: Continue, enabled: true }
