@@ -744,11 +744,15 @@ function dummySignature(
     : Platform.OS === "web" && typeof window !== "undefined"
       ? window.location.origin
       : `https://${domain}`,
-  crossOrigin = Platform.OS !== "ios",
+  members = Platform.OS === "android"
+    ? ',"androidPackageName":"app.exactly"'
+    : Platform.OS === "ios"
+      ? ""
+      : ',"crossOrigin":false',
 ) {
   return webauthn({
     authenticatorData: "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d97630500000000",
-    clientDataJSON: `{"type":"webauthn.get","challenge":"${challenge}","origin":"${origin}"${crossOrigin ? ',"crossOrigin":false' : ""}}`,
+    clientDataJSON: `{"type":"webauthn.get","challenge":"${challenge}","origin":"${origin}"${members}}`,
     typeIndex: 1n,
     challengeIndex: 23n,
     r: maxUint256,
@@ -806,7 +810,7 @@ function isSiwe() {
 const DELEGATION_PREFIX = "0xef0100";
 const P256_N = 0xff_ff_ff_ff_00_00_00_00_ff_ff_ff_ff_ff_ff_ff_ff_bc_e6_fa_ad_a7_17_9e_84_f3_b9_ca_c2_fc_63_25_51n;
 const DUMMY_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-const SPONSOR_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "https://exactly.app", false);
+const SPONSOR_SIGNATURE = dummySignature("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "https://exactly.app", "");
 
 function webauthn({
   authenticatorData,
