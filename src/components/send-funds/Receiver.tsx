@@ -52,7 +52,7 @@ export default function ReceiverSelection() {
     t,
     i18n: { language },
   } = useTranslation();
-  const { receiver, asset, fromChain } = useLocalSearchParams();
+  const { receiver, network, asset, fromChain } = useLocalSearchParams();
 
   const { data: advanced } = useQuery<boolean>({ queryKey: ["settings", "advanced-mode"] });
   const { data: spotlightSeen } = useQuery<boolean>({ queryKey: ["settings", "advanced-spotlight"] });
@@ -63,6 +63,9 @@ export default function ReceiverSelection() {
   const { data: savedContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "saved"] });
   const { data: recentContacts } = useQuery<Contact[] | undefined>({ queryKey: ["contacts", "recent"] });
   const [editing, setEditing] = useState<{ address: string; ens: string; list: "recent" | "saved" }>();
+  const scannedRef = useRef(
+    useDraft("send-funds/receiver/scan", (): undefined | { network: string; receiver: string } => scannedRef.current),
+  );
   const selectionRef = useRef(0);
 
   function setAdvanced(enabled: boolean) {
@@ -76,8 +79,9 @@ export default function ReceiverSelection() {
     if (typeof receiver !== "string") return;
     form.setFieldValue("receiver", receiver);
     selectionRef.current += 1;
-    router.setParams({ receiver: undefined });
-  }, [form, receiver, router]);
+    scannedRef.current = typeof network === "string" ? { network, receiver } : undefined;
+    router.setParams({ receiver: undefined, network: undefined });
+  }, [form, network, receiver, router]);
   const value = useStore(form.store, ({ values }) => values.receiver);
   const [settled, setSettled] = useState(value);
   useEffect(() => {
@@ -96,19 +100,21 @@ export default function ReceiverSelection() {
   function submit(to: string, type: ChainType, ens?: string) {
     selectionRef.current += 1;
     const preset = safeParse(Address, asset);
+    const locked = scannedRef.current?.receiver === to ? scannedRef.current.network : undefined;
     router.push(
-      preset.success && type === ChainType.EVM
+      preset.success && type === ChainType.EVM && (!locked || locked === fromChain)
         ? {
             pathname: "/send-funds/amount",
             params: {
               receiver: to,
               ens,
               chainType: type,
+              network: locked,
               asset: preset.output,
               ...(typeof fromChain === "string" && { fromChain, toChain: fromChain }),
             },
           }
-        : { pathname: "/send-funds/asset", params: { receiver: to, ens, chainType: type } },
+        : { pathname: "/send-funds/asset", params: { receiver: to, ens, chainType: type, network: locked } },
     );
   }
 

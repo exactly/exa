@@ -69,6 +69,7 @@ export default function Amount() {
     receiver,
     ens,
     chainType,
+    network,
     mode: display,
   } = useLocalSearchParams();
   const payParse = safeParse(Address, assetParameter);
@@ -302,6 +303,7 @@ export default function Amount() {
         receiver,
         ens,
         chainType,
+        network,
         asset: pay.type === "external" ? pay.address : pay.market,
         fromChain: String(payChain),
         toChain: String(destinationChain),
@@ -330,7 +332,7 @@ export default function Amount() {
               aria-label={t("Back")}
               onBack={() => {
                 if (router.canGoBack()) router.back();
-                else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType } });
+                else router.replace({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
               }}
             />
             {destination || unavailable ? (
@@ -657,7 +659,7 @@ export default function Amount() {
               onPress={() => {
                 if (priceFailed) for (const { refetch } of expired) refetch().catch(reportError);
                 else if (isTokensError) refetchTokens().catch(reportError);
-                else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType } });
+                else router.dismissTo({ pathname: "/send-funds/asset", params: { receiver, ens, chainType, network } });
               }}
             >
               <Button.Text>{failed ? t("Try again") : t("Change send asset")}</Button.Text>

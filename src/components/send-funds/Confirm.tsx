@@ -121,6 +121,7 @@ export default function Confirm() {
     receiver: receiverParameter,
     ens: ensParameter,
     chainType,
+    network,
     display,
   } = useLocalSearchParams();
   const payParse = safeParse(Address, assetParameter);
@@ -1087,6 +1088,7 @@ export default function Confirm() {
                     receiver: receiverParameter,
                     ens: ensParameter,
                     chainType,
+                    network,
                     asset: assetParameter,
                     fromChain,
                     toChain,
@@ -1515,7 +1517,7 @@ export default function Confirm() {
                         case "route":
                           router.dismissTo({
                             pathname: "/send-funds/asset",
-                            params: { receiver: receiverParameter, ens: ensParameter, chainType },
+                            params: { receiver: receiverParameter, ens: ensParameter, chainType, network },
                           });
                           break;
                         case "liquidity":

@@ -14,5 +14,7 @@ export default function scannedReceiver(data: string) {
   ).split("@");
   const chainType = chainTypeOf(recipient);
   const result = chainType && safeParse(receiverSchema(chainType), recipient);
-  return result?.success ? result.output : undefined;
+  const [, network] = target.split("@");
+  if (!result?.success || (network !== undefined && !/^\d+$/.test(network))) return;
+  return { receiver: result.output, network };
 }

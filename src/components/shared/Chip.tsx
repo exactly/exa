@@ -14,7 +14,7 @@ export default function Chip({
   disabled?: boolean;
   icon: React.ReactNode;
   label: string;
-  onPress: () => void;
+  onPress?: () => void;
   selected: boolean;
 }) {
   return (
@@ -26,9 +26,9 @@ export default function Chip({
       borderColor={selected ? "borderBrandSoft" : "borderNeutralSoft"}
       backgroundColor={selected ? "interactiveBaseBrandSoftDefault" : "transparent"}
       borderRadius="r_0"
-      opacity={`${disabled ? 0.5 : 1} press:0.7`}
-      cursor="pointer"
-      role="button"
+      opacity={onPress ? `${disabled ? 0.5 : 1} press:0.7` : disabled ? 0.5 : 1}
+      cursor={onPress ? "pointer" : "default"}
+      role={onPress ? "button" : undefined}
       aria-label={label}
       onPress={onPress}
     >

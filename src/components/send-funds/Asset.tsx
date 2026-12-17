@@ -59,10 +59,11 @@ export default function AssetSelection() {
     t,
     i18n: { language },
   } = useTranslation();
-  const { receiver, ens, chainType, filter: selected } = useLocalSearchParams();
+  const { receiver, ens, chainType, network, filter: selected } = useLocalSearchParams();
   const restored = useDraft("send-funds/asset", (): string => query);
   const [query, setQuery] = useState(restored ?? "");
-  const filter = selected === "stocks" ? selected : selected ? Number(selected) : undefined;
+  const locked = typeof network === "string" ? Number(network) : undefined;
+  const filter = locked ?? (selected === "stocks" ? selected : selected ? Number(selected) : undefined);
   function setFilter(value?: "stocks" | number) {
     router.setParams({ filter: value === undefined ? undefined : String(value) });
   }
@@ -194,7 +195,7 @@ export default function AssetSelection() {
   const reachable = useMemo(
     () =>
       (chains ?? [])
-        .filter((item) => held.has(item.id) || targets.has(item.id))
+        .filter((item) => (locked === undefined || item.id === locked) && (held.has(item.id) || targets.has(item.id)))
         .sort((a, b) => {
           if (a.id === chain.id) return -1;
           if (b.id === chain.id) return 1;
@@ -206,7 +207,7 @@ export default function AssetSelection() {
             !compatible(item.id) ||
             (held.has(item.id) && !deployableChains.has(item.id) && isUnsupported(item.id, deployedChains)),
         })),
-    [chains, compatible, deployableChains, deployedChains, held, targets],
+    [chains, compatible, deployableChains, deployedChains, held, locked, targets],
   );
 
   const chips = useMemo(
@@ -313,7 +314,7 @@ export default function AssetSelection() {
               else
                 router.replace({
                   pathname: "/send-funds/receiver",
-                  params: typeof receiver === "string" ? { receiver } : {},
+                  params: typeof receiver === "string" ? { receiver, network } : {},
                 });
             }}
           />
@@ -347,14 +348,16 @@ export default function AssetSelection() {
             value={query}
             onChangeText={setQuery}
           />
-          <NetworkFilter
-            chains={chips}
-            value={typeof filter === "number" ? filter : undefined}
-            icon={
-              filter === "stocks" ? <ChartNoAxesCombined size={18} color="interactiveOnBaseBrandSoft" /> : undefined
-            }
-            onOpenChange={setNetworks}
-          />
+          {locked === undefined && (
+            <NetworkFilter
+              chains={chips}
+              value={typeof filter === "number" ? filter : undefined}
+              icon={
+                filter === "stocks" ? <ChartNoAxesCombined size={18} color="interactiveOnBaseBrandSoft" /> : undefined
+              }
+              onOpenChange={setNetworks}
+            />
+          )}
         </XStack>
         {chips.length > 0 && (
           <ScrollView
@@ -365,7 +368,10 @@ export default function AssetSelection() {
             keyboardShouldPersistTaps="handled"
           >
             <XStack gap="s3" alignItems="center">
-              {(advanced ? [...pills.slice(0, 2), "stocks" as const, ...pills.slice(2)] : pills).map((item) =>
+              {(advanced && locked === undefined
+                ? [...pills.slice(0, 2), "stocks" as const, ...pills.slice(2)]
+                : pills
+              ).map((item) =>
                 item === "stocks" ? (
                   <Chip
                     key={item}
@@ -392,13 +398,17 @@ export default function AssetSelection() {
                     icon={<ChainLogo chainId={item.id} size={16} />}
                     label={item.name}
                     selected={filter === item.id}
-                    onPress={() => {
-                      if (item.disabled) {
-                        setBlocked({ compatible: compatible(item.id), id: item.id, name: item.name });
-                        return;
-                      }
-                      setFilter(filter === item.id ? undefined : item.id);
-                    }}
+                    onPress={
+                      locked === undefined || item.disabled
+                        ? () => {
+                            if (item.disabled) {
+                              setBlocked({ compatible: compatible(item.id), id: item.id, name: item.name });
+                              return;
+                            }
+                            setFilter(filter === item.id ? undefined : item.id);
+                          }
+                        : undefined
+                    }
                   />
                 ),
               )}
@@ -415,6 +425,26 @@ export default function AssetSelection() {
             </XStack>
           </ScrollView>
         )}
+        {locked !== undefined &&
+          !search &&
+          owned.length === 0 &&
+          trending.length === 0 &&
+          !isPending &&
+          !isBalancesPending &&
+          !isTokensPending &&
+          !masked &&
+          !checking &&
+          !isTokensError &&
+          !reachFailed && (
+            <XStack padding="s3_5" borderRadius="r3" backgroundColor="uiNeutralTertiary">
+              <Text flex={1} subHeadline color="uiNeutralSecondary">
+                {t("This QR code is for {{network}}. You have nothing to send there.", {
+                  network:
+                    chains?.find((item) => item.id === locked)?.name ?? alchemyChains.get(locked)?.name ?? network,
+                })}
+              </Text>
+            </XStack>
+          )}
         {reachFailed && (
           <XStack
             gap="s3"
@@ -539,6 +569,7 @@ export default function AssetSelection() {
                             receiver,
                             ens,
                             chainType,
+                            network,
                             toChain: String(chainId),
                             toToken:
                               asset.type === "external"
@@ -626,6 +657,7 @@ export default function AssetSelection() {
                             receiver,
                             ens,
                             chainType,
+                            network,
                             toChain: String(token.chainId),
                             toToken: token.address,
                           },

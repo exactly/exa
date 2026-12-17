@@ -26,12 +26,12 @@ export default function QR() {
           else router.replace("/send-funds");
         }}
         onScan={(data) => {
-          const receiver = scannedReceiver(data);
-          if (!receiver) {
+          const scanned = scannedReceiver(data);
+          if (!scanned) {
             setInvalid(true);
             return false;
           }
-          router.dismissTo({ pathname: "/send-funds/receiver", params: { receiver } });
+          router.dismissTo({ pathname: "/send-funds/receiver", params: scanned });
           return true;
         }}
       >

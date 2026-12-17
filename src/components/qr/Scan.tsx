@@ -39,9 +39,9 @@ export default function Scan() {
           else router.replace("/(main)/(home)");
         }}
         onScan={(data) => {
-          const receiver = scannedReceiver(data);
-          if (receiver) {
-            router.replace({ pathname: "/send-funds/receiver", params: { receiver } });
+          const scanned = scannedReceiver(data);
+          if (scanned) {
+            router.replace({ pathname: "/send-funds/receiver", params: scanned });
             return true;
           }
           if (data.trim()) {
