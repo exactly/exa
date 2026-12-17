@@ -32,7 +32,7 @@ export default function RampOnboard({ direction }: { direction: "offramp" | "onr
   const provider = typeof providerParameter === "string" ? providerParameter : "";
   const validCurrency = isValidCurrency(currency);
   const isCrypto = !!network;
-  const validProvider = provider === "bridge" || (!offramp && provider === "manteca");
+  const validProvider = provider === "bridge" || provider === "manteca";
   const validSelection = offramp ? validCurrency && !isCrypto : validCurrency || (!!currency && isCrypto);
 
   if (!validProvider || !validSelection) {
