@@ -21,6 +21,7 @@ export default async function logout() {
   queryClient.removeQueries({ queryKey: ["ramp", "kyc-tokens"] });
   queryClient.removeQueries({ queryKey: ["ramp", "onboarding-intent"] });
   queryClient.removeQueries({ queryKey: ["user", "name"] });
+  queryClient.removeQueries({ queryKey: ["kyc", "panda"], exact: true });
   await queryClient.resetQueries({ queryKey: ["credential"] });
   queryClient.unmount();
   await disconnect(exaConfig);
