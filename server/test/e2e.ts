@@ -33,7 +33,18 @@ import process, { env } from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "valibot";
-import { getAddress, keccak256, padHex, slice, toBytes, type Address } from "viem";
+import {
+  getAddress,
+  isAddressEqual,
+  keccak256,
+  padHex,
+  parseEventLogs,
+  slice,
+  toBytes,
+  type Address,
+  type Hash,
+} from "viem";
+import { entryPoint06Abi } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
@@ -154,6 +165,69 @@ describe("e2e", () => {
         const result = await response.text();
         if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
       }
+      let unwatch: (() => void) | undefined;
+      pays.watch = () => {
+        unwatch ??= publicClient.watchContractEvent({
+          address: marketUSDCAddress,
+          abi: marketAbi,
+          eventName: "Withdraw",
+          args: { receiver: pays.settlement },
+          pollingInterval: 100,
+          strict: true,
+          onError: console.error, // eslint-disable-line no-console -- e2e stack output
+          onLogs: (logs) => {
+            for (const hash of new Set(logs.map(({ transactionHash }) => transactionHash))) {
+              collect(hash).catch((error: unknown) => {
+                console.error(error); // eslint-disable-line no-console -- e2e stack output
+              });
+            }
+          },
+        });
+      };
+      async function collect(hash: Hash) {
+        const receipt = await publicClient.getTransactionReceipt({ hash });
+        const { timestamp } = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+        const body = JSON.stringify({
+          type: "GRAPHQL",
+          event: {
+            data: {
+              block: {
+                number: Number(receipt.blockNumber),
+                timestamp: Number(timestamp),
+                logs: parseEventLogs({ abi: marketAbi, eventName: "Withdraw", logs: receipt.logs })
+                  .filter(({ address }) => isAddressEqual(address, marketUSDCAddress))
+                  .map(({ address, data, topics }) => ({
+                    topics,
+                    data,
+                    account: { address },
+                    transaction: { hash },
+                  })),
+              },
+            },
+          },
+        });
+        const response = await app.request("/hooks/block", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-alchemy-signature": crypto.createHmac("sha256", "block").update(body).digest("hex"),
+          },
+          body,
+        });
+        const result = await response.text();
+        if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
+        for (const { args } of parseEventLogs({
+          abi: entryPoint06Abi,
+          eventName: "UserOperationEvent",
+          logs: receipt.logs,
+        })) {
+          const synthetic = pays.synthetics.get(args.userOpHash);
+          if (synthetic) {
+            synthetic.status = "COMPLETED";
+            await pays.notify("SYNTHETIC_STATUS_UPDATE", synthetic);
+          }
+        }
+      }
       async function sandboxRequest<T>(
         endpoint: `/${string}`,
         method: "GET" | "PATCH" | "POST" = "GET",
@@ -243,6 +317,7 @@ describe("e2e", () => {
             closing ??= Promise.allSettled([
               Promise.allSettled(workers.map((worker) => worker.close())).then(() => bullmq.quit()),
               segment.close(),
+              Promise.resolve().then(() => unwatch?.()),
               stop(),
               ...(https ? [new Promise((closed) => https.close(closed))] : []),
             ]).then(resolve, reject);
@@ -265,9 +340,11 @@ describe("e2e", () => {
 
           const expiring = new Set<string>();
           const holds = new Map<string, { held: boolean; released: PromiseWithResolvers<void> }>();
+          const argentina = new Set<string>();
           const { fetch } = app;
-          app.fetch = async (request, ...rest) => {
-            const { pathname } = new URL(request.url);
+          app.fetch = async (incoming, ...rest) => {
+            const { pathname } = new URL(incoming.url);
+            const request = await locate(incoming);
             if (request.method === "POST" && pathname === "/hooks/panda") {
               const payload: unknown = await request
                 .clone()
@@ -299,10 +376,32 @@ describe("e2e", () => {
               { status: response.status, headers },
             );
           };
+          async function locate(request: Request) {
+            if (!new URL(request.url).pathname.startsWith("/api/ramp/pay")) return request;
+            const headers = new Headers(request.headers);
+            headers.set("time-zone", (await local()) ? "America/Argentina/Buenos_Aires" : "UTC");
+            return new Request(request, { headers });
+            async function local() {
+              if (argentina.size === 0) return false;
+              const session = await fetch(
+                new Request(new URL("/e2e/session", request.url), {
+                  headers: { cookie: request.headers.get("cookie") ?? "" },
+                }),
+              );
+              if (!session.ok) return false;
+              const { credentialId } = (await session.json()) as { credentialId: string };
+              return argentina.has(credentialId.toLowerCase());
+            }
+          }
           app.use("/e2e/*", cors());
           app.post("/e2e/expiry", async (c) => {
             const id = await c.req.text();
             expiring.add(id.toLowerCase());
+            return c.json({ code: "ok" });
+          });
+          app.post("/e2e/argentina", async (c) => {
+            const id = await c.req.text();
+            argentina.add(id.toLowerCase());
             return c.json({ code: "ok" });
           });
           app.post("/e2e/hold", async (c) => {
@@ -1171,13 +1270,89 @@ vi.mock("../utils/ramps/bridge", async (importOriginal: () => Promise<typeof bri
   };
 });
 
+const pays = vi.hoisted(() => ({
+  locks: new Map<string, InferOutput<typeof manteca.PaymentLockResponse>>(),
+  settlement: "0x00000000000000000000000000000000000005e7" as Address,
+  synthetics: new Map<string, InferOutput<typeof manteca.SyntheticResponse>>(),
+  watch: undefined as (() => void) | undefined,
+  async notify(event: string, data: object) {
+    const { createHmac } = await import("node:crypto");
+    const body = JSON.stringify({ event, data });
+    const response = await fetch("http://localhost:3000/hooks/manteca", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "md-webhook-signature": createHmac("sha256", "manteca").update(body).digest("hex"),
+      },
+      body,
+    });
+    const result = await response.text();
+    if (!response.ok || ((JSON.parse(result) as { code?: string }).code ?? "ok") !== "ok") throw new Error(result);
+  },
+}));
+
 vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof manteca>) => {
   const original = await importOriginal();
   const users = new Set<string>();
+  const { locks, settlement, synthetics: payments } = pays;
+  const rate = "1450";
   return {
     ...original,
     default: (...parameters: Parameters<typeof original.default>) => ({
       ...original.default(...parameters),
+      executePayment: vi.fn().mockImplementation((code: string, externalId: string) => {
+        const lock = locks.get(code);
+        if (!lock) return Promise.reject(new ServiceError("Manteca", 404, '{"internalStatus":"LOCK_NF"}'));
+        const synthetic = {
+          id: `synthetic-${crypto.randomUUID()}`,
+          numberId: lock.userNumberId,
+          externalId,
+          status: "STARTING" as InferOutput<typeof original.SyntheticResponse>["status"],
+          type: "QR_PAYMENT",
+        };
+        payments.set(externalId, synthetic);
+        return Promise.resolve(synthetic);
+      }),
+      getMinimum: vi.fn().mockResolvedValue("1"),
+      getPayCountries: vi.fn().mockResolvedValue(["AR"]),
+      getPaymentLock: vi.fn().mockImplementation((code: string) => Promise.resolve(locks.get(code))),
+      getRefund: vi.fn().mockResolvedValue(null),
+      getSettlement: vi.fn().mockResolvedValue(settlement),
+      getSettlements: vi.fn().mockResolvedValue({ WALLET_ARG: [settlement] }),
+      getSynthetic: vi
+        .fn()
+        .mockImplementation((externalId: string) => Promise.resolve(payments.get(externalId) ?? null)),
+      lockPayment: vi
+        .fn()
+        .mockImplementation(async ({ amount, paymentDestination, sender }: InferInput<typeof original.PaymentLock>) => {
+          const { default: parsePay } = await import("@exactly/common/pay");
+          const scanned = parsePay(paymentDestination);
+          if (!scanned?.merchant) throw new ServiceError("Manteca", 400, '{"internalStatus":"INVALID_QR"}');
+          const lock = {
+            type: "PAYMENT",
+            companyId: "exa",
+            userId: "exa-argentina",
+            userNumberId: "1",
+            paymentRecipientName: scanned.merchant,
+            paymentRecipientLegalId: "30712345678",
+            paymentPrice: rate,
+            expireAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+            creationTime: new Date().toISOString(),
+          };
+          if (!amount) return { ...lock, paymentAsset: "ARS", paymentAssetAmount: "0", paymentAgainstAmount: "0" };
+          pays.watch?.();
+          const code = crypto.randomUUID();
+          const locked = {
+            ...lock,
+            code,
+            sender: { legalId: sender.legalId, exchange: original.countryExchange(sender.legalIdNationality) },
+            paymentAsset: "ARS",
+            paymentAssetAmount: Number(amount).toFixed(2),
+            paymentAgainstAmount: (Number(amount) / Number(rate)).toFixed(2),
+          };
+          locks.set(code, locked);
+          return locked;
+        }),
       getProvider: vi.fn().mockImplementation((account: string) =>
         Promise.resolve(
           users.has(account)
@@ -1228,7 +1403,28 @@ vi.mock("../utils/ramps/manteca", async (importOriginal: () => Promise<typeof ma
 
 async function mockAccount(referenceId: string) {
   return (await approved(referenceId))
-    ? { id: `act_${referenceId}`, type: "account" as const, attributes: { "country-code": "AR", fields: {} } }
+    ? {
+        id: `act_${referenceId}`,
+        type: "account" as const,
+        attributes: {
+          "country-code": "AR",
+          fields: {
+            name: { value: { first: { value: "Test" }, middle: { value: null }, last: { value: "User" } } },
+            documents: {
+              value: [
+                {
+                  value: {
+                    id_class: { value: "id" },
+                    id_number: { value: "12345678" },
+                    id_issuing_country: { value: "AR" },
+                    id_document_id: { value: "doc_e2e" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      }
     : undefined;
 }
 
