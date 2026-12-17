@@ -7082,7 +7082,7 @@ describe("pay", () => {
       await run();
 
       expect(pending).toBe(false);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       await expect(checks.getJob(opHash)).resolves.toHaveProperty("data.refunded", true);
       expect(captureException).toHaveBeenCalledWith(new Error("pay refund reason not saved", { cause: failure }), {
         level: "warning",
@@ -7164,7 +7164,7 @@ describe("pay", () => {
         { dedupe: true },
       );
       expect(manteca.checkCredit).toHaveBeenCalledExactlyOnceWith();
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(reasons).toStrictEqual([cause]);
       await expect(checks.getJob(opHash)).resolves.toHaveProperty("data.refundReason", cause);
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
@@ -7365,8 +7365,8 @@ describe("pay", () => {
       await run();
 
       expect(refundPayment.mock.calls).toStrictEqual([
-        [first, payer, 2_449_218n, "ARS"],
-        [opHash, payer, 2_449_218n, "ARS"],
+        [first, payer, 2_449_218n, "ARS", chain.id],
+        [opHash, payer, 2_449_218n, "ARS", chain.id],
       ]);
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -7387,7 +7387,7 @@ describe("pay", () => {
       expect(redelivered.status).toBe(200);
       expect(getPaymentLock).toHaveBeenCalledTimes(2);
       expect(enqueue.mock.calls.map(([data]) => data.expireAt)).toStrictEqual([lock.expireAt, null]);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         tags: { userOpHash: opHash },
         level: "error",
@@ -7443,7 +7443,7 @@ describe("pay", () => {
         await run();
 
         expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(recorded);
-        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
         await expect(checks.getJob(opHash)).resolves.toHaveProperty("data.refundReason", "rejected");
         expect(segment.track).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -7499,7 +7499,7 @@ describe("pay", () => {
       vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
       await run();
 
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
     });
 
     it("keeps a payment manteca rejected unexecuted on redelivery and refunds it", async () => {
@@ -7537,7 +7537,7 @@ describe("pay", () => {
       vi.setSystemTime(Date.parse(expireAt) + 5 * 60_000);
       await run();
 
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
     });
 
     it("tracks a rejection on redelivery when the first delivery failed to store it", async () => {
@@ -7611,7 +7611,7 @@ describe("pay", () => {
         "pay.outcome": "pay refund cancelled",
       });
       await expect(checks.getJobState(opHash)).resolves.toBe("failed");
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureEvent).not.toHaveBeenCalled();
       expect(manteca.topUp).not.toHaveBeenCalled();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(
@@ -7689,7 +7689,7 @@ describe("pay", () => {
       await done;
 
       await vi.waitFor(() => expect(getSynthetic.mock.calls).toStrictEqual([[opHash], [opHash]]));
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
     });
 
     it("doesn't refund an executed payment", async () => {
@@ -7736,7 +7736,7 @@ describe("pay", () => {
       await vi.waitFor(() => expect(getSynthetic.mock.calls).toStrictEqual([[opHash], [opHash]]));
       await vi.waitFor(() => expect(events).toHaveBeenCalledWith("pay", { userOpHash: opHash, status: "REFUNDING" }));
       expect(getRefund).not.toHaveBeenCalled();
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           message: "PayRefund",
@@ -7874,7 +7874,7 @@ describe("pay", () => {
       await run();
 
       expect(getPaymentLock).toHaveBeenCalledExactlyOnceWith(recorded);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureException).not.toHaveBeenCalled();
     });
 
@@ -8523,7 +8523,7 @@ describe("pay", () => {
         [opHash, 2_449_218n, "ARS"],
         [opHash, 2_449_218n, "ARS"],
       ]);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       await vi.waitFor(() => expect(getSynthetic).toHaveBeenCalledTimes(reads + 1));
       expect(captureEvent).toHaveBeenCalledOnce();
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([missed, unsupported]);
@@ -8567,7 +8567,7 @@ describe("pay", () => {
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
       await expect(checks.getJob(opHash)).resolves.toHaveProperty("data.toppedUp", true);
       expect(topUp).toHaveBeenCalledTimes(3);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureEvent).toHaveBeenCalledOnce();
       expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay top up failed", { cause: failure }), {
         level: "error",
@@ -8832,8 +8832,8 @@ describe("pay", () => {
       expect(second?.failedReason).toBe("no funds");
       expect(second?.attemptsMade).toBe(2);
       expect(refundPayment.mock.calls).toStrictEqual([
-        [opHash, payer, 2_449_218n, "ARS"],
-        [opHash, payer, 2_449_218n, "ARS"],
+        [opHash, payer, 2_449_218n, "ARS", chain.id],
+        [opHash, payer, 2_449_218n, "ARS", chain.id],
       ]);
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([report(1), report(2)]);
       expect(captureEvent).not.toHaveBeenCalled();
@@ -8942,7 +8942,53 @@ describe("pay", () => {
       });
       await run();
 
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
+    });
+
+    it("refunds a payment sent on another network", { meta: { paid: true } }, async () => {
+      const payer2 = await createPayer("block-pay-second-network", secondNetwork);
+      const { receipt, operation, withdraw: log } = await payFrom(payer2, recorded);
+      opHash = operation.args.userOpHash;
+      vi.spyOn(manteca, "getPaymentLock").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSynthetic").mockResolvedValue(null);
+      vi.spyOn(manteca, "getSettlements").mockImplementation((network) =>
+        Promise.resolve({ WALLET_ARG: [network === secondNetwork.id ? settlement : payer] }),
+      );
+      const refundPayment = vi.spyOn(manteca, "refundPayment").mockResolvedValue(withdraw);
+      const watch = watchSpans();
+
+      await appClient.index.$post({
+        ...withLogs([webhookLog(receipt, log)]),
+        query: { chain: String(secondNetwork.id) },
+      });
+      await run();
+
+      await expectRoot(watch, {
+        "pay.code": recorded,
+        "pay.userOpHash": opHash,
+        "pay.refunded": true,
+        "pay.toppedUp": true,
+        "pay.outcome": "refunded",
+      });
+      await expect(checks.getJobState(opHash)).resolves.toBe("completed");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(
+        opHash,
+        payer2.account,
+        2_449_218n,
+        "ARS",
+        secondNetwork.id,
+      );
+      expect(manteca.topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
+      expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: "PayRefund",
+          level: "warning",
+          contexts: expect.objectContaining({
+            refund: expect.objectContaining({ account: payer2.account, userOpHash: opHash }) as unknown,
+          }) as unknown,
+        }),
+      );
+      expect(captureException).not.toHaveBeenCalled();
     });
 
     it("refunds a payment below the minimum order", { meta: { paid: true } }, async () => {
@@ -8965,7 +9011,7 @@ describe("pay", () => {
       });
       await expect(checks.getJobState(opHash)).resolves.toBe("completed");
       expect(getMinimum).not.toHaveBeenCalled();
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 1n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 1n, "ARS", chain.id);
       expect(manteca.topUp).toHaveBeenCalledOnce();
       expect(captureException).not.toHaveBeenCalled();
     });
@@ -9156,7 +9202,7 @@ describe("pay", () => {
 
       await expect(run()).rejects.toThrow("pay top up not sent");
       await expect(checks.getJobState(opHash)).resolves.toBe("failed");
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(captureEvent).toHaveBeenCalledOnce();
       expect(vi.mocked(captureException).mock.calls).toStrictEqual([
@@ -9221,7 +9267,7 @@ describe("pay", () => {
           opHash,
           900_000,
         );
-        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
         expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unsupported entity"), {
           level: "error",
           contexts: { refund: { account: payer, userOpHash: opHash, amount: "1000000" } },
@@ -9259,7 +9305,7 @@ describe("pay", () => {
         vi.spyOn(manteca, "getSettlements").mockResolvedValue({ WALLET_ARG: [rotated, settlement] });
         await run();
 
-        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 2_449_218n, "ARS");
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 2_449_218n, "ARS", chain.id);
         expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({
             message: "PayRefund",
@@ -9315,7 +9361,7 @@ describe("pay", () => {
         opHash,
         900_000,
       );
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 4_898_436n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 4_898_436n, "ARS", chain.id);
       expect(captureEvent).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           message: "PayRefund",
@@ -9493,7 +9539,7 @@ describe("pay", () => {
           opHash,
           expect.any(Number),
         );
-        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
         expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
         expect(captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay refund unsupported entity"), {
           level: "error",
@@ -9578,7 +9624,7 @@ describe("pay", () => {
           opHash,
           expect.any(Number),
         );
-        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "BRL");
+        expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "BRL", chain.id);
         expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "BRL");
         expect(captureException).not.toHaveBeenCalled();
       },
@@ -9617,7 +9663,7 @@ describe("pay", () => {
           opHash,
           expect.any(Number),
         );
-        expect(refundPayment.mock.calls).toStrictEqual(refunded ? [[opHash, payer, amount, refunded]] : []);
+        expect(refundPayment.mock.calls).toStrictEqual(refunded ? [[opHash, payer, amount, refunded, chain.id]] : []);
         expect(topUp.mock.calls).toStrictEqual(refunded ? [[opHash, amount, refunded]] : []);
         const reports = refunded ? [] : [new Error("pay refund unsupported entity")];
         expect(captureException).toHaveBeenCalledTimes(reports.length);
@@ -9668,7 +9714,7 @@ describe("pay", () => {
         opHash,
         expect.any(Number),
       );
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(topUp).toHaveBeenCalledExactlyOnceWith(opHash, 2_449_218n, "ARS");
       expect(core.captureException).toHaveBeenCalledExactlyOnceWith(new Error("pay not executed"), {
         level: "info",
@@ -9949,7 +9995,7 @@ describe("pay", () => {
       ]);
       expect(stored).toStrictEqual(expireAt && summary);
       expect(executePayment).toHaveBeenCalledExactlyOnceWith(recorded, opHash);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, { level: "error" });
       expect(core.captureException).not.toHaveBeenCalled();
     });
@@ -10050,7 +10096,7 @@ describe("pay", () => {
       expect(job?.data.payment).toStrictEqual(summarized ? summary : undefined);
       expect(executePayment).not.toHaveBeenCalled();
       expect(getPaymentLock.mock.calls).toStrictEqual([[recorded], [recorded]]);
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, payer, 2_449_218n, "ARS", chain.id);
       expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
         tags: { userOpHash: opHash },
         level: "error",
@@ -10229,7 +10275,7 @@ describe("pay", () => {
         opHash,
         900_000,
       );
-      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 2_449_218n, "ARS");
+      expect(refundPayment).toHaveBeenCalledExactlyOnceWith(opHash, account, 2_449_218n, "ARS", chain.id);
       expect(captureException).not.toHaveBeenCalled();
     });
 

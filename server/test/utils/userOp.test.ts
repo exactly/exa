@@ -11,13 +11,13 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
+import { entryPoint06Address } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dataSuffix } from "@exactly/common/attribution";
 import deriveAddress from "@exactly/common/deriveAddress";
-import {
+import chain, {
   auditorAbi,
   auditorAddress,
   exaAccountFactoryAbi,
@@ -28,7 +28,7 @@ import {
 } from "@exactly/common/generated/chain";
 import { LONGEST_ORIGIN, placeholderSignature, SPONSOR_SIGNATURE } from "@exactly/common/userOp";
 
-import buildUserOp, { buildClient } from "../../utils/userOp";
+import buildUserOp, { buildNetwork } from "../../utils/userOp";
 import anvilClient from "../anvilClient";
 
 const owner = privateKeyToAddress(generatePrivateKey());
@@ -36,6 +36,9 @@ const account = deriveAddress(exaAccountFactoryAddress, { x: padHex(owner), y: z
 const receiver = padHex("0x5e7", { size: 20 });
 const nonceKey = "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77a";
 const lock = { amount: "2.44921774", nonceKey, receiver } as const;
+const payable = Promise.resolve();
+const turn = () => Promise.resolve(true);
+const { client: buildClient } = buildNetwork(chain.id);
 const longest = placeholderSignature(
   LONGEST_ORIGIN,
   `,"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"`,
@@ -67,7 +70,8 @@ describe("build user op", () => {
 
   it("builds a sponsored user operation with an empty signature and a call gas margin", async () => {
     const getBlock = vi.spyOn(buildClient, "getBlock");
-    const operation = await buildUserOp("passkey", account, lock);
+    const operation = await buildUserOp("passkey", account, lock, chain.id, payable, turn);
+    if (!operation) throw new Error("no operation");
     const block = (await getBlock.mock.results[0]?.value) as Awaited<ReturnType<typeof buildClient.getBlock>>;
     const baseFee = block.baseFeePerGas;
     if (baseFee === null) throw new Error("no base fee");
@@ -135,7 +139,9 @@ describe("build user op", () => {
   });
 
   it("keeps the estimated verification gas for an ethereum owner", async () => {
-    await expect(buildUserOp(privateKeyToAddress(padHex("0xbee")), account, lock)).resolves.toMatchObject({
+    await expect(
+      buildUserOp(privateKeyToAddress(padHex("0xbee")), account, lock, chain.id, payable, turn),
+    ).resolves.toMatchObject({
       verificationGasLimit: "0x20",
     });
   });
@@ -146,28 +152,8 @@ describe("build user op", () => {
       y: zeroHash,
     });
 
-    await expect(buildUserOp("passkey", undeployed, lock)).rejects.toThrow(new Error("pay userOp undeployed"));
-    expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
-      "pm_getPaymasterStubData",
-      "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
-    ]);
-  });
-
-  it("rejects a lock whose nonce is already used", async () => {
-    const used = "0x65786100000000008d0f05d6fb174adc8003de9a0ec9c77b";
-    await impersonated(account, () =>
-      anvilClient.writeContract({
-        account,
-        chain: anvilClient.chain,
-        address: entryPoint06Address,
-        abi: entryPoint06Abi,
-        functionName: "incrementNonce",
-        args: [hexToBigInt(used)],
-      }),
-    );
-
-    await expect(buildUserOp("passkey", account, { ...lock, nonceKey: used })).rejects.toThrow(
-      new Error("pay userOp nonce used"),
+    await expect(buildUserOp("passkey", undeployed, lock, chain.id, payable, turn)).rejects.toThrow(
+      new Error("pay userOp undeployed"),
     );
     expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
       "pm_getPaymasterStubData",
@@ -175,17 +161,36 @@ describe("build user op", () => {
     ]);
   });
 
-  it("rejects a lock the account can't cover", async () => {
-    await expect(buildUserOp("passkey", account, { ...lock, amount: "10.01" })).rejects.toThrow(
-      new Error("pay userOp insufficient"),
-    );
+  it("stops before estimating when the account isn't funded", async () => {
+    const failure = new Error("pay userOp insufficient");
+
+    await expect(buildUserOp("passkey", account, lock, chain.id, Promise.reject(failure), turn)).rejects.toBe(failure);
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
+  });
+
+  it("skips the sponsorship when it isn't its turn", async () => {
+    await expect(
+      buildUserOp("passkey", account, lock, chain.id, payable, () => Promise.resolve(false)),
+    ).resolves.toBeUndefined();
+    expect(sponsorCalls().map(({ method }) => method)).toStrictEqual([
+      "pm_getPaymasterStubData",
+      "rundler_maxPriorityFeePerGas", // cspell:ignore rundler
+      "eth_estimateUserOperationGas",
+    ]);
+  });
+
+  it("rejects an unknown network", async () => {
+    await expect(buildUserOp("passkey", account, lock, Number.MAX_SAFE_INTEGER, payable, turn)).rejects.toThrow(
+      new Error(`unknown network ${Number.MAX_SAFE_INTEGER}`),
+    );
   });
 
   it("builds for an account whose debt still allows the withdraw", async () => {
     const borrower = await indebted(1_000_000n);
 
-    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" })).resolves.toMatchObject({
+    await expect(
+      buildUserOp("passkey", borrower, { ...lock, amount: "3" }, chain.id, payable, turn),
+    ).resolves.toMatchObject({
       sender: borrower,
       signature: "0x",
     });
@@ -194,7 +199,7 @@ describe("build user op", () => {
   it("rejects a lock that the account's debt keeps from withdrawing", async () => {
     const borrower = await indebted(6_000_000n);
 
-    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" })).rejects.toThrow(
+    await expect(buildUserOp("passkey", borrower, { ...lock, amount: "3" }, chain.id, payable, turn)).rejects.toThrow(
       new Error("pay userOp insufficient"),
     );
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
@@ -208,7 +213,7 @@ describe("build user op", () => {
     const failure = new Error("block unavailable");
     vi.spyOn(buildClient, "getBlock").mockRejectedValueOnce(failure);
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    await expect(buildUserOp("passkey", account, lock, chain.id, payable, turn)).rejects.toBe(failure);
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
   });
 
@@ -220,7 +225,7 @@ describe("build user op", () => {
         ? Promise.reject(failure)
         : readContract(parameters)) as typeof buildClient.readContract);
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    await expect(buildUserOp("passkey", account, lock, chain.id, payable, turn)).rejects.toBe(failure);
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("eth_estimateUserOperationGas");
   });
 
@@ -237,7 +242,7 @@ describe("build user op", () => {
       pm_getPaymasterData: { paymasterAndData: "0xbb" },
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toThrow(
+    await expect(buildUserOp("passkey", account, lock, chain.id, payable, turn)).rejects.toThrow(
       new Error("pay userOp reverted", { cause: reverted }),
     );
     expect(sponsorCalls().map(({ method }) => method)).not.toContain("pm_getPaymasterData");
@@ -255,7 +260,7 @@ describe("build user op", () => {
       eth_estimateUserOperationGas: failure,
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(failure);
+    await expect(buildUserOp("passkey", account, lock, chain.id, payable, turn)).rejects.toBe(failure);
   });
 
   it("rethrows a sponsorship the policy refuses", async () => {
@@ -271,7 +276,7 @@ describe("build user op", () => {
       pm_getPaymasterData: refused,
     });
 
-    await expect(buildUserOp("passkey", account, lock)).rejects.toBe(refused);
+    await expect(buildUserOp("passkey", account, lock, chain.id, payable, turn)).rejects.toBe(refused);
   });
 
   function sponsorCalls() {

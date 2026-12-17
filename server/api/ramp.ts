@@ -53,8 +53,11 @@ import {
   type PicklistOptions,
 } from "valibot";
 import { formatUnits, isAddressEqual, parseUnits } from "viem";
+import { entryPoint06Abi, entryPoint06Address } from "viem/account-abstraction";
+import { base, baseSepolia } from "viem/chains";
 
 import chain, {
+  chains,
   exaPreviewerAbi,
   exaPreviewerAddress,
   marketAbi,
@@ -121,7 +124,7 @@ import {
 import { session, signals } from "../utils/sardine";
 import { tenant } from "../utils/segment";
 import ServiceError from "../utils/ServiceError";
-import buildUserOp, { UserOp } from "../utils/userOp";
+import buildUserOp, { buildNetwork, UserOp } from "../utils/userOp";
 import vValidator from "../utils/validator";
 import validatorHook from "../utils/validatorHook";
 import { checkDelay, getPayment, PayCompleted, Payment } from "../workers/pay/job";
@@ -1716,7 +1719,7 @@ Lock the payment to the merchant destination \`pay\` for the authenticated user,
 
 Send the \`amount\` in the currency of the destination when the destination has none. Without it, such a destination returns \`206\` with the recipient, the currency of the destination as \`asset\` and the price of one USDC in it as \`price\`, when manteca quotes it. A destination in a country where manteca has payments disabled returns \`400\` with \`unsupported currency\`, and one in a currency manteca hasn't enabled for exa \`400\` with \`not available\`. A destination whose amount the merchant hasn't entered yet returns \`400\` with \`missing amount\` until it does, and an expired one \`400\` with \`expired pay\`. A merchant manteca blocks returns \`400\` with \`merchant blocked\`, and an amount above manteca's maximum \`400\` with \`amount too high\`. When manteca can't decode destinations for a while, it returns \`503\` with \`pay unavailable\`, so the app can try again.
 
-The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries the plan that pays it in \`operations\`: each entry names its \`chainId\`, \`receiver\` and \`amount\`, with its user operation in \`userOp\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set the signature and send it on its chain before its sponsorship expires. Today the plan has one entry, the whole payment on the home network. Without \`operations\`, the server couldn't prepare them, its failure is reported, and the client locks again or prepares the operation itself.
+The locked payment charges \`amount\` USDC for \`assetAmount\` in \`asset\`, the currency of the destination. Pay the lock with a user operation that withdraws at least \`amount\` USDC to \`receiver\` before \`expireAt\`, using \`nonceKey\` as the key of its nonce. The server executes the payment once the withdraw is onchain. With \`userOp\` set to \`true\` in the body, the lock carries \`operations\`, the user operations that pay it together. Each one withdraws its \`amount\` USDC to its \`receiver\` on the network in its \`chainId\`, sponsored and ready to sign with an empty \`signature\`: sign each hash, set its signature and send it on its network before its sponsorship expires. Today the list holds a single operation for the whole \`amount\`, on the first network whose USDC deposits of the account cover it: Base first, then the others. Without \`operations\`, the server couldn't prepare one, its failure is reported, and the client locks again or prepares the operation itself.
 
 A lock whose \`amount\` is below the minimum order returns \`400\` with \`invalid order size\`, since its payment could never execute. When the minimum order is unavailable, it returns \`503\` with \`no quote\`.
 
@@ -1829,6 +1832,26 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
           activeSpan?.setAttributes({ "pay.exit": "not supported" });
           return c.json({ code: "not supported" }, 400);
         }
+        const payer = parse(Address, credential.account);
+        const networks = payment.userOp
+          ? [...chains.keys()]
+              .toSorted((a, b) => Number(isBase(b)) - Number(isBase(a)))
+              .map((id) => {
+                const { client, market } = buildNetwork(id);
+                return {
+                  id,
+                  client,
+                  balance: Promise.allSettled([
+                    client.readContract({
+                      address: market,
+                      abi: marketAbi,
+                      functionName: "maxWithdraw",
+                      args: [payer],
+                    }),
+                  ]),
+                };
+              })
+          : [];
 
         if (!country) {
           activeSpan?.setAttributes({ "pay.exit": "not available" });
@@ -2017,23 +2040,79 @@ A lock to the same recipient for the same \`assetAmount\` in \`asset\` as a paym
             asset,
             assetAmount: lock.paymentAssetAmount,
           };
-          const userOp = payment.userOp
-            ? await startSpan({ name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code } }, () =>
-                buildUserOp(credentialId, parse(Address, credential.account), paying),
-              ).catch((error: unknown): undefined => {
-                const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
-                captureException(error, {
-                  level: known ? "warning" : "error",
-                  fingerprint: known ? [known] : undefined,
-                  contexts: { pay: { code: lock.code } },
+          const failures: unknown[] = [];
+          const key = BigInt(paying.nonceKey);
+          const nonces = Promise.allSettled(
+            networks.map(({ client }) =>
+              client.readContract({
+                address: entryPoint06Address,
+                abi: entryPoint06Abi,
+                functionName: "getNonce",
+                args: [payer, key],
+              }),
+            ),
+          );
+          const plans: Promise<InferOutput<typeof Operation> | undefined>[] = networks.map(({ id, balance }, index) =>
+            startSpan(
+              { name: "pay userOp", op: "pay.userOp", attributes: { "pay.code": lock.code, "pay.chain": id } },
+              async () => {
+                const payable = balance.then(async ([withdrawal]) => {
+                  if (unwrap(withdrawal) < (parseUnits(paying.amount, 8) + 99n) / 100n) {
+                    throw new Error("pay userOp insufficient");
+                  }
+                  const reads = await nonces;
+                  if (reads.some((nonce) => unwrap(nonce) !== key << 64n)) throw new Error("pay userOp nonce used");
                 });
-              })
-            : undefined;
+                async function build() {
+                  try {
+                    const settlement = await manteca.getSettlement(asset, id);
+                    const userOp = await buildUserOp(
+                      credentialId,
+                      payer,
+                      { ...paying, receiver: settlement },
+                      id,
+                      payable,
+                      async () => {
+                        for (const earlier of plans.slice(0, index)) if (await earlier) return false;
+                        return true;
+                      },
+                    );
+                    return userOp && { chainId: id, receiver: settlement, amount: paying.amount, userOp };
+                  } catch (error) {
+                    await payable;
+                    throw error;
+                  }
+                }
+                try {
+                  const [operation] = await Promise.all([build(), payable]);
+                  return operation;
+                } catch (error) {
+                  if (error instanceof Error && error.message === "pay userOp insufficient") return;
+                  failures.push(error);
+                  const known = error instanceof Error && MISSES.has(error.message) ? error.message : undefined;
+                  captureException(error, {
+                    level: known ? "warning" : "error",
+                    fingerprint: known ? [known] : undefined,
+                    contexts: { pay: { code: lock.code, network: id } },
+                  });
+                }
+              },
+            ),
+          );
+          let operation: InferOutput<typeof Operation> | undefined;
+          for (const plan of plans) {
+            operation = await plan;
+            if (operation) break;
+          }
+          if (payment.userOp && !operation && failures.length === 0) {
+            captureException(new Error("pay userOp insufficient"), {
+              level: "warning",
+              fingerprint: ["pay userOp insufficient"],
+              contexts: { pay: { code: lock.code } },
+            });
+          }
           return c.json(
-            {
-              ...paying,
-              ...(userOp && { operations: [{ chainId: chain.id, receiver, amount: paying.amount, userOp }] }),
-            } satisfies InferOutput<typeof PayLock>,
+            { ...paying, operations: operation ? [operation] : undefined } satisfies InferOutput<typeof PayLock>,
             200,
           );
         } catch (error) {
@@ -2138,7 +2217,7 @@ Returns the synthetic of the payment once the server executed it, or \`FAILED\` 
         if (!code) return c.json({ code: "payment not found" }, 404);
         const payment = await getPayment(manteca, (id) => pay.getJob(id), {
           timestamp: () =>
-            publicClient
+            operation.client
               .getBlock({ blockNumber: operation.receipt.blockNumber })
               .then((block) => Number(block.timestamp)),
           code,
@@ -2635,6 +2714,8 @@ const OfframpResponse = object({
   expireAt: string(),
 });
 
+const Operation = object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp });
+
 const PayLock = object({
   code: string(),
   nonceKey: Hex,
@@ -2644,10 +2725,14 @@ const PayLock = object({
   receiver: Address,
   asset: payCurrencies,
   assetAmount: string(),
-  operations: optional(array(object({ chainId: number(), receiver: Address, amount: string(), userOp: UserOp }))),
+  operations: optional(array(Operation)),
 });
 
-const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used", "pay userOp insufficient"]);
+function isBase(network: number) {
+  return network === base.id || network === baseSepolia.id;
+}
+
+const MISSES = new Set(["pay userOp undeployed", "pay userOp nonce used"]);
 
 const PayBodies = object({
   bodies: array(

@@ -56,7 +56,7 @@ import { Address, type Hash } from "@exactly/common/validation";
 
 import { transactions } from "../../database/schema";
 import { getAllowedMantecaIds, isMissingOrNull, mantecaCountries } from "../persona";
-import publicClient from "../publicClient";
+import { clients } from "../publicClient";
 import ServiceError from "../ServiceError";
 
 import type createPersona from "../persona";
@@ -836,11 +836,17 @@ export default function manteca(key: string, url: string) {
       result.status === "rejected" && captureException(result.reason, { level: "error", extra: { account } });
     }
   }
-  async function refundPayment(userOpHash: string, address: Address, amount: bigint, currency: string) {
+  async function refundPayment(
+    userOpHash: string,
+    address: Address,
+    amount: bigint,
+    currency: string,
+    chainId: number,
+  ) {
     const user = refundCurrencies.includes(currency) && principal(payCountry(currency));
     if (!user) throw new Error("not supported currency");
     const entity = entityOf(currency);
-    const network = supportedChains[chain.id];
+    const network = supportedChains[chainId];
     if (!network) throw new Error("not supported chain id");
     const destination = { address, network };
     const { [network]: lock } = await request(
@@ -2049,10 +2055,28 @@ export function extend(body: object) {
 
 export async function findOperation(hash: string | undefined) {
   if (!hash || !isHash(hash)) return;
-  return await getUserOperationReceipt(publicClient, { hash }).catch((error: unknown) => {
-    if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
-    throw error;
-  });
+  const lookups = [...clients].map(([chainId, client]) =>
+    getUserOperationReceipt(client, { hash }).then(
+      (operation) => ({ ...operation, chainId, client }),
+      (error: unknown) => {
+        if (error instanceof UserOperationReceiptNotFoundError || error instanceof InvalidParamsRpcError) return;
+        throw error;
+      },
+    ),
+  );
+  try {
+    return await Promise.any(
+      lookups.map(async (lookup) => {
+        const operation = await lookup;
+        if (!operation) throw new Error("pay operation not found");
+        return operation;
+      }),
+    );
+  } catch {
+    const results = await Promise.allSettled(lookups);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
 }
 
 export function classify<const T extends string, const F extends string>(
