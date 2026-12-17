@@ -7075,6 +7075,26 @@ describe("bridge utils", () => {
       });
     });
 
+    it("returns the validated owner of a pix account", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        fetchResponse({
+          ...externalAccountResponse("brl"),
+          account_validation: { validated_account_owner_name: "", validated_bank_name: "Banco Silva" },
+        }),
+      );
+
+      const result = await bridge.updateExternalAccount(activeCustomer, "ext-acc-1", { currency: "BRL", address });
+
+      expect(result).toStrictEqual({
+        addressValid: undefined,
+        bankName: "Test Bank",
+        currency: "BRL",
+        id: "ext-acc-1",
+        ownerName: "John Doe",
+        verifiedBank: "Banco Silva",
+      });
+    });
+
     it("omits address when not provided", async () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
