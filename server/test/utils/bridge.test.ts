@@ -7259,22 +7259,29 @@ describe("bridge utils", () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(
           fetchResponse({
-            count: 2,
+            count: 3,
             data: [
               {
                 ...externalAccountResponse("brl"),
                 account_validation: { validated_account_owner_name: "Joao Silva", validated_bank_name: null },
               },
               { ...externalAccountResponse("brl"), id: "ext-acc-2", account_validation: null },
+              {
+                ...externalAccountResponse("brl"),
+                id: "ext-acc-3",
+                br_code: { account_preview: "0002", document_number_last4: "8901" },
+                account_validation: { validated_account_owner_name: "Joao Silva", validated_bank_name: "Banco Silva" },
+              },
             ],
           }),
         )
         .mockResolvedValueOnce(
           fetchResponse({
-            count: 2,
+            count: 3,
             data: [
               staticTemplate({ externalAccountId: "ext-acc-1", currency: "brl", toAddress: deposit }),
               staticTemplate({ externalAccountId: "ext-acc-2", currency: "brl", toAddress: deposit }),
+              staticTemplate({ externalAccountId: "ext-acc-3", currency: "brl", toAddress: deposit }),
             ],
           }),
         );
@@ -7291,6 +7298,7 @@ describe("bridge utils", () => {
           verifiedName: "Joao Silva",
         },
         { addressValid: undefined, bankName: "Test Bank", currency: "BRL", id: "ext-acc-2", ownerName: "John Doe" },
+        { addressValid: undefined, bankName: "Test Bank", currency: "BRL", id: "ext-acc-3", ownerName: "John Doe" },
       ]);
     });
 

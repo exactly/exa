@@ -384,14 +384,14 @@ export default function bridge(key: string, url: string) {
         throw error;
       })
       .then(
-        ({ beneficiary_address_valid, bank_name, currency, id, account_owner_name, account_validation }) =>
+        ({ beneficiary_address_valid, bank_name, currency, id, account_owner_name, account_validation, br_code }) =>
           ({
             addressValid: beneficiary_address_valid ?? undefined,
             bankName: bank_name ?? undefined,
             currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[currency]),
             id,
             ownerName: account_owner_name,
-            ...verified(account_validation),
+            ...verified({ account_validation, br_code }),
           }) satisfies InferOutput<typeof ExternalAccount>,
       );
   }
@@ -1370,7 +1370,7 @@ export default function bridge(key: string, url: string) {
           currency,
           id: account.id,
           ownerName: account.account_owner_name,
-          ...verified(account.account_validation),
+          ...verified(account),
         } satisfies InferOutput<typeof ExternalAccount>,
       ];
     });
@@ -1752,7 +1752,7 @@ export default function bridge(key: string, url: string) {
         currency: parse(picklist(fiatCurrencies), fiatByBridgeCurrency[externalAccount.currency]),
         id: externalAccount.id,
         ownerName: externalAccount.account_owner_name,
-        ...verified(externalAccount.account_validation),
+        ...verified(externalAccount),
       } satisfies InferOutput<typeof ExternalAccount>;
     } catch (error) {
       if (error instanceof ServiceError && typeof error.cause === "string" && error.cause.includes("not_found")) {
@@ -2643,6 +2643,7 @@ const BridgeExternalAccount = object({
   account_validation: nullish(
     object({ validated_account_owner_name: nullish(string()), validated_bank_name: nullish(string()) }),
   ),
+  br_code: nullish(object({})),
 });
 
 const ExternalAccounts = object({ count: number(), data: array(BridgeExternalAccount) });
@@ -2659,10 +2660,16 @@ export const ExternalAccount = object({
   verifiedName: optional(string()),
 });
 
-function verified(validation: InferOutput<typeof BridgeExternalAccount>["account_validation"]) {
+function verified({
+  account_validation,
+  br_code,
+}: Pick<InferOutput<typeof BridgeExternalAccount>, "account_validation" | "br_code">) {
+  if (br_code) return {};
   return {
-    ...(validation?.validated_account_owner_name && { verifiedName: validation.validated_account_owner_name }),
-    ...(validation?.validated_bank_name && { verifiedBank: validation.validated_bank_name }),
+    ...(account_validation?.validated_account_owner_name && {
+      verifiedName: account_validation.validated_account_owner_name,
+    }),
+    ...(account_validation?.validated_bank_name && { verifiedBank: account_validation.validated_bank_name }),
   };
 }
 
