@@ -1,3 +1,18 @@
+const persona = [
+  "34.41.116.165",
+  "34.66.30.174",
+  "34.67.4.225",
+  "34.69.131.123",
+  "34.105.58.25",
+  "34.105.116.226",
+  "34.123.74.158",
+  "34.145.62.98",
+  "34.168.249.74",
+  "35.199.156.187",
+  "35.230.80.200",
+  "35.232.44.140",
+] as const;
+
 export default define({
   common: ["sentry-dsn"],
   crema: ["redis-address", "redis-password", "redis-username"],
@@ -120,6 +135,7 @@ export default define({
         "redis-url",
         "sardine-api-url",
       ],
+      sources: { production: persona, sandbox: persona },
     },
     sponsor: { secrets: ["postgres-url", "token"] },
   },
