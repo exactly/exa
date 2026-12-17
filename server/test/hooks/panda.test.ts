@@ -5095,6 +5095,49 @@ describe("card operations", () => {
         expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([260_000n, 20_000n, 50_000n]);
       });
 
+      it("collects an incremental update delivered after a later one", async () => {
+        const cardId = "incremental-out-of-order";
+        const authorizedAt = new Date().toISOString();
+        await database
+          .insert(cards)
+          .values([{ id: cardId, credentialId: "cred", tenant: "OP", lastFour: "9999", mode: 0 }]);
+        const spend = { ...authorization.json.body.spend, amount: 29, authorizedAt, cardId, localAmount: 29 };
+        const increment = (id: string, amount: number) =>
+          appClient.index.$post({
+            ...authorization,
+            json: {
+              ...authorization.json,
+              id,
+              action: "updated",
+              body: {
+                ...authorization.json.body,
+                id: cardId,
+                spend: { ...spend, amount, authorizationUpdateAmount: 6, localAmount: amount, status: "pending" },
+              },
+            },
+          });
+
+        const created = await appClient.index.$post({
+          ...authorization,
+          json: { ...authorization.json, action: "created", body: { ...authorization.json.body, id: cardId, spend } },
+        });
+        const later = await increment("a1b2c3-000c", 41);
+        const earlier = await increment("a1b2c3-000d", 35);
+
+        expect(created.status).toBe(200);
+        expect(later.status).toBe(200);
+        expect(earlier.status).toBe(200);
+
+        const transaction = await database.query.transactions.findFirst({ where: eq(transactions.id, cardId) });
+        const receipts = await Promise.all(
+          (transaction?.hashes ?? []).map((hash) =>
+            publicClient.waitForTransactionReceipt({ hash: hash as Hex, confirmations: 0 }),
+          ),
+        );
+
+        expect(receipts.map((receipt) => usdcToCollector(receipt))).toStrictEqual([290_000n, 60_000n, 60_000n]);
+      });
+
       it("collects an incremental update after a partial reversal", async () => {
         const cardId = "incremental-after-reversal";
         const authorizedAt = new Date().toISOString();

@@ -901,7 +901,7 @@ export default function hook({
                   total +
                   (action === "created"
                     ? body.spend.amount
-                    : action === "updated"
+                    : body.spend.status === "reversed"
                       ? body.spend.authorizationUpdateAmount
                       : 0),
                 0,
