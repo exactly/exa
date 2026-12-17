@@ -35,3 +35,6 @@ appId: ${APP_ID ?? "app.exactly"}
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
 - assertVisible: Enter beneficiary's details
 - runFlow: { file: tapAria.yaml, env: { aria: Back } }
+- runFlow: { file: tapAria.yaml, env: { aria: Edit contact } }
+- tapOn: Delete contact
+- assertVisible: You don't have any contacts yet.
