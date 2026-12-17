@@ -204,13 +204,25 @@ function define({
 function modules(specs: Configs, common: readonly string[]) {
   return Object.fromEntries(
     Object.entries(specs).map(
-      ([name, { concurrency, env = {}, secrets = [], shared = [], signers = [], timeout = "300s" }]) => [
+      ([
+        name,
+        {
+          concurrency,
+          env = {},
+          secrets = [],
+          shared = [],
+          signers = [],
+          sources = { production: [], sandbox: [] },
+          timeout = "300s",
+        },
+      ]) => [
         name,
         {
           concurrency,
           env,
           secrets: [...secrets.map((secret) => `${name}-${secret}`), ...shared, ...common],
           signers,
+          sources,
           timeout,
         },
       ],
@@ -224,6 +236,7 @@ type Config = {
   readonly secrets?: readonly string[];
   readonly shared?: readonly string[];
   readonly signers?: readonly string[];
+  readonly sources?: Readonly<Record<"production" | "sandbox", readonly `${number}.${number}.${number}.${number}`[]>>;
   readonly timeout?: string;
 };
 type Configs = Readonly<Record<string, Config>>;
@@ -241,6 +254,7 @@ type Module<Name extends string, Spec extends Config, Common extends readonly st
     ...Common,
   ];
   readonly signers: NonNullable<Config["signers"]>;
+  readonly sources: NonNullable<Config["sources"]>;
   readonly timeout: NonNullable<Config["timeout"]>;
 } extends infer Result
   ? { [Key in keyof Result]: Result[Key] } & {}
