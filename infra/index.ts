@@ -301,7 +301,10 @@ if (targets.api) {
                 match,
                 priority: (index + 1) * 1000,
                 rateLimitOptions: {
-                  ...(ban && { banDurationSec: 300, banThreshold: { count: count * 10, intervalSec: 60 } }),
+                  ...(ban && {
+                    banDurationSec: 300,
+                    banThreshold: { count: Math.min(count * 10, 10_000), intervalSec: 60 },
+                  }),
                   conformAction: "allow",
                   enforceOnKey: "IP",
                   exceedAction: "deny(429)",
